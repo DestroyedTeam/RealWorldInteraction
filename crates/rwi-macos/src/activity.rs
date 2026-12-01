@@ -27,19 +27,19 @@ pub(crate) enum PostScope {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActivitySlot {
-    LeftMouseDown = 0,
-    RightMouseDown = 1,
-    OtherMouseDown = 2,
-    KeyDown = 3,
+    LeftMouse = 0,
+    RightMouse = 1,
+    OtherMouse = 2,
+    Key = 3,
 }
 
 impl ActivitySlot {
     fn from_event_type(kind: CGEventType) -> Option<Self> {
         match kind as u32 {
-            1 => Some(Self::LeftMouseDown),
-            3 => Some(Self::RightMouseDown),
-            25 => Some(Self::OtherMouseDown),
-            10 => Some(Self::KeyDown),
+            1 => Some(Self::LeftMouse),
+            3 => Some(Self::RightMouse),
+            25 => Some(Self::OtherMouse),
+            10 => Some(Self::Key),
             _ => None,
         }
     }
