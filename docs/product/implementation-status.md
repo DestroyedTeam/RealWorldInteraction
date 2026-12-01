@@ -1,3 +1,14 @@
+<!-- RWI_CROSS_HARNESS_AND_MACOS_FOLLOWUPS_2026_12 -->
+## 跨项目实战审计与 macOS/MCP/Windows 体验与稳定性收口（2026-12-01）
+
+- **只读实战审计**：核查 NemessixPaste（Mac 端与 Windows 端）及 NexusMemory 近期 T3 Code / Antigravity / Codex 会话与脚本，定位核心不连贯来源：（1）`tools/package_rwi_plugin.py` 仅产 Codex 插件包与 `RWI_MCP_BINARY_SHA256`，非 Codex 宿主未获得便携 `mcpServers` 配置，导致业务侧被迫手写 Python stdio 包装器或回退其他工具；（2）macOS 方向键经 `CGEventPost(HID)` 留下 `SecondaryFn (0x20800000)` 位导致后续 `computer.hotkey` 死锁；（3）RWI 自有合成输入刷新 CoreGraphics 计时器触发 1.2s `user_active` 自误判；（4）双击/多拍序列在第一拍成对释放后于第二拍触发 `input_anchor_changed` 误熔断整个桌面输入域（`input_domain_fenced`）；（5）Windows 端 TLS 证书续期回落到 Unix-only 私有读路径失败（`trust_native_private_acl_reader_required`）。
+- **已合入提交（`fix/rwi-macos-followups`）**：
+  1. F413 发送时序、键盘回执与语义身份诊断整理并拆分超行文件（`desktop.rs`/`native/input.rs`）；
+  2. macOS 运行时修复：`recovery.rs` 因果追踪自有方向键 `SecondaryFn` 残留（绝不注入伪 `Fn` 释放事件，物理 `Fn`/四核心修饰键/鼠标键仍严格阻断）、`activity.rs` 按表与事件类型隔离 RWI 自有合成事件窗口（绝不屏蔽真实人工输入）、`input/dispatch.rs` + `rwi-agent/runtime/dispatch.rs` 证明成对释放的平衡多拍中断免误熔断、`activation.rs` 前台观察窗放宽至 1000ms；
+  3. 融合 T3 Code computer-use 设计：新增 `computer.press_hotkey`（单次完成新鲜前台校验 + 短租约 + `computer.hotkey` + 释放）与只读 `computer.wait_for`（支持 `window`/`foreground`/`control` 有界轮询与取消），扩展 `tools/package_rwi_plugin.py --format mcp-json` 及 `integrations/README.md`；
+  4. 整合经验证的 Windows 原生 ACL/HANDLE TLS 续期与 `rwi-agent-package` 打包修复。
+- **验证边界**：本地全量 Rust/Clippy/架构棘轮/Python/Node 离线回归及远端双平台（macOS + Windows）CI 验证；未修改本机已部署二进制、宿主配置、凭据或 TCC 权限，如需上线新二进制仍需单独执行受控构建与部署。
+
 <!-- F404_FINAL_CONTRACT6_STATE75 -->
 ## 最终有限验收与交付（2026-10-20）
 
