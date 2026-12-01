@@ -117,20 +117,23 @@ fn window_local_no_held_input_proof(result: &DeviceResult) -> bool {
     let proof = &error["diagnostic"];
     let before = proof["native_dispatch_count_before"].as_u64();
     let after = proof["native_dispatch_count_after"].as_u64();
-    let exact_kind = matches!(
+    let macos_window_local = matches!(
         (proof["kind"].as_str(), proof["attribute"].as_str()),
         (Some("main"), Some("AXMain")) | (Some("key"), Some("AXFocused"))
-    );
+    ) && proof["native_window_role"] == "AXWindow"
+        && proof["api"] == "AXUIElementSetAttributeValue";
+    let windows_window_local = proof["kind"] == "key"
+        && proof["attribute"] == "UIAHasKeyboardFocus"
+        && proof["native_window_role"] == "UIAWindow"
+        && proof["api"] == "IUIAutomationElement::SetFocus";
     error["code"] == "window_local_selection_unconfirmed"
         && proof["version"] == 1
         && proof["operation_kind"] == "window_local_selection"
-        && exact_kind
-        && proof["native_window_role"] == "AXWindow"
+        && (macos_window_local || windows_window_local)
         && proof["native_setter_attempts"] == 1
         && proof["native_dispatch_counter_known"] == true
         && proof["native_call_pending"] == false
         && proof["native_resources_released"] == true
-        && proof["api"] == "AXUIElementSetAttributeValue"
         && proof["native_setter_attempted"] == true
         && proof["native_status"]
             .as_i64()

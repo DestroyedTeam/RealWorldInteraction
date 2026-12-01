@@ -1,3 +1,6 @@
+mod attachment;
+mod capabilities;
+mod drag_between;
 mod foreground_ops;
 mod observation;
 mod selection;
@@ -21,6 +24,7 @@ use std::{
 
 pub struct NativeWindows {
     desktop_policy: Option<service_policy::DesktopPolicy>,
+    fixed_attachment: bool,
     identity: Identity,
     selected: Option<WindowRecord>,
     catalog: Vec<WindowRecord>,
@@ -40,6 +44,7 @@ pub struct NativeWindows {
     agent_input: Option<Arc<crate::agent_binding::AgentInputAuthority>>,
     selected_catalog_id: String,
     revalidation_timings: crate::revalidation::Timings,
+    live: Option<crate::live::Session>,
 }
 impl NativeWindows {
     /// Caller MUST allocate this execution desktop. No focus/input/capture here.
@@ -88,6 +93,7 @@ impl NativeWindows {
         });
         Ok(Self {
             desktop_policy: None,
+            fixed_attachment: false,
             identity,
             selected: None,
             catalog: vec![],
@@ -107,6 +113,7 @@ impl NativeWindows {
             agent_input: None,
             selected_catalog_id: String::new(),
             revalidation_timings: crate::revalidation::Timings::default(),
+            live: None,
         })
     }
     /// Private native-agent route configuration; it cannot replace InputGrant.root.
@@ -289,58 +296,7 @@ impl Backend for NativeWindows {
         self.identity.clone()
     }
     fn capabilities(&self) -> Value {
-        let lifecycle_ready = self
-            .lifecycle_grant
-            .as_ref()
-            .is_some_and(|g| g.validate(&self.identity, input::now_ms()).is_ok())
-            && self.lifecycle_deadline.is_some_and(|d| Instant::now() < d);
-        let current_foreground = desktop::activity::current_foreground_state()
-            .ok()
-            .and_then(|f| serde_json::to_value(f).ok())
-            .unwrap_or(Value::Null);
-        let user_input_recent_seconds = match desktop::activity::seconds_since_user_input() {
-            Some(seconds) => json!(seconds),
-            None => Value::Null,
-        };
-        let mut caps = json!({"checked_context_policy":if self.desktop_policy.is_some(){"native_element"}else{"whole_document"},"activation_authorization":if self.desktop_policy.is_some(){Some("selected-window")}else{None},"lifecycle_preflight":lifecycle_ready,"lifecycle_preflight_contract":"read-only bounded inventory, coverage failure counts/examples and explicit cleanup state; no reservation, launch, activation or input", "application_launch":lifecycle_ready && self.lifecycle_grant.as_ref().is_some_and(|g|!g.launches.is_empty()),"window_activation":lifecycle_ready && self.lifecycle_grant.as_ref().is_some_and(|g|!g.activations.is_empty()),"lifecycle_grant":self.lifecycle_grant,"lifecycle_contract":"exact argv/image/file SHA, native identity, monotonic deadline and lease; launch authorization once per run; complete bounded inventories and native events; no implicit input grants; explicit once-only activation; bind remains read-only","lifecycle_epoch_assurance":"HWND/PID/process creation/class plus scoped WinEvent history; no persistent HWND generation counter; destroy/recreate ambiguity remains fail-closed","backend":"windows-native-rust","execution_arch":std::env::consts::ARCH,"observe":true,"capture_visual":visual::capability(),"discover_windows":true,"bind_owned_popup":true,"semantic_source":"bounded UIA control-view plus authoritative GetFocusedElementBuildCache/root ancestry; cached focus flags diagnostic only","input":self.input_grant.as_ref().is_some_and(|g|g.validate(&self.identity,input::now_ms()).is_ok()) && self.grant_deadline.is_some_and(|d|Instant::now()<d),"input_dispatch":self.input_counters,"revalidation_timings":self.revalidation_timings,"input_grant":self.input_grant,"input_contract":"authorized desktop selection or allocated root/owned dialogs + exact native identity + expiry + lease + foreground (selected window or proven native owner)/runtime-ID/UIPI checks; SendInput count is not goal verification; no auto-focus, clipboard or UIA mutation","pointer_feedback":crate::pointer_feedback::status(),"pointer_drag":{"implemented":true,"button":"left","coordinate_space":"offset_from_grounded_reference_in_device_physical_pixels","max_waypoints":rwi_core::trajectory::MAX_WAYPOINTS,"max_duration_ms":rwi_core::trajectory::MAX_DURATION_MS,"sample_interval_ms":rwi_core::input_trajectory::NATIVE_SAMPLE_INTERVAL_MS,"sampling_policy":"bounded optional interpolation; all requested vertices and times retained","max_lateness_ms":rwi_core::input_trajectory::MAX_LATENESS_MS,"scope":"same native element ancestry and fixed-geometry foreground window; not cross-window drag","physical_motion_takeover_detection":false},"text_limit_utf16":1024,"text_control_characters":false,"scroll_units":"signed wheel units, multiples of 120, +/-1200","verify":["window_title","focused_window","element_value (ValuePattern or bounded TextPattern)","modal"],"capture":"single-monitor-contained native window; GDI BitBlt when unoccluded, PrintWindow(PW_RENDERFULLCONTENT) with black-frame guard when background/occluded, SDR RGB PNG","spanning_capture":false,"capture_hdr":false,"monitor_effective_dpi":"unavailable; awareness-qualified window DPI only","native_strong_cancellation":false,"native_provider_allocator_hard_limit":false,"cancellation":"cooperative per balanced gesture; no subsequent batch after observed cancel, lease expiry, grant expiry or focus loss; release-only cleanup may follow partial insertion; in-flight native call retains slot/resources","uia_connection_timeout_ms":250,"uia_transaction_timeout_ms":250,"tree_budget":{"nodes":crate::uia_semantics::UIA_TREE_MAX_NODES,"depth":crate::uia_semantics::UIA_TREE_MAX_DEPTH,"cooperative_ms":crate::uia_semantics::UIA_TREE_MAX_DURATION_MS},"artifact_limits":{"frame_bytes":rwi_core::MAX_FRAME_BYTES,"total_bytes":rwi_core::ARTIFACT_BUDGET,"inline_bytes":rwi_core::INLINE_BYTES},"native_details":self.diagnostics});
-        let semantic_available = self.semantic_mutation_available();
-        caps["window_selected"] = json!(self.selected.is_some());
-        caps["current_foreground"] = current_foreground;
-        caps["user_input_recent_seconds"] = user_input_recent_seconds;
-        caps["uipi_precheck"] = json!(true);
-        caps["native_semantic_actions"] = json!(crate::uia_semantics::SUPPORTED_NATIVE_ACTIONS);
-        caps["native_semantic_action_policy"] = json!("advertised_element_action");
-        caps["focus_element"] = json!({
-            "implemented": true,
-            "available": semantic_available,
-            "route": "uia_IUIAutomationElement_SetFocus",
-            "background_first": true,
-        });
-        caps["set_text"] = json!({
-            "implemented": true,
-            "available": semantic_available,
-            "route": "uia_IUIAutomationValuePattern_SetValue",
-            "background_first": true,
-        });
-        let desktop_input = self.desktop_policy.as_ref().is_some_and(|p| p.input);
-        caps["foreground_keyboard"] = json!({
-            "implemented": desktop_input,
-            "available": desktop_input,
-            "route": "win32_SendInput_foreground_chord",
-            "requires_desktop_policy": true,
-        });
-        caps["pointer_move"] = json!({
-            "implemented": true,
-            "route": "win32_SendInput_MOUSEEVENTF_MOVE_ABSOLUTE_VIRTUALDESK",
-            "requires_foreground": true,
-        });
-        caps["background_first_policy"] = json!({
-            "observe_background_capture": "PrintWindow(PW_RENDERFULLCONTENT) with black-frame guard",
-            "semantic_background_routes": ["UIAInvoke", "UIAToggle", "UIAExpandCollapse", "UIASelect", "UIAScrollIntoView", "focus_element", "set_text"],
-            "explicit_foreground_escalation": ["computer.focus_window", "computer.bring_to_front", "computer.hotkey"],
-            "auto_focus_stealing": false,
-        });
-        caps
+        self.capabilities_impl()
     }
     fn feedback(&mut self, visible: bool, point: Option<[f64; 2]>) -> Result<Value> {
         self.check_discovery_identity()?;
@@ -464,7 +420,7 @@ impl Backend for NativeWindows {
             )
             .as_bytes(),
         );
-        self.catalog_header = json!({"identity":self.identity,"foreground":foreground,"captured_unix_ms":input::now_ms(),"enumeration_complete":complete,"native_windows_enumerated":native_count,"catalog_ttl_ms":10000,"displays":displays,"selected":self.selected,"filter":query,"input_grant_scoped":self.desktop_policy.is_none() && self.input_grant.is_some(),"native_api":"EnumWindows, GetWindow(GW_OWNER), process creation FILETIME, DWM, PMv2","coverage_note":"complete is true only if this response includes every matching native window and enumeration completed; pagination/partial is not absence. Prefer pid/title filtering."});
+        self.catalog_header = json!({"identity":self.identity,"foreground":foreground,"captured_unix_ms":input::now_ms(),"activated":false,"input_sent":false,"enumeration_complete":complete,"native_windows_enumerated":native_count,"catalog_ttl_ms":10000,"displays":displays,"selected":self.selected,"filter":query,"input_grant_scoped":self.desktop_policy.is_none() && self.input_grant.is_some(),"native_api":"EnumWindows, GetWindow(GW_OWNER), process creation FILETIME, DWM, PMv2","coverage_note":"complete is true only if this response includes every matching native window and enumeration completed; pagination/partial is not absence. Prefer pid/title filtering."});
         crate::catalog_page(
             self.catalog_header.clone(),
             &self.catalog,
@@ -475,6 +431,22 @@ impl Backend for NativeWindows {
     }
     fn bind_window(&mut self, selection: &WindowSelection) -> Result<Value> {
         self.bind_selected(selection)
+    }
+    fn attach_window(&mut self, selection: &WindowSelection) -> Result<rwi_core::WindowAttachment> {
+        self.attach_window_impl(selection)
+    }
+    fn live(
+        &mut self,
+        action: rwi_core::LiveAction,
+        options: Option<rwi_core::LiveOptions>,
+    ) -> Result<Value> {
+        self.live_impl(action, options)
+    }
+    fn live_view(&mut self, update: rwi_core::LiveViewUpdate) -> Result<Value> {
+        self.live_view_impl(update)
+    }
+    fn live_controller(&self) -> Result<Arc<dyn rwi_core::LiveController>> {
+        self.live_controller_impl()
     }
     fn observe(&mut self) -> Result<Scene> {
         self.scene(true, None, crate::revalidation::Scope::FullTree, None)
@@ -547,6 +519,39 @@ impl Backend for NativeWindows {
         text: &str,
     ) -> Result<rwi_core::set_text::SetTextReadback> {
         self.set_text_impl(expected, reference, text)
+    }
+    fn window_local_revalidate(&mut self, reference: &Resolved) -> Result<Scene> {
+        self.window_local_revalidate_impl(reference)
+    }
+    fn select_window_local_preflight(
+        &mut self,
+        reference: &Resolved,
+        kind: rwi_core::window_local::WindowLocalKind,
+    ) -> Result<rwi_core::window_local::WindowLocalNativeFacts> {
+        self.select_window_local_preflight_impl(reference, kind)
+    }
+    fn select_window_local(
+        &mut self,
+        expected: &Binding,
+        reference: &Resolved,
+        kind: rwi_core::window_local::WindowLocalKind,
+        plan: rwi_core::window_local::WindowLocalWritePlan,
+    ) -> Result<rwi_core::window_local::WindowLocalReadback> {
+        self.select_window_local_impl(expected, reference, kind, plan)
+    }
+    fn drag_surface(
+        &mut self,
+        endpoint: &rwi_core::drag_between::Endpoint,
+        initial: bool,
+    ) -> Result<rwi_core::drag_between::Surface> {
+        self.drag_surface_impl(endpoint, initial)
+    }
+    fn drag_between(
+        &mut self,
+        pair: &rwi_core::drag_between::Pair,
+        destination: &mut dyn Backend,
+    ) -> Result<Option<bool>> {
+        self.drag_between_impl(pair, destination)
     }
     fn act(
         &mut self,

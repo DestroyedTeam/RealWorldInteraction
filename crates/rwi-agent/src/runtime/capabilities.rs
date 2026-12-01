@@ -64,7 +64,7 @@ impl Runtime {
                         | "computer.lifecycle_receipt"
                 );
                 // Fixture is not an implementation of native window/lifecycle APIs.
-                let macos_only = matches!(
+                let native_desktop_only = matches!(
                     tool.name,
                     "computer.select_window_local"
                         | "computer.live"
@@ -87,8 +87,10 @@ impl Runtime {
                                     || native_capabilities["set_text"]["implemented"] == true)
                                 && (tool.name != "computer.focus_element"
                                     || semantic_focus_native_implemented(&native_capabilities))
+                                && (tool.name != "computer.select_window_local"
+                                    || window_local_native_implemented(&native_capabilities))
                         } else {
-                            !macos_only
+                            !native_desktop_only
                                 && !native_lifecycle
                                 && !matches!(
                                     tool.name,
@@ -385,12 +387,15 @@ fn windows_tool_implemented(tool: &str) -> bool {
             | "computer.cancel"
             | "computer.discover"
             | "computer.bind_window"
+            | "computer.attach_window"
+            | "computer.detach_window"
             | "computer.lifecycle_preflight"
             | "computer.launch_application"
             | "computer.activate_window"
             | "computer.lifecycle_receipt"
             | "computer.observe"
             | "computer.capture_visual"
+            | "computer.live"
             | "computer.resolve"
             | "computer.claim"
             | "computer.act"
@@ -404,6 +409,7 @@ fn windows_tool_implemented(tool: &str) -> bool {
             | "computer.move_window"
             | "computer.focus_window"
             | "computer.focus_element"
+            | "computer.select_window_local"
             | "computer.set_text"
             | "computer.pointer_feedback"
             | "computer.hotkey"
@@ -430,6 +436,7 @@ fn windows_prerequisite(tool: &str, caps: &serde_json::Value) -> Option<&'static
         | "computer.move_window"
         | "computer.focus_window"
         | "computer.focus_element"
+        | "computer.select_window_local"
         | "computer.set_text" => Some("selected_window_required"),
         _ => None,
     }

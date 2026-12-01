@@ -43,7 +43,8 @@ impl NativeWindows {
             ));
         }
         let target_hwnd = hwnd(&before.window)?;
-        let window_occluded = capture::is_window_occluded(target_hwnd, rectangle);
+        let occluding_windows = capture::occluding_windows(target_hwnd, rectangle);
+        let window_occluded = !occluding_windows.is_empty();
         let raw = capture::capture_window_rgb(
             target_hwnd,
             before.rectangle,
@@ -98,7 +99,7 @@ impl NativeWindows {
             atomicity: "non-atomic visible-desktop rectangle; pre/post selected identity, visibility, geometry, display and DPI checks; other occlusion remains visible".into(),
             normalization: "GDI top-down BGRA -> raw RGB -> optional area-weighted RGB8 box downsample with half-up rounding -> one SDR 8-bit RGB PNG encode; no upscaling".into(),
             feedback: raw.feedback,
-            details: json!({"window_dpi":before.window_dpi,"window_dpi_awareness":before.window_dpi_awareness,"bounds_source":if before.dwm_visible_frame.is_some(){"DWM_EXTENDED_FRAME_BOUNDS"}else{"GetWindowRect under PMv2"},"foreground_before":before.foreground,"foreground_after":after.foreground,"window_occluded":window_occluded,"displays":displays,"capture_timing":raw.timing,"resize_and_encode_ms":resize.elapsed().as_secs_f64()*1000.,"output_png_bytes":png.len(),"capture_backend":raw.backend,"print_window_fallback_reason":raw.print_window_fallback_reason,"hdr_protected_content_cursor_fidelity":"not attested","native_window_epoch_assurance":"HWND/PID/process birth/class; no persistent HWND generation tracking","uia_reads":0,"input_grant_updated":false,"selection_updated":false}),
+            details: json!({"window_dpi":before.window_dpi,"window_dpi_awareness":before.window_dpi_awareness,"bounds_source":if before.dwm_visible_frame.is_some(){"DWM_EXTENDED_FRAME_BOUNDS"}else{"GetWindowRect under PMv2"},"foreground_before":before.foreground,"foreground_after":after.foreground,"window_occluded":window_occluded,"occluding_windows":occluding_windows,"wgc_fallback_implemented":true,"displays":displays,"capture_timing":raw.timing,"resize_and_encode_ms":resize.elapsed().as_secs_f64()*1000.,"output_png_bytes":png.len(),"capture_backend":raw.backend,"print_window_fallback_reason":raw.print_window_fallback_reason,"hdr_protected_content_cursor_fidelity":"not attested","native_window_epoch_assurance":"HWND/PID/process birth/class; no persistent HWND generation tracking","uia_reads":0,"input_grant_updated":false,"selection_updated":false}),
             png,
         })
     }

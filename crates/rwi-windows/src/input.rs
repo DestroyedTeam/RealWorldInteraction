@@ -379,7 +379,7 @@ pub(crate) fn key(vk: u16, unicode: Option<u16>, up: bool) -> INPUT {
         },
     }
 }
-fn mouse(flags: MOUSE_EVENT_FLAGS, data: u32, x: i32, y: i32) -> INPUT {
+pub(crate) fn mouse(flags: MOUSE_EVENT_FLAGS, data: u32, x: i32, y: i32) -> INPUT {
     INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
@@ -394,7 +394,7 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, data: u32, x: i32, y: i32) -> INPUT {
         },
     }
 }
-fn move_to(point: [f64; 2]) -> Result<INPUT> {
+pub(crate) fn move_to(point: [f64; 2]) -> Result<INPUT> {
     let x = input_plan::absolute_axis(
         point[0],
         unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) },

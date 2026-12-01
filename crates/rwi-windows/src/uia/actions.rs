@@ -2,9 +2,11 @@
 //! Every mutation re-proves native root ancestry, UIPI compatibility, non-password
 //! classification and enabled state; zero cursor/keyboard/focus-stealing fallback.
 mod text_focus;
+mod window_local;
 pub(crate) use text_focus::{
     focus_element_execute, focus_element_preflight, set_text_execute, set_text_preflight,
 };
+pub(crate) use window_local::{select_window_local_execute, select_window_local_preflight};
 
 use super::*;
 use crate::{

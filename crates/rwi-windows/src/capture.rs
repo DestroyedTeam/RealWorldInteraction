@@ -64,10 +64,13 @@ pub(crate) struct RawCapture {
     pub print_window_fallback_reason: Option<String>,
 }
 
-/// Probe up to 5 points inside `rect` to determine whether an unrelated higher-z
-/// window occludes this window. Owned popups of `w` do not count as foreign occlusion.
-pub(crate) fn is_window_occluded(w: HWND, rect: Rect) -> bool {
+/// Return up to 5 unique foreign higher-z windows covering probe points in `rect`
+/// (including OS/system popups so callers never hit a silent occlusion blind spot).
+/// Owned popups of `w` do not count as foreign occlusion.
+pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Vec<serde_json::Value> {
     let target = window_id(w);
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
     for [x, y] in occlusion_probe_points(rect) {
         let hit = unsafe {
             WindowFromPoint(POINT {
@@ -76,19 +79,37 @@ pub(crate) fn is_window_occluded(w: HWND, rect: Rect) -> bool {
             })
         };
         if hit.0.is_null() {
-            return true;
+            if out.is_empty() {
+                out.push(serde_json::json!({"window": null, "reason": "null_window_from_point"}));
+            }
+            continue;
         }
         let root = unsafe { GetAncestor(hit, GA_ROOT) };
-        if root == w || window_id(root) == target {
+        let id = window_id(root);
+        if root == w || id == target {
             continue;
         }
         let owner = unsafe { GetWindow(root, GW_OWNER) }.unwrap_or_default();
         if owner == w {
             continue;
         }
-        return true;
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id.clone());
+        if let Ok(rec) = crate::desktop::record(root, 0) {
+            out.push(serde_json::json!({
+                "window": rec.window,
+                "pid": rec.pid,
+                "class": rec.class,
+                "title": rec.title,
+                "topmost": rec.dwm_visible_frame.is_some(),
+            }));
+        } else {
+            out.push(serde_json::json!({ "window": id }));
+        }
     }
-    false
+    out
 }
 
 pub(crate) fn capture_window(
@@ -127,11 +148,17 @@ pub(crate) fn capture_window_rgb(
     if occluded && let Some(win_rect) = window_rect {
         match print_window_rgb(w, win_rect, crop_rect, mode) {
             Ok(raw) => return Ok(raw),
-            Err(reason) => {
-                let mut fallback = capture_rgb(crop_rect, mode)?;
-                fallback.backend = "gdi_desktop_bitblt_occluded_fallback";
-                fallback.print_window_fallback_reason = Some(reason);
-                return Ok(fallback);
+            Err(pw_reason) => {
+                match crate::capture_wgc::capture_hwnd_rgb(w, win_rect, crop_rect, mode, &pw_reason)
+                {
+                    Ok(wgc_raw) => return Ok(wgc_raw),
+                    Err(combined_reason) => {
+                        let mut fallback = capture_rgb(crop_rect, mode)?;
+                        fallback.backend = "gdi_desktop_bitblt_occluded_fallback";
+                        fallback.print_window_fallback_reason = Some(combined_reason);
+                        return Ok(fallback);
+                    }
+                }
             }
         }
     }

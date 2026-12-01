@@ -23,6 +23,8 @@ mod capture;
 #[cfg(any(windows, test))]
 mod capture_policy;
 #[cfg(windows)]
+mod capture_wgc;
+#[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
 mod input;
@@ -30,6 +32,8 @@ mod input;
 mod input_plan;
 #[cfg(any(windows, test))]
 mod integrity_policy;
+#[cfg(any(windows, test))]
+mod live;
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]

@@ -91,7 +91,8 @@ impl NativeWindows {
                 && e.point[0] < f64::from(rectangle.x) + f64::from(rectangle.width)
                 && e.point[1] < f64::from(rectangle.y) + f64::from(rectangle.height)
         });
-        let window_occluded = capture::is_window_occluded(target_hwnd, rectangle);
+        let occluding_windows = capture::occluding_windows(target_hwnd, rectangle);
+        let window_occluded = !occluding_windows.is_empty();
         let (png, timing, capture_backend, print_window_fallback) = if with_capture {
             let (p, t, backend, fallback) =
                 capture::capture_window(target_hwnd, before.rectangle, rectangle, window_occluded)?;
@@ -189,7 +190,18 @@ impl NativeWindows {
         let blocked = !before.enabled
             || uia_blocked_by_modal
             || (self.desktop_policy.is_none() && foreground.anchor.is_none());
-        self.diagnostics = json!({"window":before,"target_security":target_security,"window_hierarchy":window_hierarchy,"input_foreground":foreground,"displays":displays,"focused_element_ids":focused_element_ids,"uia":uia_details,"capture_timing":timing,"window_occluded":window_occluded,"capture_backend":capture_backend,"print_window_fallback_reason":print_window_fallback,"capture_scope":if capture_backend=="win32_print_window_render_full_content"{"background window surface via PrintWindow(PW_RENDERFULLCONTENT) cropped to DWM/ROI bounds"}else{"visible desktop pixels; other occlusion remains visible; RWI feedback is quiesced during grounding capture"},"capture_bounds_source":if before.dwm_visible_frame.is_some(){"DWM_EXTENDED_FRAME_BOUNDS in global physical pixels"}else{"GetWindowRect in PMv2 physical pixels"},"content_fidelity":"8-bit SDR; HDR/protected-content/cursor fidelity unavailable","native_window_epoch_assurance":"HWND + PID + process creation + class; UIA root runtime when available. No WinEvent generation tracking","physical_host_guest_mapping":"not attested inside Windows; external input grant records configured VM route separately","input_grant":self.input_grant});
+        let capture_scope = match capture_backend {
+            "win32_print_window_render_full_content" => {
+                "background window surface via PrintWindow(PW_RENDERFULLCONTENT) cropped to DWM/ROI bounds"
+            }
+            "windows_graphics_capture_d3d11" | "windows_graphics_capture_warp" => {
+                "background window surface via Windows.Graphics.Capture D3D11 frame pool cropped to DWM/ROI bounds"
+            }
+            _ => {
+                "visible desktop pixels; other occlusion remains visible; RWI feedback is quiesced during grounding capture"
+            }
+        };
+        self.diagnostics = json!({"window":before,"target_security":target_security,"window_hierarchy":window_hierarchy,"occluding_windows":occluding_windows,"input_foreground":foreground,"displays":displays,"focused_element_ids":focused_element_ids,"uia":uia_details,"capture_timing":timing,"window_occluded":window_occluded,"capture_backend":capture_backend,"print_window_fallback_reason":print_window_fallback,"capture_scope":capture_scope,"capture_bounds_source":if before.dwm_visible_frame.is_some(){"DWM_EXTENDED_FRAME_BOUNDS in global physical pixels"}else{"GetWindowRect in PMv2 physical pixels"},"content_fidelity":"8-bit SDR; HDR/protected-content/cursor fidelity unavailable","native_window_epoch_assurance":"HWND + PID + process creation + class; UIA root runtime when available. No WinEvent generation tracking","physical_host_guest_mapping":"not attested inside Windows; external input grant records configured VM route separately","input_grant":self.input_grant});
         Ok(Scene{identity:self.identity.clone(),assurance:"native-attested".into(),binding:Some(binding),mutation_ready,blocked:Some(blocked),image_size:[rectangle.width,rectangle.height],pixel_to_desktop:Some([1.,0.,0.,1.,f64::from(rectangle.x),f64::from(rectangle.y)]),elements,captured_unix_ms:SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,atomicity:"bounded UIA walk/GDI pre-post checks; input rechecks native focus/identity per balanced gesture; no atomic window-scoped SendInput or compositor transaction".into(),image_normalization:format!("top-down BGRA BI_RGB to RGB PNG; alpha discarded; physical pixels, no scaling; modal={modal:?}"),png})
     }
 }

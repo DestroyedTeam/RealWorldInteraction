@@ -184,6 +184,12 @@ impl NativeWindows {
         expected: &ForegroundState,
     ) -> Result<Value> {
         expected.validate()?;
+        if self.fixed_attachment {
+            return Err(fault(
+                "foreground_scope_unavailable",
+                "Global foreground hotkeys belong to the desktop target, not a fixed attached window.",
+            ));
+        }
         if !self.desktop_policy.as_ref().is_some_and(|p| p.input) {
             return Err(fault(
                 "capability_unavailable",

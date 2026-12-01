@@ -198,4 +198,80 @@ impl NativeWindows {
             &mut self.input_counters,
         )
     }
+
+    pub(super) fn window_local_revalidate_impl(&mut self, reference: &Resolved) -> Result<Scene> {
+        if !reference.placement_only || reference.scope.element.is_some() {
+            return Err(fault(
+                "exact_window_reference_required",
+                "Window-local revalidation requires an exact window-only reference.",
+            ));
+        }
+        let started = Instant::now();
+        let scope = crate::revalidation::Scope::RootIdentity;
+        let result = self.scene(false, None, scope, Some(reference));
+        self.revalidation_timings
+            .record(scope, started.elapsed(), result.is_ok());
+        result
+    }
+
+    pub(super) fn select_window_local_preflight_impl(
+        &mut self,
+        reference: &Resolved,
+        kind: rwi_core::window_local::WindowLocalKind,
+    ) -> Result<rwi_core::window_local::WindowLocalNativeFacts> {
+        self.check_identity()?;
+        let _dpi = DpiScope::enter()?;
+        let window = self.current()?;
+        if reference.scope.window != window.window || reference.scope.pid != window.pid {
+            return Err(fault(
+                "input_target_mismatch",
+                "Reference belongs to another native window.",
+            ));
+        }
+        uia::actions::select_window_local_preflight(
+            hwnd(&window.window)?,
+            window.pid,
+            &window,
+            reference,
+            kind,
+            self.semantic_mutation_available(),
+        )
+    }
+
+    pub(super) fn select_window_local_impl(
+        &mut self,
+        expected: &Binding,
+        reference: &Resolved,
+        kind: rwi_core::window_local::WindowLocalKind,
+        plan: rwi_core::window_local::WindowLocalWritePlan,
+    ) -> Result<rwi_core::window_local::WindowLocalReadback> {
+        self.check_identity()?;
+        let _dpi = DpiScope::enter()?;
+        let now = self.window_local_revalidate_impl(reference)?;
+        let same_window_context = now.binding.as_ref().is_some_and(|b| {
+            b.scope == expected.scope
+                && b.focus_window == expected.focus_window
+                && b.layout == expected.layout
+                && b.native_epoch == expected.native_epoch
+                && b.mutation_context == expected.mutation_context
+        });
+        if !same_window_context || !now.mutation_ready || now.blocked != Some(false) {
+            return Err(fault(
+                "stale_reference",
+                "Fresh native window-local revalidation failed; no SetFocus called.",
+            ));
+        }
+        let window = self.current()?;
+        let auth = self.semantic_mutation_available();
+        uia::actions::select_window_local_execute(
+            hwnd(&window.window)?,
+            window.pid,
+            &window,
+            reference,
+            kind,
+            plan,
+            auth,
+            &mut self.input_counters,
+        )
+    }
 }

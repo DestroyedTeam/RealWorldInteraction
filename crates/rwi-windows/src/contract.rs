@@ -47,6 +47,7 @@ pub fn catalog_page(
     })?;
     object.insert("windows".into(), serde_json::json!([]));
     object.insert("matched_windows".into(), rows.len().into());
+    object.insert("matching_windows".into(), rows.len().into());
     object.insert("offset".into(), offset.into());
     object.insert("catalog_id".into(), catalog_id.into());
     object.insert("page_limit".into(), 8.into());

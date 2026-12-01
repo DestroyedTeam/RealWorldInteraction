@@ -6,14 +6,18 @@ fn windows_catalog_advertises_parity_tools_and_keeps_unimplemented_tools_honest(
     for tool in [
         "computer.discover",
         "computer.bind_window",
+        "computer.attach_window",
+        "computer.detach_window",
         "computer.observe",
         "computer.capture_visual",
+        "computer.live",
         "computer.act",
         "computer.act_checked",
         "computer.verify",
         "computer.recover_input",
         "computer.pointer_feedback",
         "computer.focus_element",
+        "computer.select_window_local",
         "computer.set_text",
         "computer.focus_window",
         "computer.move_window",
@@ -25,15 +29,7 @@ fn windows_catalog_advertises_parity_tools_and_keeps_unimplemented_tools_honest(
     ] {
         assert!(windows_tool_implemented(tool), "{tool}");
     }
-    for unsupported in [
-        "computer.live",
-        "computer.attach_window",
-        "computer.detach_window",
-        "computer.select_window_local",
-        "computer.future_unknown",
-    ] {
-        assert!(!windows_tool_implemented(unsupported), "{unsupported}");
-    }
+    assert!(!windows_tool_implemented("computer.future_unknown"));
 }
 
 #[test]
@@ -41,10 +37,14 @@ fn windows_prerequisites_separate_desktop_hotkeys_from_selected_window_operation
     let caps = json!({
         "foreground_keyboard": {"implemented": true},
         "focus_element": {"implemented": true},
+        "select_window_local": {"implemented": true},
         "set_text": {"implemented": true},
     });
     assert_eq!(windows_prerequisite("computer.discover", &caps), None);
     assert_eq!(windows_prerequisite("computer.bind_window", &caps), None);
+    assert_eq!(windows_prerequisite("computer.attach_window", &caps), None);
+    assert_eq!(windows_prerequisite("computer.detach_window", &caps), None);
+    assert_eq!(windows_prerequisite("computer.live", &caps), None);
     assert_eq!(
         windows_prerequisite("computer.pointer_feedback", &caps),
         None
@@ -59,6 +59,7 @@ fn windows_prerequisites_separate_desktop_hotkeys_from_selected_window_operation
         "computer.focus_window",
         "computer.move_window",
         "computer.focus_element",
+        "computer.select_window_local",
         "computer.set_text",
     ] {
         assert_eq!(
