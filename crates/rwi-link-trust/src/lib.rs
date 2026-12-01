@@ -14,8 +14,9 @@ mod verifier;
 pub use private_files::Reader as PrivateDirectory;
 pub use provision::{ProvisionManifest, ProvisionedPeer, provision};
 pub use renewal::{
-    RenewalManifest, RenewalReport, migrate_renewable, provision_renewable, renew_if_due,
-    renewal_status,
+    RenewalManifest, RenewalReport, RenewalStore, migrate_renewable, provision_renewable,
+    renew_if_due, renew_if_due_with, renewal_status, renewal_status_with, validate_identity_with,
+    validate_renewal_authority_with,
 };
 
 /// Host-side bounded private configuration read, sharing the audited fd layer.
@@ -150,17 +151,62 @@ impl IdentityPaths {
     where
         F: Fn(&Path, usize) -> io::Result<Vec<u8>>,
     {
+        #[cfg(unix)]
+        {
+            self.load_with_store(read_private, &renewal::UnixRenewalStore)
+        }
+        #[cfg(not(unix))]
+        {
+            if self.renewal_bundle.is_some() {
+                return Err(invalid("trust_native_private_acl_reader_required"));
+            }
+            self.load_without_renewal(read_private)
+        }
+    }
+
+    /// Load through a caller-owned native renewal store. Windows device agents
+    /// supply their ACL/HANDLE-backed implementation; the trust crate never
+    /// falls back to std::fs for private Windows identity files.
+    pub fn load_with_store<F>(
+        &self,
+        read_private: F,
+        store: &dyn renewal::RenewalStore,
+    ) -> io::Result<Identity>
+    where
+        F: Fn(&Path, usize) -> io::Result<Vec<u8>>,
+    {
         self.validate_layout()?;
         if let Some(bundle) = &self.renewal_bundle {
-            renew_if_due(bundle)?;
+            renewal::renew_if_due_with(bundle, store)?;
         }
+        self.load_validated(read_private, store)
+    }
+
+    #[cfg(not(unix))]
+    fn load_without_renewal<F>(&self, read_private: F) -> io::Result<Identity>
+    where
+        F: Fn(&Path, usize) -> io::Result<Vec<u8>>,
+    {
+        self.validate_layout()?;
+        self.load_validated(read_private, &renewal::UnixRenewalStore)
+    }
+
+    fn load_validated<F>(
+        &self,
+        read_private: F,
+        store: &dyn renewal::RenewalStore,
+    ) -> io::Result<Identity>
+    where
+        F: Fn(&Path, usize) -> io::Result<Vec<u8>>,
+    {
         let ca = read_private(&self.ca, CERTIFICATE_CAP)?;
         let certificate = read_private(&self.certificate, CERTIFICATE_CAP)?;
         let key = Zeroizing::new(read_private(&self.private_key, PRIVATE_KEY_CAP)?);
         let mut identity = Identity::from_der(ca, certificate, key)?;
         if self.renewal_bundle.is_some() {
-            renewal::validate_identity(self, &identity)?;
+            renewal::validate_identity_with(self, &identity, store)?;
             identity.reload = Some(self.clone());
+            identity.reload_store = Some(store.clone_store());
         }
         Ok(identity)
     }
@@ -200,6 +246,7 @@ pub struct Identity {
     certificate: CertificateDer<'static>,
     key: Zeroizing<PrivateKeyDer<'static>>,
     reload: Option<IdentityPaths>,
+    reload_store: Option<Box<dyn renewal::RenewalStore>>,
 }
 
 impl Identity {
@@ -223,6 +270,7 @@ impl Identity {
             certificate: CertificateDer::from(certificate),
             key: Zeroizing::new(PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.to_vec()))),
             reload: None,
+            reload_store: None,
         };
         // Fail before network I/O if the certificate/key is malformed/mismatched.
         identity.roots()?;

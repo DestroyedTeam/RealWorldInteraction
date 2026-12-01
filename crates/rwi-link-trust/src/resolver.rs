@@ -1,8 +1,8 @@
 //! Fresh certificate per handshake with a fixed in-memory endpoint signing key.
 //! No fallback to a cached leaf when an explicitly renewable profile is invalid.
 use crate::{
-    CERTIFICATE_CAP, Identity, IdentityPaths, invalid, read_private, renew_if_due,
-    renewal::parse_certificate,
+    CERTIFICATE_CAP, Identity, IdentityPaths, RenewalStore, invalid,
+    renewal::{parse_certificate, renew_if_due_with},
 };
 use rustls::{
     SignatureScheme,
@@ -19,6 +19,7 @@ use std::{
 pub(crate) struct Resolver {
     initial: Arc<CertifiedKey>,
     reload: Option<IdentityPaths>,
+    store: Option<Box<dyn RenewalStore>>,
     checked: Mutex<Instant>,
     ca_not_before: i64,
     ca_not_after: i64,
@@ -47,6 +48,10 @@ impl Resolver {
         Ok(Self {
             initial: Arc::new(initial),
             reload: identity.reload.clone(),
+            store: identity
+                .reload_store
+                .as_ref()
+                .map(|store| store.clone_store()),
             checked: Mutex::new(Instant::now()),
             ca_not_before: ca.validity().not_before.timestamp(),
             ca_not_after: ca.validity().not_after.timestamp(),
@@ -57,6 +62,10 @@ impl Resolver {
         let Some(paths) = &self.reload else {
             return Ok(self.initial.clone());
         };
+        let store = self
+            .store
+            .as_deref()
+            .ok_or_else(|| invalid("trust_native_private_acl_reader_required"))?;
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         if now < self.ca_not_before || now >= self.ca_not_after {
             return Err(invalid("trust_renewal_ca_expired_or_not_yet_valid"));
@@ -68,20 +77,26 @@ impl Resolver {
             .lock()
             .map_err(|_| invalid("trust_renewal_resolver_lock_poisoned"))?;
         if checked.elapsed() >= Duration::from_secs(3600) {
-            renew_if_due(
+            renew_if_due_with(
                 paths
                     .renewal_bundle
                     .as_ref()
                     .ok_or_else(|| invalid("trust_renewal_bundle_missing"))?,
+                store,
             )?;
             *checked = Instant::now();
         }
         drop(checked);
-        let certificate = read_private(&paths.certificate, CERTIFICATE_CAP)?;
+        let certificate = store.read_private(&paths.certificate, CERTIFICATE_CAP)?;
         let key = CertifiedKey::new(vec![certificate.into()], self.initial.key.clone());
         key.keys_match()
             .map_err(|_| invalid("trust_renewal_leaf_key_changed"))?;
         Ok(Arc::new(key))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn current_for_test(&self) -> io::Result<Arc<CertifiedKey>> {
+        self.current()
     }
 }
 

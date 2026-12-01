@@ -8,3 +8,5 @@ mod observed_backend;
 mod platform;
 pub use platform::{start_device_feedback, stop_device_feedback};
 pub mod runtime;
+#[cfg(windows)]
+pub mod windows_renewal;

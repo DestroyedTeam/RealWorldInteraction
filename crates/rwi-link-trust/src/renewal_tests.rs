@@ -12,9 +12,10 @@ fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
 }
 
 fn raw_reload(root: &Path, role: &str) -> Identity {
-    let mut identity = IdentityPaths::in_profile(&root.join(role)).load().unwrap();
-    identity.reload = Some(IdentityPaths::in_renewable_bundle(root, role).unwrap());
-    identity
+    IdentityPaths::in_renewable_bundle(root, role)
+        .unwrap()
+        .load()
+        .unwrap()
 }
 
 async fn handshake(
@@ -129,15 +130,25 @@ fn migration_preserves_all_endpoint_keys_but_replaces_ca_explicitly() {
 async fn same_tls_configs_accept_new_certificates_without_reload_or_restart() {
     let (_temp, root) = fixture();
     let now = OffsetDateTime::now_utc();
-    let data = create(&root, None, now - Duration::days(151)).unwrap();
+    let data = create(
+        &root,
+        None,
+        now - Duration::days(150) + Duration::minutes(2),
+    )
+    .unwrap();
     let server = raw_reload(&root, "agent");
     let client = raw_reload(&root, "model");
+    crate::resolver::Resolver::new(&server)
+        .unwrap()
+        .current_for_test()
+        .unwrap();
     let server_config = server.server_config(&[data.peers[2].pin.clone()]).unwrap();
     let client_config = client.client_config(&data.peers[0].pin).unwrap();
     let before = handshake(server_config.clone(), client_config.clone())
         .await
         .unwrap();
-    let report = renew_at(&root, now).unwrap();
+    let renewal_time = now + Duration::minutes(4);
+    let report = renew_at(&root, renewal_time).unwrap();
     assert_eq!(report.renewed, ROLES);
     let after = handshake(server_config.clone(), client_config.clone())
         .await
@@ -146,7 +157,7 @@ async fn same_tls_configs_accept_new_certificates_without_reload_or_restart() {
     assert_ne!(before.1, after.1);
     assert_eq!(report.leaves[0].certificate_sha256, after.1);
     assert_eq!(report.leaves[2].certificate_sha256, after.0);
-    assert!(renew_at(&root, now).unwrap().renewed.is_empty());
+    assert!(renew_at(&root, renewal_time).unwrap().renewed.is_empty());
     // Different endpoint key must not silently replace a retained signing key.
     let agent_path = root.join("agent/certificate.der");
     let original = std::fs::read(&agent_path).unwrap();
