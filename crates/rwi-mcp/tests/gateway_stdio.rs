@@ -67,6 +67,8 @@ fn production_catalog_is_not_a_diagnostic_fallback_or_business_session() {
         "computer.controls",
         "computer.type_text",
         "computer.press_key",
+        "computer.press_hotkey",
+        "computer.wait_for",
         "computer.place_window",
         "computer.bring_to_front",
         "computer.show_native_live",
@@ -98,6 +100,8 @@ fn production_catalog_is_not_a_diagnostic_fallback_or_business_session() {
         "computer.controls",
         "computer.type_text",
         "computer.press_key",
+        "computer.press_hotkey",
+        "computer.wait_for",
         "computer.place_window",
         "computer.bring_to_front",
     ]

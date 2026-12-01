@@ -46,9 +46,12 @@ pub(super) fn take_include_timings(args: &mut Value) -> Result<bool, DeviceResul
 pub(super) fn expose_timings(name: &str, result: &DeviceResult, requested: bool) -> bool {
     requested
         || result.is_error
-        || !(matches!(name, "computer.snapshot" | "computer.controls")
-            || compactable_receipt(result)
-            || name == "computer.bring_to_front" && bring_to_front_returned(result))
+        || !(matches!(
+            name,
+            "computer.snapshot" | "computer.controls" | "computer.wait_for"
+        ) || compactable_receipt(result)
+            || (name == "computer.bring_to_front" && bring_to_front_returned(result))
+            || (name == "computer.press_hotkey" && press_hotkey_returned(result)))
 }
 
 pub(super) fn trim_timing_fields(data: &mut Value) {

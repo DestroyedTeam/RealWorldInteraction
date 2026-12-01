@@ -11,9 +11,11 @@ mod dispatch;
 mod drag_between;
 mod focus_element;
 mod inputs;
+mod press_hotkey;
 mod schema;
 mod set_text;
 mod snapshots;
+mod wait_for;
 mod window_local;
 use bring_to_front::*;
 use click::*;
@@ -23,9 +25,11 @@ use dispatch::CallTimings;
 use drag_between::*;
 use focus_element::*;
 use inputs::*;
+use press_hotkey::*;
 use schema::*;
 use set_text::*;
 use snapshots::*;
+use wait_for::*;
 use window_local::*;
 
 pub(super) fn tools() -> Vec<Tool> {
@@ -81,6 +85,8 @@ pub(super) fn tools() -> Vec<Tool> {
             "computer.place_window",
             "Move the already selected window to one explicit display (prefer macOS UUID). Fresh observation, window reference, short lease and release are handled in one call, avoiding model-side timing gaps. Supply stable request_id. Uses computer.move_window capability, returns native placement confirmation and durable receipt. Does not bind or activate another window, resize it, send keyboard/mouse input or replay a move.",
         ),
+        press_hotkey_tool(),
+        wait_for_tool(),
     ]
 }
 pub(super) fn handles(name: &str) -> bool {
@@ -99,6 +105,8 @@ pub(super) fn handles(name: &str) -> bool {
             | "computer.controls"
             | "computer.type_text"
             | "computer.press_key"
+            | "computer.press_hotkey"
+            | "computer.wait_for"
             | "computer.place_window"
             | "computer.bring_to_front"
     )
