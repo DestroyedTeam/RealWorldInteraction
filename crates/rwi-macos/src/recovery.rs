@@ -2,9 +2,23 @@
 use crate::{ffi, session};
 use rwi_core::{Result, fault, operation};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 
+// Core momentary modifiers (Shift, Control, Option, Command) always block.
+const CORE_MOMENTARY_FLAGS: u64 = (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20);
+// CoreGraphics/WindowServer can latch SecondaryFn (bit 23) after synthetic
+// arrow keys (123..=126) via CGEventPost(HID) even with keys=[] and buttons=[].
+const SECONDARY_FN_FLAG: u64 = 1 << 23;
 // Shift, Control, Option, Command and Fn are momentary; Caps Lock is not held.
-const MOMENTARY_FLAGS: u64 = (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 23);
+const MOMENTARY_FLAGS: u64 = CORE_MOMENTARY_FLAGS | SECONDARY_FN_FLAG;
+
+// Set only when this agent process cleanly completes a paired HID arrow-key
+// post; cleared once readback observes bit 23 absent from both tables.
+static OWN_ARROW_SECONDARY_FN_POSTED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn note_own_arrow_hid_post() {
+    OWN_ARROW_SECONDARY_FN_POSTED.store(true, Ordering::Release);
+}
 
 #[derive(Debug)]
 struct State {
@@ -13,7 +27,15 @@ struct State {
     buttons: Vec<u32>,
     flags: u64,
 }
+#[cfg(test)]
 fn require_released(states: &[State]) -> Result<()> {
+    require_released_with_policy(states, false).map(|_| ())
+}
+
+fn require_released_with_policy(
+    states: &[State],
+    allow_own_arrow_secondary_fn: bool,
+) -> Result<Vec<i32>> {
     // Legacy conservative reconciliation for potentially interrupted CGEvent
     // sequences, not a precondition for background input. These global tables
     // do not attribute a user's keys in another app to an RWI operation.
@@ -24,11 +46,25 @@ fn require_released(states: &[State]) -> Result<()> {
     // alone do not block (historically observed session keycode 118).
     // Explicit global hotkeys also exist: insertion location is not a source
     // table identity or evidence of which actor owns a reported down state.
-    if states.iter().any(|s| {
+    let any_hard_block = states.iter().any(|s| {
         !s.buttons.is_empty()
-            || s.flags & MOMENTARY_FLAGS != 0
+            || s.flags & CORE_MOMENTARY_FLAGS != 0
             || (s.source == 1 && !s.keys.is_empty())
-    }) {
+    });
+    let mut stale_secondary_fn_states = Vec::new();
+    let blocked = any_hard_block
+        || states.iter().any(|s| {
+            if s.flags & SECONDARY_FN_FLAG == 0 {
+                return false;
+            }
+            if allow_own_arrow_secondary_fn && matches!(s.source, 0 | 1) {
+                stale_secondary_fn_states.push(s.source);
+                false
+            } else {
+                true
+            }
+        });
+    if blocked {
         let mut error = fault(
             "native_input_resources_held",
             "Global keys/buttons/modifiers are down; this does not identify an RWI-owned input. This legacy interrupted-event reconciliation cannot prove release. Do not inject cleanup or replay; require scoped ownership evidence or a fresh resource check.",
@@ -36,7 +72,7 @@ fn require_released(states: &[State]) -> Result<()> {
         error.diagnostic = Some(Box::new(held_resource_diagnostic(states)));
         return Err(error);
     }
-    Ok(())
+    Ok(stale_secondary_fn_states)
 }
 
 /// Only format values already sampled by input_resources; never query or post.
@@ -102,12 +138,17 @@ pub fn input_resources(uid: u32) -> Result<Value> {
             "Native context or resource read permission changed; keep the input domain fenced.",
         ));
     }
-    require_released(&states)?;
+    let allow_own_arrow_fn = OWN_ARROW_SECONDARY_FN_POSTED.load(Ordering::Acquire);
+    let stale_secondary_fn_states = require_released_with_policy(&states, allow_own_arrow_fn)?;
+    if stale_secondary_fn_states.is_empty() {
+        OWN_ARROW_SECONDARY_FN_POSTED.store(false, Ordering::Release);
+    }
     Ok(json!({
         "source":"CoreGraphics.CGEventSourceKeyState/ButtonState/FlagsState",
         "evidence":"native_api_observed","identity":before,"input_sent":false,
         "listen_event_preflight":true,"pressed_keys":0,"pressed_buttons":0,
         "stale_session_keys":states.iter().filter(|s|s.source==0).flat_map(|s|s.keys.clone()).collect::<Vec<_>>(),
+        "stale_arrow_secondary_fn_states":stale_secondary_fn_states,
         "states":states.iter().map(|s|json!({"state_id":s.source,"flags":s.flags.to_string()})).collect::<Vec<_>>(),
         "keycode_range":[0,255],"button_range":[0,31],"momentary_modifier_mask":MOMENTARY_FLAGS.to_string(),
         "coverage":"bounded HID and combined-session samples, non-atomic; not proof that every OS event queue is empty or that no human will input next",
@@ -266,6 +307,116 @@ mod tests {
                 flags: 1 << 16
             }])
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn causal_arrow_secondary_fn_residue_allows_only_clean_fn_bit_on_session_and_hid() {
+        // Exact observed macOS WindowServer residue after synthetic arrow HID post:
+        // 0x20800000 = (1 << 29) | SecondaryFn(1 << 23), keys=[], buttons=[].
+        let arrow_residue = vec![
+            State {
+                source: 0,
+                keys: vec![],
+                buttons: vec![],
+                flags: 0x2080_0000,
+            },
+            State {
+                source: 1,
+                keys: vec![],
+                buttons: vec![],
+                flags: 0x2080_0000,
+            },
+        ];
+        // Unattributed SecondaryFn still fails closed.
+        assert_eq!(
+            require_released_with_policy(&arrow_residue, false)
+                .unwrap_err()
+                .code,
+            "native_input_resources_held"
+        );
+        // Causally attributed after own arrow-key HID post passes and reports states.
+        assert_eq!(
+            require_released_with_policy(&arrow_residue, true).unwrap(),
+            vec![0, 1]
+        );
+        // Physical Fn key (keycode 63) or any HID key still blocks.
+        let physical_fn = vec![
+            State {
+                source: 0,
+                keys: vec![],
+                buttons: vec![],
+                flags: 0x2080_0000,
+            },
+            State {
+                source: 1,
+                keys: vec![63],
+                buttons: vec![],
+                flags: 0x2080_0000,
+            },
+        ];
+        assert!(require_released_with_policy(&physical_fn, true).is_err());
+        // Any core modifier or mouse button still blocks even when residue is active.
+        for core_flag in [1 << 17, 1 << 18, 1 << 19, 1 << 20] {
+            assert!(
+                require_released_with_policy(
+                    &[State {
+                        source: 0,
+                        keys: vec![],
+                        buttons: vec![],
+                        flags: 0x2080_0000 | core_flag,
+                    }],
+                    true
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            require_released_with_policy(
+                &[State {
+                    source: 0,
+                    keys: vec![],
+                    buttons: vec![0],
+                    flags: 0x2080_0000,
+                }],
+                true
+            )
+            .is_err()
+        );
+        // Unknown state_id never matches arrow residue.
+        assert!(
+            require_released_with_policy(
+                &[State {
+                    source: 9,
+                    keys: vec![],
+                    buttons: vec![],
+                    flags: 0x2080_0000,
+                }],
+                true
+            )
+            .is_err()
+        );
+        // Clean flags return empty stale list.
+        assert!(
+            require_released_with_policy(
+                &[
+                    State {
+                        source: 0,
+                        keys: vec![],
+                        buttons: vec![],
+                        flags: 0,
+                    },
+                    State {
+                        source: 1,
+                        keys: vec![],
+                        buttons: vec![],
+                        flags: 0,
+                    },
+                ],
+                true
+            )
+            .unwrap()
+            .is_empty()
         );
     }
 }

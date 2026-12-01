@@ -477,7 +477,7 @@ impl NativeMac {
             if !is_target(&after_raise) {
                 dispatch(&app, false)?;
             }
-            let deadline = Instant::now() + Duration::from_millis(500);
+            let deadline = Instant::now() + Duration::from_millis(1000);
             loop {
                 check()?;
                 let now = readback::post_dispatch_foreground_state(
@@ -511,7 +511,7 @@ impl NativeMac {
                 if Instant::now() >= deadline {
                     return Err(fault(
                         "foreground_observation_timeout",
-                        "Foreground not observed within 500ms; effect may arrive later, no retry.",
+                        "Foreground not observed within 1000ms; effect may arrive later, no retry.",
                     ));
                 }
                 std::thread::sleep(Duration::from_millis(10));

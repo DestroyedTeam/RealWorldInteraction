@@ -137,7 +137,11 @@ pub(crate) fn post(
                 Some(n.saturating_add(1))
             });
             post_evidence::key(&mut trace, event, started, || {
-                event.post(CGEventTapLocation::HID)
+                crate::activity::record_cg_event_post(
+                    crate::activity::PostScope::HidAndCombined,
+                    event,
+                    || event.post(CGEventTapLocation::HID),
+                )
             });
         },
         || std::thread::sleep(Duration::from_millis(8)),
@@ -146,6 +150,9 @@ pub(crate) fn post(
         *retained = Some(trace);
     }
     result?;
+    if (123..=126).contains(&key) {
+        crate::recovery::note_own_arrow_hid_post();
+    }
     Ok(serde_json::json!({
         "route":"CGEventPost(HID)","posted_events":pairs.len()*2,
         "paired_release_posted":true,"before":expected,

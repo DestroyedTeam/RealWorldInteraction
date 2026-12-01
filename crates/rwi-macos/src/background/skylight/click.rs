@@ -12,7 +12,11 @@ impl PreparedClickEvent {
     /// Only the counted pair closure invokes this void SPI. This type is not
     /// Clone; Sequence consumes its down/up values and owns release custody.
     pub(crate) fn post(&self) {
-        unsafe { (self.driver.post)(self.pid, self.event.as_ptr().cast()) }
+        crate::activity::record_cg_event_post(
+            crate::activity::PostScope::CombinedOnly,
+            &self.event,
+            || unsafe { (self.driver.post)(self.pid, self.event.as_ptr().cast()) },
+        );
     }
 }
 

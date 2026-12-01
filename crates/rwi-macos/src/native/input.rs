@@ -314,7 +314,11 @@ impl NativeMac {
                                 |e| {
                                     crate::background::prepare_pointer(e, &delivery, target.point);
                                     let timing = post_evidence::timed(e, click_started, || {
-                                        e.post_to_pid(delivery.pid as libc::pid_t)
+                                        crate::activity::record_cg_event_post(
+                                            crate::activity::PostScope::CombinedOnly,
+                                            e,
+                                            || e.post_to_pid(delivery.pid as libc::pid_t),
+                                        )
                                     });
                                     trace.record_returned(pointer_dispatch::sample_with_timing(
                                         e,
@@ -341,7 +345,11 @@ impl NativeMac {
                             |e| {
                                 crate::background::prepare_key(e, &delivery);
                                 post_evidence::key(&mut key_posts, e, click_started, || {
-                                    e.post_to_pid(delivery.pid as libc::pid_t)
+                                    crate::activity::record_cg_event_post(
+                                        crate::activity::PostScope::CombinedOnly,
+                                        e,
+                                        || e.post_to_pid(delivery.pid as libc::pid_t),
+                                    )
                                 });
                             },
                         )?;
@@ -401,11 +409,19 @@ impl NativeMac {
         self.keyboard_dispatch = (key_posts.posted_events > 0).then_some(key_posts);
         self.record_text_effect(text_witness, result.is_ok());
         result.map_err(|error| {
-            dispatch::preparation_only_failure(
+            let requested_input_after = counter.load(std::sync::atomic::Ordering::Acquire);
+            let error = dispatch::preparation_only_failure(
                 error,
                 receiver_prepared,
                 requested_input_before,
-                counter.load(std::sync::atomic::Ordering::Acquire),
+                requested_input_after,
+            );
+            dispatch::balanced_sequence_stopped_failure(
+                error,
+                matches!(intent, Intent::DoubleClick | Intent::Text),
+                sequence.completed_pairs(),
+                requested_input_before,
+                requested_input_after,
             )
         })
     }

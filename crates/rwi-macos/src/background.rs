@@ -71,7 +71,9 @@ pub(crate) fn prepare_pointer(event: &CGEvent, delivery: &Delivery, desktop_poin
 }
 pub(crate) fn deliver_pointer(event: &CGEvent, delivery: &Delivery, desktop_point: [f64; 2]) {
     prepare_pointer(event, delivery, desktop_point);
-    event.post_to_pid(delivery.pid as libc::pid_t);
+    crate::activity::record_cg_event_post(crate::activity::PostScope::CombinedOnly, event, || {
+        event.post_to_pid(delivery.pid as libc::pid_t)
+    });
 }
 pub(crate) fn prepare_key(event: &CGEvent, delivery: &Delivery) {
     stamp(event, delivery, false);

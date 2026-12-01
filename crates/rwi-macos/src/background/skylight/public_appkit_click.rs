@@ -26,7 +26,11 @@ impl PreparedPublicClickEvent {
     }
     // Void public post, not target receipt. No private driver, auth or fallback.
     pub(super) fn post(&self) {
-        self.event.post_to_pid(self.pid);
+        crate::activity::record_cg_event_post(
+            crate::activity::PostScope::CombinedOnly,
+            &self.event,
+            || self.event.post_to_pid(self.pid),
+        );
     }
 }
 pub(super) fn prepare_pair(

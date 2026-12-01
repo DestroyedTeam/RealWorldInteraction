@@ -103,7 +103,11 @@ impl NativeMac {
             |e| {
                 crate::background::prepare_key(e, delivery);
                 post_evidence::key(trace, e, started, || {
-                    e.post_to_pid(delivery.pid as libc::pid_t)
+                    crate::activity::record_cg_event_post(
+                        crate::activity::PostScope::CombinedOnly,
+                        e,
+                        || e.post_to_pid(delivery.pid as libc::pid_t),
+                    )
                 });
             },
         )?;

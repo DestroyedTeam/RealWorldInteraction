@@ -201,13 +201,18 @@ impl<K: PartialEq> Facts<K> {
 pub(super) struct Sequence<K> {
     kind: Kind,
     anchor: Option<Facts<K>>,
+    completed_pairs: u64,
 }
 impl<K: PartialEq> Sequence<K> {
     pub(super) fn new(intent: &Intent) -> Self {
         Self {
             kind: Kind::of(intent),
             anchor: None,
+            completed_pairs: 0,
         }
+    }
+    pub(super) fn completed_pairs(&self) -> u64 {
+        self.completed_pairs
     }
     /// Anchor is committed only AFTER the first down/up pair returns. Any error
     /// aborts the caller's invocation; no external token can reuse this object.
@@ -245,6 +250,7 @@ impl<K: PartialEq> Sequence<K> {
             },
             post,
         )?;
+        self.completed_pairs = self.completed_pairs.saturating_add(1);
         if let Some(first) = candidate {
             self.anchor = Some(first);
         }
