@@ -9,7 +9,13 @@ use rwi_core::{
     },
     set_text::{SetTextNativeFacts, SetTextReadback, TextValueRead},
 };
-use windows::core::BSTR;
+use windows::{
+    Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetDlgCtrlID, GetParent, GetWindowThreadProcessId, SMTO_ABORTIFHUNG,
+        SMTO_BLOCK, SendMessageTimeoutW, WM_COMMAND,
+    },
+    core::BSTR,
+};
 
 fn classify_editable_and_writable(e: &IUIAutomationElement) -> Result<(EditableClass, bool, bool)> {
     if api("uia_password_unknown", unsafe { e.CurrentIsPassword() })?.as_bool() {
@@ -267,6 +273,80 @@ pub(crate) fn focus_element_execute(
     })
 }
 
+fn hwnd_class_of_pid(hwnd: HWND, pid: u32) -> Option<String> {
+    if hwnd.0.is_null() {
+        return None;
+    }
+    let mut hwnd_pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut hwnd_pid));
+    }
+    if hwnd_pid != pid {
+        return None;
+    }
+    let mut buf = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    if len == 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buf[..len.min(buf.len())]))
+}
+
+/// Win32 `Edit` controls inside `#32770` common file dialogs (`ComboBoxEx32 ->
+/// ComboBox -> Edit`) update their `WM_GETTEXT` buffer on `ValuePattern::SetValue`
+/// (`WM_SETTEXT`) without marking `EM_SETMODIFY` or firing `EN_UPDATE`/`EN_CHANGE`
+/// to the parent `ComboBox` / dialog sink. Notify same-process Win32 `Edit` parents
+/// with a short hung-window timeout so `IFileSaveDialog` / `IFileOpenDialog`
+/// commits the replaced text without synthetic keystrokes or focus changes.
+fn notify_win32_edit_value_changed(e: &IUIAutomationElement, pid: u32) {
+    const EM_SETMODIFY_MSG: u32 = 0x00B9;
+    const EN_CHANGE_CODE: usize = 0x0300;
+    const EN_UPDATE_CODE: usize = 0x0400;
+
+    let Ok(raw) = (unsafe { e.CurrentNativeWindowHandle() }) else {
+        return;
+    };
+    let edit_hwnd = HWND(raw.0);
+    let Some(class) = hwnd_class_of_pid(edit_hwnd, pid) else {
+        return;
+    };
+    if !class.eq_ignore_ascii_case("Edit") {
+        return;
+    }
+    let flags = SMTO_ABORTIFHUNG | SMTO_BLOCK;
+    unsafe {
+        let _ = SendMessageTimeoutW(
+            edit_hwnd,
+            EM_SETMODIFY_MSG,
+            WPARAM(1),
+            LPARAM(0),
+            flags,
+            150,
+            None,
+        );
+    }
+    let Ok(parent) = (unsafe { GetParent(edit_hwnd) }) else {
+        return;
+    };
+    if hwnd_class_of_pid(parent, pid).is_none() {
+        return;
+    };
+    let edit_id = (unsafe { GetDlgCtrlID(edit_hwnd) } as usize) & 0xffff;
+    for code in [EN_UPDATE_CODE, EN_CHANGE_CODE] {
+        unsafe {
+            let _ = SendMessageTimeoutW(
+                parent,
+                WM_COMMAND,
+                WPARAM((code << 16) | edit_id),
+                LPARAM(edit_hwnd.0 as isize),
+                flags,
+                150,
+                None,
+            );
+        }
+    }
+}
+
 fn read_value_once(pat: &IUIAutomationValuePattern, expected: &str) -> TextValueRead {
     match unsafe { pat.CurrentValue() } {
         Ok(bstr) => {
@@ -329,7 +409,10 @@ pub(crate) fn set_text_execute(
     counters.uia_actions += 1;
     let after_count = counters.total_dispatches();
     let setter_status = match unsafe { pat.SetValue(&bstr) } {
-        Ok(()) => 0,
+        Ok(()) => {
+            notify_win32_edit_value_changed(&e, pid);
+            0
+        }
         Err(err) => {
             let mut error = fault(
                 "set_text_unconfirmed",
