@@ -38,7 +38,7 @@ fn default_limit() -> usize {
 }
 struct Entry {
     id: String,
-    at: Instant,
+    expires_at: Instant,
     tool: String,
     data: Value,
     bytes: usize,
@@ -143,7 +143,7 @@ impl Presentation {
         let id = uuid::Uuid::new_v4().simple().to_string();
         self.entries.push_back(Entry {
             id: id.clone(),
-            at: Instant::now(),
+            expires_at: Instant::now() + TTL,
             tool: tool.into(),
             data,
             bytes: size,
@@ -152,7 +152,8 @@ impl Presentation {
         Some(id)
     }
     fn prune(&mut self) {
-        self.entries.retain(|e| e.at.elapsed() < TTL);
+        let now = Instant::now();
+        self.entries.retain(|e| now < e.expires_at);
     }
     fn make_room(&mut self, incoming_bytes: usize) {
         debug_assert!(incoming_bytes <= CACHE_BYTES);
@@ -321,7 +322,7 @@ impl Presentation {
         }
         self.entries.push_back(Entry {
             id,
-            at: Instant::now(),
+            expires_at: Instant::now() + TTL,
             tool: tool.into(),
             data: raw,
             bytes: original_bytes,
@@ -350,11 +351,9 @@ impl Presentation {
         let id = presentation.get("result_ref")?.as_str()?;
         let fingerprint = presentation.get("metadata_sha256")?.as_str()?;
         // A native/future presentation-shaped value cannot forge cache admission.
+        let now = Instant::now();
         let entry = self.entries.iter().find(|e| {
-            e.id == id
-                && e.tool == "computer.targets"
-                && e.sha == fingerprint
-                && e.at.elapsed() < TTL
+            e.id == id && e.tool == "computer.targets" && e.sha == fingerprint && now < e.expires_at
         })?;
         let known = [
             "version",
