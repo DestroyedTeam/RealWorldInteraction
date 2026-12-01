@@ -26,10 +26,22 @@ pub(crate) fn now_ms() -> u64 {
 pub(crate) struct Counters {
     pub sendinput_calls: u64,
     pub events_inserted: u64,
+    pub uia_actions: u64,
+    pub focus_requests: u64,
+    pub window_moves: u64,
     pub release_cleanup_calls: u64,
     pub release_events_inserted: u64,
     pub last_drag: Option<rwi_core::input_trajectory::DragStats>,
     pub drag_guard_phases: trajectory::GuardTiming,
+}
+
+impl Counters {
+    pub(crate) fn total_dispatches(&self) -> u64 {
+        self.sendinput_calls
+            .saturating_add(self.uia_actions)
+            .saturating_add(self.focus_requests)
+            .saturating_add(self.window_moves)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

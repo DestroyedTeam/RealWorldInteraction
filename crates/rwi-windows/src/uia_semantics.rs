@@ -7,7 +7,6 @@ pub const UIA_ACTION_EXPAND_COLLAPSE: &str = "UIAExpandCollapse";
 pub const UIA_ACTION_SELECT: &str = "UIASelect";
 pub const UIA_ACTION_SCROLL_INTO_VIEW: &str = "UIAScrollIntoView";
 
-#[cfg(test)]
 pub const SUPPORTED_NATIVE_ACTIONS: &[&str] = &[
     UIA_ACTION_INVOKE,
     UIA_ACTION_TOGGLE,

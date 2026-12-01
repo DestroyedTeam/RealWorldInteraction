@@ -242,11 +242,7 @@ fn plain_readonly_secure_nottext_and_other_platforms_refuse() {
             "plain_editable_element_required"
         );
     }
-    for platform in [
-        FocusPlatform::Windows,
-        FocusPlatform::Linux,
-        FocusPlatform::Other,
-    ] {
+    for platform in [FocusPlatform::Linux, FocusPlatform::Other] {
         let mut n = native();
         n.platform = platform;
         assert_eq!(
@@ -254,6 +250,17 @@ fn plain_readonly_secure_nottext_and_other_platforms_refuse() {
             "capability_unavailable"
         );
     }
+    let mut win = native();
+    win.platform = FocusPlatform::Windows;
+    assert_eq!(
+        assess(&win, custody()).unwrap(),
+        FocusWritePlan::SetAXFocusedTrueOnce
+    );
+    win.editable_class = EditableClass::Secure;
+    assert_eq!(
+        assess(&win, custody()).unwrap_err().code,
+        "plain_editable_element_required"
+    );
 }
 #[test]
 fn visibility_and_escaped_pixel_fallback_remain_rejected() {

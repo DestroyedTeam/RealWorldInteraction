@@ -177,12 +177,19 @@ impl NativeWindows {
         self.foreground_anchor = foreground.anchor.clone();
         let target_security = desktop::integrity::inspect_target_process(before.pid);
         let window_hierarchy = desktop::activity::window_hierarchy_facts(target_hwnd, &before);
+        let uia_blocked_by_modal = uia_details["walk"]["blocked_by_modal"].as_bool() == Some(true);
+        let foreground_ok_or_desktop_policy =
+            self.desktop_policy.is_some() || foreground.anchor.is_some();
         let mutation_ready = self.input_grant.as_ref().is_some_and(|g| g.allows(&before))
-            && foreground.anchor.is_some()
+            && foreground_ok_or_desktop_policy
             && before.enabled
+            && !uia_blocked_by_modal
             && target_security.uipi_blocked != Some(true)
             && uia_details["status"] == "available";
+        let blocked = !before.enabled
+            || uia_blocked_by_modal
+            || (self.desktop_policy.is_none() && foreground.anchor.is_none());
         self.diagnostics = json!({"window":before,"target_security":target_security,"window_hierarchy":window_hierarchy,"input_foreground":foreground,"displays":displays,"focused_element_ids":focused_element_ids,"uia":uia_details,"capture_timing":timing,"window_occluded":window_occluded,"capture_backend":capture_backend,"print_window_fallback_reason":print_window_fallback,"capture_scope":if capture_backend=="win32_print_window_render_full_content"{"background window surface via PrintWindow(PW_RENDERFULLCONTENT) cropped to DWM/ROI bounds"}else{"visible desktop pixels; other occlusion remains visible; RWI feedback is quiesced during grounding capture"},"capture_bounds_source":if before.dwm_visible_frame.is_some(){"DWM_EXTENDED_FRAME_BOUNDS in global physical pixels"}else{"GetWindowRect in PMv2 physical pixels"},"content_fidelity":"8-bit SDR; HDR/protected-content/cursor fidelity unavailable","native_window_epoch_assurance":"HWND + PID + process creation + class; UIA root runtime when available. No WinEvent generation tracking","physical_host_guest_mapping":"not attested inside Windows; external input grant records configured VM route separately","input_grant":self.input_grant});
-        Ok(Scene{identity:self.identity.clone(),assurance:"native-attested".into(),binding:Some(binding),mutation_ready,blocked:Some(!before.enabled || foreground.anchor.is_none()),image_size:[rectangle.width,rectangle.height],pixel_to_desktop:Some([1.,0.,0.,1.,f64::from(rectangle.x),f64::from(rectangle.y)]),elements,captured_unix_ms:SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,atomicity:"bounded UIA walk/GDI pre-post checks; input rechecks native focus/identity per balanced gesture; no atomic window-scoped SendInput or compositor transaction".into(),image_normalization:format!("top-down BGRA BI_RGB to RGB PNG; alpha discarded; physical pixels, no scaling; modal={modal:?}"),png})
+        Ok(Scene{identity:self.identity.clone(),assurance:"native-attested".into(),binding:Some(binding),mutation_ready,blocked:Some(blocked),image_size:[rectangle.width,rectangle.height],pixel_to_desktop:Some([1.,0.,0.,1.,f64::from(rectangle.x),f64::from(rectangle.y)]),elements,captured_unix_ms:SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,atomicity:"bounded UIA walk/GDI pre-post checks; input rechecks native focus/identity per balanced gesture; no atomic window-scoped SendInput or compositor transaction".into(),image_normalization:format!("top-down BGRA BI_RGB to RGB PNG; alpha discarded; physical pixels, no scaling; modal={modal:?}"),png})
     }
 }

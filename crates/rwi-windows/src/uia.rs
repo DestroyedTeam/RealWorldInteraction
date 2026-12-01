@@ -1,4 +1,5 @@
 //! Per-call MTA and bounded cached UIA walk. COM objects never cross threads.
+pub(crate) mod actions;
 mod focus;
 mod input;
 mod observation;

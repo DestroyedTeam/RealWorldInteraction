@@ -36,6 +36,34 @@ async fn reveal_requires_exact_advertised_action_and_dispatches_once_under_lease
 }
 
 #[tokio::test]
+async fn reveal_supports_windows_uia_scroll_into_view_when_advertised() {
+    let args: RevealArgs = serde_json::from_value(json!({
+        "target":"win","frame":"frame-1","element":"element-1","request_id":"reveal-win-once"
+    }))
+    .unwrap();
+    let calls = RefCell::new(vec![]);
+    let result = reveal(args, |tool, args, cleanup| {
+        calls.borrow_mut().push((tool, args, cleanup));
+        std::future::ready(match tool {
+            "computer.targets" => DeviceResult::value(json!({"targets":[{
+                "target":"win","capabilities":{"native_semantic_actions":["UIAInvoke","UIAScrollIntoView"]}
+            }]})),
+            "computer.claim" => DeviceResult::value(json!({"lease":"short-lease"})),
+            "computer.act_checked" => DeviceResult::value(json!({
+                "request_id":"reveal-win-once","dispatch":"returned","goal_verified":false
+            })),
+            "computer.release" => DeviceResult::value(json!({"released":true})),
+            _ => panic!("unexpected tool {tool}"),
+        })
+    })
+    .await;
+    assert_eq!(result.data["operation"], "reveal_to_visible");
+    assert_eq!(result.data["native_action"], "UIAScrollIntoView");
+    let calls = calls.borrow();
+    assert_eq!(calls[2].1["value"], "UIAScrollIntoView");
+}
+
+#[tokio::test]
 async fn reveal_without_native_capability_never_claims_or_dispatches() {
     let args: RevealArgs = serde_json::from_value(json!({
         "target":"t","frame":"frame-1","element":"element-1","request_id":"reveal-once"
