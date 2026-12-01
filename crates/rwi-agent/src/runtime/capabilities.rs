@@ -66,12 +66,7 @@ impl Runtime {
                 // Fixture is not an implementation of native window/lifecycle APIs.
                 let macos_only = matches!(
                     tool.name,
-                    "computer.move_window"
-                        | "computer.focus_window"
-                        | "computer.focus_element"
-                        | "computer.set_text"
-                        | "computer.select_window_local"
-                        | "computer.hotkey"
+                    "computer.select_window_local"
                         | "computer.live"
                         | "computer.attach_window"
                         | "computer.detach_window"
@@ -86,13 +81,28 @@ impl Runtime {
                                     || semantic_focus_native_implemented(&native_capabilities))
                                 && (tool.name != "computer.select_window_local"
                                     || window_local_native_implemented(&native_capabilities))
+                        } else if platform == "windows" {
+                            windows_tool_implemented(tool.name)
+                                && (tool.name != "computer.set_text"
+                                    || native_capabilities["set_text"]["implemented"] == true)
+                                && (tool.name != "computer.focus_element"
+                                    || semantic_focus_native_implemented(&native_capabilities))
                         } else {
-                            !macos_only && (!native_lifecycle || platform == "windows")
+                            !macos_only
+                                && !native_lifecycle
+                                && !matches!(
+                                    tool.name,
+                                    "computer.move_window"
+                                        | "computer.focus_window"
+                                        | "computer.focus_element"
+                                        | "computer.set_text"
+                                        | "computer.hotkey"
+                                )
                         };
                 let prerequisite = match tool.name {
                     _ if platform == "macos" => macos_prerequisite(tool.name, &native_capabilities),
-                    "computer.capture_visual" if platform == "windows" => {
-                        Some("selected_window_required")
+                    _ if platform == "windows" => {
+                        windows_prerequisite(tool.name, &native_capabilities)
                     }
                     "computer.launch_application" => Some("application_policy_not_configured"),
                     "computer.lifecycle_preflight"
@@ -367,6 +377,64 @@ fn macos_prerequisite(tool: &str, caps: &serde_json::Value) -> Option<&'static s
     None
 }
 
+fn windows_tool_implemented(tool: &str) -> bool {
+    matches!(
+        tool,
+        "computer.targets"
+            | "computer.operation"
+            | "computer.cancel"
+            | "computer.discover"
+            | "computer.bind_window"
+            | "computer.lifecycle_preflight"
+            | "computer.launch_application"
+            | "computer.activate_window"
+            | "computer.lifecycle_receipt"
+            | "computer.observe"
+            | "computer.capture_visual"
+            | "computer.resolve"
+            | "computer.claim"
+            | "computer.act"
+            | "computer.act_checked"
+            | "computer.verify"
+            | "computer.release"
+            | "computer.artifact"
+            | "computer.image"
+            | "computer.resolve_view"
+            | "computer.recover_input"
+            | "computer.move_window"
+            | "computer.focus_window"
+            | "computer.focus_element"
+            | "computer.set_text"
+            | "computer.pointer_feedback"
+            | "computer.hotkey"
+    )
+}
+
+fn windows_prerequisite(tool: &str, caps: &serde_json::Value) -> Option<&'static str> {
+    if tool == "computer.hotkey" {
+        if caps["foreground_keyboard"]["implemented"] != true {
+            return Some("desktop_global_keyboard_grant_required");
+        }
+        return None;
+    }
+    match tool {
+        "computer.launch_application" => Some("application_policy_not_configured"),
+        "computer.lifecycle_preflight"
+        | "computer.activate_window"
+        | "computer.lifecycle_receipt" => Some("selected_window_authorization_required"),
+        "computer.observe"
+        | "computer.capture_visual"
+        | "computer.act"
+        | "computer.act_checked"
+        | "computer.verify"
+        | "computer.move_window"
+        | "computer.focus_window"
+        | "computer.focus_element"
+        | "computer.set_text" => Some("selected_window_required"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod diagnostic_tests;
 
@@ -378,3 +446,6 @@ mod window_local_capability_tests;
 
 #[cfg(test)]
 mod explicit_set_text_capability_tests;
+
+#[cfg(test)]
+mod windows_tests;

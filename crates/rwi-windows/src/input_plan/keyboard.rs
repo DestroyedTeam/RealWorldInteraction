@@ -16,10 +16,10 @@ pub(super) fn chord_with_policy(value: &str, desktop_keys: bool) -> Result<Vec<u
     let mut keys = Vec::new();
     for part in &parts[..parts.len() - 1] {
         let key = match part.to_ascii_lowercase().as_str() {
-            "ctrl" => 0x11,
+            "ctrl" | "control" => 0x11,
             "alt" => 0x12,
             "shift" => 0x10,
-            "win" if desktop_keys => 0x5b,
+            "win" | "super" | "meta" if desktop_keys => 0x5b,
             _ => {
                 return Err(fault(
                     "unsupported_chord",
@@ -37,10 +37,10 @@ pub(super) fn chord_with_policy(value: &str, desktop_keys: bool) -> Result<Vec<u
     }
     let last = parts.last().unwrap().to_ascii_lowercase();
     let key = match last.as_str() {
-        "win" if desktop_keys => 0x5b,
-        "enter" => 0x0d,
+        "win" | "super" | "meta" if desktop_keys => 0x5b,
+        "enter" | "return" => 0x0d,
         "tab" => 0x09,
-        "escape" => 0x1b,
+        "escape" | "esc" => 0x1b,
         "space" => 0x20,
         "backspace" => 0x08,
         "delete" => 0x2e,
@@ -82,4 +82,25 @@ pub(super) fn chord_with_policy(value: &str, desktop_keys: bool) -> Result<Vec<u
     }
     keys.push(key);
     Ok(keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chord_with_policy;
+
+    #[test]
+    fn hotkey_chord_aliases_preserve_desktop_policy_and_reject_secure_attention() {
+        assert_eq!(
+            chord_with_policy("Control+Shift+S", true).unwrap(),
+            vec![0x11, 0x10, 0x53]
+        );
+        assert_eq!(
+            chord_with_policy("Super+Shift+Space", true).unwrap(),
+            vec![0x5b, 0x10, 0x20]
+        );
+        assert_eq!(chord_with_policy("Esc", true).unwrap(), vec![0x1b]);
+        assert_eq!(chord_with_policy("Return", true).unwrap(), vec![0x0d]);
+        assert!(chord_with_policy("Super+E", false).is_err());
+        assert!(chord_with_policy("Ctrl+Alt+Delete", true).is_err());
+    }
 }

@@ -90,6 +90,33 @@ pub fn crop_bgra_window_to_rgb(window_rect: Rect, crop_rect: Rect, bgra: &[u8]) 
     bgra_to_rgb([crop_rect.width, crop_rect.height], crop_stride, &cropped)
 }
 
+/// Compute a centered target origin for `window` inside `display` without
+/// silently resizing or clipping a window that exceeds the display bounds.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn centered_origin_in_display(display: Rect, window: Rect) -> Result<[i32; 2]> {
+    if window.width > display.width || window.height > display.height {
+        return Err(fault(
+            "window_exceeds_display",
+            "Window is larger than the target display; refusing to resize or clip silently.",
+        ));
+    }
+    let dx = i64::from(display.width - window.width) / 2;
+    let dy = i64::from(display.height - window.height) / 2;
+    let x = i32::try_from(i64::from(display.x) + dx).map_err(|_| {
+        fault(
+            "invalid_window_origin",
+            "Target display origin overflowed 32-bit screen coordinates.",
+        )
+    })?;
+    let y = i32::try_from(i64::from(display.y) + dy).map_err(|_| {
+        fault(
+            "invalid_window_origin",
+            "Target display origin overflowed 32-bit screen coordinates.",
+        )
+    })?;
+    Ok([x, y])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,5 +173,37 @@ mod tests {
             assert!(x >= f64::from(r.x) && x < f64::from(r.x) + f64::from(r.width));
             assert!(y >= f64::from(r.y) && y < f64::from(r.y) + f64::from(r.height));
         }
+    }
+
+    #[test]
+    fn centered_origin_places_window_inside_display_and_rejects_oversize() {
+        let display = Rect {
+            x: -1920,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let win = Rect {
+            x: 100,
+            y: 100,
+            width: 800,
+            height: 600,
+        };
+        assert_eq!(
+            centered_origin_in_display(display, win).unwrap(),
+            [-1360, 240]
+        );
+        let oversize = Rect {
+            x: 0,
+            y: 0,
+            width: 2560,
+            height: 600,
+        };
+        assert_eq!(
+            centered_origin_in_display(display, oversize)
+                .unwrap_err()
+                .code,
+            "window_exceeds_display"
+        );
     }
 }

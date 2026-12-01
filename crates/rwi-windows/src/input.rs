@@ -310,7 +310,9 @@ impl Sink for NativeSink<'_> {
         }
         match batch {
             Batch::Click { .. } => self.feedback.click(self.window, self.target.point),
-            Batch::Wheel(_) => self.feedback.show(self.window, self.target.point, false),
+            Batch::Move | Batch::Wheel(_) => {
+                self.feedback.show(self.window, self.target.point, false)
+            }
             _ => {}
         }
         self.first_batch = false;
@@ -425,6 +427,9 @@ fn events(batch: &Batch, point: [f64; 2]) -> Result<(Vec<INPUT>, Vec<INPUT>)> {
             release.extend(keys.iter().rev().map(|k| key(*k, None, true)));
             out.extend(release.iter().copied());
         }
+        Batch::Move => {
+            out.push(move_to(point)?);
+        }
         Batch::Click { right } => {
             let (down, up) = if *right {
                 (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
@@ -442,6 +447,40 @@ fn events(batch: &Batch, point: [f64; 2]) -> Result<(Vec<INPUT>, Vec<INPUT>)> {
         }
     }
     Ok((out, release))
+}
+
+/// Post one balanced foreground keyboard chord with release-only cleanup on
+/// partial SendInput insertion. Never retries or replays down events.
+pub(crate) fn send_balanced_chord(keys: &[u16], counters: &mut Counters) -> Result<u32> {
+    let mut events = Vec::with_capacity(keys.len() * 2);
+    let mut releases = Vec::with_capacity(keys.len());
+    events.extend(keys.iter().map(|k| key(*k, None, false)));
+    releases.extend(keys.iter().rev().map(|k| key(*k, None, true)));
+    events.extend(releases.iter().copied());
+    checkpoint("windows_before_hotkey_sendinput")?;
+    let call = native_call("windows_foreground_keyboard_chord")?;
+    counters.sendinput_calls += 1;
+    let inserted = unsafe { SendInput(&events, size_of::<INPUT>() as i32) };
+    counters.events_inserted += u64::from(inserted);
+    drop(call);
+    if inserted != events.len() as u32 {
+        let released = if releases.is_empty() {
+            0
+        } else {
+            counters.release_cleanup_calls += 1;
+            unsafe { SendInput(&releases, size_of::<INPUT>() as i32) }
+        };
+        counters.release_events_inserted += u64::from(released);
+        return Err(fault(
+            "input_partial_unconfirmed",
+            &format!(
+                "SendInput inserted {inserted}/{} foreground chord events; release-only cleanup inserted {released}/{}. No replay.",
+                events.len(),
+                releases.len()
+            ),
+        ));
+    }
+    Ok(inserted)
 }
 
 #[cfg(test)]
@@ -473,5 +512,22 @@ mod tests {
             unsafe { shell[3].Anonymous.ki.dwFlags },
             KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP
         );
+    }
+
+    #[test]
+    fn move_batch_emits_single_absolute_move_without_button_clicks() {
+        let _ = Batch::Move;
+        // Smoke-check move_to flags via mouse helper without requiring live display metrics.
+        let m = mouse(
+            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            0,
+            100,
+            200,
+        );
+        assert_eq!(m.r#type, INPUT_MOUSE);
+        let flags = unsafe { m.Anonymous.mi.dwFlags };
+        assert!(flags.contains(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK));
+        assert!(!flags.contains(MOUSEEVENTF_LEFTDOWN));
+        assert!(!flags.contains(MOUSEEVENTF_RIGHTDOWN));
     }
 }

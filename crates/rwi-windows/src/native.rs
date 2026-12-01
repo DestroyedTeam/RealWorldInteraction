@@ -1,3 +1,4 @@
+mod foreground_ops;
 mod observation;
 mod selection;
 mod semantic;
@@ -321,6 +322,24 @@ impl Backend for NativeWindows {
             "route": "uia_IUIAutomationValuePattern_SetValue",
             "background_first": true,
         });
+        let desktop_input = self.desktop_policy.as_ref().is_some_and(|p| p.input);
+        caps["foreground_keyboard"] = json!({
+            "implemented": desktop_input,
+            "available": desktop_input,
+            "route": "win32_SendInput_foreground_chord",
+            "requires_desktop_policy": true,
+        });
+        caps["pointer_move"] = json!({
+            "implemented": true,
+            "route": "win32_SendInput_MOUSEEVENTF_MOVE_ABSOLUTE_VIRTUALDESK",
+            "requires_foreground": true,
+        });
+        caps["background_first_policy"] = json!({
+            "observe_background_capture": "PrintWindow(PW_RENDERFULLCONTENT) with black-frame guard",
+            "semantic_background_routes": ["UIAInvoke", "UIAToggle", "UIAExpandCollapse", "UIASelect", "UIAScrollIntoView", "focus_element", "set_text"],
+            "explicit_foreground_escalation": ["computer.focus_window", "computer.bring_to_front", "computer.hotkey"],
+            "auto_focus_stealing": false,
+        });
         caps
     }
     fn feedback(&mut self, visible: bool, point: Option<[f64; 2]>) -> Result<Value> {
@@ -474,10 +493,32 @@ impl Backend for NativeWindows {
             r.scope.element.is_some(),
         );
         let started = Instant::now();
-        let result = self.scene(r.scope.element.is_none(), r.source_region, scope, Some(r));
+        let result = self.scene(
+            !r.placement_only && r.scope.element.is_none(),
+            r.source_region,
+            scope,
+            Some(r),
+        );
         self.revalidation_timings
             .record(scope, started.elapsed(), result.is_ok());
         result
+    }
+    fn focus_window(
+        &mut self,
+        reference: &Resolved,
+        expected: &rwi_core::ForegroundState,
+    ) -> Result<Value> {
+        self.focus_window_impl(reference, expected)
+    }
+    fn hotkey(&mut self, key: &str, expected: &rwi_core::ForegroundState) -> Result<Value> {
+        self.hotkey_impl(key, expected)
+    }
+    fn move_window(
+        &mut self,
+        reference: &Resolved,
+        display: &rwi_core::DisplayTarget,
+    ) -> Result<Value> {
+        self.move_window_impl(reference, display)
     }
     fn focus_element_preflight(
         &mut self,
