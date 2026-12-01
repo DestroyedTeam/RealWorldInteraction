@@ -2,7 +2,7 @@
 //! General Cf values intentionally remain !Send/!Sync.
 use super::{Objects, require_ancestor};
 use crate::ffi::{self, Cf};
-use crate::native::{AxElement, delegation, element_description};
+use crate::native::{AxElement, delegation, element_description_observed};
 use rwi_core::{Result, fault, operation};
 use std::{
     sync::Mutex,
@@ -39,17 +39,28 @@ pub(in crate::native) fn describe(
     root: &Cf,
     objects: &Mutex<Objects<Ax>>,
 ) -> Result<AxElement> {
-    let mut description = element_description(element)?;
-    description.element.id = objects
-        .lock()
-        .map_err(|_| {
-            fault(
-                "semantic_object_registry_unavailable",
-                "Native object registry is unavailable; no substitution.",
-            )
-        })?
-        .identify(Ax::copy(root)?, Ax::copy(element)?, &description.element.id)?;
-    Ok(description)
+    describe_observed(element, root, objects).map(|(description, _)| description)
+}
+fn describe_observed(
+    element: &Cf,
+    root: &Cf,
+    objects: &Mutex<Objects<Ax>>,
+) -> Result<(AxElement, Option<super::identity::Snapshot>)> {
+    let (mut description, evidence) = element_description_observed(element)?;
+    let mut registry = objects.lock().map_err(|_| {
+        fault(
+            "semantic_object_registry_unavailable",
+            "Native object registry is unavailable; no substitution.",
+        )
+    })?;
+    description.element.id = registry.identify_observed(
+        Ax::copy(root)?,
+        Ax::copy(element)?,
+        &description.element.id,
+        Some(evidence),
+    )?;
+    let snapshot = registry.snapshot(&description.element.id);
+    Ok((description, snapshot))
 }
 
 pub(in crate::native) fn exact(
@@ -59,17 +70,16 @@ pub(in crate::native) fn exact(
     objects: &Mutex<Objects<Ax>>,
 ) -> Result<Cf> {
     operation::checkpoint("macos_semantic_object_lookup")?;
-    let element = objects
-        .lock()
-        .map_err(|_| {
+    let (element, before_identity) = {
+        let registry = objects.lock().map_err(|_| {
             fault(
                 "semantic_object_registry_unavailable",
                 "Native object registry is unavailable; no substitution.",
             )
-        })?
-        .get(&Ax::copy(root)?, id)?
-        .0
-        .retained();
+        })?;
+        let original = registry.get(&Ax::copy(root)?, id)?;
+        (original.0.retained(), registry.snapshot(id))
+    };
     // A previous AXPerformAction may have set 0.5s on this same retained
     // proxy. Restore the short probe budget before any metadata/ancestry read.
     let code = unsafe { ffi::AXUIElementSetMessagingTimeout(element.0, 0.05) };
@@ -125,11 +135,11 @@ pub(in crate::native) fn exact(
     }
     // Attributes/geometry must still match the object-qualified identity. Never
     // resolve a stale ID by registering a replacement object with similar data.
-    let fresh = describe(&element, root, objects)?;
+    let (fresh, after_identity) = describe_observed(&element, root, objects)?;
     if fresh.element.id != id {
-        return Err(fault(
-            "semantic_target_changed",
-            "The retained object's current identity/geometry changed; no substitution.",
+        return Err(super::identity::changed_fault(
+            before_identity.as_ref(),
+            after_identity.as_ref(),
         ));
     }
     Ok(element)

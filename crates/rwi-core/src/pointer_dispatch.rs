@@ -15,6 +15,8 @@ pub struct PointerPost {
     pub pressure: f64,
     /// Invocation-local wall time after the void post call returns, not CPU time.
     pub post_return_elapsed_us: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<crate::post_evidence::PostTiming>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

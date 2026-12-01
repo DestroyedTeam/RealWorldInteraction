@@ -4490,3 +4490,13 @@ source374、Agent61970/e523/a542、MCPc778及12保护项保持；旧Host新typed
 - 一次已加载MCP的无输入recover_input实际通过：两表flags0、pressed_keys/buttons0、无自动release事件、无旧操作重放。该调用是资源协调而非纯查询，业务goal未验证。由于此时资源已释放，新增held拒绝diagnostic未在本次真机触发；旧拒绝原因/箭头secondaryFn假设与完整键盘矩阵均未改记通过。
 - MCP31191及调用方24435的进程身份、相关Host祖先进程、RWI非App受保护文件哈希前后相同；没有Host/MCP重启、配置/配对更改、未知键态强制释放、业务GUI或剪贴板操作。
 - 已严格验证真实签名app副本的旧→新→独立副本回滚旧→重应用新，原四文件哈希/DR恢复；生产未为验回滚而额外重启。更新守卫已退出且原生诊断操作终态释放，已交还调用方，要求fresh targets/新绑定。实际交还与原始记录位于 outputs/validation/f410-controlled-agent-only-update-2026-10-21/HANDOFF.json；未重跑1550项离线矩阵代替真机缺口。
+
+
+## 2026-10-22 · F413 发送端诊断已部署：Agent-only，无需重启 Codex
+
+- 已按本任务当次人类授权，把 F413 34 文件候选严格集成 canonical Root；526 项构建输入逐项一致，沿用 24B346…本地证书签名。生产仅替换 Contents/MacOS/rwi-agent；权限、配对、Host/MCP 和图标/Info.plist/CodeResources 未变。
+- 首次启动验收遇 launchd xpcproxy 过渡态，原校验脚本立即拒绝并安全回滚旧 6fbb6174…；修正部署脚本为在原20秒预算内等待 running 后仍严格核对映像/签名。第二次受控更新通过，不改产品输入规则、不释放键、不重放。
+- 现运行 Agent PID 71868、实例 c1e57f33-d972-42e1-ad07-5dfb10a17fb1、SHA256 6092117ffd07a86f90f00639ad29b9013742cedcfb988ae72c4c1c1e6cbcc345；当前旧 MCP31191 实际 fresh targets 读到 healthy/context_valid，四项权限仍 true。调用方24435、当前MCP及其Host祖先身份前后相同。
+- 安装中的同一旧 MCP 二进制用独立 loopback/TLS 数据夹具验证：直接回复保留 PointerPost.timing、Receipt.keyboard_dispatch 和 semantic diagnostic；JS 抛错摘要不重复完整元数据，但可按 calls[].result_ref 用 computer.result 读取 /receipt/keyboard_dispatch、/receipt/pointer_dispatch/events/0/timing 和 /diagnostic，原64位时间字符串保留。该验证不是生产设备输入验收。
+- 本次无需重启 Codex；其他会话必须 fresh targets 后重新绑定窗口/获取 frame/view，不复用旧身份。没有发业务GUI输入或把旧 Fn/双击/B1 缺口改记通过。源候选1561通过/11忽略及3项节奏模型为此前同哈希已验结果，通用节奏没有接入投递。
+- 精确部署、首次回滚与修正、原始命令/输出/退出码及最新角色帧：outputs/validation/f414-sender-diagnostics-deploy-2026-10-22/。本轮未自动提交/推送，也未更换或重启Host/MCP。

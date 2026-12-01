@@ -12,6 +12,9 @@ pub struct Observed {
     pub entered: Arc<AtomicBool>,
 }
 impl Backend for Observed {
+    fn take_keyboard_dispatch(&mut self) -> Option<rwi_core::post_evidence::KeyboardDispatch> {
+        self.inner.take_keyboard_dispatch()
+    }
     fn take_pointer_dispatch(&mut self) -> Option<rwi_core::pointer_dispatch::PointerDispatch> {
         // Drain the selected backend's retained evidence only. This is not input.
         self.inner.take_pointer_dispatch()

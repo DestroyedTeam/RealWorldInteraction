@@ -6,6 +6,7 @@ mod hit_diagnostics;
 mod hit_settle;
 pub(crate) mod hotkey;
 mod input;
+mod post_evidence;
 pub(crate) use input::NATIVE_SAMPLE_INTERVAL_MS;
 mod keyboard;
 mod label_hit;
@@ -67,6 +68,7 @@ pub struct NativeMac {
     pub(crate) last_observation: std::sync::Mutex<serde_json::Value>,
     text_effect: Option<rwi_core::text_effect::TextEffect>,
     pointer_dispatch: Option<rwi_core::pointer_dispatch::PointerDispatch>,
+    keyboard_dispatch: Option<rwi_core::post_evidence::KeyboardDispatch>,
 }
 #[derive(Clone)]
 struct AxElement {
@@ -604,9 +606,14 @@ fn window_control_name(role: &str, subrole: Option<&str>, name: String) -> Strin
     .into()
 }
 fn element_description(el: &Cf) -> Result<AxElement> {
+    element_description_observed(el).map(|(description, _)| description)
+}
+fn element_description_observed(el: &Cf) -> Result<(AxElement, objects::identity::Evidence)> {
     let role = el.attr("AXRole")?.string()?;
-    let subrole = match el.attr("AXSubrole") {
-        Ok(value) => value.string().ok(),
+    let subrole_result = el.attr("AXSubrole").and_then(|value| value.string());
+    let subrole_read = objects::identity::ReadStatus::from_read(&subrole_result, "AXSubrole");
+    let subrole = match subrole_result {
+        Ok(value) => Some(value),
         Err(error) if ffi::attribute_is_absent(&error, "AXSubrole") => Some(String::new()),
         Err(_) => None,
     };
@@ -615,11 +622,10 @@ fn element_description(el: &Cf) -> Result<AxElement> {
     // invalid object/type and AXUnknown remain unknown; secure still wins.
     let text_class = TextClass::classify(&role, subrole.as_deref());
     let r = ax_rect(el)?;
-    let native_id = el
-        .attr("AXIdentifier")
-        .ok()
-        .and_then(|v| v.string().ok())
-        .unwrap_or_default();
+    let identifier_result = el.attr("AXIdentifier").and_then(|value| value.string());
+    let identifier_read =
+        objects::identity::ReadStatus::from_read(&identifier_result, "AXIdentifier");
+    let native_id = identifier_result.unwrap_or_default();
     let name = el
         .attr("AXTitle")
         .ok()
@@ -631,6 +637,15 @@ fn element_description(el: &Cf) -> Result<AxElement> {
     // Bind native object identity to its real process birth, including hosted views.
     let owner_epoch = process_epoch(el.pid()?)?;
     let id = digest(format!("{owner_epoch}:{native_id}:{role}:{subrole:?}:{r:?}").as_bytes());
+    let identity_evidence = objects::identity::Evidence::new(
+        &owner_epoch,
+        &native_id,
+        &role,
+        subrole.as_deref(),
+        [r.x, r.y, r.w, r.h],
+        subrole_read,
+        identifier_read,
+    );
     let value = read_classified_value(text_class, || {
         el.attr("AXValue").ok().and_then(|v| scalar_ax_value(&v))
     });
@@ -665,28 +680,31 @@ fn element_description(el: &Cf) -> Result<AxElement> {
         None
     };
     let (ax_value, ax_value_truncated) = bounded_observed_ax_value(value.as_deref());
-    Ok(AxElement {
-        element: Element {
-            id,
-            name,
-            role: Some(role),
-            actions,
-            enabled,
-            point: [r.x + r.w / 2.0, r.y + r.h / 2.0],
-            visible: None,
-            occluded: None,
-            state_revision: Some(digest(
-                format!("{text_class:?}:{value:?}:{enabled:?}").as_bytes(),
-            )),
-            selected: ax_selected,
-            description: ax_description,
-            value: ax_value,
-            value_truncated: ax_value_truncated,
+    Ok((
+        AxElement {
+            element: Element {
+                id,
+                name,
+                role: Some(role),
+                actions,
+                enabled,
+                point: [r.x + r.w / 2.0, r.y + r.h / 2.0],
+                visible: None,
+                occluded: None,
+                state_revision: Some(digest(
+                    format!("{text_class:?}:{value:?}:{enabled:?}").as_bytes(),
+                )),
+                selected: ax_selected,
+                description: ax_description,
+                value: ax_value,
+                value_truncated: ax_value_truncated,
+            },
+            text_class,
+            value,
+            focus_availability: None,
         },
-        text_class,
-        value,
-        focus_availability: None,
-    })
+        identity_evidence,
+    ))
 }
 fn element_at_point(root: &Cf, point: [f64; 2]) -> Result<Option<Cf>> {
     let mut pending = VecDeque::new();

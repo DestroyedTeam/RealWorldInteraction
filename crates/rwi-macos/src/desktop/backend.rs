@@ -15,6 +15,14 @@ fn apply_selected_click_capabilities(
 }
 
 impl Backend for NativeMacDesktop {
+    fn take_keyboard_dispatch(&mut self) -> Option<rwi_core::post_evidence::KeyboardDispatch> {
+        let global = self.keyboard_dispatch.take();
+        let selected = self
+            .selected
+            .as_mut()
+            .and_then(Backend::take_keyboard_dispatch);
+        global.or(selected)
+    }
     fn take_pointer_dispatch(&mut self) -> Option<rwi_core::pointer_dispatch::PointerDispatch> {
         self.selected
             .as_mut()
@@ -434,7 +442,14 @@ impl Backend for NativeMacDesktop {
                 "System keyboard input requires an input-authorized original desktop, not a fixed window attachment.",
             ));
         }
-        crate::native::hotkey::post(&self.identity, self.uid, &self.dispatches, key, f)
+        crate::native::hotkey::post(
+            &self.identity,
+            self.uid,
+            &self.dispatches,
+            key,
+            f,
+            &mut self.keyboard_dispatch,
+        )
     }
     fn move_window(
         &mut self,

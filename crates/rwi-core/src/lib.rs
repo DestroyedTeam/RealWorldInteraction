@@ -47,6 +47,7 @@ pub mod operation_journal;
 #[cfg(test)]
 mod pixel_anchor_tests;
 pub mod pointer_dispatch;
+pub mod post_evidence;
 pub mod semantic_focus;
 mod semantic_focus_route;
 pub mod set_text;
@@ -446,6 +447,8 @@ pub struct Receipt {
     /// Bounded producer post transcript; no receiver acknowledgement or goal claim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer_dispatch: Option<pointer_dispatch::PointerDispatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyboard_dispatch: Option<post_evidence::KeyboardDispatch>,
     pub goal_verified: bool,
     pub replay: String,
     pub deduplicated: bool,

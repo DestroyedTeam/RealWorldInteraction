@@ -2,6 +2,7 @@
 //! not object identity: two AX objects can share every visible attribute.
 use rwi_core::{Result, digest, fault};
 use std::collections::VecDeque;
+pub(super) mod identity;
 
 const LIMIT: usize = super::AX_TREE_MAX_NODES * 2;
 struct Entry<K> {
@@ -9,6 +10,7 @@ struct Entry<K> {
     serial: u64,
     id: String,
     attributes: String,
+    evidence: Option<identity::Evidence>,
 }
 pub(super) struct Objects<K> {
     root: Option<K>,
@@ -25,7 +27,17 @@ impl<K> Default for Objects<K> {
     }
 }
 impl<K: PartialEq> Objects<K> {
+    #[cfg(test)]
     pub(super) fn identify(&mut self, root: K, object: K, attributes: &str) -> Result<String> {
+        self.identify_observed(root, object, attributes, None)
+    }
+    fn identify_observed(
+        &mut self,
+        root: K,
+        object: K,
+        attributes: &str,
+        evidence: Option<identity::Evidence>,
+    ) -> Result<String> {
         if self.root.as_ref() != Some(&root) {
             self.entries.clear();
             self.root = Some(root);
@@ -50,6 +62,7 @@ impl<K: PartialEq> Objects<K> {
                 serial,
                 id: String::new(),
                 attributes: String::new(),
+                evidence: None,
             }
         };
         if new_serial {
@@ -57,6 +70,7 @@ impl<K: PartialEq> Objects<K> {
         }
         entry.serial = serial;
         entry.attributes = attributes.into();
+        entry.evidence = evidence;
         entry.id = digest(format!("{attributes}:native-object:{}", entry.serial).as_bytes());
         let id = entry.id.clone();
         self.entries.push_back(entry);
@@ -64,6 +78,15 @@ impl<K: PartialEq> Objects<K> {
             self.entries.pop_front();
         }
         Ok(id)
+    }
+    fn snapshot(&self, id: &str) -> Option<identity::Snapshot> {
+        self.entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| identity::Snapshot {
+                evidence: e.evidence.clone(),
+                serial: e.serial,
+            })
     }
     pub(super) fn get(&self, root: &K, id: &str) -> Result<&K> {
         if self.root.as_ref() != Some(root) {
@@ -230,5 +253,41 @@ mod tests {
             "cancelled"
         );
         assert_eq!(reads, 0);
+    }
+}
+
+#[cfg(test)]
+mod f413_identity_custody_tests {
+    use super::*;
+    #[test]
+    fn f413_added_identity_evidence_never_changes_the_old_matching_decision() {
+        let mut old = Objects::default();
+        let mut new = Objects::default();
+        for (root, object, attributes) in [
+            (1, 10, "same"),
+            (1, 11, "same"),
+            (1, 10, "same"),
+            (1, 10, "moved"),
+            (2, 10, "same"),
+        ] {
+            let expected = old.identify(root, object, attributes).unwrap();
+            let evidence = identity::Evidence::new(
+                "epoch",
+                "PRIVATE-ID",
+                "AXMenuItem",
+                None,
+                [0., 0., 10., 10.],
+                identity::ReadStatus::observed(),
+                identity::ReadStatus::failed(None),
+            );
+            let actual = new
+                .identify_observed(root, object, attributes, Some(evidence))
+                .unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(
+                new.get(&root, &actual).unwrap(),
+                old.get(&root, &expected).unwrap()
+            );
+        }
     }
 }

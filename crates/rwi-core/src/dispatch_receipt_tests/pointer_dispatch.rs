@@ -22,6 +22,7 @@ fn sample() -> PointerDispatch {
         flags: 0,
         pressure: 1.,
         post_return_elapsed_us: 5,
+        timing: None,
     });
     trace
 }
@@ -193,4 +194,27 @@ fn f405_pointer_trace_does_not_reuse_stale_or_nonpointer_samples() {
         assert!(!receipt.goal_verified);
         assert_eq!(receipt.system_accepted, None);
     }
+}
+
+#[test]
+fn f413_pointer_timing_is_additive_and_preserves_all_native_timestamp_bits() {
+    let mut trace = sample();
+    assert!(
+        serde_json::to_value(&trace).unwrap()["events"][0]
+            .get("timing")
+            .is_none()
+    );
+    trace.events[0].timing = Some(crate::post_evidence::PostTiming {
+        event_timestamp_ns: u64::MAX.to_string(),
+        post_start_elapsed_us: 2,
+        post_return_elapsed_us: 5,
+    });
+    let value = serde_json::to_value(&trace).unwrap();
+    let again: PointerDispatch = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(again, trace);
+    assert_eq!(
+        value["events"][0]["timing"]["event_timestamp_ns"],
+        u64::MAX.to_string()
+    );
+    assert_eq!(value["events"][0]["post_return_elapsed_us"], 5);
 }

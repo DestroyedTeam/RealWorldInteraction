@@ -83,6 +83,7 @@ impl Engine {
             system_accepted: None,
             text_effect: None,
             pointer_dispatch: None,
+            keyboard_dispatch: None,
             goal_verified: false,
             replay: "forbidden".into(),
             deduplicated: false,
@@ -107,6 +108,7 @@ impl Engine {
         #[cfg(unix)]
         File::open(path.parent().unwrap())?.sync_all()?;
         let before = self.backend(target)?.input_dispatch_count();
+        let _ = self.backend(target)?.take_keyboard_dispatch();
         let mut keyboard = None;
         match operation::with_dispatch_deadline(held.deadline(lease, target, &domain)?, || {
             self.backend(target)?.hotkey(key_name, expected)
@@ -120,6 +122,7 @@ impl Engine {
                 record_dispatch_failure(&mut receipt, error, before, after);
             }
         }
+        receipt.keyboard_dispatch = self.backend(target)?.take_keyboard_dispatch();
         write(&mut file, &receipt)?;
         drop(held);
         // A system shortcut may change app/window/focus; no alias keeps old input proposals.

@@ -3,7 +3,15 @@
 use super::*;
 use rwi_core::pointer_dispatch::PointerPost;
 
+#[cfg(test)]
 pub(super) fn sample(event: &CGEvent, started: Instant) -> PointerPost {
+    sample_with_timing(event, started, None)
+}
+pub(super) fn sample_with_timing(
+    event: &CGEvent,
+    started: Instant,
+    timing: Option<rwi_core::post_evidence::PostTiming>,
+) -> PointerPost {
     let point = event.location();
     PointerPost {
         event_type: event.get_type() as u32,
@@ -15,7 +23,11 @@ pub(super) fn sample(event: &CGEvent, started: Instant) -> PointerPost {
         target_window: event.get_integer_value_field(crate::background::TARGET_WINDOW_NUMBER_FIELD),
         flags: event.get_flags().bits(),
         pressure: event.get_double_value_field(EventField::MOUSE_EVENT_PRESSURE),
-        post_return_elapsed_us: started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
+        post_return_elapsed_us: timing
+            .as_ref()
+            .map(|t| t.post_return_elapsed_us)
+            .unwrap_or_else(|| started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64),
+        timing,
     }
 }
 

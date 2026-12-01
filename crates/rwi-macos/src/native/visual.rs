@@ -178,6 +178,7 @@ impl NativeMac {
             last_observation: std::sync::Mutex::new(serde_json::Value::Null),
             text_effect: None,
             pointer_dispatch: None,
+            keyboard_dispatch: None,
         }
     }
     /// Independent capture slot for a bounded local viewer; no input capability.

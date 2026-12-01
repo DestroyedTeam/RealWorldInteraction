@@ -66,6 +66,7 @@ impl Engine {
             system_accepted: None,
             text_effect: None,
             pointer_dispatch: None,
+            keyboard_dispatch: None,
             goal_verified: false,
             replay: "forbidden".into(),
             deduplicated: false,
@@ -349,6 +350,7 @@ impl Engine {
             system_accepted: None,
             text_effect: None,
             pointer_dispatch: None,
+            keyboard_dispatch: None,
             goal_verified: false,
             replay: "forbidden".into(),
             deduplicated: false,
@@ -379,6 +381,7 @@ impl Engine {
         let dispatch_before = self.backend(target)?.input_dispatch_count();
         let _ = self.backend(target)?.take_text_effect();
         let _ = self.backend(target)?.take_pointer_dispatch();
+        let _ = self.backend(target)?.take_keyboard_dispatch();
         match operation::with_dispatch_deadline(held.deadline(lease, target, &key)?, || {
             if let (Intent::DragBetween(destination), Some(endpoint)) =
                 (&intent, &paired_destination)
@@ -418,6 +421,9 @@ impl Engine {
             Intent::Click | Intent::DoubleClick | Intent::ContextMenu
         ) {
             receipt.pointer_dispatch = self.backend(target)?.take_pointer_dispatch();
+        }
+        if matches!(intent, Intent::Text | Intent::KeyChord) {
+            receipt.keyboard_dispatch = self.backend(target)?.take_keyboard_dispatch();
         }
         write(&mut file, &receipt)?;
         drop(held);
