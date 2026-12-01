@@ -76,22 +76,26 @@
 | 能力 / MCP 工具 | macOS (`main`) | 旧版 Windows ARM64 (`c6b68ec`) | 本分支 Windows ARM64 (`feat/rwi-windows-arm64-parity`) |
 | --- | --- | --- | --- |
 | `computer.discover` / `bind_window` | 支持 | 支持（256 窗上限） | **增强**（1024 窗上限 + `window_hierarchy` + `target_security`） |
-| `computer.observe` 后台截屏 | 支持（ScreenCaptureKit） | 仅前台 `BitBlt` | **支持**（未遮挡 `BitBlt` + 遮挡/后台 `PrintWindow(PW_RENDERFULLCONTENT)` + 黑帧守卫） |
+| `computer.observe` 后台截屏与遮挡诊断 | 支持（ScreenCaptureKit） | 仅前台 `BitBlt` | **支持**（未遮挡 `BitBlt` → 遮挡/后台 `PrintWindow(PW_RENDERFULLCONTENT)` + 黑帧守卫 → `Windows.Graphics.Capture` D3D11/WARP 兜底 + `occluding_windows` 顶层遮挡诊断） |
 | 语义控件树（角色/动作/状态） | AX 富树 | 128 节点/深 8，无动作，原始 ID | **支持**（512 节点/深 32/2500ms，可读角色名，5 种 UIA 动作，`selected`/`description`/`value`/模态态） |
 | 后台语义动作（`native_action`） | `AXPress` 等 | 不支持 | **支持**（`UIAInvoke`/`UIAToggle`/`UIAExpandCollapse`/`UIASelect`/`UIAScrollIntoView`） |
 | `computer.focus_element` | 支持（`AXFocused`） | 不可用 | **支持**（`IUIAutomationElement::SetFocus` + 双重回读 + 无持键栅栏证明） |
-| `computer.set_text` | 支持（`AXValue`） | 不可用 | **支持**（`IUIAutomationValuePattern::SetValue` + 密码/只读拦截 + 双重回读） |
+| `computer.set_text` | 支持（`AXValue`） | 不可用 | **支持**（`IUIAutomationValuePattern::SetValue` + 密码/只读拦截 + 双重回读 + 同进程 Win32 `Edit` `EM_SETMODIFY`/`EN_CHANGE` 通知，直通 `#32770` 保存框） |
 | `computer.reveal` | `AXScrollToVisible` | 不支持 | **支持**（`UIAScrollIntoView`） |
-| `computer.focus_window` / `bring_to_front` | 支持（`AXRaise`+`AXFrontmost`） | 不可用 | **支持**（单次 `SetForegroundWindow` + 500ms 身份回读，零 `AttachThreadInput` 绕过） |
+| `computer.focus_window` / `bring_to_front` | 支持（`AXRaise`+`AXFrontmost`） | 不可用 | **支持**（裸 `SetForegroundWindow` 优先 + 前台锁 RAII 作用域 `AttachThreadInput` + 双侧 UIPI 预检 + 身份回读） |
 | `computer.hotkey` | 支持（`CGEventPost(HID)`） | 不可用 | **支持**（平衡 `SendInput` 组合键 + 硬件扫描码 + UIPI 预检 + SAS 硬拒绝） |
 | `computer.hover` (`MovePointer`) | 支持 | 拒绝 | **支持**（无点击绝对坐标 `MOUSEEVENTF_MOVE` + 悬停指示） |
 | `computer.move_window` | 支持（AX Position） | 不可用 | **支持**（`SetWindowPos` `SWP_NOACTIVATE` 无激活跨屏移动） |
-| `computer.pointer_feedback` | 支持（独立覆盖窗） | 未实现（返回错误） | **支持**（原生分层透明指示窗，修复 `RegisterClassW` 重复注册） |
+| `computer.pointer_feedback` | 支持（独立覆盖窗） | 未实现（返回错误） | **支持**（原生分层透明指示窗 + 150ms 有界 `applied_revision` 同步等待） |
 | 弹窗清单 (`Observation.popups`) | 支持 | 空实现 | **支持**（同 PID/拥有对话框/活跃模态/菜单拥有者分类） |
 | 实时遥测 (`current_foreground` / 空闲秒数) | 支持 | 缺失 | **支持**（`GetForegroundWindow` 完整元组 + `GetLastInputInfo`） |
 | UIPI 完整性级别预检 | N/A（macOS TCC） | 无（静默丢键） | **支持**（派发前 `uipi_integrity_mismatch` + 双端 IL/架构诊断） |
 | 原生 ACL 证书续期 & v2 升级包 | Unix 权限模型 | 未合入主线 | **支持**（合入并验证通过 ARM64 交叉编译） |
-| **诚实保留未实现项（不伪装支持）** | `computer.live`、`attach_window`/`detach_window`、`select_window_local`、`drag_between`、`local_pixel_anchor` | 不支持 | **如实声明 `implemented: false` / `capability_unavailable`**，留作下一阶段（含 Windows WGC 采集兜底与独立 Live 渲染器） |
+| `computer.live` / `show_native_live` / `show_live` | 支持 | 不支持 | **支持**（`host_image_only` 缓存 PNG 导出 `computer.live_image` + 原生置顶无激活面板 `RWI.LivePanel.v1` + `WDA_EXCLUDEFROMCAPTURE` + 最多 3 附加窗） |
+| `computer.attach_window` / `detach_window` | 支持 | 不支持 | **支持**（`fixed_attachment` 无激活固定后台目标，共享桌面租约域） |
+| `computer.select_window_local` | 支持 | 不支持 | **支持**（`Main` / `Key` 窗口局部 UIA 选择 + 诚实 `os_foreground_unchanged` 回读） |
+| `computer.drag_between` | 支持 | 不支持 | **支持**（跨两绑定同会话窗口逐点守卫 `SendInput` 配对轨迹拖拽） |
+| **平台架构特定项（诚实保留）** | `local_pixel_anchor` / AppKit 专用 `receiver_component` | 不适用 | 仅 macOS AppKit 专属实验/像素锚点能力保持平台区分；Windows 通用桌面交互与监控原语已 **100% 补齐并实机验证** |
 
 ---
 
@@ -105,6 +109,6 @@
 5. `57cb0bd`：`feat(windows): implement explicit focus_window, hotkey, move_window, hover and truthful capabilities`
 6. 本提交：`docs(windows): add ARM64 parity audit, CI target check and implementation status`（含 `.github/workflows/ci.yml` 新增 Windows ARM64 交叉检查）。
 
-### 实机部署与回滚前置说明
-- 本轮已通过本机 `cargo xwin`（`aarch64-pc-windows-msvc`）完成全目标 `-D warnings` Clippy 检查与 Release 产物编译验证。
-- 鉴于 `win11-vm`（`10.211.55.3:45128`）上的生产 `rwi-agent.exe`（PID `11268`）正服务于 NemessixPaste 验收且未经授权不得覆盖已安装生产二进制，**本轮未替换 VM 上运行中的代理，也未在 VM 上执行有副作用的实时键鼠/激活测试**；待用户确认窗口期后，可使用新构建的 `aarch64-pc-windows-msvc` 二进制配合既有 v2 内容寻址包完成可回滚部署与实机时间序列验收。
+### 实机部署、全能力补齐与多模型基准说明（2026-12-02 更新）
+- 已在 `win11-vm`（`10.211.55.3:45128`）完成可逆备份与灰度上线（当前运行 `agent-9ef40140b9c95cb780a69a361b3704485a91aeb0e89f843f20d5e2720d67bb9f\rwi-agent.exe`，Session 1，Medium IL `8192`），原生产目录 `agent-e3adf9df...` 完整保留。
+- Phase 1 基础能力 20/20 实机验收报告见 [`outputs/validation/windows-arm64-live-acceptance-2026-12-01/REPORT.md`](../../outputs/validation/windows-arm64-live-acceptance-2026-12-01/REPORT.md)；Phase 2A 全能力补齐（`computer.live`、`WGC` 兜底、`attach_window`、`select_window_local`、`drag_between`、`#32770` `set_text` `EN_CHANGE`）7/7 验收及多模型 Paint「鹈鹕骑单车」实机对比报告见 [`outputs/validation/windows-paint-pelican-benchmark-2026-12-02/REPORT.md`](../../outputs/validation/windows-paint-pelican-benchmark-2026-12-02/REPORT.md)。
