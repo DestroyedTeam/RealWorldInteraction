@@ -143,12 +143,21 @@ impl Client {
             UIA_ControlTypePropertyId,
             UIA_NamePropertyId,
             UIA_AutomationIdPropertyId,
+            UIA_HelpTextPropertyId,
             UIA_BoundingRectanglePropertyId,
             UIA_IsEnabledPropertyId,
             UIA_IsOffscreenPropertyId,
             UIA_IsPasswordPropertyId,
             UIA_HasKeyboardFocusPropertyId,
             UIA_NativeWindowHandlePropertyId,
+            UIA_IsInvokePatternAvailablePropertyId,
+            UIA_IsTogglePatternAvailablePropertyId,
+            UIA_IsExpandCollapsePatternAvailablePropertyId,
+            UIA_IsSelectionItemPatternAvailablePropertyId,
+            UIA_IsScrollItemPatternAvailablePropertyId,
+            UIA_SelectionItemIsSelectedPropertyId,
+            UIA_ToggleToggleStatePropertyId,
+            UIA_ExpandCollapseExpandCollapseStatePropertyId,
         ] {
             api("uia_cache_unavailable", unsafe { cache.AddProperty(p) })?;
         }
@@ -271,12 +280,33 @@ pub struct Walk {
     pub elements: Vec<Element>,
     pub details: Vec<serde_json::Value>,
     pub modal: Option<bool>,
+    pub interaction_state: Option<String>,
+    pub blocked_by_modal: Option<bool>,
     pub complete: bool,
     pub truncation: Option<String>,
     pub elapsed_ms: f64,
     pub focus_unavailable: Option<String>,
     pub document_state: Option<String>,
     pub document_context_unavailable: Option<String>,
+}
+
+fn root_window_state(root: &IUIAutomationElement) -> (Option<bool>, Option<String>, Option<bool>) {
+    let Ok(window_pattern) =
+        (unsafe { root.GetCurrentPatternAs::<IUIAutomationWindowPattern>(UIA_WindowPatternId) })
+    else {
+        return (None, None, None);
+    };
+    let modal = unsafe { window_pattern.CurrentIsModal() }
+        .ok()
+        .map(|b| b.as_bool());
+    let interaction_raw = unsafe { window_pattern.CurrentWindowInteractionState() }
+        .ok()
+        .map(|s| s.0);
+    let interaction_state =
+        interaction_raw.map(|s| crate::uia_semantics::window_interaction_state_label(s).into());
+    let blocked_by_modal =
+        interaction_raw.map(|s| s == WindowInteractionState_BlockedByModalWindow.0);
+    (modal, interaction_state, blocked_by_modal)
 }
 
 /// Pixel preflight still attests the native UIA root identity. No descendant
@@ -288,17 +318,15 @@ pub(crate) fn root_identity(w: HWND) -> Result<Walk> {
     let root = client.root(w)?;
     let _call = native_call("uia_pixel_preflight_root_identity")?;
     let root_runtime_id = runtime_id(&root)?;
-    let modal =
-        unsafe { root.GetCurrentPatternAs::<IUIAutomationWindowPattern>(UIA_WindowPatternId) }
-            .ok()
-            .and_then(|p| unsafe { p.CurrentIsModal() }.ok())
-            .map(|b| b.as_bool());
+    let (modal, interaction_state, blocked_by_modal) = root_window_state(&root);
     checkpoint("uia_pixel_preflight_root_returned")?;
     Ok(Walk {
         root_runtime_id,
         elements: vec![],
         details: vec![],
         modal,
+        interaction_state,
+        blocked_by_modal,
         complete: false,
         truncation: Some("root identity only; descendant tree not requested".into()),
         elapsed_ms: start.elapsed().as_secs_f64() * 1000.,
@@ -310,16 +338,14 @@ pub(crate) fn root_identity(w: HWND) -> Result<Walk> {
     })
 }
 pub fn walk(w: HWND, pid: u32, epoch: &str) -> Result<Walk> {
+    use crate::uia_semantics::{UIA_TREE_MAX_DEPTH, UIA_TREE_MAX_DURATION_MS, UIA_TREE_MAX_NODES};
+    use std::collections::VecDeque;
     let start = Instant::now();
     let client = Client::new()?;
     let root = client.root(w)?;
     let call = native_call("uia_root_identity")?;
     let root_id = runtime_id(&root)?;
-    let modal =
-        unsafe { root.GetCurrentPatternAs::<IUIAutomationWindowPattern>(UIA_WindowPatternId) }
-            .ok()
-            .and_then(|p| unsafe { p.CurrentIsModal() }.ok())
-            .map(|b| b.as_bool());
+    let (modal, interaction_state, blocked_by_modal) = root_window_state(&root);
     drop(call);
     let (focused, focus_unavailable) = match focus::read(&client, &root) {
         Ok(sample) => (Some(sample), None),
@@ -336,42 +362,65 @@ pub fn walk(w: HWND, pid: u32, epoch: &str) -> Result<Walk> {
         start,
         focused.as_ref().map(|f| f.runtime.clone()),
     );
-    let mut stack = vec![(root, 0usize, true)];
     // Exact focus may be deeper than the bounded tree. Observe it first using
     // the SAME native metadata reader, never invent a container keyboard target.
     if let Some(focused) = focused {
-        stack.push((focused.element, 0, false));
+        reader.append(&focused.element, None)?;
     }
+    let mut queue = VecDeque::new();
+    queue.push_back((root, 0usize));
     let mut truncation = None;
-    while let Some((e, depth, traverse)) = stack.pop() {
+    let budget = Duration::from_millis(UIA_TREE_MAX_DURATION_MS);
+    while let Some((e, depth)) = queue.pop_front() {
         checkpoint("uia_walk_node")?;
-        if reader.details.len() >= 128 || start.elapsed() > Duration::from_millis(1500) {
-            truncation = Some("128 nodes / 1500 ms cooperative traversal budget".into());
+        if reader.details.len() >= UIA_TREE_MAX_NODES
+            || reader.elements.len() >= 384
+            || start.elapsed() > budget
+        {
+            truncation = Some(format!(
+                "{UIA_TREE_MAX_NODES} nodes / {UIA_TREE_MAX_DURATION_MS} ms cooperative traversal budget"
+            ));
             break;
         }
-        reader.append(&e, if traverse { Some(depth) } else { None })?;
-        if !traverse {
-            continue;
-        }
-        if depth != 0 {
-            let call = native_call("uia_next_sibling")?;
-            let sibling = client.related(&e, 1);
-            drop(call);
-            match sibling {
-                Ok(Some(s)) => stack.push((s, depth, true)),
-                Ok(None) => (),
-                Err(err) => {
-                    truncation = Some(err.to_string());
-                    break;
-                }
-            }
-        }
-        if depth < 8 {
+        reader.append(&e, Some(depth))?;
+        if depth < UIA_TREE_MAX_DEPTH {
             let call = native_call("uia_first_child")?;
             let child = client.related(&e, 0);
             drop(call);
             match child {
-                Ok(Some(c)) => stack.push((c, depth + 1, true)),
+                Ok(Some(mut next)) => {
+                    queue.push_back((next.clone(), depth + 1));
+                    let mut siblings_enqueued = 1usize;
+                    while siblings_enqueued < 256
+                        && queue.len() + reader.details.len() < UIA_TREE_MAX_NODES + 64
+                    {
+                        checkpoint("uia_walk_sibling")?;
+                        if start.elapsed() > budget {
+                            truncation = Some(format!(
+                                "{UIA_TREE_MAX_NODES} nodes / {UIA_TREE_MAX_DURATION_MS} ms cooperative traversal budget"
+                            ));
+                            break;
+                        }
+                        let call = native_call("uia_next_sibling")?;
+                        let sibling = client.related(&next, 1);
+                        drop(call);
+                        match sibling {
+                            Ok(Some(s)) => {
+                                queue.push_back((s.clone(), depth + 1));
+                                next = s;
+                                siblings_enqueued += 1;
+                            }
+                            Ok(None) => break,
+                            Err(err) => {
+                                truncation = Some(err.to_string());
+                                break;
+                            }
+                        }
+                    }
+                    if truncation.is_some() {
+                        break;
+                    }
+                }
                 Ok(None) => (),
                 Err(err) => {
                     truncation = Some(err.to_string());
@@ -379,7 +428,9 @@ pub fn walk(w: HWND, pid: u32, epoch: &str) -> Result<Walk> {
                 }
             }
         } else {
-            truncation = Some("depth 8 limit; coverage incomplete".into());
+            truncation = Some(format!(
+                "depth {UIA_TREE_MAX_DEPTH} limit; coverage incomplete"
+            ));
         }
     }
     checkpoint("uia_walk_returned")?;
@@ -389,6 +440,8 @@ pub fn walk(w: HWND, pid: u32, epoch: &str) -> Result<Walk> {
         elements: reader.elements,
         details: reader.details,
         modal,
+        interaction_state,
+        blocked_by_modal,
         complete: truncation.is_none(),
         truncation,
         elapsed_ms: start.elapsed().as_secs_f64() * 1000.,
@@ -398,6 +451,7 @@ pub fn walk(w: HWND, pid: u32, epoch: &str) -> Result<Walk> {
     })
 }
 pub fn value_matches(w: HWND, pid: u32, epoch: &str, wanted: &str, expected: &str) -> Result<bool> {
+    use crate::uia_semantics::{UIA_TREE_MAX_DEPTH, UIA_TREE_MAX_DURATION_MS, UIA_TREE_MAX_NODES};
     let client = Client::new()?;
     let root = client.root(w)?;
     let start = Instant::now();
@@ -411,7 +465,9 @@ pub fn value_matches(w: HWND, pid: u32, epoch: &str, wanted: &str, expected: &st
     while let Some((e, depth, traverse)) = stack.pop() {
         checkpoint("uia_value_oracle")?;
         count += 1;
-        if count > 128 || start.elapsed() > Duration::from_millis(1500) {
+        if count > UIA_TREE_MAX_NODES
+            || start.elapsed() > Duration::from_millis(UIA_TREE_MAX_DURATION_MS)
+        {
             return Err(fault(
                 "verification_coverage_incomplete",
                 "Exact native element was not reached within the bounded traversal.",
@@ -459,7 +515,7 @@ pub fn value_matches(w: HWND, pid: u32, epoch: &str, wanted: &str, expected: &st
         {
             stack.push((s, depth, true));
         }
-        if depth < 8
+        if depth < UIA_TREE_MAX_DEPTH
             && let Some(c) = client.related(&e, 0)?
         {
             stack.push((c, depth + 1, true));

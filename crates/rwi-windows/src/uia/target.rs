@@ -80,11 +80,7 @@ pub(crate) fn read(w: HWND, pid: u32, epoch: &str, target: &rwi_core::Resolved) 
     let client = Client::new()?;
     let root = client.root(w)?;
     let root_runtime_id = runtime_id(&root)?;
-    let modal =
-        unsafe { root.GetCurrentPatternAs::<IUIAutomationWindowPattern>(UIA_WindowPatternId) }
-            .ok()
-            .and_then(|p| unsafe { p.CurrentIsModal() }.ok())
-            .map(|b| b.as_bool());
+    let (modal, interaction_state, blocked_by_modal) = root_window_state(&root);
     let (focused, focus_unavailable) = match focus::read(&client, &root) {
         Ok(sample) => (Some(sample), None),
         Err(e) if e.code == "operation_cancelled" || e.code == "operation_deadline" => {
@@ -124,6 +120,8 @@ pub(crate) fn read(w: HWND, pid: u32, epoch: &str, target: &rwi_core::Resolved) 
         elements: reader.elements,
         details: reader.details,
         modal,
+        interaction_state,
+        blocked_by_modal,
         complete: false,
         truncation: Some(
             "one exact target revalidated; unrelated descendants not requested".into(),
