@@ -292,7 +292,29 @@ impl Backend for NativeWindows {
             .as_ref()
             .is_some_and(|g| g.validate(&self.identity, input::now_ms()).is_ok())
             && self.lifecycle_deadline.is_some_and(|d| Instant::now() < d);
-        json!({"checked_context_policy":if self.desktop_policy.is_some(){"native_element"}else{"whole_document"},"activation_authorization":if self.desktop_policy.is_some(){Some("selected-window")}else{None},"lifecycle_preflight":lifecycle_ready,"lifecycle_preflight_contract":"read-only bounded inventory, coverage failure counts/examples and explicit cleanup state; no reservation, launch, activation or input", "application_launch":lifecycle_ready && self.lifecycle_grant.as_ref().is_some_and(|g|!g.launches.is_empty()),"window_activation":lifecycle_ready && self.lifecycle_grant.as_ref().is_some_and(|g|!g.activations.is_empty()),"lifecycle_grant":self.lifecycle_grant,"lifecycle_contract":"exact argv/image/file SHA, native identity, monotonic deadline and lease; launch authorization once per run; complete bounded inventories and native events; no implicit input grants; explicit once-only activation; bind remains read-only","lifecycle_epoch_assurance":"HWND/PID/process creation/class plus scoped WinEvent history; no persistent HWND generation counter; destroy/recreate ambiguity remains fail-closed","backend":"windows-native-rust","execution_arch":std::env::consts::ARCH,"observe":true,"capture_visual":visual::capability(),"discover_windows":true,"bind_owned_popup":true,"semantic_source":"bounded UIA control-view plus authoritative GetFocusedElementBuildCache/root ancestry; cached focus flags diagnostic only","input":self.input_grant.as_ref().is_some_and(|g|g.validate(&self.identity,input::now_ms()).is_ok()) && self.grant_deadline.is_some_and(|d|Instant::now()<d),"input_dispatch":self.input_counters,"revalidation_timings":self.revalidation_timings,"input_grant":self.input_grant,"input_contract":"authorized desktop selection or allocated root/owned dialogs + exact native identity + expiry + lease + foreground (selected window or proven native owner)/runtime-ID checks; SendInput count is not goal verification; no auto-focus, clipboard or UIA mutation","pointer_feedback":crate::pointer_feedback::status(),"pointer_drag":{"implemented":true,"button":"left","coordinate_space":"offset_from_grounded_reference_in_device_physical_pixels","max_waypoints":rwi_core::trajectory::MAX_WAYPOINTS,"max_duration_ms":rwi_core::trajectory::MAX_DURATION_MS,"sample_interval_ms":rwi_core::input_trajectory::NATIVE_SAMPLE_INTERVAL_MS,"sampling_policy":"bounded optional interpolation; all requested vertices and times retained","max_lateness_ms":rwi_core::input_trajectory::MAX_LATENESS_MS,"scope":"same native element ancestry and fixed-geometry foreground window; not cross-window drag","physical_motion_takeover_detection":false},"text_limit_utf16":1024,"text_control_characters":false,"scroll_units":"signed wheel units, multiples of 120, +/-1200","verify":["window_title","focused_window","element_value (ValuePattern or bounded TextPattern)","modal"],"capture":"visible single-monitor-contained native window, GDI SDR RGB PNG","spanning_capture":false,"capture_hdr":false,"monitor_effective_dpi":"unavailable; awareness-qualified window DPI only","native_strong_cancellation":false,"native_provider_allocator_hard_limit":false,"cancellation":"cooperative per balanced gesture; no subsequent batch after observed cancel, lease expiry, grant expiry or focus loss; release-only cleanup may follow partial insertion; in-flight native call retains slot/resources","uia_connection_timeout_ms":250,"uia_transaction_timeout_ms":250,"tree_budget":{"nodes":128,"depth":8,"cooperative_ms":1500},"artifact_limits":{"frame_bytes":rwi_core::MAX_FRAME_BYTES,"total_bytes":rwi_core::ARTIFACT_BUDGET,"inline_bytes":rwi_core::INLINE_BYTES},"native_details":self.diagnostics})
+        let current_foreground = desktop::activity::current_foreground_state()
+            .ok()
+            .and_then(|f| serde_json::to_value(f).ok())
+            .unwrap_or(Value::Null);
+        let user_input_recent_seconds = match desktop::activity::seconds_since_user_input() {
+            Some(seconds) => json!(seconds),
+            None => Value::Null,
+        };
+        let mut caps = json!({"checked_context_policy":if self.desktop_policy.is_some(){"native_element"}else{"whole_document"},"activation_authorization":if self.desktop_policy.is_some(){Some("selected-window")}else{None},"lifecycle_preflight":lifecycle_ready,"lifecycle_preflight_contract":"read-only bounded inventory, coverage failure counts/examples and explicit cleanup state; no reservation, launch, activation or input", "application_launch":lifecycle_ready && self.lifecycle_grant.as_ref().is_some_and(|g|!g.launches.is_empty()),"window_activation":lifecycle_ready && self.lifecycle_grant.as_ref().is_some_and(|g|!g.activations.is_empty()),"lifecycle_grant":self.lifecycle_grant,"lifecycle_contract":"exact argv/image/file SHA, native identity, monotonic deadline and lease; launch authorization once per run; complete bounded inventories and native events; no implicit input grants; explicit once-only activation; bind remains read-only","lifecycle_epoch_assurance":"HWND/PID/process creation/class plus scoped WinEvent history; no persistent HWND generation counter; destroy/recreate ambiguity remains fail-closed","backend":"windows-native-rust","execution_arch":std::env::consts::ARCH,"observe":true,"capture_visual":visual::capability(),"discover_windows":true,"bind_owned_popup":true,"semantic_source":"bounded UIA control-view plus authoritative GetFocusedElementBuildCache/root ancestry; cached focus flags diagnostic only","input":self.input_grant.as_ref().is_some_and(|g|g.validate(&self.identity,input::now_ms()).is_ok()) && self.grant_deadline.is_some_and(|d|Instant::now()<d),"input_dispatch":self.input_counters,"revalidation_timings":self.revalidation_timings,"input_grant":self.input_grant,"input_contract":"authorized desktop selection or allocated root/owned dialogs + exact native identity + expiry + lease + foreground (selected window or proven native owner)/runtime-ID/UIPI checks; SendInput count is not goal verification; no auto-focus, clipboard or UIA mutation","pointer_feedback":crate::pointer_feedback::status(),"pointer_drag":{"implemented":true,"button":"left","coordinate_space":"offset_from_grounded_reference_in_device_physical_pixels","max_waypoints":rwi_core::trajectory::MAX_WAYPOINTS,"max_duration_ms":rwi_core::trajectory::MAX_DURATION_MS,"sample_interval_ms":rwi_core::input_trajectory::NATIVE_SAMPLE_INTERVAL_MS,"sampling_policy":"bounded optional interpolation; all requested vertices and times retained","max_lateness_ms":rwi_core::input_trajectory::MAX_LATENESS_MS,"scope":"same native element ancestry and fixed-geometry foreground window; not cross-window drag","physical_motion_takeover_detection":false},"text_limit_utf16":1024,"text_control_characters":false,"scroll_units":"signed wheel units, multiples of 120, +/-1200","verify":["window_title","focused_window","element_value (ValuePattern or bounded TextPattern)","modal"],"capture":"visible single-monitor-contained native window, GDI SDR RGB PNG","spanning_capture":false,"capture_hdr":false,"monitor_effective_dpi":"unavailable; awareness-qualified window DPI only","native_strong_cancellation":false,"native_provider_allocator_hard_limit":false,"cancellation":"cooperative per balanced gesture; no subsequent batch after observed cancel, lease expiry, grant expiry or focus loss; release-only cleanup may follow partial insertion; in-flight native call retains slot/resources","uia_connection_timeout_ms":250,"uia_transaction_timeout_ms":250,"tree_budget":{"nodes":128,"depth":8,"cooperative_ms":1500},"artifact_limits":{"frame_bytes":rwi_core::MAX_FRAME_BYTES,"total_bytes":rwi_core::ARTIFACT_BUDGET,"inline_bytes":rwi_core::INLINE_BYTES},"native_details":self.diagnostics});
+        caps["window_selected"] = json!(self.selected.is_some());
+        caps["current_foreground"] = current_foreground;
+        caps["user_input_recent_seconds"] = user_input_recent_seconds;
+        caps["uipi_precheck"] = json!(true);
+        caps
+    }
+    fn feedback(&mut self, visible: bool, point: Option<[f64; 2]>) -> Result<Value> {
+        self.check_discovery_identity()?;
+        crate::pointer_feedback::set_feedback(visible, point)
+    }
+    fn popups(&mut self, scope: &Scope) -> Result<Vec<rwi_core::Popup>> {
+        self.check_discovery_identity()?;
+        let _dpi = DpiScope::enter()?;
+        desktop::activity::popups_for_scope(scope)
     }
     fn lifecycle_grant(&self) -> Result<rwi_core::lifecycle::LifecycleGrant> {
         if desktop::identity()? != self.identity {
@@ -487,9 +509,15 @@ impl Backend for NativeWindows {
                 "Reference belongs to another native window.",
             ));
         }
+        let deadline = self.grant_deadline.ok_or_else(|| {
+            fault(
+                "input_grant_expired",
+                "Monotonic input grant deadline is missing; obtain a fresh input grant.",
+            )
+        })?;
         input::dispatch(
             &grant,
-            self.grant_deadline.expect("input grant deadline"),
+            deadline,
             &self.identity,
             &window,
             self.foreground_anchor.as_ref(),
@@ -511,6 +539,12 @@ impl Backend for NativeWindows {
             ));
         }
         let w = hwnd(&current.window)?;
+        let epoch = current.native_epoch.as_deref().ok_or_else(|| {
+            fault(
+                "window_epoch_unknown",
+                "Selected window native epoch is unavailable.",
+            )
+        })?;
         let matched = match predicate {
             Predicate::WindowTitle => {
                 if current.title_truncated {
@@ -523,7 +557,7 @@ impl Backend for NativeWindows {
             }
             Predicate::FocusedWindow => current.foreground && expected == current.window,
             Predicate::Modal => {
-                let walk = uia::walk(w, current.pid, current.native_epoch.as_deref().unwrap())?;
+                let walk = uia::walk(w, current.pid, epoch)?;
                 walk.modal
                     .map(|m| m.to_string() == expected)
                     .ok_or_else(|| {
@@ -536,7 +570,7 @@ impl Backend for NativeWindows {
             Predicate::ElementValue => uia::value_matches(
                 w,
                 current.pid,
-                current.native_epoch.as_deref().unwrap(),
+                epoch,
                 scope.element.as_deref().ok_or_else(|| {
                     fault("element_required", "Use exact observed UIA runtime ID.")
                 })?,

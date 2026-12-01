@@ -79,8 +79,13 @@ impl NativeWindows {
         self.selected = Some(current.clone());
         self.selected_catalog_id = self.catalog_id.clone();
         self.diagnostics = Value::Null;
+        let target_security = desktop::integrity::inspect_target_process(current.pid);
+        let window_hierarchy = hwnd(&current.window)
+            .ok()
+            .map(|h| desktop::activity::window_hierarchy_facts(h, &current))
+            .unwrap_or(Value::Null);
         Ok(
-            json!({"bound":current,"relation":s.relation,"input":self.input_grant.is_some(),"next":"Observe this exact window; prior frames/references invalidated. Keyboard input requires the exact focused UIA element."}),
+            json!({"bound":current,"relation":s.relation,"input":self.input_grant.is_some(),"target_security":target_security,"window_hierarchy":window_hierarchy,"next":"Observe this exact window; prior frames/references invalidated."}),
         )
     }
 }

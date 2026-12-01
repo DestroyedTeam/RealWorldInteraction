@@ -8,7 +8,9 @@ pub(super) use rwi_pointer::{material, motion};
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]
-pub(crate) use native::{Gesture, capture_status, start, status, stop, suspend_capture};
+pub(crate) use native::{
+    Gesture, capture_status, set_feedback, start, status, stop, suspend_capture,
+};
 
 /// Own exactly one release action, including early errors and unwind paths.
 pub(super) struct ReleaseOnce<T> {

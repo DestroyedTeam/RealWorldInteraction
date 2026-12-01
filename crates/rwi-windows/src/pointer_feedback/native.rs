@@ -51,6 +51,7 @@ struct Model {
     max_raster_ms: f64,
     native_label: bool,
     anchor: Option<Anchor>,
+    hidden_by_user: bool,
     phase: Option<Phase>,
     shutdown: bool,
     service_started: bool,
@@ -172,6 +173,7 @@ impl Gesture {
             expires: Instant::now() + Duration::from_millis(HIGHLIGHT_MS),
         });
         model.gate.changed();
+        model.hidden_by_user = false;
         model.updates += 1;
         shared.changed.notify_all();
     }
@@ -277,6 +279,67 @@ pub(crate) fn stop() {
     }
 }
 
+/// Visual-only explicit pointer feedback control. Never moves the OS cursor,
+/// activates a window, or injects input.
+pub(crate) fn set_feedback(visible: bool, point: Option<[f64; 2]>) -> Result<serde_json::Value> {
+    if visible {
+        let Some(point) = point else {
+            return Err(fault(
+                "invalid_arguments",
+                "Visible pointer feedback requires finite desktop coordinates [x, y].",
+            ));
+        };
+        if !point.iter().all(|v| v.is_finite()) {
+            return Err(fault(
+                "invalid_arguments",
+                "Pointer feedback coordinates must be finite.",
+            ));
+        }
+        let shared = presenter().ok_or_else(|| {
+            fault(
+                "pointer_feedback_unavailable",
+                "The device pointer feedback presenter thread is unavailable.",
+            )
+        })?;
+        let raw = Anchor {
+            point: [point[0].round() as i32, point[1].round() as i32],
+            dpi: normalize_dpi(unsafe { GetDpiForWindow(GetForegroundWindow()) }),
+        };
+        let clamped = clamp_anchor(raw).ok_or_else(|| {
+            fault(
+                "pointer_feedback_offscreen",
+                "No monitor found for the requested pointer feedback coordinates.",
+            )
+        })?;
+        let mut model = shared.lock();
+        if model.stopped || model.shutdown {
+            return Err(fault(
+                "pointer_feedback_stopped",
+                "The pointer feedback presenter has stopped.",
+            ));
+        }
+        model.hidden_by_user = false;
+        model.anchor = Some(clamped);
+        model.motion.sample(
+            [f64::from(clamped.point[0]), f64::from(clamped.point[1])],
+            clamped.dpi,
+            false,
+            shared.origin.elapsed().as_secs_f64() * 1000.,
+        );
+        model.gate.changed();
+        model.updates += 1;
+        shared.changed.notify_all();
+    } else if let Some(Ok(shared)) = PRESENTER.get() {
+        let mut model = shared.lock();
+        model.hidden_by_user = true;
+        model.event = None;
+        model.motion.cancel();
+        model.gate.changed();
+        shared.changed.notify_all();
+    }
+    Ok(status())
+}
+
 fn cursor_anchor() -> Option<Anchor> {
     let mut cursor = POINT::default();
     unsafe { GetCursorPos(&mut cursor) }.ok()?;
@@ -367,7 +430,7 @@ fn run(shared: &Shared) -> std::result::Result<(), String> {
             prefs = Preferences::read();
             preferences_at = Instant::now();
         }
-        let (revision, event, anchor, suspended, motion, input) = {
+        let (revision, event, anchor, suspended, hidden_by_user, motion, input) = {
             let m = shared.lock();
             if m.shutdown {
                 return Ok(());
@@ -377,6 +440,7 @@ fn run(shared: &Shared) -> std::result::Result<(), String> {
                 m.event.clone(),
                 m.anchor,
                 m.gate.suspended != 0,
+                m.hidden_by_user,
                 m.motion.clone(),
                 m.updates,
             )
@@ -402,7 +466,11 @@ fn run(shared: &Shared) -> std::result::Result<(), String> {
         if active.is_none_or(|(_, p)| p == Phase::Idle) && frame.phase != Phase::Idle {
             frame = Frame::idle();
         }
-        let display = if suspended { None } else { anchor };
+        let display = if suspended || hidden_by_user {
+            None
+        } else {
+            anchor
+        };
         let (visible, submitted) = if let Some(anchor) = display {
             let submitted = window
                 .present(anchor, frame, prefs.style())

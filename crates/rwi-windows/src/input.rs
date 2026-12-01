@@ -62,6 +62,7 @@ pub(crate) fn dispatch(
             "Only the granted root and native-owned dialogs may receive input.",
         ));
     }
+    desktop::integrity::require_uipi_compatible(window.pid)?;
     let scope = InputScope::new(
         desktop::hwnd(&window.window)?,
         window.pid,
@@ -308,11 +309,16 @@ impl Sink for NativeSink<'_> {
     }
 }
 
-fn physical_input_clear(owned_left: bool) -> Result<()> {
+pub(crate) fn physical_input_clear(owned_left: bool) -> Result<()> {
     // Do not cancel, release or otherwise alter keys held by the user. Escape
     // additionally provides a local stop signal without registering a hotkey.
+    let primary_mouse_vk = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+        2
+    } else {
+        1
+    };
     for key in 1..=254 {
-        if key == 1 && owned_left {
+        if key == primary_mouse_vk && owned_left {
             continue;
         }
         if unsafe { GetAsyncKeyState(key) } < 0 {
@@ -322,7 +328,7 @@ fn physical_input_clear(owned_left: bool) -> Result<()> {
             ));
         }
     }
-    if owned_left && unsafe { GetAsyncKeyState(1) } >= 0 {
+    if owned_left && unsafe { GetAsyncKeyState(primary_mouse_vk) } >= 0 {
         return Err(fault(
             "drag_button_state_changed",
             "The injected left button is no longer held; stop the path and release only.",
@@ -331,23 +337,27 @@ fn physical_input_clear(owned_left: bool) -> Result<()> {
     Ok(())
 }
 
-fn key(vk: u16, unicode: Option<u16>, up: bool) -> INPUT {
+pub(crate) fn key(vk: u16, unicode: Option<u16>, up: bool) -> INPUT {
     let mut flags = if up {
         KEYEVENTF_KEYUP
     } else {
         KEYBD_EVENT_FLAGS(0)
     };
-    if unicode.is_some() {
+    let scan = if let Some(unit) = unicode {
         flags |= KEYEVENTF_UNICODE;
-    } else if [0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e, 0x5b].contains(&vk) {
-        flags |= KEYEVENTF_EXTENDEDKEY;
-    }
+        unit
+    } else {
+        if [0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e, 0x5b].contains(&vk) {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) as u16 }
+    };
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(if unicode.is_some() { 0 } else { vk }),
-                wScan: unicode.unwrap_or(0),
+                wScan: scan,
                 dwFlags: flags,
                 time: 0,
                 dwExtraInfo: 0,

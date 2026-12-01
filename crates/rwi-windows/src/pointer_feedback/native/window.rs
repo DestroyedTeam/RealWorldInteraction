@@ -88,7 +88,10 @@ impl Window {
             ..Default::default()
         };
         if unsafe { RegisterClassW(&class) } == 0 {
-            return Err(windows::core::Error::from_thread());
+            let err = windows::core::Error::from_thread();
+            if err.code() != ERROR_CLASS_ALREADY_EXISTS.to_hresult() {
+                return Err(err);
+            }
         }
         let hwnd = unsafe {
             CreateWindowExW(

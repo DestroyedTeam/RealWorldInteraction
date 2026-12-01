@@ -39,14 +39,18 @@ impl NativeWindows {
             Some(r) => crate::scoped_region(rectangle, r)?,
             None => rectangle,
         };
-        let epoch = before.native_epoch.as_deref().unwrap();
+        let epoch = before.native_epoch.as_deref().ok_or_else(|| {
+            fault(
+                "window_epoch_unknown",
+                "Selected window native epoch is unavailable; discover and bind again.",
+            )
+        })?;
+        let target_hwnd = hwnd(&before.window)?;
         let semantic_read = match semantic_scope {
-            crate::revalidation::Scope::FullTree => {
-                uia::walk(hwnd(&before.window)?, before.pid, epoch)
-            }
-            crate::revalidation::Scope::RootIdentity => uia::root_identity(hwnd(&before.window)?),
+            crate::revalidation::Scope::FullTree => uia::walk(target_hwnd, before.pid, epoch),
+            crate::revalidation::Scope::RootIdentity => uia::root_identity(target_hwnd),
             crate::revalidation::Scope::TargetElement => uia::revalidate_target(
-                hwnd(&before.window)?,
+                target_hwnd,
                 before.pid,
                 epoch,
                 target.ok_or_else(|| {
@@ -149,7 +153,12 @@ impl NativeWindows {
                     &foreground,
                     before.enabled,
                 ))
-                .unwrap()
+                .map_err(|_| {
+                    fault(
+                        "native_epoch_encoding_failed",
+                        "Native binding epoch serialization failed.",
+                    )
+                })?
                 .as_bytes(),
             ),
         };
@@ -164,11 +173,14 @@ impl NativeWindows {
             })
             .unwrap_or_default();
         self.foreground_anchor = foreground.anchor.clone();
+        let target_security = desktop::integrity::inspect_target_process(before.pid);
+        let window_hierarchy = desktop::activity::window_hierarchy_facts(target_hwnd, &before);
         let mutation_ready = self.input_grant.as_ref().is_some_and(|g| g.allows(&before))
             && foreground.anchor.is_some()
             && before.enabled
+            && target_security.uipi_blocked != Some(true)
             && uia_details["status"] == "available";
-        self.diagnostics = json!({"window":before,"input_foreground":foreground,"displays":displays,"focused_element_ids":focused_element_ids,"uia":uia_details,"capture_timing":timing,"capture_backend":"GetDC desktop / CreateDIBSection / BitBlt SRCCOPY|CAPTUREBLT / GdiFlush","capture_scope":"visible desktop pixels; other occlusion remains visible; RWI feedback is quiesced during grounding capture", "capture_bounds_source":if before.dwm_visible_frame.is_some(){"DWM_EXTENDED_FRAME_BOUNDS in global physical pixels; NOT a PrintWindow buffer"}else{"GetWindowRect in PMv2 physical pixels"},"content_fidelity":"8-bit SDR; HDR/protected-content/cursor fidelity unavailable","native_window_epoch_assurance":"HWND + PID + process creation + class; UIA root runtime when available. No WinEvent generation tracking","physical_host_guest_mapping":"not attested inside Windows; external input grant records configured VM route separately","input_grant":self.input_grant});
+        self.diagnostics = json!({"window":before,"target_security":target_security,"window_hierarchy":window_hierarchy,"input_foreground":foreground,"displays":displays,"focused_element_ids":focused_element_ids,"uia":uia_details,"capture_timing":timing,"capture_backend":"GetDC desktop / CreateDIBSection / BitBlt SRCCOPY|CAPTUREBLT / GdiFlush","capture_scope":"visible desktop pixels; other occlusion remains visible; RWI feedback is quiesced during grounding capture", "capture_bounds_source":if before.dwm_visible_frame.is_some(){"DWM_EXTENDED_FRAME_BOUNDS in global physical pixels; NOT a PrintWindow buffer"}else{"GetWindowRect in PMv2 physical pixels"},"content_fidelity":"8-bit SDR; HDR/protected-content/cursor fidelity unavailable","native_window_epoch_assurance":"HWND + PID + process creation + class; UIA root runtime when available. No WinEvent generation tracking","physical_host_guest_mapping":"not attested inside Windows; external input grant records configured VM route separately","input_grant":self.input_grant});
         Ok(Scene{identity:self.identity.clone(),assurance:"native-attested".into(),binding:Some(binding),mutation_ready,blocked:Some(!before.enabled || foreground.anchor.is_none()),image_size:[rectangle.width,rectangle.height],pixel_to_desktop:Some([1.,0.,0.,1.,f64::from(rectangle.x),f64::from(rectangle.y)]),elements,captured_unix_ms:SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,atomicity:"bounded UIA walk/GDI pre-post checks; input rechecks native focus/identity per balanced gesture; no atomic window-scoped SendInput or compositor transaction".into(),image_normalization:format!("top-down BGRA BI_RGB to RGB PNG; alpha discarded; physical pixels, no scaling; modal={modal:?}"),png})
     }
 }

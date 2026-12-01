@@ -27,6 +27,7 @@ mod input;
 #[cfg(any(windows, test))]
 mod input_plan;
 #[cfg(any(windows, test))]
+mod integrity_policy;
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]

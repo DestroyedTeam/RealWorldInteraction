@@ -68,9 +68,21 @@ impl NativeWindows {
         checkpoint("windows_visual_encoded")?;
         let sx = f64::from(rectangle.width) / f64::from(image_size[0]);
         let sy = f64::from(rectangle.height) / f64::from(image_size[1]);
+        let process_created = before.process_created.ok_or_else(|| {
+            fault(
+                "visual_native_identity_unavailable",
+                "Exact process birth time is unavailable.",
+            )
+        })?;
+        let native_epoch = before.native_epoch.clone().ok_or_else(|| {
+            fault(
+                "visual_native_identity_unavailable",
+                "Exact native window epoch is unavailable.",
+            )
+        })?;
         Ok(VisualCapture {
             identity: self.identity.clone(),
-            window: rwi_core::lifecycle::WindowIdentity { window: before.window.clone(), pid: before.pid, process_created: before.process_created.expect("validated native tuple"), native_epoch: before.native_epoch.clone().expect("validated native epoch") },
+            window: rwi_core::lifecycle::WindowIdentity { window: before.window.clone(), pid: before.pid, process_created, native_epoch },
             source_rect: VisualRect { x: rectangle.x, y: rectangle.y, width: rectangle.width, height: rectangle.height },
             source_pixel_size: [rectangle.width, rectangle.height],
             image_size, visual_to_desktop: [sx,0.,0.,sy,f64::from(rectangle.x)+(sx-1.)/2.,f64::from(rectangle.y)+(sy-1.)/2.],

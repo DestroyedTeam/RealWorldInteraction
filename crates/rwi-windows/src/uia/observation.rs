@@ -80,7 +80,9 @@ impl<'a> Reader<'a> {
                         match bounded_document_value(e) {
                             Ok(value) => {
                                 value_revision = Some(digest(value.as_bytes()));
-                                self.documents.push(id.as_deref().unwrap(), &value);
+                                if let Some(elem_id) = id.as_deref() {
+                                    self.documents.push(elem_id, &value);
+                                }
                             }
                             Err(error)
                                 if matches!(

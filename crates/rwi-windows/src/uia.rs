@@ -401,9 +401,14 @@ pub fn value_matches(w: HWND, pid: u32, epoch: &str, wanted: &str, expected: &st
     let client = Client::new()?;
     let root = client.root(w)?;
     let start = Instant::now();
-    let mut stack = vec![(root.clone(), 0usize)];
+    let mut stack = vec![(root.clone(), 0usize, true)];
+    // Check the authoritative focused element first (matching walk()), so deep
+    // focused editors remain verifiable even beyond the bounded walk depth.
+    if let Ok(focused) = focus::read(&client, &root) {
+        stack.push((focused.element, 0, false));
+    }
     let mut count = 0;
-    while let Some((e, depth)) = stack.pop() {
+    while let Some((e, depth, traverse)) = stack.pop() {
         checkpoint("uia_value_oracle")?;
         count += 1;
         if count > 128 || start.elapsed() > Duration::from_millis(1500) {
@@ -446,15 +451,18 @@ pub fn value_matches(w: HWND, pid: u32, epoch: &str, wanted: &str, expected: &st
             client.under_root(&root, &e)?;
             return Ok(actual.len() <= 16384 && actual == expected);
         }
+        if !traverse {
+            continue;
+        }
         if depth != 0
             && let Some(s) = client.related(&e, 1)?
         {
-            stack.push((s, depth));
+            stack.push((s, depth, true));
         }
         if depth < 8
             && let Some(c) = client.related(&e, 0)?
         {
-            stack.push((c, depth + 1));
+            stack.push((c, depth + 1, true));
         }
     }
     Err(fault(
