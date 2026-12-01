@@ -1,3 +1,18 @@
+<!-- RWI_WINDOWS_ARM64_PARITY_2026_12_01 -->
+## 当前进展（Windows ARM64 独立分支 `feat/rwi-windows-arm64-parity`，2026-12-01）
+
+- **隔离开发边界**：全部 Windows ARM64 改动在独立 worktree（分支 `feat/rwi-windows-arm64-parity`，基线 `origin/main` @ `c6b68ec`）完成，未改动根工作区（macOS 线）与 `win11-vm`（`10.211.55.3:45128`）上运行中的生产代理/证书/配对配置。
+- **已落地功能（6 个独立提交）**：
+  1. 合入并交叉验证 Windows 原生 ACL 证书续期与内容寻址 v2 升级包（`rwi-link-trust` / `rwi-windows` / `rwi-agent`）。
+  2. 新增 UIPI 完整性级别与进程架构（`IsWow64Process2`）预检（提权目标派发前 fail-closed `uipi_integrity_mismatch`）、`current_foreground` / `user_input_recent_seconds` 实时遥测、`window_hierarchy` / `Backend::popups()` 模态与拥有弹窗盘点、`Backend::feedback()` 指针指示层、硬件扫描码（`MapVirtualKeyW`）及 `SM_SWAPBUTTON` / `EnumWindows(1024)` / `value_matches` 修复。
+  3. 升级 UIA 语义树（512 节点 / 深度 32 / 2500ms、可读角色名、5 种模式动作、`selected`/`description`/`value`/模态态）与遮挡/后台窗口 `PrintWindow(PW_RENDERFULLCONTENT)` 截屏 + `>99.5%` 黑帧守卫。
+  4. 实现后台优先 UIA 模式执行（`UIAInvoke`/`UIAToggle`/`UIAExpandCollapse`/`UIASelect`/`UIAScrollIntoView`）、`computer.focus_element`、`computer.set_text`、`computer.reveal`（含 `UIAScrollIntoView`）及 `rwi-agent` 无持键栅栏证明。
+  5. 实现显式前台升级与窗口控制：`computer.focus_window` / `computer.bring_to_front`（单次 `SetForegroundWindow`，零 `AttachThreadInput` 绕过）、`computer.hotkey`（平衡 `SendInput` 组合键 + UIPI 预检 + SAS 硬拒绝）、`computer.hover`（`MovePointer` 无点击移动）、`computer.move_window`（`SWP_NOACTIVATE` 跨屏移动）与 `rwi-agent` 如实能力广告。
+  6. 在 `.github/workflows/ci.yml` 增加 `aarch64-pc-windows-msvc` 目标编译检查，并交付审计与对齐报告。
+- **诚实未完成项**：`computer.live`、`computer.attach_window`/`detach_window`、`computer.select_window_local`、`drag_between`、Windows WGC 独占面采集兜底均保持诚实 `implemented: false` / `capability_unavailable`；尚未在 `win11-vm` 覆盖生产代理并跑实机时间序列验收（待用户授权部署窗口期）。
+
+报告：[Windows ARM64 实战复盘、横评与对齐报告](./windows-arm64-parity-audit-2026-12-01.md)。
+
 <!-- RWI_CROSS_HARNESS_AND_MACOS_FOLLOWUPS_2026_12 -->
 ## 跨项目实战审计与 macOS/MCP/Windows 体验与稳定性收口（2026-12-01）
 
