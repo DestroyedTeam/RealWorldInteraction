@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
-from package_rwi_plugin import package, NAME
+from package_rwi_plugin import package, package_mcp_json, NAME
 
 
 class PackagingTests(unittest.TestCase):
@@ -75,6 +75,36 @@ class PackagingTests(unittest.TestCase):
         self.assertNotEqual(first["env"], second["env"])
         self.assertEqual(first["command"], second["command"])
         self.assertEqual(first["args"], second["args"])
+
+    def test_mcp_json_is_host_neutral_and_avoids_stale_env_hash(self):
+        out = self.root / "mcp_config.json"
+        result = package_mcp_json(self.binary, self.profile, out)
+        self.assertEqual(result["format"], "mcp-json")
+        self.assertFalse(result["credentials_copied"])
+        self.assertFalse(result["runtime_started"])
+        expected_hash = hashlib.sha256(self.binary.read_bytes()).hexdigest()
+        self.assertEqual(result["binary_sha256"], expected_hash)
+        parsed = json.loads(out.read_text())
+        self.assertEqual(list(parsed["mcpServers"]), ["real_world_interaction"])
+        server = parsed["mcpServers"]["real_world_interaction"]
+        self.assertEqual(server["command"], str(self.binary))
+        self.assertEqual(server["args"], ["--profile", str(self.profile)])
+        self.assertNotIn("env", server)
+        self.assertNotIn(b"DO_NOT_COPY_PROFILE_CONTENTS", out.read_bytes())
+
+    def test_mcp_json_requires_replace_preserves_backup_and_rejects_symlinks(self):
+        out = self.root / "mcp_config.json"
+        package_mcp_json(self.binary, self.profile, out)
+        with self.assertRaises(ValueError):
+            package_mcp_json(self.binary, self.profile, out)
+        replaced = package_mcp_json(self.binary, self.profile, out, replace=True)
+        self.assertTrue(Path(replaced["backup"]).is_file())
+        link = self.root / "link.json"
+        link.symlink_to(out)
+        with self.assertRaises(ValueError):
+            package_mcp_json(self.binary, self.profile, link, replace=True)
+        with self.assertRaises(ValueError):
+            package_mcp_json(self.binary, self.profile, self.profile, replace=True)
 
 
 if __name__ == "__main__":

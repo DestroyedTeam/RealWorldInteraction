@@ -13,8 +13,12 @@ struct KeyboardFixture {
     fail_after: bool,
     known_counter: bool,
     supported: bool,
+    retained: Option<crate::post_evidence::KeyboardDispatch>,
 }
 impl Backend for KeyboardFixture {
+    fn take_keyboard_dispatch(&mut self) -> Option<crate::post_evidence::KeyboardDispatch> {
+        self.retained.take()
+    }
     fn identity(&self) -> Identity {
         self.app.identity()
     }
@@ -49,6 +53,18 @@ impl Backend for KeyboardFixture {
             return Err(fault("unsupported_key", "no send"));
         }
         self.effects.fetch_add(2, Ordering::SeqCst);
+        let mut trace =
+            crate::post_evidence::KeyboardDispatch::new("foreground_system", "mock_post");
+        for event_type in [10, 11] {
+            trace.record_returned(crate::post_evidence::KeyPost {
+                event_type,
+                keycode: 48,
+                flags: "1048576".into(),
+                source_state_id: -2,
+                timing: crate::post_evidence::PostTiming::around(100, || 0, || {}),
+            });
+        }
+        self.retained = Some(trace);
         if self.fail_after {
             return Err(fault("fixture_partial_error", "effect unknown; no replay"));
         }
@@ -91,6 +107,7 @@ impl Harness {
                         fail_after,
                         known_counter,
                         supported,
+                        retained: None,
                     }),
                 )
                 .unwrap();
@@ -385,4 +402,22 @@ fn hotkey_grounding_metadata_catalog_retains_guards_and_names_fresh_grounding() 
             .is_some()
     );
     assert!(definition.writes);
+}
+
+#[test]
+fn f413_global_key_trace_is_durable_on_return_and_partial_error_and_never_replayed() {
+    for partial in [false, true] {
+        let mut h = Harness::new(partial, true, true);
+        let lease = h.engine.claim("desktop", 60000).unwrap();
+        let first = h.send(&lease, "key-evidence-once", "cmd+tab").unwrap();
+        let trace = first["receipt"]["keyboard_dispatch"].clone();
+        assert_eq!(trace["posted_events"], 2);
+        assert_eq!(trace["events"][0]["keycode"], 48);
+        assert_eq!(trace["receiver_effect"], "unobserved");
+        assert_eq!(first["receipt"]["goal_verified"], false);
+        let again = h.send(&lease, "key-evidence-once", "cmd+tab").unwrap();
+        assert_eq!(again["receipt"]["keyboard_dispatch"], trace);
+        assert_eq!(h.attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(h.effects.load(Ordering::SeqCst), 2);
+    }
 }

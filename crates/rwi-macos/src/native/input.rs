@@ -7,6 +7,7 @@ pub(crate) use drag::NATIVE_SAMPLE_INTERVAL_MS;
 mod continuation;
 mod dispatch;
 mod mouse_gesture;
+mod pointer_dispatch;
 mod request;
 use request::native_action_request;
 mod pointer_surface;
@@ -29,6 +30,8 @@ impl NativeMac {
         value: Option<&str>,
     ) -> Result<Option<bool>> {
         self.text_effect = None;
+        self.pointer_dispatch = None;
+        self.keyboard_dispatch = None;
         if !self.allow_input {
             return Err(fault(
                 "input_not_enabled",
@@ -182,6 +185,10 @@ impl NativeMac {
         // Keep it in the effect counter; prove separately whether the caller's
         // requested event sequence was reached before a returned failure.
         let requested_input_before = counter.load(std::sync::atomic::Ordering::Acquire);
+        let mut pointer_posts: Option<rwi_core::pointer_dispatch::PointerDispatch> = None;
+        let click_started = Instant::now();
+        let mut key_posts =
+            rwi_core::post_evidence::KeyboardDispatch::new("background_window", "CGEventPostToPid");
         let result = (|| {
             match intent {
                 Intent::DragBetween(_) => {
@@ -295,13 +302,30 @@ impl NativeMac {
                                 |prepared| prepared.post(),
                             )?;
                         } else {
+                            let trace = pointer_posts.get_or_insert_with(
+                                rwi_core::pointer_dispatch::PointerDispatch::background_window,
+                            );
                             sequence.pair(
                                 expected,
                                 target,
                                 &counter,
                                 (press, release),
                                 |first| self.read_input_batch(first, expected, target, intent),
-                                |e| crate::background::deliver_pointer(e, &delivery, target.point),
+                                |e| {
+                                    crate::background::prepare_pointer(e, &delivery, target.point);
+                                    let timing = post_evidence::timed(e, click_started, || {
+                                        crate::activity::record_cg_event_post(
+                                            crate::activity::PostScope::CombinedOnly,
+                                            e,
+                                            || e.post_to_pid(delivery.pid as libc::pid_t),
+                                        )
+                                    });
+                                    trace.record_returned(pointer_dispatch::sample_with_timing(
+                                        e,
+                                        click_started,
+                                        Some(timing),
+                                    ));
+                                },
                             )?;
                         }
                     }
@@ -318,18 +342,26 @@ impl NativeMac {
                             &counter,
                             (down, up),
                             |first| self.read_input_batch(first, expected, target, intent),
-                            |e| crate::background::deliver_key(e, &delivery),
+                            |e| {
+                                crate::background::prepare_key(e, &delivery);
+                                post_evidence::key(&mut key_posts, e, click_started, || {
+                                    crate::activity::record_cg_event_post(
+                                        crate::activity::PostScope::CombinedOnly,
+                                        e,
+                                        || e.post_to_pid(delivery.pid as libc::pid_t),
+                                    )
+                                });
+                            },
                         )?;
                     }
                 }
                 Intent::KeyChord => {
                     self.dispatch_key_input(
-                        expected,
-                        target,
-                        intent,
+                        (expected, target, intent),
                         &mut sequence,
                         &delivery,
                         key_input.expect("validated key input"),
+                        (&mut key_posts, click_started),
                     )?;
                 }
                 Intent::Scroll => {
@@ -373,13 +405,23 @@ impl NativeMac {
             // CGEventPost returns void: native dispatch is not an OS effect acknowledgement.
             Ok(None)
         })();
+        self.pointer_dispatch = pointer_posts.filter(|trace| !trace.events.is_empty());
+        self.keyboard_dispatch = (key_posts.posted_events > 0).then_some(key_posts);
         self.record_text_effect(text_witness, result.is_ok());
         result.map_err(|error| {
-            dispatch::preparation_only_failure(
+            let requested_input_after = counter.load(std::sync::atomic::Ordering::Acquire);
+            let error = dispatch::preparation_only_failure(
                 error,
                 receiver_prepared,
                 requested_input_before,
-                counter.load(std::sync::atomic::Ordering::Acquire),
+                requested_input_after,
+            );
+            dispatch::balanced_sequence_stopped_failure(
+                error,
+                matches!(intent, Intent::DoubleClick | Intent::Text),
+                sequence.completed_pairs(),
+                requested_input_before,
+                requested_input_after,
             )
         })
     }
@@ -473,110 +515,8 @@ impl NativeMac {
         )
     }
 }
-fn require_surface_action(
-    semantic_only: bool,
-    intent: &Intent,
-    native_action: Option<&str>,
-) -> Result<()> {
-    if semantic_only && (!matches!(intent, Intent::Click) || native_action.is_none()) {
-        return Err(fault(
-            "semantic_action_required",
-            "A logical AX dialog accepts only an explicit advertised native action; no pixel, keyboard or synthetic-window substitution.",
-        ));
-    }
-    Ok(())
-}
-
-// The capture fingerprint excludes the compositor's bottom one-point fringe.
-// Keep synthetic clicks/scrolls and the entire drag path out of that region;
-// exact advertised AX actions retain their separate native-element grounding.
-fn validate_capture_fringe(frame: Rect, point: [f64; 2], intent: &Intent) -> Result<()> {
-    let allowed = |p: [f64; 2]| frame.contains(p) && p[1] < frame.y + frame.h - 1.0;
-    let valid = allowed(point)
-        && match intent {
-            Intent::Drag(path) => path
-                .waypoints
-                .iter()
-                .all(|w| allowed([point[0] + w.offset[0], point[1] + w.offset[1]])),
-            _ => true,
-        };
-    if valid {
-        Ok(())
-    } else {
-        Err(fault(
-            "capture_fringe_not_grounded",
-            "Synthetic pointer input must stay inside the window and above its excluded one-point compositor border; no input sent.",
-        ))
-    }
-}
-
-fn validate_batch_scene(
-    identity: &Identity,
-    expected: &Binding,
-    target: &Resolved,
-    now: &Scene,
-) -> Result<()> {
-    // Native identity is outside Binding. Do not compare pixel anchors in a
-    // replaced native session merely to build a diagnostic. Semantic grounding
-    // retains its prior diagnostic value while the identity guard still rejects.
-    let pixel_identity_changed = &now.identity != identity && target.scope.element.is_none();
-    let (grounded, local_pixel_diagnostic, red_marker_diagnostic) = if pixel_identity_changed {
-        (false, None, None)
-    } else {
-        rwi_core::evaluate_grounding(expected, now, target)
-    };
-    if &now.identity != identity || !grounded || !now.mutation_ready || now.blocked != Some(false) {
-        let mut error = fault(
-            "stale_reference",
-            "The first requested input batch failed its final native recheck; inspect fresh state, never replay.",
-        );
-        let mut diagnostic = match &now.binding {
-            Some(binding) => serde_json::json!({
-                "scope_changed": expected.scope != binding.scope,
-                "focus_changed": expected.focus_window != binding.focus_window,
-                "layout_changed": expected.layout != binding.layout,
-                "native_epoch_changed": expected.native_epoch != binding.native_epoch,
-                "mutation_context_changed": expected.mutation_context != binding.mutation_context,
-                "content_changed": expected.content != binding.content
-            }),
-            None => serde_json::json!({"binding_missing": true}),
-        };
-        diagnostic["stage"] = serde_json::json!("macos_first_input_batch");
-        diagnostic["identity_changed"] = serde_json::json!(&now.identity != identity);
-        diagnostic["grounding_matches"] = serde_json::json!(grounded);
-        diagnostic["reference_kind"] = serde_json::json!(if target.scope.element.is_some() {
-            "element"
-        } else {
-            "pixel"
-        });
-        diagnostic["local_pixel_anchor_available"] =
-            serde_json::json!(target.pixel_anchor.is_some());
-        diagnostic["mutation_ready"] = serde_json::json!(now.mutation_ready);
-        diagnostic["blocked"] = serde_json::json!(now.blocked);
-        if !grounded && target.scope.element.is_none() {
-            // Reuse the comparator result for this exact fresh scene. A missing
-            // comparison is unknown/skipped, never a local-pixel match or ticket.
-            let anchor_comparison_skipped = local_pixel_diagnostic.is_none()
-                && red_marker_diagnostic.is_none()
-                && (target.pixel_anchor.is_some() || target.red_marker_anchor.is_some());
-            if let Some(local) = local_pixel_diagnostic {
-                diagnostic["local_pixel_anchor"] = local;
-            }
-            if let Some(marker) = red_marker_diagnostic {
-                diagnostic["red_marker_cluster_anchor"] = marker;
-            }
-            if pixel_identity_changed {
-                diagnostic["pixel_comparison_skipped"] = serde_json::json!("identity_changed");
-            } else if anchor_comparison_skipped {
-                diagnostic["pixel_comparison_skipped"] =
-                    serde_json::json!("native_binding_changed");
-            }
-        }
-        error.diagnostic = Some(Box::new(diagnostic));
-        return Err(error);
-    }
-    Ok(())
-}
+mod batch_guard;
+use batch_guard::{require_surface_action, validate_batch_scene, validate_capture_fringe};
 
 #[cfg(test)]
 mod tests;

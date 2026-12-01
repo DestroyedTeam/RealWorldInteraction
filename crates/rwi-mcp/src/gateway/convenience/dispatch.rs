@@ -41,8 +41,13 @@ impl Gateway {
                 result.data = compact_window_local_reply(&result.data, reference);
             } else if name == "computer.bring_to_front" {
                 result.data = compact_bring_to_front_reply(&result, reference);
+            } else if name == "computer.press_hotkey" {
+                result.data = compact_press_hotkey_reply(&result, reference);
             } else if compactable_receipt(&result)
-                && !matches!(name, "computer.snapshot" | "computer.controls")
+                && !matches!(
+                    name,
+                    "computer.snapshot" | "computer.controls" | "computer.wait_for"
+                )
             {
                 result.data = compact_action_reply(&result.data, reference);
             } else {
@@ -139,6 +144,55 @@ impl Gateway {
                     Err(error) => return invalid(&error.to_string()),
                 };
                 bring_to_front(args, call).await
+            }
+            "computer.press_hotkey" => {
+                let args = match serde_json::from_value::<PressHotkeyArgs>(args) {
+                    Ok(args) => args,
+                    Err(error) => return invalid(&error.to_string()),
+                };
+                if let Err(error) = validate_press_hotkey(&args) {
+                    return error;
+                }
+                let device_id = if args.expected_foreground.is_none() {
+                    match self.route_id("computer.hotkey", &json!({"target": args.target})) {
+                        Ok(device_id) => Some(device_id),
+                        Err(error) => return error,
+                    }
+                } else {
+                    None
+                };
+                press_hotkey(args, device_id, call).await
+            }
+            "computer.wait_for" => {
+                let args = match serde_json::from_value::<WaitForArgs>(args) {
+                    Ok(args) => args,
+                    Err(error) => return invalid(&error.to_string()),
+                };
+                if let Err(error) = validate_wait_for(&args) {
+                    return error;
+                }
+                let resolved_device_id = match (&args.device_id, &args.target, &args.condition) {
+                    (None, Some(target), WaitCondition::Foreground { .. })
+                        if !target.is_empty() =>
+                    {
+                        match self.route_id("computer.observe", &json!({"target": target})) {
+                            Ok(device_id) => Some(device_id),
+                            Err(error) => return error,
+                        }
+                    }
+                    _ => None,
+                };
+                let cancel = context.ct.clone();
+                let sleep = move |delay: std::time::Duration| {
+                    let cancel = cancel.clone();
+                    async move {
+                        tokio::select! {
+                            _ = cancel.cancelled() => false,
+                            _ = tokio::time::sleep(delay) => true,
+                        }
+                    }
+                };
+                wait_for(args, resolved_device_id, call, sleep).await
             }
             "computer.controls" => {
                 let a = match serde_json::from_value::<ControlsArgs>(args) {

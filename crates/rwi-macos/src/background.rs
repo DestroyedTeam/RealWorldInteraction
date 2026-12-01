@@ -51,7 +51,7 @@ pub(crate) fn activate_background_window(pid: u32, window: u32) -> bool {
     event.post_to_pid(pid as libc::pid_t);
     true
 }
-const TARGET_WINDOW_NUMBER_FIELD: u32 = 51;
+pub(crate) const TARGET_WINDOW_NUMBER_FIELD: u32 = 51;
 #[derive(Clone, Copy)]
 pub(crate) struct Delivery {
     pub pid: u32,
@@ -64,15 +64,19 @@ pub(crate) fn pointer_delivery_available() -> bool {
 pub(crate) fn window_local(desktop_point: [f64; 2], frame: Rect) -> [f64; 2] {
     [desktop_point[0] - frame.x, desktop_point[1] - frame.y]
 }
-pub(crate) fn deliver_pointer(event: &CGEvent, delivery: &Delivery, desktop_point: [f64; 2]) {
+pub(crate) fn prepare_pointer(event: &CGEvent, delivery: &Delivery, desktop_point: [f64; 2]) {
     stamp(event, delivery, true);
     let local = window_local(desktop_point, delivery.frame);
     let _ = ffi::set_window_location(event.as_ptr().cast(), CGPoint::new(local[0], local[1]));
-    event.post_to_pid(delivery.pid as libc::pid_t);
 }
-pub(crate) fn deliver_key(event: &CGEvent, delivery: &Delivery) {
+pub(crate) fn deliver_pointer(event: &CGEvent, delivery: &Delivery, desktop_point: [f64; 2]) {
+    prepare_pointer(event, delivery, desktop_point);
+    crate::activity::record_cg_event_post(crate::activity::PostScope::CombinedOnly, event, || {
+        event.post_to_pid(delivery.pid as libc::pid_t)
+    });
+}
+pub(crate) fn prepare_key(event: &CGEvent, delivery: &Delivery) {
     stamp(event, delivery, false);
-    event.post_to_pid(delivery.pid as libc::pid_t);
 }
 fn stamp(event: &CGEvent, delivery: &Delivery, pointer: bool) {
     event.set_integer_value_field(

@@ -38,6 +38,29 @@ async fn run() -> io::Result<()> {
         return Ok(());
     }
     #[cfg(windows)]
+    if args.len() == 3 && args[0] == "--import-bundle-transfer" {
+        let expected = args[2]
+            .to_str()
+            .ok_or_else(|| io::Error::other("transfer_sha256_required"))?;
+        println!(
+            "{}",
+            rwi_agent::install::import_transfer(Path::new(&args[1]), expected)?
+        );
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if args.len() == 2 && args[0] == "--renewal-status" {
+        let report = rwi_agent::windows_renewal::renewal_status(Path::new(&args[1]))?;
+        println!("{}", serde_json::to_string(&report)?);
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if args.len() == 2 && args[0] == "--renewal-run-once" {
+        let report = rwi_agent::windows_renewal::renew_if_due(Path::new(&args[1]))?;
+        println!("{}", serde_json::to_string(&report)?);
+        return Ok(());
+    }
+    #[cfg(windows)]
     if args.len() == 1 && args[0] == "--describe-local" {
         let owner = rwi_windows::agent_binding::current_owner_proof()
             .map_err(|e| io::Error::other(e.to_string()))?;
@@ -46,7 +69,7 @@ async fn run() -> io::Result<()> {
     }
     if args.len() != 2 || (args[0] != "--config" && args[0] != "--repair-namespace") {
         return Err(io::Error::other(
-            "usage: rwi-agent --config ABS_PRIVATE_SERVICE_CONFIG | --repair-namespace ABS_PRIVATE_REPAIR_SPEC; Windows diagnostics: --describe-process PID CREATION_FILETIME | --check-config ABS_PRIVATE_CONFIG ABS_CREATE_ONLY_PRIVATE_REPORT",
+            "usage: rwi-agent --config ABS_PRIVATE_SERVICE_CONFIG | --repair-namespace ABS_PRIVATE_REPAIR_SPEC; Windows diagnostics: --describe-process PID CREATION_FILETIME | --check-config ABS_PRIVATE_CONFIG ABS_CREATE_ONLY_PRIVATE_REPORT | --import-bundle ABS_PRIVATE_PACKAGE | --import-bundle-transfer ABS_LOCAL_TRANSFER_PACKAGE LOWERCASE_SHA256 | --renewal-status ABS_PRIVATE_BUNDLE | --renewal-run-once ABS_PRIVATE_BUNDLE",
         ));
     }
     let repair: Option<rwi_agent::runtime::NamespaceRepair> = if args[0] == "--repair-namespace" {
@@ -93,6 +116,14 @@ async fn run() -> io::Result<()> {
         );
         return Ok(());
     }
+    #[cfg(windows)]
+    let identity = if let Some(bundle) = &config.identity.renewal_bundle {
+        let store = rwi_agent::windows_renewal::WindowsRenewalStore::open(bundle)?;
+        config.identity.load_with_store(private_read, &store)?
+    } else {
+        config.identity.load_with(private_read)?
+    };
+    #[cfg(not(windows))]
     let identity = config.identity.load_with(private_read)?;
     let peers = config
         .principals
@@ -124,7 +155,17 @@ async fn run() -> io::Result<()> {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 let path = bundle.clone();
-                match tokio::task::spawn_blocking(move || rwi_link_trust::renew_if_due(&path)).await
+                match tokio::task::spawn_blocking(move || {
+                    #[cfg(windows)]
+                    {
+                        rwi_agent::windows_renewal::renew_if_due(&path)
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        rwi_link_trust::renew_if_due(&path)
+                    }
+                })
+                .await
                 {
                     Ok(Ok(report)) if !report.renewed.is_empty() => eprintln!(
                         "rwi-agent TLS renewed: {} (endpoint keys unchanged)",

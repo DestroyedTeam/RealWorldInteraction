@@ -1,4 +1,6 @@
 use super::*;
+mod keyboard_dispatch;
+mod pointer_dispatch;
 mod text_effect;
 use std::sync::{
     Arc,

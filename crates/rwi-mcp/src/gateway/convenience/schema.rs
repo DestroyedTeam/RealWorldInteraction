@@ -46,9 +46,12 @@ pub(super) fn take_include_timings(args: &mut Value) -> Result<bool, DeviceResul
 pub(super) fn expose_timings(name: &str, result: &DeviceResult, requested: bool) -> bool {
     requested
         || result.is_error
-        || !(matches!(name, "computer.snapshot" | "computer.controls")
-            || compactable_receipt(result)
-            || name == "computer.bring_to_front" && bring_to_front_returned(result))
+        || !(matches!(
+            name,
+            "computer.snapshot" | "computer.controls" | "computer.wait_for"
+        ) || compactable_receipt(result)
+            || (name == "computer.bring_to_front" && bring_to_front_returned(result))
+            || (name == "computer.press_hotkey" && press_hotkey_returned(result)))
 }
 
 pub(super) fn trim_timing_fields(data: &mut Value) {
@@ -399,6 +402,19 @@ pub(super) fn compact_action_reply(data: &Value, details_ref: Option<String>) ->
         if let Some(value) = data.get(key) {
             reply.insert(key.into(), value.clone());
         }
+    }
+    if let Some(trace) = data.get("pointer_dispatch") {
+        // Full bounded event fields remain in the original details_ref. Keep the
+        // default reply compact, and do not turn a void post into app receipt.
+        reply.insert(
+            "pointer_dispatch".into(),
+            json!({
+                "route": trace.get("route"), "api": trace.get("api"),
+                "post_calls_returned": trace.get("events").and_then(Value::as_array).map(Vec::len),
+                "receiver_effect": trace.get("receiver_effect"),
+                "truncated": trace.get("truncated").unwrap_or(&Value::Bool(false)),
+            }),
+        );
     }
     if let Some(observation) = data.get("focus_observation") {
         reply.insert(

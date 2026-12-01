@@ -2,9 +2,11 @@ pub(crate) mod activation;
 mod backend;
 mod coverage;
 mod delegation;
+mod hit_diagnostics;
 mod hit_settle;
 pub(crate) mod hotkey;
 mod input;
+mod post_evidence;
 pub(crate) use input::NATIVE_SAMPLE_INTERVAL_MS;
 mod keyboard;
 mod label_hit;
@@ -65,6 +67,8 @@ pub struct NativeMac {
     objects: std::sync::Mutex<objects::Objects<objects::Ax>>,
     pub(crate) last_observation: std::sync::Mutex<serde_json::Value>,
     text_effect: Option<rwi_core::text_effect::TextEffect>,
+    pointer_dispatch: Option<rwi_core::pointer_dispatch::PointerDispatch>,
+    keyboard_dispatch: Option<rwi_core::post_evidence::KeyboardDispatch>,
 }
 #[derive(Clone)]
 struct AxElement {
@@ -602,9 +606,14 @@ fn window_control_name(role: &str, subrole: Option<&str>, name: String) -> Strin
     .into()
 }
 fn element_description(el: &Cf) -> Result<AxElement> {
+    element_description_observed(el).map(|(description, _)| description)
+}
+fn element_description_observed(el: &Cf) -> Result<(AxElement, objects::identity::Evidence)> {
     let role = el.attr("AXRole")?.string()?;
-    let subrole = match el.attr("AXSubrole") {
-        Ok(value) => value.string().ok(),
+    let subrole_result = el.attr("AXSubrole").and_then(|value| value.string());
+    let subrole_read = objects::identity::ReadStatus::from_read(&subrole_result, "AXSubrole");
+    let subrole = match subrole_result {
+        Ok(value) => Some(value),
         Err(error) if ffi::attribute_is_absent(&error, "AXSubrole") => Some(String::new()),
         Err(_) => None,
     };
@@ -613,11 +622,10 @@ fn element_description(el: &Cf) -> Result<AxElement> {
     // invalid object/type and AXUnknown remain unknown; secure still wins.
     let text_class = TextClass::classify(&role, subrole.as_deref());
     let r = ax_rect(el)?;
-    let native_id = el
-        .attr("AXIdentifier")
-        .ok()
-        .and_then(|v| v.string().ok())
-        .unwrap_or_default();
+    let identifier_result = el.attr("AXIdentifier").and_then(|value| value.string());
+    let identifier_read =
+        objects::identity::ReadStatus::from_read(&identifier_result, "AXIdentifier");
+    let native_id = identifier_result.unwrap_or_default();
     let name = el
         .attr("AXTitle")
         .ok()
@@ -629,6 +637,15 @@ fn element_description(el: &Cf) -> Result<AxElement> {
     // Bind native object identity to its real process birth, including hosted views.
     let owner_epoch = process_epoch(el.pid()?)?;
     let id = digest(format!("{owner_epoch}:{native_id}:{role}:{subrole:?}:{r:?}").as_bytes());
+    let identity_evidence = objects::identity::Evidence::new(
+        &owner_epoch,
+        &native_id,
+        &role,
+        subrole.as_deref(),
+        [r.x, r.y, r.w, r.h],
+        subrole_read,
+        identifier_read,
+    );
     let value = read_classified_value(text_class, || {
         el.attr("AXValue").ok().and_then(|v| scalar_ax_value(&v))
     });
@@ -663,28 +680,31 @@ fn element_description(el: &Cf) -> Result<AxElement> {
         None
     };
     let (ax_value, ax_value_truncated) = bounded_observed_ax_value(value.as_deref());
-    Ok(AxElement {
-        element: Element {
-            id,
-            name,
-            role: Some(role),
-            actions,
-            enabled,
-            point: [r.x + r.w / 2.0, r.y + r.h / 2.0],
-            visible: None,
-            occluded: None,
-            state_revision: Some(digest(
-                format!("{text_class:?}:{value:?}:{enabled:?}").as_bytes(),
-            )),
-            selected: ax_selected,
-            description: ax_description,
-            value: ax_value,
-            value_truncated: ax_value_truncated,
+    Ok((
+        AxElement {
+            element: Element {
+                id,
+                name,
+                role: Some(role),
+                actions,
+                enabled,
+                point: [r.x + r.w / 2.0, r.y + r.h / 2.0],
+                visible: None,
+                occluded: None,
+                state_revision: Some(digest(
+                    format!("{text_class:?}:{value:?}:{enabled:?}").as_bytes(),
+                )),
+                selected: ax_selected,
+                description: ax_description,
+                value: ax_value,
+                value_truncated: ax_value_truncated,
+            },
+            text_class,
+            value,
+            focus_availability: None,
         },
-        text_class,
-        value,
-        focus_availability: None,
-    })
+        identity_evidence,
+    ))
 }
 fn element_at_point(root: &Cf, point: [f64; 2]) -> Result<Option<Cf>> {
     let mut pending = VecDeque::new();
@@ -726,10 +746,12 @@ fn hit_test(system: &Cf, point: [f64; 2]) -> Result<Cf> {
         ffi::AXUIElementCopyElementAtPosition(system.0, point[0] as f32, point[1] as f32, &mut out)
     };
     if error != 0 {
-        return Err(fault(
-            "hit_test_unknown",
-            "Native AX hit test is unavailable.",
-        ));
+        let mut failure = fault("hit_test_unknown", "Native AX hit test is unavailable.");
+        failure.diagnostic = Some(Box::new(serde_json::json!({
+            "api":"AXUIElementCopyElementAtPosition", "ax_error":error,
+            "input_authority":false, "probe_sent_input":false,
+        })));
+        return Err(failure);
     }
     unsafe { Cf::owned(out) }
 }
@@ -747,7 +769,15 @@ fn scoped_visibility(
     if blocked.is_none() {
         return (None, None);
     }
-    (exact_hit, exact_hit.map(|hit| !hit))
+    // A different AX object can be a passive descendant or a provider's
+    // container. Object inequality alone is not proof of visual occlusion.
+    // Unknown still cannot authorize pointer/text input: admission requires a
+    // positively matched native hit, independently revalidated at dispatch.
+    if exact_hit == Some(true) {
+        (Some(true), Some(false))
+    } else {
+        (None, None)
+    }
 }
 
 fn observed_element(
@@ -763,7 +793,15 @@ fn observed_element(
     let point = e.element.point;
     let inside = bounds.contains(point);
     let matches = if inside && blocked == Some(false) {
-        let hit = hit_test(application, point).ok();
+        let probe = hit_test(application, point);
+        let hit_ax_error = probe.as_ref().err().and_then(|error| {
+            error
+                .diagnostic
+                .as_deref()
+                .and_then(|v| v.get("ax_error"))
+                .and_then(serde_json::Value::as_i64)
+        });
+        let hit = probe.ok();
         let exact = hit
             .as_ref()
             .map(|h| unsafe { ffi::CFEqual(h.0, node.0) } != 0);
@@ -778,9 +816,13 @@ fn observed_element(
             )
             .ok()
         });
-        if matches != Some(true) && !e.element.actions.is_empty() && diagnostics.len() < 8 {
+        if matches != Some(true)
+            && !e.element.actions.is_empty()
+            && hit_diagnostics::can_record(diagnostics, e.text_class)
+        {
             let rect_json = |v: &Cf| ax_rect(v).ok().map(|r| [r.x, r.y, r.w, r.h]);
             diagnostics.push(serde_json::json!({
+                "diagnostic_class": hit_diagnostics::class(e.text_class),
                 "element": e.element.id, "role": e.element.role, "point": point,
                 "node_pid": node.pid().ok(), "node_rect": rect_json(node),
                 "node_window": ffi::window_number_for_ax_element(node),
@@ -788,6 +830,7 @@ fn observed_element(
                 "hit_rect": hit.as_ref().and_then(rect_json),
                 "hit_role": hit.as_ref().and_then(|h| h.attr("AXRole").ok()).and_then(|r| r.string().ok()),
                 "hit_window": hit.as_ref().and_then(ffi::window_number_for_ax_element),
+                "hit_ax_error": hit_ax_error,
                 "equal": exact, "equivalent": matches
             }));
         }

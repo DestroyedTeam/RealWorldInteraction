@@ -24,7 +24,7 @@ use file_policy::{
 };
 pub use input::foreground_window_id;
 pub use installation::{acquire_installation_lock, fixed_agent_installation_root};
-pub use private_files::read_private_file_no_reparse;
+pub use private_files::{read_private_file_no_reparse, read_transfer_file_pinned};
 use process::{creation_time, image_path, require_alive};
 pub use process::{current_owner_proof, retain_owned_process};
 use rwi_core::{Result, fault};
@@ -160,7 +160,8 @@ struct GuardedFile {
 }
 
 /// A single fresh/private directory. All methods accept one literal child name,
-/// never an arbitrary path. No delete, overwrite, chmod/ACL repair, or shell API.
+/// never an arbitrary path. Replacement is atomic/create-new only; no delete,
+/// chmod/ACL repair, in-place truncation, or shell API.
 pub struct PrivateDirectory {
     _parents: PathGuard,
     directory: File,
@@ -176,6 +177,14 @@ pub struct InstallationLock {
     _directory: File,
     _ancestors: Vec<File>,
     path: PathBuf,
+}
+
+/// Exclusive, handle-scoped lock for one private renewal bundle. The lock file
+/// is persistent; closing this value releases only the live handle.
+pub struct PrivateFileLock {
+    _file: File,
+    _directory: File,
+    _ancestors: Vec<File>,
 }
 
 #[cfg(test)]

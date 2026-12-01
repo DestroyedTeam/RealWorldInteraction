@@ -51,13 +51,14 @@ impl NativeMac {
     }
     pub(super) fn dispatch_key_input(
         &mut self,
-        expected: &Binding,
-        target: &Resolved,
-        intent: &Intent,
+        context: (&Binding, &Resolved, &Intent),
         sequence: &mut Sequence<AxObject>,
         delivery: &crate::background::Delivery,
         prepared: KeyInput,
+        evidence: (&mut rwi_core::post_evidence::KeyboardDispatch, Instant),
     ) -> Result<()> {
+        let (expected, target, intent) = context;
+        let (trace, started) = evidence;
         let counter = self.dispatches.clone();
         let key_payload = Some(prepared.payload);
         let key_record = prepared.record;
@@ -99,7 +100,16 @@ impl NativeMac {
             &counter,
             (down, up),
             |first| self.read_input_batch(first, expected, target, intent),
-            |e| crate::background::deliver_key(e, delivery),
+            |e| {
+                crate::background::prepare_key(e, delivery);
+                post_evidence::key(trace, e, started, || {
+                    crate::activity::record_cg_event_post(
+                        crate::activity::PostScope::CombinedOnly,
+                        e,
+                        || e.post_to_pid(delivery.pid as libc::pid_t),
+                    )
+                });
+            },
         )?;
         Ok(())
     }

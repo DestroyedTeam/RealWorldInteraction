@@ -41,6 +41,49 @@ pub(super) fn preparation_only_failure(
     }
     error
 }
+
+/// When a multi-pair sequence (e.g. double-click or scalar text chunks) stops
+/// on a continuation guard *before* posting the next down event, every already
+/// posted down event has its paired up release on record. Prove zero unpaired
+/// downs so the agent does not falsely fence the entire desktop input domain,
+/// while still reporting uncertain application effect and forbidding replay.
+pub(super) fn balanced_sequence_stopped_failure(
+    mut error: rwi_core::Fault,
+    balanced_pairs_only: bool,
+    completed_pairs: u64,
+    requested_input_before: u64,
+    requested_input_after: u64,
+) -> rwi_core::Fault {
+    let exact_posted = completed_pairs
+        .checked_mul(2)
+        .filter(|&events| completed_pairs >= 1 && events > 0)
+        .filter(|&events| {
+            requested_input_after < u64::MAX
+                && requested_input_before.checked_add(events) == Some(requested_input_after)
+        });
+    if balanced_pairs_only && let Some(posted_events) = exact_posted {
+        let prior = error.diagnostic.take().map(|value| *value);
+        let mut diagnostic = match prior {
+            Some(value) if value.is_object() => value,
+            Some(value) => serde_json::json!({"cause": value}),
+            None => serde_json::json!({}),
+        };
+        if diagnostic.get("dispatch_evidence").is_none() {
+            diagnostic["dispatch_evidence"] = serde_json::json!({
+                "version": 1,
+                "kind": "macos_balanced_sequence_stopped",
+                "api": "CGEventPostToPid",
+                "completed_pairs": completed_pairs,
+                "posted_events": posted_events,
+                "unpaired_downs": 0,
+                "held_input_resources": false,
+                "replay_allowed": false
+            });
+        }
+        error.diagnostic = Some(Box::new(diagnostic));
+    }
+    error
+}
 pub(super) fn pair<T>(
     counter: &AtomicU64,
     down: T,
@@ -153,5 +196,37 @@ mod tests {
         );
         assert_eq!(result.unwrap_err().code, "changed");
         assert_eq!(counter.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn balanced_sequence_stop_emits_proof_only_when_counter_matches_completed_pairs() {
+        for (eligible, pairs, before, after, proven) in [
+            (true, 1, 10, 12, true),
+            (true, 3, 4, 10, true),
+            (false, 1, 10, 12, false),
+            (true, 0, 10, 10, false),
+            (true, 1, 10, 11, false),
+            (true, 1, 10, 13, false),
+            (true, 1, u64::MAX - 2, u64::MAX, false),
+        ] {
+            let mut cause = rwi_core::fault("input_anchor_changed", "Stop remaining pairs.");
+            cause.diagnostic = Some(Box::new(serde_json::json!({"hit_object_changed": true})));
+            let error = balanced_sequence_stopped_failure(cause, eligible, pairs, before, after);
+            assert_eq!(error.code, "input_anchor_changed");
+            let diagnostic = error.diagnostic.unwrap();
+            assert_eq!(diagnostic["hit_object_changed"], true);
+            assert_eq!(diagnostic.get("dispatch_evidence").is_some(), proven);
+            if proven {
+                let ev = &diagnostic["dispatch_evidence"];
+                assert_eq!(ev["version"], 1);
+                assert_eq!(ev["kind"], "macos_balanced_sequence_stopped");
+                assert_eq!(ev["api"], "CGEventPostToPid");
+                assert_eq!(ev["completed_pairs"], pairs);
+                assert_eq!(ev["posted_events"], pairs * 2);
+                assert_eq!(ev["unpaired_downs"], 0);
+                assert_eq!(ev["held_input_resources"], false);
+                assert_eq!(ev["replay_allowed"], false);
+            }
+        }
     }
 }

@@ -310,6 +310,8 @@ fn run_new_core_route(case: &Value) -> Value {
                 dispatch_error: None,
                 system_accepted: None,
                 text_effect: None,
+                pointer_dispatch: None,
+                keyboard_dispatch: None,
                 goal_verified: false,
                 replay: "forbidden".into(),
                 deduplicated: false,

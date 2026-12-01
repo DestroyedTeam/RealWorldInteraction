@@ -81,7 +81,9 @@ pub(crate) fn post(
     counter: &AtomicU64,
     key_name: &str,
     expected: &ForegroundState,
+    retained: &mut Option<rwi_core::post_evidence::KeyboardDispatch>,
 ) -> Result<serde_json::Value> {
+    *retained = None;
     expected.validate()?;
     let (key, flags) = keyboard::parse_chord(key_name)?;
     let pairs = chord_events(key, flags)?;
@@ -124,17 +126,33 @@ pub(crate) fn post(
     // combine this chord with already-held human/unknown keys or buttons.
     crate::recovery::input_resources(uid)?;
     let _call = operation::native_call("macos_foreground_keyboard_sequence")?;
-    balanced(
+    let started = Instant::now();
+    let mut trace =
+        rwi_core::post_evidence::KeyboardDispatch::new("foreground_system", "CGEventPost(HID)");
+    let result = balanced(
         &pairs,
         check,
         |event| {
             let _ = counter.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 Some(n.saturating_add(1))
             });
-            event.post(CGEventTapLocation::HID);
+            post_evidence::key(&mut trace, event, started, || {
+                crate::activity::record_cg_event_post(
+                    crate::activity::PostScope::HidAndCombined,
+                    event,
+                    || event.post(CGEventTapLocation::HID),
+                )
+            });
         },
         || std::thread::sleep(Duration::from_millis(8)),
-    )?;
+    );
+    if trace.posted_events > 0 {
+        *retained = Some(trace);
+    }
+    result?;
+    if (123..=126).contains(&key) {
+        crate::recovery::note_own_arrow_hid_post();
+    }
     Ok(serde_json::json!({
         "route":"CGEventPost(HID)","posted_events":pairs.len()*2,
         "paired_release_posted":true,"before":expected,
