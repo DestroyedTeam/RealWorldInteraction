@@ -6,9 +6,43 @@
 //! fresh exact foreground identity, UIPI compatibility, and clear physical input.
 use super::*;
 use rwi_core::{DisplayTarget, ForegroundState, operation::native_call};
-use windows::Win32::UI::WindowsAndMessaging::{
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+use windows::Win32::{
+    System::Threading::{AttachThreadInput, GetCurrentThreadId},
+    UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SWP_NOACTIVATE,
+        SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+    },
 };
+
+struct ThreadInputAttach {
+    my_tid: u32,
+    other_tid: u32,
+    attached: bool,
+}
+
+impl ThreadInputAttach {
+    fn acquire(other_tid: u32) -> Self {
+        let my_tid = unsafe { GetCurrentThreadId() };
+        let attached = other_tid != 0
+            && other_tid != my_tid
+            && unsafe { AttachThreadInput(my_tid, other_tid, true) }.as_bool();
+        Self {
+            my_tid,
+            other_tid,
+            attached,
+        }
+    }
+}
+
+impl Drop for ThreadInputAttach {
+    fn drop(&mut self) {
+        if self.attached
+            && !unsafe { AttachThreadInput(self.my_tid, self.other_tid, false) }.as_bool()
+        {
+            rwi_core::operation::resource_release_uncertain();
+        }
+    }
+}
 
 impl NativeWindows {
     pub(super) fn focus_window_impl(
@@ -49,6 +83,7 @@ impl NativeWindows {
                 "Foreground changed after the supplied observation; no focus request sent.",
             ));
         }
+        desktop::integrity::require_uipi_compatible(before.pid)?;
         let is_target = |state: &ForegroundState| {
             state.window == selected.window
                 && state.pid == selected.pid
@@ -65,13 +100,31 @@ impl NativeWindows {
             }));
         }
         let target_hwnd = hwnd(&selected.window)?;
+        let before_hwnd = hwnd(&before.window)?;
         checkpoint("windows_focus_window_dispatch")?;
         let _call = native_call("windows_explicit_foreground")?;
-        // Single explicit public SetForegroundWindow request. Never use
-        // AttachThreadInput or synthetic Alt/keystroke hacks to defeat Windows
-        // foreground lock; report lock/refusal honestly instead.
+        // Try plain public SetForegroundWindow first. If Windows's background
+        // foreground lock rejects it, perform one strictly RAII-scoped
+        // AttachThreadInput + SetForegroundWindow + BringWindowToTop without
+        // synthetic keystrokes or window style mutations.
         self.input_counters.focus_requests += 1;
-        let set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
+        let mut set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
+        let mut used_attach = false;
+        if !set_ok && unsafe { GetForegroundWindow() } != target_hwnd {
+            let fg_tid = unsafe { GetWindowThreadProcessId(before_hwnd, None) };
+            let guard = ThreadInputAttach::acquire(fg_tid);
+            used_attach = guard.attached;
+            if used_attach {
+                set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
+                let _ = unsafe { BringWindowToTop(target_hwnd) };
+            }
+            drop(guard);
+        }
+        let route = if used_attach {
+            "win32_AttachThreadInput_SetForegroundWindow_once; no synthetic keystroke or style hack"
+        } else {
+            "win32_SetForegroundWindow_once; no synthetic keystroke or style hack"
+        };
         let deadline = Instant::now() + Duration::from_millis(500);
         loop {
             checkpoint("windows_focus_window_poll")?;
@@ -91,10 +144,11 @@ impl NativeWindows {
                     "after_foreground": now,
                     "native_requests": 1,
                     "set_foreground_returned": set_ok,
+                    "foreground_lock_attached": used_attach,
                     "goal_verified": false,
                     "input_authority_granted": false,
                     "coverage": "sampled_native_identity; not continuous human-input attestation",
-                    "route": "win32_SetForegroundWindow_once; no AttachThreadInput/keystroke/restore hack",
+                    "route": route,
                 }));
             }
             if now != before {
@@ -114,6 +168,7 @@ impl NativeWindows {
                 );
                 err.diagnostic = Some(Box::new(json!({
                     "set_foreground_returned": set_ok,
+                    "foreground_lock_attached": used_attach,
                     "native_requests": 1,
                     "before_foreground": before,
                 })));

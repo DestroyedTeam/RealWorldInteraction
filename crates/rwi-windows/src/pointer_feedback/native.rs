@@ -327,17 +327,40 @@ pub(crate) fn set_feedback(visible: bool, point: Option<[f64; 2]>) -> Result<ser
             shared.origin.elapsed().as_secs_f64() * 1000.,
         );
         model.gate.changed();
+        let target_rev = model.gate.revision;
         model.updates += 1;
         shared.changed.notify_all();
+        wait_revision(shared, model, target_rev);
     } else if let Some(Ok(shared)) = PRESENTER.get() {
         let mut model = shared.lock();
         model.hidden_by_user = true;
         model.event = None;
         model.motion.cancel();
         model.gate.changed();
+        let target_rev = model.gate.revision;
         shared.changed.notify_all();
+        wait_revision(shared, model, target_rev);
     }
     Ok(status())
+}
+
+fn wait_revision(shared: &Shared, mut model: std::sync::MutexGuard<'_, Model>, target_rev: u64) {
+    let deadline = Instant::now() + Duration::from_millis(150);
+    while model.worker_requested
+        && !model.stopped
+        && !model.shutdown
+        && model.gate.applied_revision < target_rev
+    {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        model = shared
+            .changed
+            .wait_timeout(model, (deadline - now).min(Duration::from_millis(10)))
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
 }
 
 fn cursor_anchor() -> Option<Anchor> {
