@@ -107,10 +107,14 @@ pub fn assess_window_local(
     custody: FocusCustody,
 ) -> Result<WindowLocalWritePlan> {
     c.request.validate()?;
-    if native.platform != FocusPlatform::Macos || native.kind != c.request.kind {
+    if !matches!(
+        native.platform,
+        FocusPlatform::Macos | FocusPlatform::Windows
+    ) || native.kind != c.request.kind
+    {
         return Err(fault(
             "capability_unavailable",
-            "This explicit kind has no exact supported macOS provider route; never use Main as Key or another platform fallback.",
+            "This explicit kind has no exact supported native provider route; never use Main as Key or another platform fallback.",
         ));
     }
     if native.application_focus_custody != ApplicationFocusCustody::NoActiveForeignSibling {
