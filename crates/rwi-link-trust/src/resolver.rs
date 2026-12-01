@@ -94,7 +94,7 @@ impl Resolver {
         Ok(Arc::new(key))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn current_for_test(&self) -> io::Result<Arc<CertifiedKey>> {
         self.current()
     }
