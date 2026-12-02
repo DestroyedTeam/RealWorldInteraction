@@ -1,3 +1,20 @@
+<!-- RWI_V2_DUAL_OS_UNIFIED_BENCHMARK_2026_12_03 -->
+## 双端统一 RWI v2 升级、Antigravity MCP 兼容修复与全量实机对比验收（2026-12-03，`feat/rwi-core-ux-perf-parity`）
+
+- **双端合流与升级上线**：将 PR #3（`feat/rwi-windows-arm64-parity`, `941e9e7`）与 PR #4（`feat/rwi-core-ux-perf-parity`, `c89a44f`）合流为统一基线 `69e5b64`；随后在共享宿主机 `rwi-mcp` 落地两项 Antigravity 关键兼容修复：
+  1. **`23c2f66`（预初始化探测处理）**：新增 `crates/rwi-mcp/src/gateway/handshake.rs`（`PreInitTransport`），在 `initialize` 前收到 `server/discover` 等探测请求时返回标准 JSON-RPC `-32601 Method not found`（`ping` 返回 `{}`）而不关闭 stdio，并补齐真实 stdio 集成测试。
+  2. **`d977777`（下划线工具别名归一）**：`gateway.rs::call_tool()` 将 Antigravity 发送的下划线别名（`computer_*`/`browser_*`/`terminal_*`）归一到点号规范名（`computer.*`/`browser.*`/`terminal.*`），并补齐真实 stdio 集成测试。
+- **生产部署与双端同步**：
+  - 共享宿主机 `rwi-mcp`：原子升级至 `d977777`（SHA-256 `09794a2db3ec356f71566f3651f6f85c548179fa5bc7a2b1fae75aefa751e91c`，保留回滚包，同步 Codex/Claude/Gemini 全部插件目录）；
+  - macOS `RWI Agent.app`：以原证书（叶 SHA-1 `24b346a95ec8f450f7d8433a2e1876568dbcb2f8`）签名升级至 `69e5b64`（SHA-256 `5e2c606c6421da39f8401f42233c8fe43bd9e4ba90eb925cfcf29ace0e74487d`，TCC 4/4 完整，保留回滚包）；
+  - Windows 11 ARM64 `win11-vm`（协同线程 `feat/rwi-windows-arm64-parity`）：合入 `69e5b64` 并修复 3 项 Win11 运行时问题（`drag(points)` `<1ms` 中间点守卫、UWP `CoreWindow` `AttachThreadInput` 1200ms 激活、WinUI3 Notepad `RichEditD2DPT` `WM_SETTEXT` 196ms 后台写入），部署 `rwi-agent.exe`（`2fc53280...`）。
+- **离线门禁（`d977777`）**：`cargo fmt --all -- --check` PASS、`check_architecture.py` `0` 违规、`cargo test --workspace --locked --offline` **`1,606 passed, 0 failed, 11 ignored`（49 suites）**、主机与 `aarch64-pc-windows-msvc` 双目标 `clippy -D warnings` `0` 警告。
+- **双端统一 RWI v2 实机全量对比（零 RWI v1 旧数混入）**：
+  - **macOS Krita 5.3.5（9 轮 × 3 宿主 × 7 模型家族）**：`magpie-codex / codex/gpt-6-luna` 最快 **2m26s / 9 次调用** 零抢焦完成；`antigravity / gemini-4-neon`（8m13s）与 `claude-sonnet-5-5`（4m00s）严格后台零抢焦产全彩成图；`magpie` Claude Code 解锁 53/53 工具并证实 `casa/gpt-6.2-sol`（5m38s 已落盘 `61,089 B`）、`casa/gpt-6.2-astra`、`group/glm-5.4`、`auto/deepseek-v4-pro` 全部原生看图；双端独立复现 `magpie-codex` 代理对非内置模型（`casa/*`）剥离内联 PNG 的宿主路由差异。
+  - **Windows 11 Paint（8 轮 × 3 宿主 × 6 模型）**：全 3 宿主 100% 跑通，`claude-sonnet-5-5` 4.7 分钟完成后台遮挡+17 帧 Live+前景四色落盘，`deepseek-v4.1-flash` 较 RWI v1 提速 `12.0×`、`glm-5.4` 提速 `2.58×`、`gpt-6-luna` 提速 `1.56×`，7/7 轮 `#32770` 保存 100% 一次成功。
+  - **双端多应用后台 + 遮挡 + 5 款竞品对比**：Mac `Calculator 579` + `TextEdit` 中英双语零抢焦与 `75.72%` Finder 遮挡 `50ms` 诊断恢复 PASS；Win11 `Calculator 5,754` + `Notepad` `196ms` 后台中英写入与 `93 B` UTF-8 落盘 PASS；5 款竞品（`@oai/sky`、`WorkBuddy CUA`、`ZCode CUA`、`Claude Code Native CUA`、`CUA Driver`）全部实机对照归档，无遗漏。
+- **报告与画廊**：[双端统一中文报告](../../outputs/validation/rwi-v2-dual-os-benchmark-2026-12-02/REPORT.zh-CN.md) · [指标 JSON](../../outputs/validation/rwi-v2-dual-os-benchmark-2026-12-02/metrics.json) · [可视化画廊](../../outputs/validation/rwi-v2-dual-os-benchmark-2026-12-02/dashboard.html)。
+
 <!-- RWI_CORE_UX_PERF_PARITY_2026_12_02 -->
 ## 跨平台效率、兼容与诊断升级（2026-12-02，`feat/rwi-core-ux-perf-parity`）
 
