@@ -101,45 +101,58 @@ fn point_element(
         && hit.pid().ok() == Some(pid)
     {
         evidence.application_probe = "same_pid_inexact_window_or_geometry";
-        let bounds = ax_rect(&hit)?;
-        let same_window = unsafe { ffi::CFEqual(hit.0, window.0) != 0 }
-            || hit
-                .attr("AXWindow")
-                .ok()
-                .is_some_and(|owner| unsafe { ffi::CFEqual(owner.0, window.0) != 0 });
-        if same_window && application_hit_geometry(bounds, point) {
-            evidence.exact_application_hit();
-            return Ok((hit, true));
+        let bounds_result = ax_rect(&hit);
+        if let Ok(bounds) = bounds_result {
+            let same_window = unsafe { ffi::CFEqual(hit.0, window.0) != 0 }
+                || hit
+                    .attr("AXWindow")
+                    .ok()
+                    .is_some_and(|owner| unsafe { ffi::CFEqual(owner.0, window.0) != 0 });
+            if same_window && application_hit_geometry(bounds, point) {
+                evidence.exact_application_hit();
+                return Ok((hit, true));
+            }
+            // Background events address the already selected native window, not
+            // the application hit's frontmost panel. Independently resolve a real
+            // descendant of this exact root; never retain or authorize the foreign
+            // hit. Foreground-system delivery has its own positive physical-hit
+            // guard and cannot inherit this window-addressed admission.
+            if ax_rect(window)?.contains(point)
+                && let Some(candidate) = element_at_point(window, point)?
+                && candidate.pid().ok() == Some(pid)
+                && application_hit_geometry(ax_rect(&candidate)?, point)
+            {
+                // A tree-selected window must not inherit the positive application
+                // hit proof needed by the childless-window canvas path.
+                evidence.selection = "exact_window_tree_candidate";
+                return Ok((candidate, false));
+            }
+            let mut error = fault(
+                "input_boundary_changed",
+                "Application hit is not a valid exact-window hit and no native window descendant contains the actual point. No input dispatched.",
+            );
+            error.diagnostic = Some(Box::new(serde_json::json!({
+                "changed":["hit_rect"],
+                "point":point,
+                "hit_bounds":[bounds.x,bounds.y,bounds.w,bounds.h],
+                "same_native_window":same_window,
+                "current_batch_native_input_dispatched":false,
+                "prior_batches_may_have_dispatched":true,
+                "replay_allowed":false,
+            })));
+            return Err(error);
         }
-        // Background events address the already selected native window, not
-        // the application hit's frontmost panel. Independently resolve a real
-        // descendant of this exact root; never retain or authorize the foreign
-        // hit. Foreground-system delivery has its own positive physical-hit
-        // guard and cannot inherit this window-addressed admission.
+        // Custom/CEF leaf nodes may lack AXPosition/AXSize even inside the exact
+        // bound window; check whether a real exact-window descendant covers the point.
         if ax_rect(window)?.contains(point)
             && let Some(candidate) = element_at_point(window, point)?
             && candidate.pid().ok() == Some(pid)
             && application_hit_geometry(ax_rect(&candidate)?, point)
         {
-            // A tree-selected window must not inherit the positive application
-            // hit proof needed by the childless-window canvas path.
             evidence.selection = "exact_window_tree_candidate";
             return Ok((candidate, false));
         }
-        let mut error = fault(
-            "input_boundary_changed",
-            "Application hit is not a valid exact-window hit and no native window descendant contains the actual point. No input dispatched.",
-        );
-        error.diagnostic = Some(Box::new(serde_json::json!({
-            "changed":["hit_rect"],
-            "point":point,
-            "hit_bounds":[bounds.x,bounds.y,bounds.w,bounds.h],
-            "same_native_window":same_window,
-            "current_batch_native_input_dispatched":false,
-            "prior_batches_may_have_dispatched":true,
-            "replay_allowed":false,
-        })));
-        return Err(error);
+        return Err(bounds_result.unwrap_err());
     }
     Ok(evidence.tree_candidate(element_at_point(window, point)?, window))
 }

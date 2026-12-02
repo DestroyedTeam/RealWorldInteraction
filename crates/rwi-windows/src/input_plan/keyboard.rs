@@ -38,12 +38,12 @@ pub(super) fn chord_with_policy(value: &str, desktop_keys: bool) -> Result<Vec<u
     let last = parts.last().unwrap().to_ascii_lowercase();
     let key = match last.as_str() {
         "win" if desktop_keys => 0x5b,
-        "enter" => 0x0d,
+        "enter" | "return" => 0x0d,
         "tab" => 0x09,
-        "escape" => 0x1b,
+        "escape" | "esc" => 0x1b,
         "space" => 0x20,
         "backspace" => 0x08,
-        "delete" => 0x2e,
+        "delete" | "forwarddelete" => 0x2e,
         "left" => 0x25,
         "up" => 0x26,
         "right" => 0x27,
@@ -52,6 +52,17 @@ pub(super) fn chord_with_policy(value: &str, desktop_keys: bool) -> Result<Vec<u
         "end" => 0x23,
         "pageup" => 0x21,
         "pagedown" => 0x22,
+        "minus" | "-" => 0xbd,
+        "equal" | "=" => 0xbb,
+        "leftbracket" | "[" => 0xdb,
+        "rightbracket" | "]" => 0xdd,
+        "semicolon" | ";" => 0xba,
+        "quote" | "'" => 0xde,
+        "backslash" | "\\" => 0xdc,
+        "comma" | "," => 0xbc,
+        "period" | "." => 0xbe,
+        "slash" | "/" => 0xbf,
+        "grave" | "`" => 0xc0,
         s if s.strip_prefix('f').is_some_and(|n| {
             !n.starts_with('0') && n.parse::<u16>().is_ok_and(|n| (1..=24).contains(&n))
         }) =>

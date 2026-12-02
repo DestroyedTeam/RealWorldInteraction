@@ -248,6 +248,17 @@ mod tests {
         ] {
             assert!(chord(key).is_err(), "{key}");
         }
+        for (input, expected) in [
+            ("return", vec![0x0d]),
+            ("esc", vec![0x1b]),
+            ("[", vec![0xdb]),
+            ("]", vec![0xdd]),
+            ("-", vec![0xbd]),
+            ("=", vec![0xbb]),
+            ("Ctrl+]", vec![0x11, 0xdd]),
+        ] {
+            assert_eq!(chord(input).unwrap(), expected, "{input}");
+        }
     }
     #[test]
     fn desktop_policy_plans_balanced_shell_keys_without_enabling_secure_attention() {
