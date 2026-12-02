@@ -533,7 +533,7 @@ impl DisplayTarget {
         if self.built_in.is_none() && self.id.is_none() && self.uuid.is_none() {
             return Err(fault(
                 "invalid_display_target",
-                "Provide built_in, an exact display id, and/or a display UUID.",
+                "Provide options.display with id (from computer.targets displays[0].id), built_in (e.g. {\"built_in\": true}), and/or uuid.",
             ));
         }
         if self.uuid.as_ref().is_some_and(|uuid| {
@@ -771,6 +771,17 @@ impl Engine {
     pub fn claim(&mut self, target: &str, ttl: u64) -> Result<String> {
         let key = self.identity(target)?.key();
         self.leases.claim(target, &key, ttl)
+    }
+    pub fn claim_cooperative(
+        &mut self,
+        target: &str,
+        ttl: u64,
+        wait_ms: u64,
+        holder: Option<&str>,
+    ) -> Result<lease::ClaimGrant> {
+        let key = self.identity(target)?.key();
+        self.leases
+            .claim_cooperative(target, &key, ttl, wait_ms, holder)
     }
     pub fn release(&mut self, token: &str) -> Result<()> {
         self.leases.release(token)

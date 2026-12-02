@@ -34,6 +34,7 @@ pub(super) fn compact_bring_to_front_reply(
         "activation",
         "operation_ref",
         "input_domain_fenced",
+        "lease_coordination",
         "stage_timings",
         "elapsed_ms",
     ] {

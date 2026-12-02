@@ -64,10 +64,10 @@ where
             "Multi-step view batch requires a cached view_id from computer.snapshot or computer.image in this session; take a fresh computer.snapshot first.",
         );
     }
-    let lease = if needs_view {
+    let (lease, lease_coordination) = if needs_view {
         let claim = call(
             "computer.claim",
-            json!({"target":args.target,"ttl_ms":BATCH_LEASE_TTL_MS}),
+            json!({"target":args.target,"ttl_ms":BATCH_LEASE_TTL_MS,"wait_ms":8000}),
             false,
         )
         .await;
@@ -80,9 +80,18 @@ where
                 "Claim returned no lease; no input was sent.",
             );
         };
-        Some(token)
+        let coord = if claim.data["contended"] == true {
+            Some(json!({
+                "contended": true,
+                "waited_ms": claim.data["waited_ms"],
+                "previous_holder": claim.data["previous_holder"],
+            }))
+        } else {
+            None
+        };
+        (Some(token), coord)
     } else {
-        None
+        (None, None)
     };
 
     let mut steps = Vec::with_capacity(args.actions.len());
@@ -468,6 +477,9 @@ where
         "goal_verified": false,
         "replay": "forbidden",
     });
+    if let Some(coord) = lease_coordination {
+        data["lease_coordination"] = coord;
+    }
     if !snapshot_value.is_null() {
         data["snapshot"] = snapshot_value;
     }

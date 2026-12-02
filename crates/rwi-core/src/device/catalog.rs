@@ -97,7 +97,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "computer.claim",
-            description: "Acquire a cross-process cooperative input lease for this exact desktop identity. TTL 100..60000 ms. Does not grant OS permissions or focus windows.",
+            description: "Acquire a cross-process cooperative input lease for this exact desktop identity. TTL 100..60000 ms; optional wait_ms (0..30000) queues politely in FIFO turn order behind another cooperating RWI session without preempting physical human input; optional holder tags the claiming session. Does not grant OS permissions or focus windows.",
             input_schema: serde_json::to_value(schemars::schema_for!(ClaimArgs)).unwrap(),
             writes: false,
         },

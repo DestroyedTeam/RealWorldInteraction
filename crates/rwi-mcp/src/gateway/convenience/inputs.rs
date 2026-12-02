@@ -18,7 +18,7 @@ where
     }
     let claim = call(
         "computer.claim",
-        json!({"target":target,"ttl_ms":10000}),
+        json!({"target":target,"ttl_ms":10000,"wait_ms":8000}),
         false,
     )
     .await;
@@ -34,7 +34,19 @@ where
     args["target"] = json!(target);
     args["request_id"] = json!(request);
     args["lease"] = json!(lease);
-    let action = call(tool, args, false).await;
+    let mut action = call(tool, args, false).await;
+    if claim.data["contended"] == true
+        && let Some(obj) = action.data.as_object_mut()
+    {
+        obj.insert(
+            "lease_coordination".into(),
+            json!({
+                "contended": true,
+                "waited_ms": claim.data["waited_ms"],
+                "previous_holder": claim.data["previous_holder"],
+            }),
+        );
+    }
     let release = call("computer.release", json!({"lease":lease}), true).await;
     if release.is_error {
         return DeviceResult {
