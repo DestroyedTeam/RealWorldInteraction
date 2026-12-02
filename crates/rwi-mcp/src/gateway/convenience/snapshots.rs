@@ -1,5 +1,49 @@
 use super::*;
 
+/// Promote positive occlusion/system-modal evidence to top-level snapshot fields
+/// so agents immediately see floating overlays that single-window capture hides.
+/// Unoccluded or legacy observations remain unchanged.
+pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value) {
+    let consistency = &observed["adapter_status"]["observation_consistency"];
+    if consistency["window_occluded"] != true {
+        return;
+    }
+    snapshot["window_occluded"] = json!(true);
+    if let Some(windows) = consistency.get("occluding_windows").filter(|v| v.is_array()) {
+        snapshot["occluding_windows"] = windows.clone();
+    }
+    if consistency["system_modal_present"] == true {
+        snapshot["system_modal_present"] = json!(true);
+    }
+}
+
+/// Build an explicit `foreground_identity_unavailable` error enriched with any
+/// read-only native `foreground_diagnostics` (such as a floating system modal).
+pub(super) fn foreground_unavailable_error(
+    default_message: &str,
+    diagnostics: Option<&Value>,
+) -> DeviceResult {
+    let Some(diag) = diagnostics.filter(|v| v.is_object()) else {
+        return DeviceResult::error("foreground_identity_unavailable", default_message);
+    };
+    let modal_owner = diag["top_on_screen_windows"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["system_modal_likely"] == true)
+                .and_then(|row| row["owner_name"].as_str())
+        });
+    let message = match modal_owner {
+        Some(owner) => format!(
+            "{default_message} Possible system modal or overlay detected on screen ({owner}); inspect diagnostic.top_on_screen_windows."
+        ),
+        None => default_message.to_owned(),
+    };
+    let mut error = DeviceResult::error("foreground_identity_unavailable", &message);
+    error.data["diagnostic"] = diag.clone();
+    error
+}
+
 /// Direct cache-read arguments for the original observation, not the snapshot
 /// wrapper. This neither refreshes native state nor changes reference lifetime.
 pub(super) fn snapshot_native_details_ref(
@@ -78,6 +122,51 @@ pub(super) fn snapshot_native_complete(data: &Value) -> Value {
     data["adapter_status"]["observation_consistency"]["ax_coverage_after"]["complete"]
         .as_bool()
         .map_or_else(|| json!("unknown"), |complete| json!(complete))
+}
+
+#[test]
+pub(super) fn snapshot_occlusion_promotion_and_foreground_modal_diagnostics() {
+    let mut clean = json!({"target":"t","frame":"f"});
+    promote_snapshot_occlusion(
+        &mut clean,
+        &json!({"adapter_status":{"observation_consistency":{"window_occluded":false,"occluding_windows":[]}}}),
+    );
+    assert!(clean.get("window_occluded").is_none());
+    assert!(clean.get("occluding_windows").is_none());
+
+    let mut occluded = json!({"target":"t","frame":"f"});
+    promote_snapshot_occlusion(
+        &mut occluded,
+        &json!({"adapter_status":{"observation_consistency":{"window_occluded":true,"system_modal_present":true,"occluding_windows":[{"window":"cgwindow:7414","owner_name":"UserNotificationCenter","system_modal_likely":true}]}}}),
+    );
+    assert_eq!(occluded["window_occluded"], true);
+    assert_eq!(occluded["system_modal_present"], true);
+    assert_eq!(
+        occluded["occluding_windows"][0]["owner_name"],
+        "UserNotificationCenter"
+    );
+
+    let plain = foreground_unavailable_error("No foreground.", None);
+    assert_eq!(plain.data["code"], "foreground_identity_unavailable");
+    assert_eq!(plain.data["message"], "No foreground.");
+    assert!(plain.data.get("diagnostic").is_none());
+
+    let diag = json!({
+        "error_code": "foreground_identity_unknown",
+        "system_modal_present": true,
+        "top_on_screen_windows": [
+            {"window":"cgwindow:7414","owner_name":"UserNotificationCenter","system_modal_likely":true}
+        ]
+    });
+    let enriched = foreground_unavailable_error("No foreground.", Some(&diag));
+    assert_eq!(enriched.data["code"], "foreground_identity_unavailable");
+    assert!(
+        enriched.data["message"]
+            .as_str()
+            .unwrap()
+            .contains("UserNotificationCenter")
+    );
+    assert_eq!(enriched.data["diagnostic"], diag);
 }
 
 #[test]

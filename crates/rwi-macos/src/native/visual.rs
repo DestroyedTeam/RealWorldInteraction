@@ -227,9 +227,13 @@ impl NativeMac {
                 "Window identity, geometry or display topology changed during visual-only capture; discard this image.",
             ));
         }
+        let occlusion = occlusion::inspect_window(self.window, self.pid, after.rect);
         if let Ok(mut saved) = self.last_observation.lock() {
             *saved = visual_only_consistency(ax_error, attempts, capture_ms);
             saved["capture_phases"] = capture.timings.details();
+            if let Some(summary) = &occlusion {
+                summary.apply_to(&mut saved);
+            }
         }
         Ok(visual_only_scene(self.identity.clone(), capture, ax_error))
     }
@@ -298,6 +302,26 @@ impl NativeMac {
         let after_feedback = crate::overlay::status_json();
         let sx = f64::from(source_rect.width) / f64::from(image_size[0]);
         let sy = f64::from(source_rect.height) / f64::from(image_size[1]);
+        let occlusion = occlusion::inspect_window(self.window, self.pid, after.rect);
+        let mut details = json!({
+            "capture_backend":"ScreenCaptureKit.SCScreenshotManager",
+            "capture_phases":capture.timings.brief(),
+            "source_space":"macos_desktop_points",
+            "title": before.record.title,
+            "display": before.record.display,
+            "capture_scope": "exact_window_local",
+            "containing_display_required": false,
+            "on_screen_inventory_match": before.on_screen_inventory_match,
+            "native_record_scope": "exact ID/PID; offscreen record does not classify hidden/minimized",
+            "ax_walk": false,
+            "input_authority": false,
+            "frame_created": false,
+            "selection_updated": false,
+            "output_png_bytes": capture.png.len(),
+        });
+        if let Some(summary) = &occlusion {
+            summary.apply_to(&mut details);
+        }
         Ok(VisualCapture {
             identity: self.identity.clone(),
             window: WindowIdentity {
@@ -329,22 +353,7 @@ impl NativeMac {
                 after_copy: after_feedback.clone(),
                 after_release: after_feedback,
             },
-            details: json!({
-                "capture_backend":"ScreenCaptureKit.SCScreenshotManager",
-                "capture_phases":capture.timings.brief(),
-                "source_space":"macos_desktop_points",
-                "title": before.record.title,
-                "display": before.record.display,
-                "capture_scope": "exact_window_local",
-                "containing_display_required": false,
-                "on_screen_inventory_match": before.on_screen_inventory_match,
-                "native_record_scope": "exact ID/PID; offscreen record does not classify hidden/minimized",
-                "ax_walk": false,
-                "input_authority": false,
-                "frame_created": false,
-                "selection_updated": false,
-                "output_png_bytes": capture.png.len(),
-            }),
+            details,
             png: capture.png,
         })
     }

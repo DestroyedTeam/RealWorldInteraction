@@ -16,6 +16,7 @@ mod focus_availability;
 mod focused_window;
 mod metadata;
 mod objects;
+pub(crate) mod occlusion;
 mod semantic;
 mod semantic_focus;
 mod window_local;

@@ -60,10 +60,16 @@ impl Backend for NativeMac {
                 .ok()
                 .and_then(|f| f.console_seat),
         );
-        caps["current_foreground"] = activation::foreground_state()
-            .ok()
-            .and_then(|f| serde_json::to_value(f).ok())
-            .unwrap_or(serde_json::Value::Null);
+        match activation::foreground_state() {
+            Ok(f) => {
+                caps["current_foreground"] =
+                    serde_json::to_value(f).unwrap_or(serde_json::Value::Null);
+            }
+            Err(error) => {
+                caps["current_foreground"] = serde_json::Value::Null;
+                caps["foreground_diagnostics"] = occlusion::foreground_failure_diagnostics(&error);
+            }
+        }
         caps["observation_consistency"] = self
             .last_observation
             .lock()
@@ -162,14 +168,19 @@ impl Backend for NativeMac {
                 ) {
                     return Err(error);
                 }
+                let occlusion = occlusion::inspect_window(self.window, self.pid, after.rect);
                 if let Ok(mut saved) = self.last_observation.lock() {
-                    *saved = serde_json::json!({"scope":"last_observe","window_context_stable":true,
+                    let mut consistency = serde_json::json!({"scope":"last_observe","window_context_stable":true,
                         "pixel_semantic_atomic":false,"semantic_content_changed":semantic_content_changed,
                         "controls_source":"post_capture_native_metadata","input_revalidation_required":true,
                         "attempts":attempt+1,"before_elements":null,"after_elements":after.elements.len(),"control_tree_walks":1,
                         "metadata_before_ms":before_ms,"capture_ms":capture_ms,"metadata_after_ms":after_ms,
                         "capture_phases":capture.timings.brief(),
                         "ax_coverage_before":before.coverage,"ax_coverage_after":after.coverage});
+                    if let Some(summary) = &occlusion {
+                        summary.apply_to(&mut consistency);
+                    }
+                    *saved = consistency;
                 }
                 let mut scene = self.metadata_scene(
                     after,

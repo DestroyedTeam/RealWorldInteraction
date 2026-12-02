@@ -32,6 +32,25 @@ impl Rect {
             .iter()
             .all(|d| d.abs() < 0.01)
     }
+    pub fn intersect(self, other: Self) -> Option<Self> {
+        if !self.valid() || !other.valid() {
+            return None;
+        }
+        let x1 = self.x.max(other.x);
+        let y1 = self.y.max(other.y);
+        let x2 = (self.x + self.w).min(other.x + other.w);
+        let y2 = (self.y + self.h).min(other.y + other.h);
+        if x2 > x1 && y2 > y1 {
+            Some(Self {
+                x: x1,
+                y: y1,
+                w: x2 - x1,
+                h: y2 - y1,
+            })
+        } else {
+            None
+        }
+    }
     pub fn map(self, pixels: [u32; 2]) -> Option<[f64; 6]> {
         if !self.valid() || pixels.contains(&0) {
             None

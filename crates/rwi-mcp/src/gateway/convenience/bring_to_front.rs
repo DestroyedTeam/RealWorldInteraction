@@ -75,9 +75,9 @@ where
     ) {
         Ok(value) if value.validate().is_ok() => value,
         _ => {
-            return DeviceResult::error(
-                "foreground_identity_unavailable",
+            return foreground_unavailable_error(
                 "Fresh complete native foreground identity is required; no foreground request sent.",
+                observed.data["adapter_status"].get("foreground_diagnostics"),
             );
         }
     };

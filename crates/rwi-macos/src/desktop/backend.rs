@@ -114,10 +114,16 @@ impl Backend for NativeMacDesktop {
                 json!({"scope":"last_metadata_read", "limit":8,"mismatches":*rows});
         }
         caps["pointer_feedback"] = crate::overlay::status_json();
-        caps["current_foreground"] = crate::native::activation::foreground_state()
-            .ok()
-            .and_then(|f| serde_json::to_value(f).ok())
-            .unwrap_or(Value::Null);
+        match crate::native::activation::foreground_state() {
+            Ok(f) => {
+                caps["current_foreground"] = serde_json::to_value(f).unwrap_or(Value::Null);
+            }
+            Err(error) => {
+                caps["current_foreground"] = Value::Null;
+                caps["foreground_diagnostics"] =
+                    crate::native::occlusion::foreground_failure_diagnostics(&error);
+            }
+        }
         caps["user_input_recent_seconds"] = match crate::activity::seconds_since_user_input() {
             Some(seconds) => json!(seconds),
             None => Value::Null,
