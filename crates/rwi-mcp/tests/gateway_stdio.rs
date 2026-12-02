@@ -465,6 +465,14 @@ fn pre_initialize_probe_returns_method_not_found_and_allows_initialize() {
     );
     assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 53);
 
+    // Simulate hosts (such as Antigravity) sanitizing dotted names to underscores in tools/call.
+    let alias = rpc(
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"computer_targets","arguments":{}}}),
+        true,
+    );
+    assert_eq!(alias["result"]["isError"], json!(false));
+    assert_eq!(alias["result"]["structuredContent"]["devices"], json!([]));
+
     drop(input);
     let _ = child.wait();
 }

@@ -14,6 +14,20 @@ use rmcp::{
     transport::{IntoTransport, Transport},
 };
 
+pub(super) fn canonical_tool_name(name: &str) -> Option<String> {
+    if name.contains('.') {
+        return None;
+    }
+    for prefix in ["computer", "browser", "terminal"] {
+        if let Some(rest) = name.strip_prefix(prefix).and_then(|s| s.strip_prefix('_'))
+            && !rest.is_empty()
+        {
+            return Some(format!("{prefix}.{rest}"));
+        }
+    }
+    None
+}
+
 pub(super) fn transport<T, E, A>(transport: T) -> impl Transport<RoleServer, Error = E> + 'static
 where
     T: IntoTransport<RoleServer, E, A>,

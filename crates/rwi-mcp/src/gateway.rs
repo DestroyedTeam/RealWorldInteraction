@@ -389,9 +389,12 @@ impl ServerHandler for Gateway {
     }
     async fn call_tool(
         &self,
-        p: CallToolRequestParams,
+        mut p: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
+        if let Some(canonical) = handshake::canonical_tool_name(p.name.as_ref()) {
+            p.name = canonical.into();
+        }
         if matches!(
             p.name.as_ref(),
             live_ui::PRESENCE_TOOL | live_ui::IMAGE_TOOL
