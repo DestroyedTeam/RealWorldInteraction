@@ -358,11 +358,28 @@ impl Material {
         }
     }
     pub fn raster(&self, frame: Frame, label_offset: [f64; 2]) -> Vec<u8> {
+        self.raster_with_coords(frame, label_offset, None, 1.0)
+    }
+    pub fn raster_with_coords(
+        &self,
+        frame: Frame,
+        label_offset: [f64; 2],
+        coords: Option<[i32; 2]>,
+        opacity: f64,
+    ) -> Vec<u8> {
         let size = raster_size(self.dpi);
         let scale = scale_for_dpi(self.dpi);
         let center = (size / 2) as f64;
         let (sin, cos) = frame.angle.sin_cos();
         let mut out = vec![0; size * size * 4];
+        let opacity = if opacity.is_finite() {
+            opacity.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if opacity <= 0.0 {
+            return out;
+        }
         for y in 0..size {
             for x in 0..size {
                 let px = (x as f64 + 0.5 - center) / scale;
@@ -436,6 +453,22 @@ impl Material {
                     ch(0),
                     alpha,
                 ]);
+            }
+        }
+        if let Some(coords) = coords {
+            crate::coords::composite_badge(&mut out, size, scale, label_offset, coords, self.style);
+        }
+        if opacity < 0.999 {
+            let op = opacity as f32;
+            for px in out.chunks_exact_mut(4) {
+                if px[3] == 0 {
+                    continue;
+                }
+                let a = (f32::from(px[3]) * op).round().clamp(0.0, 255.0) as u8;
+                for c in &mut px[..3] {
+                    *c = (f32::from(*c) * op).round().clamp(0.0, f32::from(a)) as u8;
+                }
+                px[3] = a;
             }
         }
         out

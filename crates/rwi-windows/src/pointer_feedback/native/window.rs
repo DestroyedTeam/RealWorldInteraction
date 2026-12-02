@@ -31,30 +31,28 @@ fn label_offset(anchor: Anchor) -> [i32; 2] {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
-        return [14, 14];
-    }
-    let scale = scale_for_dpi(anchor.dpi);
-    let r = info.rcWork;
-    let x = if f64::from(r.right) - f64::from(anchor.point[0]) < 50. * scale {
-        -40
-    } else if f64::from(anchor.point[0]) - f64::from(r.left) < 8. * scale {
-        18
+    let work_rect = if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        let r = info.rcWork;
+        Some([
+            f64::from(r.left),
+            f64::from(r.top),
+            f64::from(r.right),
+            f64::from(r.bottom),
+        ])
     } else {
-        14
+        None
     };
-    let y = if f64::from(r.bottom) - f64::from(anchor.point[1]) < 45. * scale {
-        -33
-    } else {
-        14
-    };
-    [x, y]
+    crate::pointer_feedback::coords::badge_offset(
+        [f64::from(anchor.point[0]), f64::from(anchor.point[1])],
+        work_rect,
+        scale_for_dpi(anchor.dpi),
+    )
 }
 
 pub(super) struct Window {
     pub(super) hwnd: HWND,
     surface: Option<Surface>,
-    last: Option<(Anchor, Frame, Style, [i32; 2])>,
+    last: Option<(Anchor, Frame, Style, [i32; 2], u8)>,
     material: Option<(u32, Style, Material)>,
     pub(super) raster_ms: f64,
     pub(super) native_label: bool,
@@ -136,9 +134,11 @@ impl Window {
         anchor: Anchor,
         frame: Frame,
         style: Style,
+        opacity: f64,
     ) -> windows::core::Result<bool> {
         let offset = label_offset(anchor);
-        let key = (anchor, frame, style, offset);
+        let alpha_byte = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let key = (anchor, frame, style, offset, alpha_byte);
         if self.last == Some(key) && unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
             return Ok(false);
         }
@@ -168,19 +168,19 @@ impl Window {
             self.material = Some((dpi, style, Material::new(dpi, style, label)));
         }
         let surface = self.surface.as_mut().expect("surface initialized");
-        if surface.frame != Some((frame, style, offset)) {
+        if surface.frame != Some((frame, style, offset, anchor.point)) {
             let began = Instant::now();
-            let pixels = self
-                .material
-                .as_ref()
-                .unwrap()
-                .2
-                .raster(frame, offset.map(f64::from));
+            let pixels = self.material.as_ref().unwrap().2.raster_with_coords(
+                frame,
+                offset.map(f64::from),
+                Some(anchor.point),
+                1.0,
+            );
             self.raster_ms = began.elapsed().as_secs_f64() * 1000.;
             unsafe {
                 std::ptr::copy_nonoverlapping(pixels.as_ptr(), surface.bits, pixels.len());
             }
-            surface.frame = Some((frame, style, offset));
+            surface.frame = Some((frame, style, offset, anchor.point));
         }
         let half = (raster_size(dpi) / 2) as i32;
         let destination = POINT {
@@ -195,7 +195,7 @@ impl Window {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: 255,
+            SourceConstantAlpha: alpha_byte,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
         unsafe {
@@ -253,7 +253,7 @@ struct Surface {
     previous: HGDIOBJ,
     bits: *mut u8,
     dpi: u32,
-    frame: Option<(Frame, Style, [i32; 2])>,
+    frame: Option<(Frame, Style, [i32; 2], [i32; 2])>,
 }
 impl Surface {
     fn new(dpi: u32) -> windows::core::Result<Self> {

@@ -1,7 +1,8 @@
 //! Service-owned feedback, separate from input authority and grounding pixels.
 #[allow(unused_imports)]
 pub(super) use rwi_pointer::{
-    Anchor, CENTER, HIGHLIGHT_MS, MAX_DPI, Phase, SIZE, normalize_dpi, raster_size, scale_for_dpi,
+    Anchor, CENTER, DWELL_MS, FADE_MS, HIGHLIGHT_MS, MAX_DPI, Phase, SIZE, coords, dwell_opacity,
+    normalize_dpi, raster_size, scale_for_dpi,
 };
 #[allow(unused_imports)]
 pub(super) use rwi_pointer::{material, motion};

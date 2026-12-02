@@ -1,6 +1,6 @@
 //! One device-local presenter. It never sends input, activates an app or reads UIA.
 use super::{
-    Anchor, CaptureGate, HIGHLIGHT_MS, Phase, SIZE,
+    Anchor, CaptureGate, DWELL_MS, FADE_MS, HIGHLIGHT_MS, Phase, SIZE, dwell_opacity,
     motion::{Frame, Motion},
     normalize_dpi,
 };
@@ -51,6 +51,8 @@ struct Model {
     max_raster_ms: f64,
     native_label: bool,
     anchor: Option<Anchor>,
+    last_activity: Option<Instant>,
+    persistent: bool,
     hidden_by_user: bool,
     phase: Option<Phase>,
     shutdown: bool,
@@ -173,6 +175,8 @@ impl Gesture {
             expires: Instant::now() + Duration::from_millis(HIGHLIGHT_MS),
         });
         model.gate.changed();
+        model.last_activity = Some(Instant::now());
+        model.persistent = false;
         model.hidden_by_user = false;
         model.updates += 1;
         shared.changed.notify_all();
@@ -218,7 +222,7 @@ pub(crate) fn status() -> serde_json::Value {
         "implemented":true,"mode":"device_native_a1_diamond","design_scope":"user-approved development build; not formal UIOS acceptance",
         "raster_logical_size":SIZE,"dpi_cap":super::MAX_DPI,"position_filter":false,"continuous_expression":true,"settle_ms":super::motion::SETTLE_MS,
         "started":false,"visible":false,"input_injection":false,
-        "lifetime":"agent_service","idle_marker":true,"active_highlight_ms":HIGHLIGHT_MS,"keyboard_feedback":false,
+        "lifetime":"agent_service","idle_marker":true,"active_highlight_ms":HIGHLIGHT_MS,"dwell_ms":DWELL_MS,"fade_ms":FADE_MS,"coordinates_badge":true,"keyboard_feedback":false,
         "position_retention":"agent_lifetime; restart seeds the current OS cursor without moving it",
         "grounding_capture":"presenter hidden with acknowledgement during GDI copy; feedback is not included in grounding PNG",
         "visual_latency_attested":false
@@ -240,6 +244,7 @@ pub(crate) fn status() -> serde_json::Value {
             }
             .into();
             result["anchor"] = serde_json::json!(m.anchor);
+            result["last_coordinates"] = serde_json::json!(m.anchor.map(|a| a.point));
             result["visible"] = m.gate.visible.into();
             result["stopped"] = m.stopped.into();
             result["updates_requested"] = m.updates.into();
@@ -319,6 +324,8 @@ pub(crate) fn set_feedback(visible: bool, point: Option<[f64; 2]>) -> Result<ser
             ));
         }
         model.hidden_by_user = false;
+        model.persistent = true;
+        model.last_activity = Some(Instant::now());
         model.anchor = Some(clamped);
         model.motion.sample(
             [f64::from(clamped.point[0]), f64::from(clamped.point[1])],
@@ -334,6 +341,8 @@ pub(crate) fn set_feedback(visible: bool, point: Option<[f64; 2]>) -> Result<ser
     } else if let Some(Ok(shared)) = PRESENTER.get() {
         let mut model = shared.lock();
         model.hidden_by_user = true;
+        model.persistent = false;
+        model.last_activity = None;
         model.event = None;
         model.motion.cancel();
         model.gate.changed();
@@ -453,7 +462,17 @@ fn run(shared: &Shared) -> std::result::Result<(), String> {
             prefs = Preferences::read();
             preferences_at = Instant::now();
         }
-        let (revision, event, anchor, suspended, hidden_by_user, motion, input) = {
+        let (
+            revision,
+            event,
+            anchor,
+            last_activity,
+            persistent,
+            suspended,
+            hidden_by_user,
+            motion,
+            input,
+        ) = {
             let m = shared.lock();
             if m.shutdown {
                 return Ok(());
@@ -462,6 +481,8 @@ fn run(shared: &Shared) -> std::result::Result<(), String> {
                 m.gate.revision,
                 m.event.clone(),
                 m.anchor,
+                m.last_activity,
+                m.persistent,
                 m.gate.suspended != 0,
                 m.hidden_by_user,
                 m.motion.clone(),
@@ -489,14 +510,20 @@ fn run(shared: &Shared) -> std::result::Result<(), String> {
         if active.is_none_or(|(_, p)| p == Phase::Idle) && frame.phase != Phase::Idle {
             frame = Frame::idle();
         }
-        let display = if suspended || hidden_by_user {
+        let opacity = match (persistent, last_activity) {
+            (true, _) => 1.0,
+            (false, Some(at)) => dwell_opacity(at.elapsed().as_secs_f64() * 1000.0, false),
+            (false, None) => 0.0,
+        };
+        let fading = !persistent && opacity > 0.001 && opacity < 0.999;
+        let display = if suspended || hidden_by_user || opacity <= 0.001 {
             None
         } else {
             anchor
         };
         let (visible, submitted) = if let Some(anchor) = display {
             let submitted = window
-                .present(anchor, frame, prefs.style())
+                .present(anchor, frame, prefs.style(), opacity)
                 .map_err(|e| e.to_string())?;
             (unsafe { IsWindowVisible(window.hwnd) }.as_bool(), submitted)
         } else {
@@ -521,7 +548,7 @@ fn run(shared: &Shared) -> std::result::Result<(), String> {
         if model.gate.revision != revision {
             continue;
         }
-        let delay = if frame.animating && !suspended {
+        let delay = if (frame.animating || fading) && !suspended {
             16
         } else {
             100
