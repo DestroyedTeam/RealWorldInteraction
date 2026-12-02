@@ -538,6 +538,16 @@ impl Gateway {
             .await;
         portable_numbers(&mut result.data);
         let mut text_projection = None;
+        if p.name == "computer.image"
+            && !result.is_error
+            && let (Some(target), Some(view_id)) = (
+                result.data["target"].as_str(),
+                result.data["view_id"].as_str(),
+            )
+            && let Ok(mut cache) = self.presentation.lock()
+        {
+            cache.remember_view(target, view_id, &result.data["mapping"]);
+        }
         if matches!(p.name.as_ref(), "computer.observe" | "computer.targets")
             && let Ok(mut cache) = self.presentation.lock()
         {

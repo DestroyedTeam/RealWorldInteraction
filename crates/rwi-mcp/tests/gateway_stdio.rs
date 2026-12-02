@@ -62,6 +62,7 @@ fn production_catalog_is_not_a_diagnostic_fallback_or_business_session() {
         "computer.hover",
         "computer.reveal",
         "computer.drag",
+        "computer.batch",
         "computer.drag_between",
         "computer.scroll",
         "computer.controls",
@@ -74,6 +75,14 @@ fn production_catalog_is_not_a_diagnostic_fallback_or_business_session() {
         "computer.show_native_live",
     ]);
     assert_eq!(names, expected);
+    for tool in list["result"]["tools"].as_array().unwrap() {
+        assert_eq!(
+            tool["inputSchema"]["type"],
+            json!("object"),
+            "stdio tools/list {} must expose type=object",
+            tool["name"]
+        );
+    }
     assert!(names.contains("computer.act_checked"));
     assert!(names.contains("computer.recover_input"));
     let move_tool = list["result"]["tools"]
@@ -95,6 +104,7 @@ fn production_catalog_is_not_a_diagnostic_fallback_or_business_session() {
         "computer.hover",
         "computer.reveal",
         "computer.drag",
+        "computer.batch",
         "computer.drag_between",
         "computer.scroll",
         "computer.controls",
