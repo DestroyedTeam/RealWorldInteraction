@@ -83,6 +83,7 @@ fn encode_rgb_limited(size: [u32; 2], rgb: &[u8], limit: usize) -> Result<Vec<u8
         let mut enc = png::Encoder::new(&mut out, size[0], size[1]);
         enc.set_color(png::ColorType::Rgb);
         enc.set_depth(png::BitDepth::Eight);
+        enc.set_compression(png::Compression::Fast);
         let mut writer = enc.write_header().map_err(|_| {
             fault(
                 "png_encoding_failed",
