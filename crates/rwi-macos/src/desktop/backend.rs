@@ -114,6 +114,21 @@ impl Backend for NativeMacDesktop {
                 json!({"scope":"last_metadata_read", "limit":8,"mismatches":*rows});
         }
         caps["pointer_feedback"] = crate::overlay::status_json();
+        let semantic_only = self.selected.as_ref().is_some_and(|s| s.semantic_only);
+        caps["control_channels"] = json!({
+            "native_semantic": {
+                "channel": "macos_accessibility_ax",
+                "available": self.allow_input && unsafe { crate::ffi::AXIsProcessTrusted() } != 0,
+                "foreground_required": false,
+                "capabilities": ["ax_press", "ax_set_value", "ax_menu_pick", "ax_focus"]
+            },
+            "synthetic_input": {
+                "channel": "macos_cgevent_post_to_pid_and_hid",
+                "available": self.allow_input && !semantic_only && unsafe { crate::ffi::CGPreflightPostEventAccess() },
+                "background_window_scoped": true,
+                "foreground_system_available": true
+            }
+        });
         match crate::native::activation::foreground_state() {
             Ok(f) => {
                 caps["current_foreground"] = serde_json::to_value(f).unwrap_or(Value::Null);
