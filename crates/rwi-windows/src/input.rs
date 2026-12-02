@@ -207,6 +207,12 @@ impl GuardPhases for NativeSink<'_> {
     fn exact_input_scope(&mut self) -> Result<()> {
         // The document walk can block or pump provider work. Its return is not
         // proof that the previously focused/hit-tested element is still current.
+        if self.owned_left {
+            // Held-drag samples match macOS parity: initial press (!owned_left)
+            // already proved UIA element/password/enabled scope; held motion uses
+            // fast Win32 session/window/foreground/hit-test guards without COM walks.
+            return Ok(());
+        }
         self.scope.check()
     }
     fn final_native_state(&mut self) -> Result<()> {

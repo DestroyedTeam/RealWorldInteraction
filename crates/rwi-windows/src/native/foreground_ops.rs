@@ -9,35 +9,43 @@ use rwi_core::{DisplayTarget, ForegroundState, operation::native_call};
 use windows::Win32::{
     System::Threading::{AttachThreadInput, GetCurrentThreadId},
     UI::WindowsAndMessaging::{
-        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SWP_NOACTIVATE,
-        SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+        BringWindowToTop, GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo,
+        GetWindowThreadProcessId, MSG, PM_NOREMOVE, PeekMessageW, SWP_NOACTIVATE, SWP_NOSIZE,
+        SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
     },
 };
 
 struct ThreadInputAttach {
-    my_tid: u32,
-    other_tid: u32,
+    from_tid: u32,
+    to_tid: u32,
     attached: bool,
 }
 
 impl ThreadInputAttach {
-    fn acquire(other_tid: u32) -> Self {
-        let my_tid = unsafe { GetCurrentThreadId() };
-        let attached = other_tid != 0
-            && other_tid != my_tid
-            && unsafe { AttachThreadInput(my_tid, other_tid, true) }.as_bool();
+    fn acquire_pair(from_tid: u32, to_tid: u32) -> Self {
+        let mut msg = MSG::default();
+        let _ = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE) };
+        let attached = from_tid != 0
+            && to_tid != 0
+            && from_tid != to_tid
+            && unsafe { AttachThreadInput(from_tid, to_tid, true) }.as_bool();
         Self {
-            my_tid,
-            other_tid,
+            from_tid,
+            to_tid,
             attached,
         }
+    }
+
+    fn acquire(other_tid: u32) -> Self {
+        let my_tid = unsafe { GetCurrentThreadId() };
+        Self::acquire_pair(my_tid, other_tid)
     }
 }
 
 impl Drop for ThreadInputAttach {
     fn drop(&mut self) {
         if self.attached
-            && !unsafe { AttachThreadInput(self.my_tid, self.other_tid, false) }.as_bool()
+            && !unsafe { AttachThreadInput(self.from_tid, self.to_tid, false) }.as_bool()
         {
             rwi_core::operation::resource_release_uncertain();
         }
@@ -112,20 +120,52 @@ impl NativeWindows {
         let mut used_attach = false;
         if !set_ok && unsafe { GetForegroundWindow() } != target_hwnd {
             let fg_tid = unsafe { GetWindowThreadProcessId(before_hwnd, None) };
-            let guard = ThreadInputAttach::acquire(fg_tid);
-            used_attach = guard.attached;
-            if used_attach {
-                set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
-                let _ = unsafe { BringWindowToTop(target_hwnd) };
+            let target_tid = unsafe { GetWindowThreadProcessId(target_hwnd, None) };
+            let mut active_tid = fg_tid;
+            let mut gti = GUITHREADINFO {
+                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            if unsafe { GetGUIThreadInfo(0, &mut gti) }.is_ok() {
+                let focus_hwnd = if !gti.hwndFocus.0.is_null() {
+                    gti.hwndFocus
+                } else {
+                    gti.hwndActive
+                };
+                if !focus_hwnd.0.is_null() {
+                    let mut focus_pid = 0u32;
+                    let ftid =
+                        unsafe { GetWindowThreadProcessId(focus_hwnd, Some(&mut focus_pid)) };
+                    if ftid != 0
+                        && focus_pid != 0
+                        && desktop::integrity::require_uipi_compatible(focus_pid).is_ok()
+                    {
+                        active_tid = ftid;
+                    }
+                }
             }
-            drop(guard);
+            let g1 = ThreadInputAttach::acquire(active_tid);
+            let g2 = ThreadInputAttach::acquire_pair(target_tid, active_tid);
+            let g3 = if active_tid != fg_tid {
+                Some(ThreadInputAttach::acquire(fg_tid))
+            } else {
+                None
+            };
+            used_attach = g1.attached || g2.attached || g3.as_ref().is_some_and(|g| g.attached);
+            if used_attach {
+                let _ = unsafe { BringWindowToTop(target_hwnd) };
+                set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
+            }
+            drop(g3);
+            drop(g2);
+            drop(g1);
         }
         let route = if used_attach {
             "win32_AttachThreadInput_SetForegroundWindow_once; no synthetic keystroke or style hack"
         } else {
             "win32_SetForegroundWindow_once; no synthetic keystroke or style hack"
         };
-        let deadline = Instant::now() + Duration::from_millis(500);
+        let deadline = Instant::now() + Duration::from_millis(1200);
         loop {
             checkpoint("windows_focus_window_poll")?;
             if desktop::identity()? != self.identity {
