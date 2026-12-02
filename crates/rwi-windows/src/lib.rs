@@ -20,6 +20,10 @@ mod application;
 pub use application::WindowsLifecycleDriver;
 #[cfg(windows)]
 mod capture;
+#[cfg(any(windows, test))]
+mod capture_policy;
+#[cfg(windows)]
+mod capture_wgc;
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
@@ -27,6 +31,9 @@ mod input;
 #[cfg(any(windows, test))]
 mod input_plan;
 #[cfg(any(windows, test))]
+mod integrity_policy;
+#[cfg(any(windows, test))]
+mod live;
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]
@@ -39,6 +46,8 @@ mod revalidation;
 mod uia;
 #[cfg(any(windows, test))]
 mod uia_ancestry;
+#[cfg(any(windows, test))]
+mod uia_semantics;
 #[cfg(any(windows, test))]
 mod visual_policy;
 #[cfg(windows)]

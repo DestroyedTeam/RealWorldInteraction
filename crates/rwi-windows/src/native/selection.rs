@@ -2,6 +2,12 @@
 use super::*;
 impl NativeWindows {
     pub(super) fn bind_selected(&mut self, s: &WindowSelection) -> Result<Value> {
+        if self.fixed_attachment {
+            return Err(fault(
+                "fixed_window_target",
+                "An attached window target cannot be rebound; attach a fresh window through the original desktop target.",
+            ));
+        }
         if self.desktop_policy.is_some() && matches!(s.relation, rwi_core::WindowRelation::Initial)
         {
             // Explicitly selecting a fresh resource under the same authorized
@@ -79,8 +85,14 @@ impl NativeWindows {
         self.selected = Some(current.clone());
         self.selected_catalog_id = self.catalog_id.clone();
         self.diagnostics = Value::Null;
+        self.sync_live_source();
+        let target_security = desktop::integrity::inspect_target_process(current.pid);
+        let window_hierarchy = hwnd(&current.window)
+            .ok()
+            .map(|h| desktop::activity::window_hierarchy_facts(h, &current))
+            .unwrap_or(Value::Null);
         Ok(
-            json!({"bound":current,"relation":s.relation,"input":self.input_grant.is_some(),"next":"Observe this exact window; prior frames/references invalidated. Keyboard input requires the exact focused UIA element."}),
+            json!({"bound":current,"relation":s.relation,"input":self.input_grant.is_some(),"target_security":target_security,"window_hierarchy":window_hierarchy,"next":"Observe this exact window; prior frames/references invalidated."}),
         )
     }
 }

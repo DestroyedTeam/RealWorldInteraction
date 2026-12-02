@@ -1,0 +1,315 @@
+//! Explicit foreground escalation (`focus_window`), desktop hotkeys, and
+//! non-activating display placement (`move_window`).
+//!
+//! Background UIA observation, capture, and semantic actions never invoke this
+//! module implicitly. Foreground transitions require explicit caller intent,
+//! fresh exact foreground identity, UIPI compatibility, and clear physical input.
+use super::*;
+use rwi_core::{DisplayTarget, ForegroundState, operation::native_call};
+use windows::Win32::{
+    System::Threading::{AttachThreadInput, GetCurrentThreadId},
+    UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SWP_NOACTIVATE,
+        SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+    },
+};
+
+struct ThreadInputAttach {
+    my_tid: u32,
+    other_tid: u32,
+    attached: bool,
+}
+
+impl ThreadInputAttach {
+    fn acquire(other_tid: u32) -> Self {
+        let my_tid = unsafe { GetCurrentThreadId() };
+        let attached = other_tid != 0
+            && other_tid != my_tid
+            && unsafe { AttachThreadInput(my_tid, other_tid, true) }.as_bool();
+        Self {
+            my_tid,
+            other_tid,
+            attached,
+        }
+    }
+}
+
+impl Drop for ThreadInputAttach {
+    fn drop(&mut self) {
+        if self.attached
+            && !unsafe { AttachThreadInput(self.my_tid, self.other_tid, false) }.as_bool()
+        {
+            rwi_core::operation::resource_release_uncertain();
+        }
+    }
+}
+
+impl NativeWindows {
+    pub(super) fn focus_window_impl(
+        &mut self,
+        reference: &Resolved,
+        expected: &ForegroundState,
+    ) -> Result<Value> {
+        expected.validate()?;
+        let authorized =
+            self.desktop_policy.as_ref().is_some_and(|p| p.input) || self.input_grant.is_some();
+        if !authorized || !reference.placement_only || reference.scope.element.is_some() {
+            return Err(fault(
+                "foreground_scope_unavailable",
+                "Explicit foreground requires an input-authorized exact window-level reference.",
+            ));
+        }
+        self.check_identity()?;
+        let _dpi = DpiScope::enter()?;
+        let selected = self.current()?;
+        if reference.scope.pid != selected.pid || reference.scope.window != selected.window {
+            return Err(fault(
+                "foreground_scope_unavailable",
+                "Reference belongs to another native window; reobserve this exact window.",
+            ));
+        }
+        if !selected.visible || selected.minimized || selected.cloaked != Some(false) {
+            return Err(fault(
+                "window_not_visible",
+                "Target window is hidden, minimized, or cloaked; explicit foreground never restores or unhides silently.",
+            ));
+        }
+        desktop::integrity::require_uipi_compatible(selected.pid)?;
+        input::physical_input_clear(false)?;
+        let before = desktop::activity::current_foreground_state()?;
+        if &before != expected {
+            return Err(fault(
+                "foreground_changed",
+                "Foreground changed after the supplied observation; no focus request sent.",
+            ));
+        }
+        desktop::integrity::require_uipi_compatible(before.pid)?;
+        let is_target = |state: &ForegroundState| {
+            state.window == selected.window
+                && state.pid == selected.pid
+                && selected.native_epoch.as_deref() == Some(state.native_epoch.as_str())
+        };
+        if is_target(&before) {
+            return Ok(json!({
+                "state": "already_foreground",
+                "foreground": before,
+                "native_requests": 0,
+                "goal_verified": false,
+                "input_authority_granted": false,
+                "coverage": "sampled_native_identity; not continuous human-input attestation",
+            }));
+        }
+        let target_hwnd = hwnd(&selected.window)?;
+        let before_hwnd = hwnd(&before.window)?;
+        checkpoint("windows_focus_window_dispatch")?;
+        let _call = native_call("windows_explicit_foreground")?;
+        // Try plain public SetForegroundWindow first. If Windows's background
+        // foreground lock rejects it, perform one strictly RAII-scoped
+        // AttachThreadInput + SetForegroundWindow + BringWindowToTop without
+        // synthetic keystrokes or window style mutations.
+        self.input_counters.focus_requests += 1;
+        let mut set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
+        let mut used_attach = false;
+        if !set_ok && unsafe { GetForegroundWindow() } != target_hwnd {
+            let fg_tid = unsafe { GetWindowThreadProcessId(before_hwnd, None) };
+            let guard = ThreadInputAttach::acquire(fg_tid);
+            used_attach = guard.attached;
+            if used_attach {
+                set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
+                let _ = unsafe { BringWindowToTop(target_hwnd) };
+            }
+            drop(guard);
+        }
+        let route = if used_attach {
+            "win32_AttachThreadInput_SetForegroundWindow_once; no synthetic keystroke or style hack"
+        } else {
+            "win32_SetForegroundWindow_once; no synthetic keystroke or style hack"
+        };
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            checkpoint("windows_focus_window_poll")?;
+            if desktop::identity()? != self.identity {
+                return Err(fault(
+                    "session_mismatch",
+                    "Native desktop/logon changed after SetForegroundWindow; never replay.",
+                ));
+            }
+            input::physical_input_clear(false)?;
+            let now = desktop::activity::current_foreground_state()?;
+            if is_target(&now) {
+                return Ok(json!({
+                    "state": "foreground_observed",
+                    "foreground": now,
+                    "before_foreground": before,
+                    "after_foreground": now,
+                    "native_requests": 1,
+                    "set_foreground_returned": set_ok,
+                    "foreground_lock_attached": used_attach,
+                    "goal_verified": false,
+                    "input_authority_granted": false,
+                    "coverage": "sampled_native_identity; not continuous human-input attestation",
+                    "route": route,
+                }));
+            }
+            if now != before {
+                return Err(fault(
+                    "foreground_changed",
+                    "Another foreground window appeared after SetForegroundWindow; yield without restoration or replay.",
+                ));
+            }
+            if Instant::now() >= deadline {
+                let mut err = fault(
+                    if set_ok {
+                        "foreground_observation_timeout"
+                    } else {
+                        "foreground_lock_rejected"
+                    },
+                    "SetForegroundWindow did not make the target foreground within 500ms (Windows foreground lock or target refusal); effect may arrive later, never replay.",
+                );
+                err.diagnostic = Some(Box::new(json!({
+                    "set_foreground_returned": set_ok,
+                    "foreground_lock_attached": used_attach,
+                    "native_requests": 1,
+                    "before_foreground": before,
+                })));
+                return Err(err);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    pub(super) fn hotkey_impl(
+        &mut self,
+        key_name: &str,
+        expected: &ForegroundState,
+    ) -> Result<Value> {
+        expected.validate()?;
+        if self.fixed_attachment {
+            return Err(fault(
+                "foreground_scope_unavailable",
+                "Global foreground hotkeys belong to the desktop target, not a fixed attached window.",
+            ));
+        }
+        if !self.desktop_policy.as_ref().is_some_and(|p| p.input) {
+            return Err(fault(
+                "capability_unavailable",
+                "Global foreground hotkeys require an input-authorized desktop session.",
+            ));
+        }
+        let keys = input_plan::chord_for_hotkey(key_name, true)?;
+        checkpoint("windows_hotkey_guard")?;
+        if desktop::identity()? != self.identity {
+            return Err(fault(
+                "session_mismatch",
+                "Native desktop/logon changed; no SendInput posted.",
+            ));
+        }
+        let before = desktop::activity::current_foreground_state()?;
+        if &before != expected {
+            return Err(fault(
+                "foreground_changed",
+                "Global keyboard receiver changed; no SendInput posted.",
+            ));
+        }
+        desktop::integrity::require_uipi_compatible(expected.pid)?;
+        input::physical_input_clear(false)?;
+        let posted = input::send_balanced_chord(&keys, &mut self.input_counters)?;
+        Ok(json!({
+            "route": "win32_SendInput_foreground_chord",
+            "posted_events": posted,
+            "paired_release_posted": true,
+            "before": expected,
+            "after": desktop::activity::current_foreground_state().ok(),
+            "goal_verified": false,
+            "coverage": "sampled session/foreground/UIPI/key-state guards; synthetic input, not continuous physical-human attestation",
+            "cleanup": "own paired key-up events posted in reverse order; OS queue and receiver unacknowledged",
+        }))
+    }
+
+    pub(super) fn move_window_impl(
+        &mut self,
+        reference: &Resolved,
+        display: &DisplayTarget,
+    ) -> Result<Value> {
+        display.validate()?;
+        let authorized =
+            self.desktop_policy.as_ref().is_some_and(|p| p.input) || self.input_grant.is_some();
+        if !authorized {
+            return Err(fault(
+                "input_not_enabled",
+                "Moving a window requires an input-authorized desktop policy or fresh input grant.",
+            ));
+        }
+        self.check_identity()?;
+        let _dpi = DpiScope::enter()?;
+        let selected = self.current()?;
+        if reference.scope.pid != selected.pid || reference.scope.window != selected.window {
+            return Err(fault(
+                "target_mismatch",
+                "Reference belongs to another native window; observe this exact one.",
+            ));
+        }
+        if !selected.visible || selected.minimized || selected.cloaked != Some(false) {
+            return Err(fault(
+                "window_not_visible",
+                "Target window is hidden, minimized, or cloaked; refusing to restore or move.",
+            ));
+        }
+        let win_rect = selected.rectangle.ok_or_else(|| {
+            fault(
+                "window_geometry_unavailable",
+                "Outer Win32 window bounds are unavailable.",
+            )
+        })?;
+        desktop::integrity::require_uipi_compatible(selected.pid)?;
+        let displays = desktop::displays()?;
+        let (target_id, target) = displays
+            .into_iter()
+            .enumerate()
+            .find_map(|(idx, candidate)| {
+                let id = u32::try_from(idx + 1).ok()?;
+                display
+                    .matches(candidate.primary, id, None)
+                    .then_some((id, candidate))
+            })
+            .ok_or_else(|| {
+                fault(
+                    "display_not_found",
+                    "No active Windows display matches the requested target (UUID matching is unsupported on Windows); nothing was moved.",
+                )
+            })?;
+        let [target_x, target_y] =
+            crate::capture_policy::centered_origin_in_display(target.physical_rect, win_rect)?;
+        let target_hwnd = hwnd(&selected.window)?;
+        checkpoint("windows_move_window_dispatch")?;
+        let _call = native_call("windows_set_window_pos_move")?;
+        self.input_counters.window_moves += 1;
+        desktop::api("move_window_failed", unsafe {
+            SetWindowPos(
+                target_hwnd,
+                None,
+                target_x,
+                target_y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        })?;
+        let after = desktop::record(target_hwnd, 0).ok();
+        Ok(json!({
+            "window": selected.window,
+            "display": {
+                "id": target_id,
+                "device": target.device,
+                "primary": target.primary,
+                "built_in": target.primary,
+                "uuid": Value::Null,
+            },
+            "requested_origin": [target_x, target_y],
+            "observed_rectangle": after.and_then(|r| r.rectangle),
+            "input_sent": false,
+            "activated": false,
+            "route": "win32_SetWindowPos_SWP_NOSIZE_SWP_NOZORDER_SWP_NOACTIVATE",
+        }))
+    }
+}

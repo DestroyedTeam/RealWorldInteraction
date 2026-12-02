@@ -1,4 +1,6 @@
 //! Native execution identity and physical-pixel geometry. Never switches desktops.
+pub(crate) mod activity;
+pub(crate) mod integrity;
 use crate::{NativeWindowKey, WindowRecord};
 use rwi_core::{
     Identity, Result, digest, fault,
@@ -355,7 +357,7 @@ pub fn windows() -> Result<(Vec<WindowRecord>, bool)> {
         // All allocation/panic is contained before crossing the ABI boundary.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let l = unsafe { &mut *(p.0 as *mut List) };
-            if l.handles.len() == 256 {
+            if l.handles.len() == 1024 {
                 l.complete = false;
                 return BOOL(0);
             }

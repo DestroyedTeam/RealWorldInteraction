@@ -1,6 +1,7 @@
 //! Device-side desktop authorization narrowed to a freshly selected window.
 //! Selecting a window does not create permission; the local service policy does.
 use super::*;
+#[derive(Clone)]
 pub(super) struct DesktopPolicy {
     pub context: String,
     pub input: bool,

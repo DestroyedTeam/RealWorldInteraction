@@ -1,5 +1,10 @@
+mod attachment;
+mod capabilities;
+mod drag_between;
+mod foreground_ops;
 mod observation;
 mod selection;
+mod semantic;
 mod service_policy;
 mod visual;
 use crate::{
@@ -19,6 +24,7 @@ use std::{
 
 pub struct NativeWindows {
     desktop_policy: Option<service_policy::DesktopPolicy>,
+    fixed_attachment: bool,
     identity: Identity,
     selected: Option<WindowRecord>,
     catalog: Vec<WindowRecord>,
@@ -38,6 +44,7 @@ pub struct NativeWindows {
     agent_input: Option<Arc<crate::agent_binding::AgentInputAuthority>>,
     selected_catalog_id: String,
     revalidation_timings: crate::revalidation::Timings,
+    live: Option<crate::live::Session>,
 }
 impl NativeWindows {
     /// Caller MUST allocate this execution desktop. No focus/input/capture here.
@@ -86,6 +93,7 @@ impl NativeWindows {
         });
         Ok(Self {
             desktop_policy: None,
+            fixed_attachment: false,
             identity,
             selected: None,
             catalog: vec![],
@@ -105,6 +113,7 @@ impl NativeWindows {
             agent_input: None,
             selected_catalog_id: String::new(),
             revalidation_timings: crate::revalidation::Timings::default(),
+            live: None,
         })
     }
     /// Private native-agent route configuration; it cannot replace InputGrant.root.
@@ -281,18 +290,22 @@ impl Backend for NativeWindows {
         json!({"source":"device_native_runtime","sampled_unix_ms":input::now_ms(),"pointer_feedback":crate::pointer_feedback::status()})
     }
     fn input_dispatch_count(&self) -> Option<u64> {
-        Some(self.input_counters.sendinput_calls)
+        Some(self.input_counters.total_dispatches())
     }
     fn identity(&self) -> Identity {
         self.identity.clone()
     }
     fn capabilities(&self) -> Value {
-        let lifecycle_ready = self
-            .lifecycle_grant
-            .as_ref()
-            .is_some_and(|g| g.validate(&self.identity, input::now_ms()).is_ok())
-            && self.lifecycle_deadline.is_some_and(|d| Instant::now() < d);
-        json!({"checked_context_policy":if self.desktop_policy.is_some(){"native_element"}else{"whole_document"},"activation_authorization":if self.desktop_policy.is_some(){Some("selected-window")}else{None},"lifecycle_preflight":lifecycle_ready,"lifecycle_preflight_contract":"read-only bounded inventory, coverage failure counts/examples and explicit cleanup state; no reservation, launch, activation or input", "application_launch":lifecycle_ready && self.lifecycle_grant.as_ref().is_some_and(|g|!g.launches.is_empty()),"window_activation":lifecycle_ready && self.lifecycle_grant.as_ref().is_some_and(|g|!g.activations.is_empty()),"lifecycle_grant":self.lifecycle_grant,"lifecycle_contract":"exact argv/image/file SHA, native identity, monotonic deadline and lease; launch authorization once per run; complete bounded inventories and native events; no implicit input grants; explicit once-only activation; bind remains read-only","lifecycle_epoch_assurance":"HWND/PID/process creation/class plus scoped WinEvent history; no persistent HWND generation counter; destroy/recreate ambiguity remains fail-closed","backend":"windows-native-rust","execution_arch":std::env::consts::ARCH,"observe":true,"capture_visual":visual::capability(),"discover_windows":true,"bind_owned_popup":true,"semantic_source":"bounded UIA control-view plus authoritative GetFocusedElementBuildCache/root ancestry; cached focus flags diagnostic only","input":self.input_grant.as_ref().is_some_and(|g|g.validate(&self.identity,input::now_ms()).is_ok()) && self.grant_deadline.is_some_and(|d|Instant::now()<d),"input_dispatch":self.input_counters,"revalidation_timings":self.revalidation_timings,"input_grant":self.input_grant,"input_contract":"authorized desktop selection or allocated root/owned dialogs + exact native identity + expiry + lease + foreground (selected window or proven native owner)/runtime-ID checks; SendInput count is not goal verification; no auto-focus, clipboard or UIA mutation","pointer_feedback":crate::pointer_feedback::status(),"pointer_drag":{"implemented":true,"button":"left","coordinate_space":"offset_from_grounded_reference_in_device_physical_pixels","max_waypoints":rwi_core::trajectory::MAX_WAYPOINTS,"max_duration_ms":rwi_core::trajectory::MAX_DURATION_MS,"sample_interval_ms":rwi_core::input_trajectory::NATIVE_SAMPLE_INTERVAL_MS,"sampling_policy":"bounded optional interpolation; all requested vertices and times retained","max_lateness_ms":rwi_core::input_trajectory::MAX_LATENESS_MS,"scope":"same native element ancestry and fixed-geometry foreground window; not cross-window drag","physical_motion_takeover_detection":false},"text_limit_utf16":1024,"text_control_characters":false,"scroll_units":"signed wheel units, multiples of 120, +/-1200","verify":["window_title","focused_window","element_value (ValuePattern or bounded TextPattern)","modal"],"capture":"visible single-monitor-contained native window, GDI SDR RGB PNG","spanning_capture":false,"capture_hdr":false,"monitor_effective_dpi":"unavailable; awareness-qualified window DPI only","native_strong_cancellation":false,"native_provider_allocator_hard_limit":false,"cancellation":"cooperative per balanced gesture; no subsequent batch after observed cancel, lease expiry, grant expiry or focus loss; release-only cleanup may follow partial insertion; in-flight native call retains slot/resources","uia_connection_timeout_ms":250,"uia_transaction_timeout_ms":250,"tree_budget":{"nodes":128,"depth":8,"cooperative_ms":1500},"artifact_limits":{"frame_bytes":rwi_core::MAX_FRAME_BYTES,"total_bytes":rwi_core::ARTIFACT_BUDGET,"inline_bytes":rwi_core::INLINE_BYTES},"native_details":self.diagnostics})
+        self.capabilities_impl()
+    }
+    fn feedback(&mut self, visible: bool, point: Option<[f64; 2]>) -> Result<Value> {
+        self.check_discovery_identity()?;
+        crate::pointer_feedback::set_feedback(visible, point)
+    }
+    fn popups(&mut self, scope: &Scope) -> Result<Vec<rwi_core::Popup>> {
+        self.check_discovery_identity()?;
+        let _dpi = DpiScope::enter()?;
+        desktop::activity::popups_for_scope(scope)
     }
     fn lifecycle_grant(&self) -> Result<rwi_core::lifecycle::LifecycleGrant> {
         if desktop::identity()? != self.identity {
@@ -407,7 +420,7 @@ impl Backend for NativeWindows {
             )
             .as_bytes(),
         );
-        self.catalog_header = json!({"identity":self.identity,"foreground":foreground,"captured_unix_ms":input::now_ms(),"enumeration_complete":complete,"native_windows_enumerated":native_count,"catalog_ttl_ms":10000,"displays":displays,"selected":self.selected,"filter":query,"input_grant_scoped":self.desktop_policy.is_none() && self.input_grant.is_some(),"native_api":"EnumWindows, GetWindow(GW_OWNER), process creation FILETIME, DWM, PMv2","coverage_note":"complete is true only if this response includes every matching native window and enumeration completed; pagination/partial is not absence. Prefer pid/title filtering."});
+        self.catalog_header = json!({"identity":self.identity,"foreground":foreground,"captured_unix_ms":input::now_ms(),"activated":false,"input_sent":false,"enumeration_complete":complete,"native_windows_enumerated":native_count,"catalog_ttl_ms":10000,"displays":displays,"selected":self.selected,"filter":query,"input_grant_scoped":self.desktop_policy.is_none() && self.input_grant.is_some(),"native_api":"EnumWindows, GetWindow(GW_OWNER), process creation FILETIME, DWM, PMv2","coverage_note":"complete is true only if this response includes every matching native window and enumeration completed; pagination/partial is not absence. Prefer pid/title filtering."});
         crate::catalog_page(
             self.catalog_header.clone(),
             &self.catalog,
@@ -418,6 +431,22 @@ impl Backend for NativeWindows {
     }
     fn bind_window(&mut self, selection: &WindowSelection) -> Result<Value> {
         self.bind_selected(selection)
+    }
+    fn attach_window(&mut self, selection: &WindowSelection) -> Result<rwi_core::WindowAttachment> {
+        self.attach_window_impl(selection)
+    }
+    fn live(
+        &mut self,
+        action: rwi_core::LiveAction,
+        options: Option<rwi_core::LiveOptions>,
+    ) -> Result<Value> {
+        self.live_impl(action, options)
+    }
+    fn live_view(&mut self, update: rwi_core::LiveViewUpdate) -> Result<Value> {
+        self.live_view_impl(update)
+    }
+    fn live_controller(&self) -> Result<Arc<dyn rwi_core::LiveController>> {
+        self.live_controller_impl()
     }
     fn observe(&mut self) -> Result<Scene> {
         self.scene(true, None, crate::revalidation::Scope::FullTree, None)
@@ -436,10 +465,93 @@ impl Backend for NativeWindows {
             r.scope.element.is_some(),
         );
         let started = Instant::now();
-        let result = self.scene(r.scope.element.is_none(), r.source_region, scope, Some(r));
+        let result = self.scene(
+            !r.placement_only && r.scope.element.is_none(),
+            r.source_region,
+            scope,
+            Some(r),
+        );
         self.revalidation_timings
             .record(scope, started.elapsed(), result.is_ok());
         result
+    }
+    fn focus_window(
+        &mut self,
+        reference: &Resolved,
+        expected: &rwi_core::ForegroundState,
+    ) -> Result<Value> {
+        self.focus_window_impl(reference, expected)
+    }
+    fn hotkey(&mut self, key: &str, expected: &rwi_core::ForegroundState) -> Result<Value> {
+        self.hotkey_impl(key, expected)
+    }
+    fn move_window(
+        &mut self,
+        reference: &Resolved,
+        display: &rwi_core::DisplayTarget,
+    ) -> Result<Value> {
+        self.move_window_impl(reference, display)
+    }
+    fn focus_element_preflight(
+        &mut self,
+        reference: &Resolved,
+    ) -> Result<rwi_core::semantic_focus::FocusNativeFacts> {
+        self.focus_element_preflight_impl(reference)
+    }
+    fn focus_element(
+        &mut self,
+        expected: &Binding,
+        reference: &Resolved,
+        plan: rwi_core::semantic_focus::FocusWritePlan,
+    ) -> Result<rwi_core::semantic_focus::FocusReadback> {
+        self.focus_element_impl(expected, reference, plan)
+    }
+    fn set_text_preflight(
+        &mut self,
+        reference: &Resolved,
+    ) -> Result<rwi_core::set_text::SetTextNativeFacts> {
+        self.set_text_preflight_impl(reference)
+    }
+    fn set_text(
+        &mut self,
+        expected: &Binding,
+        reference: &Resolved,
+        text: &str,
+    ) -> Result<rwi_core::set_text::SetTextReadback> {
+        self.set_text_impl(expected, reference, text)
+    }
+    fn window_local_revalidate(&mut self, reference: &Resolved) -> Result<Scene> {
+        self.window_local_revalidate_impl(reference)
+    }
+    fn select_window_local_preflight(
+        &mut self,
+        reference: &Resolved,
+        kind: rwi_core::window_local::WindowLocalKind,
+    ) -> Result<rwi_core::window_local::WindowLocalNativeFacts> {
+        self.select_window_local_preflight_impl(reference, kind)
+    }
+    fn select_window_local(
+        &mut self,
+        expected: &Binding,
+        reference: &Resolved,
+        kind: rwi_core::window_local::WindowLocalKind,
+        plan: rwi_core::window_local::WindowLocalWritePlan,
+    ) -> Result<rwi_core::window_local::WindowLocalReadback> {
+        self.select_window_local_impl(expected, reference, kind, plan)
+    }
+    fn drag_surface(
+        &mut self,
+        endpoint: &rwi_core::drag_between::Endpoint,
+        initial: bool,
+    ) -> Result<rwi_core::drag_between::Surface> {
+        self.drag_surface_impl(endpoint, initial)
+    }
+    fn drag_between(
+        &mut self,
+        pair: &rwi_core::drag_between::Pair,
+        destination: &mut dyn Backend,
+    ) -> Result<Option<bool>> {
+        self.drag_between_impl(pair, destination)
     }
     fn act(
         &mut self,
@@ -448,6 +560,11 @@ impl Backend for NativeWindows {
         intent: &Intent,
         value: Option<&str>,
     ) -> Result<Option<bool>> {
+        if let Some(action) = target.native_action.as_deref()
+            && matches!(intent, Intent::Click)
+        {
+            return self.dispatch_native_action(expected, target, action);
+        }
         if self.agent_input.is_some() {
             self.fresh_agent_selected_proof(expected, target)?;
         }
@@ -487,9 +604,15 @@ impl Backend for NativeWindows {
                 "Reference belongs to another native window.",
             ));
         }
+        let deadline = self.grant_deadline.ok_or_else(|| {
+            fault(
+                "input_grant_expired",
+                "Monotonic input grant deadline is missing; obtain a fresh input grant.",
+            )
+        })?;
         input::dispatch(
             &grant,
-            self.grant_deadline.expect("input grant deadline"),
+            deadline,
             &self.identity,
             &window,
             self.foreground_anchor.as_ref(),
@@ -511,6 +634,12 @@ impl Backend for NativeWindows {
             ));
         }
         let w = hwnd(&current.window)?;
+        let epoch = current.native_epoch.as_deref().ok_or_else(|| {
+            fault(
+                "window_epoch_unknown",
+                "Selected window native epoch is unavailable.",
+            )
+        })?;
         let matched = match predicate {
             Predicate::WindowTitle => {
                 if current.title_truncated {
@@ -523,7 +652,7 @@ impl Backend for NativeWindows {
             }
             Predicate::FocusedWindow => current.foreground && expected == current.window,
             Predicate::Modal => {
-                let walk = uia::walk(w, current.pid, current.native_epoch.as_deref().unwrap())?;
+                let walk = uia::walk(w, current.pid, epoch)?;
                 walk.modal
                     .map(|m| m.to_string() == expected)
                     .ok_or_else(|| {
@@ -536,7 +665,7 @@ impl Backend for NativeWindows {
             Predicate::ElementValue => uia::value_matches(
                 w,
                 current.pid,
-                current.native_epoch.as_deref().unwrap(),
+                epoch,
                 scope.element.as_deref().ok_or_else(|| {
                     fault("element_required", "Use exact observed UIA runtime ID.")
                 })?,

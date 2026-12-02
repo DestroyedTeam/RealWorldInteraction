@@ -9,6 +9,27 @@
   5. **物理键盘覆盖、自定义控件命中与 Skills 同步（`c5632a0`）**：macOS 与 Windows 键表补全 `0-9`、`[`/`]`、`=`、`-`、标点、`delete`/`home`/`end`/`pageup`/`pagedown`、`f1`-`f12`；加固 macOS `point_element` 对 CEF/自定义叶子节点缺失 `AXPosition`/`AXSize` 的严格窗口子树回退；更新 `real-world-interaction` 与 `rwi-macos` Skills。
 - **离线验证**：`cargo fmt --all -- --check`、`check_architecture.py`（0 违规）、`cargo test --workspace --locked --offline`（1,587 passed / 0 failed / 11 ignored）、`cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` 全绿。
 
+<!-- RWI_WINDOWS_ARM64_PARITY_2026_12_02 -->
+## 当前进展（Windows ARM64 全能力收口与多模型 Paint 实机基准 `feat/rwi-windows-arm64-parity`，2026-12-02）
+
+- **隔离开发与受控上线边界**：全部源码在独立 worktree 分支 `feat/rwi-windows-arm64-parity`（对应 [PR #3](https://github.com/DestroyedTeam/RealWorldInteraction/pull/3)）维护，根工作区（macOS 线）与 Mac `RWI Agent.app`（`mac-host`）保持未动。
+- **已上线版本与可逆回滚路径**：
+  - `win11-vm` `rwi-agent.exe`（Session 1，Medium IL `8192`，ARM64）：`agent-9ef40140b9c95cb780a69a361b3704485a91aeb0e89f843f20d5e2720d67bb9f/rwi-agent.exe`（SHA-256 `9ef40140b9c95cb780a69a361b3704485a91aeb0e89f843f20d5e2720d67bb9f`），原生产目录 `agent-e3adf9df...` 及前序灰度包完整保留。
+  - Mac 宿主 `rwi-mcp`：SHA-256 `ceee1815ee7369503cf186d450cd5fddb905614aa431d0a51b0eef096e67a7a3`，备份保存于 `client-v1/rollback/rwi-mcp-before-windows-arm64-20261201`。
+- **Phase 1 + Phase 2A 全量 Windows 能力落地（先前未实现的 5 项已全部实现并实机通过）**：
+  1. **安全与桌面遥测**：UIPI 完整性级别与进程架构（`IsWow64Process2`）预检、`current_foreground` / `user_input_recent_seconds` 实时遥测、`window_hierarchy` / `Backend::popups()` 模态与拥有弹窗盘点、`Backend::feedback()` 指针指示层、硬件扫描码（`MapVirtualKeyW`）及原生 ACL 证书续期/v2 升级包。
+  2. **后台截屏、WGC 兜底与遮挡诊断**：未遮挡桌面 `BitBlt` → 遮挡/后台 `PrintWindow(PW_RENDERFULLCONTENT)` + `>99.5%` 黑帧守卫 → `Windows.Graphics.Capture`（`capture_wgc.rs`，D3D11 硬件 + WARP 回退）自动兜底，并在 `native_details` 输出 `occluding_windows` 顶层遮挡窗诊断，杜绝外部/系统弹窗覆盖时的视觉盲区。
+  3. **富 UIA 语义树、后台模式动作与 `#32770` 保存对话框通知修复**：512 节点 / 深度 32 / 2500ms 语义树、5 种后台模式动作（`UIAInvoke`/`UIAToggle`/`UIAExpandCollapse`/`UIASelect`/`UIAScrollIntoView`）、`computer.focus_element`、`computer.reveal`、`computer.set_text`（新增同进程 Win32 `Edit` 的 `EM_SETMODIFY` + `WM_COMMAND(EN_UPDATE/EN_CHANGE)` 有界超时通知，彻底解决 Windows `#32770` `IFileSaveDialog` 在 `ValuePattern::SetValue` 后不刷新保存文件名的问题）。
+  4. **Live 实时预览与缓存图像导出**：实现 `computer.live` / `show_native_live` / `show_live`（支持 `host_image_only` + `computer.live_image` 缓存 PNG 读取，以及原生非激活置顶预览面板 `RWI.LivePanel.v1` + `WDA_EXCLUDEFROMCAPTURE` 防自拍递归 + 最多 3 个附加监控窗口）。
+  5. **后台固定附着、窗口局部选择与跨窗配对拖拽**：实现 `computer.attach_window` / `detach_window`（`activated: false` 零抢焦点后台目标）、`computer.select_window_local`（`Main`/`Key` 窗口局部选择 + 无持键栅栏证明）与 `computer.drag_between`（双绑定窗口逐点守卫 `SendInput` 跨窗拖拽）。
+  6. **显式前台升级与窗口控制**：`computer.focus_window` / `bring_to_front`、`computer.hotkey` / `press_hotkey`、`computer.hover`、`computer.move_window`。
+- **离线回归与实机多模型基准结果**：
+  - 离线全量门禁：`cargo fmt --check`、架构棘轮（`violations: []`）、主机与 `aarch64-pc-windows-msvc` 双目标 `clippy -D warnings`、工作区测试 **`1,592 passed, 0 failed, 11 ignored`（49 suites）** 全部零告警通过。
+  - 实机功能验收：Phase 1 基础 20/20 PASS + Phase 2A 新增能力 7/7 PASS + `#32770` `Save as` `set_text` 实机落盘验证 PASS。
+  - 多模型 Windows Paint「鹈鹕骑单车」实机对比（零脚本生图）：完成 `auto/deepseek-v4-pro`（前台盲画，74.0 分钟）、`group/glm-5.4`（严格后台遮挡验证 + `show_native_live` 34 帧零抢焦点 + 显式升级 62 笔多色绘制，31.4 分钟）、`codex/gpt-6-luna`（原生多模态视觉前台绘制 + `#32770` `set_text` + `UIAInvoke("Save")` 一次成功，12.8 分钟）三轮串行测试，并与 Windows 原生 Codex `@oai/sky` 基线完成逐项对比。
+
+报告：[Windows ARM64 实战复盘、横评与对齐报告](./windows-arm64-parity-audit-2026-12-01.md) · [2026-12-01 Win11 ARM64 实机验收报告](../../outputs/validation/windows-arm64-live-acceptance-2026-12-01/REPORT.md) · [2026-12-02 全能力补齐与多模型 Paint 基准报告](../../outputs/validation/windows-paint-pelican-benchmark-2026-12-02/REPORT.md)。
+
 <!-- RWI_CROSS_HARNESS_AND_MACOS_FOLLOWUPS_2026_12 -->
 ## 跨项目实战审计与 macOS/MCP/Windows 体验与稳定性收口（2026-12-01）
 

@@ -40,14 +40,14 @@ fn default_limit() -> usize {
 }
 struct Entry {
     id: String,
-    at: Instant,
+    expires_at: Instant,
     tool: String,
     data: Value,
     bytes: usize,
     sha: String,
 }
 struct ViewEntry {
-    at: Instant,
+    expires_at: Instant,
     target: String,
     view_id: String,
     geometry: ViewGeometry,
@@ -153,7 +153,7 @@ impl Presentation {
         let id = uuid::Uuid::new_v4().simple().to_string();
         self.entries.push_back(Entry {
             id: id.clone(),
-            at: Instant::now(),
+            expires_at: Instant::now() + TTL,
             tool: tool.into(),
             data,
             bytes: size,
@@ -162,8 +162,9 @@ impl Presentation {
         Some(id)
     }
     fn prune(&mut self) {
-        self.entries.retain(|e| e.at.elapsed() < TTL);
-        self.views.retain(|v| v.at.elapsed() < TTL);
+        let now = Instant::now();
+        self.entries.retain(|e| now < e.expires_at);
+        self.views.retain(|v| now < v.expires_at);
     }
 
     /// Remember the read-only affine mapping of a delivered view_id for
@@ -184,7 +185,7 @@ impl Presentation {
             self.views.pop_front();
         }
         self.views.push_back(ViewEntry {
-            at: Instant::now(),
+            expires_at: Instant::now() + TTL,
             target: target.to_owned(),
             view_id: view_id.to_owned(),
             geometry,
@@ -370,7 +371,7 @@ impl Presentation {
         }
         self.entries.push_back(Entry {
             id,
-            at: Instant::now(),
+            expires_at: Instant::now() + TTL,
             tool: tool.into(),
             data: raw,
             bytes: original_bytes,
@@ -399,11 +400,9 @@ impl Presentation {
         let id = presentation.get("result_ref")?.as_str()?;
         let fingerprint = presentation.get("metadata_sha256")?.as_str()?;
         // A native/future presentation-shaped value cannot forge cache admission.
+        let now = Instant::now();
         let entry = self.entries.iter().find(|e| {
-            e.id == id
-                && e.tool == "computer.targets"
-                && e.sha == fingerprint
-                && e.at.elapsed() < TTL
+            e.id == id && e.tool == "computer.targets" && e.sha == fingerprint && now < e.expires_at
         })?;
         let known = [
             "version",
