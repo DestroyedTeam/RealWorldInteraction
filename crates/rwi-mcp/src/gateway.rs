@@ -7,6 +7,7 @@ mod cancellation_tests;
 #[cfg(all(test, unix))]
 mod control_lane_tests;
 mod convenience;
+mod handshake;
 mod hotkey_result;
 mod invocation;
 mod native_live;
@@ -549,7 +550,7 @@ pub fn run(path: Option<&Path>) -> io::Result<()> {
         let _abort = Abort(feed.abort_handle());
         let service = gateway
             .clone()
-            .serve((bounded_read, tokio::io::stdout()))
+            .serve(handshake::transport((bounded_read, tokio::io::stdout())))
             .await
             .map_err(io::Error::other)?;
         let result = service.waiting().await.map_err(io::Error::other);

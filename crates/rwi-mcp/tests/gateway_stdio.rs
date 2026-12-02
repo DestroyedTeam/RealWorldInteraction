@@ -418,3 +418,53 @@ fn live_ui_resource_negotiation_is_optional_and_does_not_grant_a_window() {
         );
     }
 }
+
+#[test]
+fn pre_initialize_probe_returns_method_not_found_and_allows_initialize() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rwi-mcp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut rpc = |v: Value, reply: bool| -> Value {
+        writeln!(input, "{v}").unwrap();
+        input.flush().unwrap();
+        if !reply {
+            return Value::Null;
+        }
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+
+    // Simulate Antigravity sending `server/discover` before `initialize`.
+    let discover = rpc(
+        json!({"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}),
+        true,
+    );
+    assert_eq!(discover["id"], json!(1));
+    assert_eq!(discover["error"]["code"], json!(-32601));
+
+    let init = rpc(
+        json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"antigravity-test","version":"1"}}}),
+        true,
+    );
+    assert_eq!(init["id"], json!(2));
+    assert!(init["result"]["serverInfo"]["name"].is_string());
+
+    rpc(
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        false,
+    );
+    let list = rpc(
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
+        true,
+    );
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 53);
+
+    drop(input);
+    let _ = child.wait();
+}
