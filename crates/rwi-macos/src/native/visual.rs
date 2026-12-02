@@ -302,24 +302,17 @@ impl NativeMac {
         let after_feedback = crate::overlay::status_json();
         let sx = f64::from(source_rect.width) / f64::from(image_size[0]);
         let sy = f64::from(source_rect.height) / f64::from(image_size[1]);
-        let occlusion = occlusion::inspect_window(self.window, self.pid, after.rect);
         let mut details = json!({
             "capture_backend":"ScreenCaptureKit.SCScreenshotManager",
-            "capture_phases":capture.timings.brief(),
-            "source_space":"macos_desktop_points",
-            "title": before.record.title,
-            "display": before.record.display,
-            "capture_scope": "exact_window_local",
-            "containing_display_required": false,
+            "capture_phases":capture.timings.brief(), "source_space":"macos_desktop_points",
+            "title": before.record.title, "display": before.record.display,
+            "capture_scope": "exact_window_local", "containing_display_required": false,
             "on_screen_inventory_match": before.on_screen_inventory_match,
             "native_record_scope": "exact ID/PID; offscreen record does not classify hidden/minimized",
-            "ax_walk": false,
-            "input_authority": false,
-            "frame_created": false,
-            "selection_updated": false,
-            "output_png_bytes": capture.png.len(),
+            "ax_walk": false, "input_authority": false, "frame_created": false,
+            "selection_updated": false, "output_png_bytes": capture.png.len(),
         });
-        if let Some(summary) = &occlusion {
+        if let Some(summary) = occlusion::inspect_window(self.window, self.pid, after.rect) {
             summary.apply_to(&mut details);
         }
         Ok(VisualCapture {

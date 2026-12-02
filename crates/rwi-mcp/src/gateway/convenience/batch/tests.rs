@@ -46,7 +46,12 @@ fn returned_act(req: &str) -> DeviceResult {
 
 #[test]
 fn multi_waypoint_builder_paces_arc_length_with_strictly_increasing_timestamps() {
-    let pts = [[100.0, 100.0], [110.0, 100.0], [160.0, 100.0], [160.0, 140.0]];
+    let pts = [
+        [100.0, 100.0],
+        [110.0, 100.0],
+        [160.0, 100.0],
+        [160.0, 140.0],
+    ];
     let waypoints = build_drag_waypoints(&pts, 500);
     assert_eq!(waypoints.len(), 4);
     assert_eq!(waypoints[0], json!({"at_ms": 0, "offset": [0.0, 0.0]}));
@@ -66,8 +71,13 @@ fn drag_argument_validation_rejects_mixed_or_out_of_range_inputs() {
     assert!(extract_drag_points(Some([1., 2.]), Some([3., 4.]), None, 500).is_ok());
     assert!(extract_drag_points(None, None, Some(vec![[1., 2.], [3., 4.], [5., 6.]]), 500).is_ok());
     assert!(
-        extract_drag_points(Some([1., 2.]), Some([3., 4.]), Some(vec![[1., 2.], [3., 4.]]), 500)
-            .is_err()
+        extract_drag_points(
+            Some([1., 2.]),
+            Some([3., 4.]),
+            Some(vec![[1., 2.], [3., 4.]]),
+            500
+        )
+        .is_err()
     );
     assert!(extract_drag_points(None, None, Some(vec![[1., 2.]]), 500).is_err());
     assert!(extract_drag_points(None, None, Some(vec![[1., 2.]; 129]), 500).is_err());
@@ -105,9 +115,16 @@ async fn multi_waypoint_drag_uses_cached_view_geometry_without_extra_resolve_rpc
     assert!(!res.is_error);
     assert_eq!(
         calls.iter().map(|c| c.0).collect::<Vec<_>>(),
-        ["computer.resolve_view", "computer.claim", "computer.act", "computer.release"]
+        [
+            "computer.resolve_view",
+            "computer.claim",
+            "computer.act",
+            "computer.release"
+        ]
     );
-    let waypoints = calls[2].1["intent"]["drag"]["waypoints"].as_array().unwrap();
+    let waypoints = calls[2].1["intent"]["drag"]["waypoints"]
+        .as_array()
+        .unwrap();
     assert_eq!(waypoints.len(), 4);
     assert_eq!(waypoints[0]["at_ms"], 0);
     assert_eq!(waypoints[3]["at_ms"], 400);
@@ -122,11 +139,15 @@ async fn batch_executes_multi_step_sequence_revalidates_geometry_and_takes_one_f
     let mut replies = VecDeque::from([
         DeviceResult::value(json!({"lease":"lease-b"})),
         // Step 0 (click): uses initial resolve_view
-        DeviceResult::value(json!({"reference":"ref-0","point":p0,"scope":{"pid":77,"window":"cgwindow:10"}})),
+        DeviceResult::value(
+            json!({"reference":"ref-0","point":p0,"scope":{"pid":77,"window":"cgwindow:10"}}),
+        ),
         returned_act("batch-1:s0"),
         // Step 2 (drag): re-observes fresh frame, checks unchanged geometry, resolves fresh pixel
         DeviceResult::value(scene_matching_geometry(77, "cgwindow:10")),
-        DeviceResult::value(json!({"reference":"ref-1","point":p1,"scope":{"pid":77,"window":"cgwindow:10"}})),
+        DeviceResult::value(
+            json!({"reference":"ref-1","point":p1,"scope":{"pid":77,"window":"cgwindow:10"}}),
+        ),
         returned_act("batch-1:s2"),
         // Lease release BEFORE snapshot
         DeviceResult::value(json!({"released":true})),
@@ -219,7 +240,9 @@ async fn batch_aborts_immediately_if_window_moves_or_resizes_mid_batch() {
     shifted["scene"]["pixel_to_desktop"] = json!([0.5, 0.0, 0.0, 0.5, 250.0, 50.0]);
     let mut replies = VecDeque::from([
         DeviceResult::value(json!({"lease":"lease-b"})),
-        DeviceResult::value(json!({"reference":"ref-0","point":p0,"scope":{"pid":77,"window":"cgwindow:10"}})),
+        DeviceResult::value(
+            json!({"reference":"ref-0","point":p0,"scope":{"pid":77,"window":"cgwindow:10"}}),
+        ),
         returned_act("shift-1:s0"),
         DeviceResult::value(shifted),
         DeviceResult::value(json!({"released":true})),

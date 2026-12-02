@@ -232,7 +232,13 @@ pub(crate) fn inspect_window(
     target_rect: Rect,
 ) -> Option<OcclusionSummary> {
     let rows = on_screen_windows().ok()?;
-    analyze_occlusion(target_id, target_pid, target_rect, &rows, std::process::id())
+    analyze_occlusion(
+        target_id,
+        target_pid,
+        target_rect,
+        &rows,
+        std::process::id(),
+    )
 }
 
 pub(crate) fn foreground_failure_diagnostics(error: &Fault) -> Value {

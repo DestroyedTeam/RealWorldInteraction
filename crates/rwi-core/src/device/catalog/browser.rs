@@ -59,3 +59,59 @@ pub(super) fn definitions() -> Vec<ToolDefinition> {
         },
     ]
 }
+
+#[cfg(test)]
+mod schema_tests {
+    #[test]
+    fn every_catalog_tool_declares_flat_object_root_schema() {
+        let defs = super::super::definitions();
+        assert!(!defs.is_empty());
+        for def in defs {
+            let schema = def
+                .input_schema
+                .as_object()
+                .unwrap_or_else(|| panic!("{} schema must be a JSON object", def.name));
+            assert_eq!(
+                schema.get("type").and_then(serde_json::Value::as_str),
+                Some("object"),
+                "{} must declare root type=object for strict MCP hosts",
+                def.name
+            );
+            assert!(
+                schema
+                    .get("properties")
+                    .is_some_and(serde_json::Value::is_object),
+                "{} must declare root properties object",
+                def.name
+            );
+            for forbidden in ["oneOf", "anyOf", "allOf"] {
+                assert!(
+                    !schema.contains_key(forbidden),
+                    "{} must not use top-level {forbidden}",
+                    def.name
+                );
+            }
+        }
+        assert!(
+            super::super::validate(
+                "browser.session",
+                &serde_json::json!({"action":"create","device_id":"mac","request_id":"r1","url":"about:blank"})
+            )
+            .is_ok()
+        );
+        assert!(
+            super::super::validate(
+                "browser.session",
+                &serde_json::json!({"action":"close","device_id":"mac","request_id":"r2"})
+            )
+            .is_err()
+        );
+        assert!(
+            super::super::validate(
+                "browser.session",
+                &serde_json::json!({"action":"query","device_id":"mac","request_id":"r3","url":"about:blank"})
+            )
+            .is_err()
+        );
+    }
+}

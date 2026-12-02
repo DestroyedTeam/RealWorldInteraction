@@ -9,6 +9,7 @@ mod bring_to_front;
 mod click;
 mod controls;
 mod dispatch;
+mod drag;
 mod drag_between;
 mod focus_element;
 mod inputs;
@@ -24,6 +25,7 @@ use click::*;
 use controls::*;
 #[cfg(test)]
 use dispatch::CallTimings;
+use drag::*;
 use drag_between::*;
 use focus_element::*;
 use inputs::*;

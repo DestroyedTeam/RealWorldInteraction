@@ -9,7 +9,10 @@ pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value)
         return;
     }
     snapshot["window_occluded"] = json!(true);
-    if let Some(windows) = consistency.get("occluding_windows").filter(|v| v.is_array()) {
+    if let Some(windows) = consistency
+        .get("occluding_windows")
+        .filter(|v| v.is_array())
+    {
         snapshot["occluding_windows"] = windows.clone();
     }
     if consistency["system_modal_present"] == true {
@@ -26,13 +29,11 @@ pub(super) fn foreground_unavailable_error(
     let Some(diag) = diagnostics.filter(|v| v.is_object()) else {
         return DeviceResult::error("foreground_identity_unavailable", default_message);
     };
-    let modal_owner = diag["top_on_screen_windows"]
-        .as_array()
-        .and_then(|rows| {
-            rows.iter()
-                .find(|row| row["system_modal_likely"] == true)
-                .and_then(|row| row["owner_name"].as_str())
-        });
+    let modal_owner = diag["top_on_screen_windows"].as_array().and_then(|rows| {
+        rows.iter()
+            .find(|row| row["system_modal_likely"] == true)
+            .and_then(|row| row["owner_name"].as_str())
+    });
     let message = match modal_owner {
         Some(owner) => format!(
             "{default_message} Possible system modal or overlay detected on screen ({owner}); inspect diagnostic.top_on_screen_windows."
