@@ -388,7 +388,7 @@ impl NativeMac {
         let row = self.window_record()?;
         let app = unsafe { Cf::owned(ffi::AXUIElementCreateApplication(self.pid as i32))? };
         unsafe {
-            ffi::AXUIElementSetMessagingTimeout(app.0, 0.05);
+            ffi::AXUIElementSetMessagingTimeout(app.0, 0.25);
         }
         let window = self.resolve_window_element(&app, row.rect)?;
         if window.pid()? != self.pid
@@ -421,7 +421,12 @@ impl NativeMac {
             check()?;
             // Recheck both receivers at each side-effect boundary. These are
             // sequential observations, not an atomic or continuous input proof.
-            if foreground_state()? != before {
+            // Allow same-PID transition after AXRaise while still rejecting any
+            // foreign application taking foreground.
+            let observed_fg = foreground_state()?;
+            let same_target_app =
+                observed_fg.pid == self.pid && observed_fg.process_start == self.process;
+            if observed_fg != before && !same_target_app {
                 return Err(fault(
                     "foreground_changed",
                     "Foreground changed at the dispatch boundary; no further request sent.",
@@ -468,15 +473,27 @@ impl NativeMac {
             dispatch(&window, true)?;
             let after_raise =
                 readback::post_dispatch_foreground_state("after_raise", &mut settlement, &check)?;
-            if !is_target(&after_raise) && after_raise != before {
+            if is_target(&after_raise) {
+                return Ok(serde_json::json!({
+                    "state": "foreground_observed",
+                    "foreground": after_raise,
+                    "before_foreground": before,
+                    "after_foreground": after_raise,
+                    "goal_verified": false,
+                    "input_authority_granted": false,
+                    "coverage": "sampled_native_identity; not continuous human-input attestation",
+                    "route": "public_AXRaise_only; no keyboard/warp/unhide/restore"
+                }));
+            }
+            let same_app_after_raise =
+                after_raise.pid == self.pid && after_raise.process_start == self.process;
+            if after_raise != before && !same_app_after_raise {
                 return Err(fault(
                     "foreground_changed",
                     "Another foreground appeared after raise; no further request sent.",
                 ));
             }
-            if !is_target(&after_raise) {
-                dispatch(&app, false)?;
-            }
+            dispatch(&app, false)?;
             let deadline = Instant::now() + Duration::from_millis(1000);
             loop {
                 check()?;
@@ -502,7 +519,8 @@ impl NativeMac {
                     "route":"public_AXRaise_then_AXFrontmost_once; no keyboard/warp/unhide/restore"}),
                     );
                 }
-                if now != before {
+                let same_app_now = now.pid == self.pid && now.process_start == self.process;
+                if now != before && !same_app_now {
                     return Err(fault(
                         "foreground_changed",
                         "Another foreground appeared; yield without restoration or replay.",

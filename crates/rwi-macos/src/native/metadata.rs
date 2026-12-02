@@ -239,10 +239,11 @@ impl NativeMac {
         // changes whenever the user or activation chrome moves focus, including
         // while the user works in other applications. Keyboard/text paths verify
         // the exact focused target separately before dispatch.
+        let stable_title = crate::catalog::normalize_volatile_title(&title);
         let native_epoch = digest(
             format!(
                 "{}|{:?}|{}|{:?}|semantic:{}",
-                self.process, window.rect, title, modal, self.semantic_only
+                self.process, window.rect, stable_title, modal, self.semantic_only
             )
             .as_bytes(),
         );

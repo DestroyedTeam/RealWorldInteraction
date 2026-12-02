@@ -212,3 +212,32 @@ fn authorized_display_requires_an_unambiguous_matching_display() {
         .allows(Some(&built_in))
     );
 }
+#[test]
+fn volatile_memory_counter_in_title_does_not_drift_native_epoch() {
+    let base = Window {
+        id: 7,
+        pid: 100,
+        rect: row(1).rect(),
+        alpha: 1.,
+        title: Some("pelican.png (9.6 MiB) — Krita".into()),
+    };
+    let updated_mem = Window {
+        title: Some("pelican.png (10.8 MiB) — Krita".into()),
+        ..base.clone()
+    };
+    let dirty_doc = Window {
+        title: Some("pelican.png (10.8 MiB) * — Krita".into()),
+        ..base.clone()
+    };
+    let other_doc = Window {
+        title: Some("other.png (9.6 MiB) — Krita".into()),
+        ..base.clone()
+    };
+    let a = WindowRecord::from_native(&identity(), &base, "100:1:1".into(), None).unwrap();
+    let b = WindowRecord::from_native(&identity(), &updated_mem, "100:1:1".into(), None).unwrap();
+    let c = WindowRecord::from_native(&identity(), &dirty_doc, "100:1:1".into(), None).unwrap();
+    let d = WindowRecord::from_native(&identity(), &other_doc, "100:1:1".into(), None).unwrap();
+    assert_eq!(a.native_epoch, b.native_epoch);
+    assert_ne!(a.native_epoch, c.native_epoch);
+    assert_ne!(a.native_epoch, d.native_epoch);
+}

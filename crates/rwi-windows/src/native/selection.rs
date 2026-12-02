@@ -19,7 +19,7 @@ impl NativeWindows {
         let _dpi = DpiScope::enter()?;
         if self
             .catalog_at
-            .is_none_or(|t| t.elapsed() > Duration::from_secs(10))
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
         {
             return Err(fault("catalog_expired", "Discover again before binding."));
         }

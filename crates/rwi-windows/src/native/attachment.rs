@@ -13,7 +13,7 @@ impl NativeWindows {
     pub(super) fn resolve_discovered_window(&self, s: &WindowSelection) -> Result<WindowRecord> {
         if self
             .catalog_at
-            .is_none_or(|t| t.elapsed() > Duration::from_secs(10))
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
         {
             return Err(fault(
                 "catalog_expired",

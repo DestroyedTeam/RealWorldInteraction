@@ -615,7 +615,7 @@ pub fn model_root_epoch(runtime: &Runtime, input: &Value) -> io::Result<String> 
 
 pub const CATALOG_MAX_PAGES: usize = 32;
 pub const CATALOG_MAX_WINDOWS: usize = 256;
-pub const CATALOG_TTL_MS: u64 = 10_000;
+pub const CATALOG_TTL_MS: u64 = 30_000;
 
 #[derive(Clone, Debug, serde::Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

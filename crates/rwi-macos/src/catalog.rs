@@ -9,7 +9,43 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-const TTL: Duration = Duration::from_secs(10);
+const TTL: Duration = Duration::from_secs(30);
+
+/// Strip volatile parenthetical memory-usage readouts (e.g. ` (9.6 MiB)`, ` (12.4 MB)`)
+/// that creative apps like Krita asynchronously tick in their window titles during drawing,
+/// while preserving document names, dirty flags (`*`), and all ordinary title changes.
+pub(crate) fn normalize_volatile_title(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut rest = title;
+    while let Some(open) = rest.find('(') {
+        if let Some(rel_close) = rest[open + 1..].find(')') {
+            let inner = rest[open + 1..open + 1 + rel_close].trim();
+            if is_memory_usage_tag(inner) {
+                out.push_str(rest[..open].trim_end_matches(' '));
+                rest = &rest[open + 1 + rel_close + 1..];
+                continue;
+            }
+        }
+        out.push_str(&rest[..open + 1]);
+        rest = &rest[open + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_memory_usage_tag(text: &str) -> bool {
+    let mut parts = text.split_whitespace();
+    let (Some(num), Some(unit), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let valid_unit = matches!(unit, "B" | "KB" | "MB" | "GB" | "KiB" | "MiB" | "GiB");
+    valid_unit
+        && !num.is_empty()
+        && num
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'.' || b == b',')
+        && num.bytes().any(|b| b.is_ascii_digit())
+}
 const PAGE_ROWS: usize = 8;
 const PAGE_BYTES: usize = 12 * 1024;
 const MAX_SNAPSHOTS: usize = 8;
@@ -93,6 +129,7 @@ impl WindowRecord {
             ));
         }
         let display = display.map(DisplayRecord::from_native);
+        let normalized_title = w.title.as_deref().map(normalize_volatile_title);
         // Display reconnection, scale or placement changes invalidate the same
         // observed window just like geometry/title/process changes do.
         let native_epoch = digest(
@@ -102,7 +139,7 @@ impl WindowRecord {
                 w.id,
                 w.rect,
                 w.alpha,
-                w.title
+                normalized_title
             )
             .as_bytes(),
         );

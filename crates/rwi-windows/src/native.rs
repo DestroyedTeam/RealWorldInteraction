@@ -336,7 +336,7 @@ impl Backend for NativeWindows {
         self.lifecycle_deadline()?;
         if self
             .catalog_at
-            .is_none_or(|t| t.elapsed() > Duration::from_secs(10))
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
             || !self.catalog.iter().any(|w| {
                 w.window == window.window
                     && w.pid == window.pid
@@ -367,7 +367,7 @@ impl Backend for NativeWindows {
             if id != self.catalog_id
                 || self
                     .catalog_at
-                    .is_none_or(|t| t.elapsed() > Duration::from_secs(10))
+                    .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
             {
                 return Err(fault(
                     "catalog_expired",
@@ -420,7 +420,7 @@ impl Backend for NativeWindows {
             )
             .as_bytes(),
         );
-        self.catalog_header = json!({"identity":self.identity,"foreground":foreground,"captured_unix_ms":input::now_ms(),"activated":false,"input_sent":false,"enumeration_complete":complete,"native_windows_enumerated":native_count,"catalog_ttl_ms":10000,"displays":displays,"selected":self.selected,"filter":query,"input_grant_scoped":self.desktop_policy.is_none() && self.input_grant.is_some(),"native_api":"EnumWindows, GetWindow(GW_OWNER), process creation FILETIME, DWM, PMv2","coverage_note":"complete is true only if this response includes every matching native window and enumeration completed; pagination/partial is not absence. Prefer pid/title filtering."});
+        self.catalog_header = json!({"identity":self.identity,"foreground":foreground,"captured_unix_ms":input::now_ms(),"activated":false,"input_sent":false,"enumeration_complete":complete,"native_windows_enumerated":native_count,"catalog_ttl_ms":30000,"displays":displays,"selected":self.selected,"filter":query,"input_grant_scoped":self.desktop_policy.is_none() && self.input_grant.is_some(),"native_api":"EnumWindows, GetWindow(GW_OWNER), process creation FILETIME, DWM, PMv2","coverage_note":"complete is true only if this response includes every matching native window and enumeration completed; pagination/partial is not absence. Prefer pid/title filtering."});
         crate::catalog_page(
             self.catalog_header.clone(),
             &self.catalog,
