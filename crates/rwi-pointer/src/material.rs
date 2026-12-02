@@ -544,7 +544,7 @@ mod tests {
             let m = Material::new(192, style, Label::fallback(192));
             let mut f = Frame::idle();
             f.pressure = pressure;
-            let rgba = m.raster(f, [14., 14.]);
+            let rgba = m.raster_with_coords(f, [14., 14.], Some([1858, 243]), 1.0);
             let bg: [u8; 3] = if theme == Theme::Dark {
                 [17, 30, 29]
             } else {

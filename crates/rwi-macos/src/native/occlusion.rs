@@ -179,6 +179,7 @@ pub(crate) fn classify_interruption(
                 | "TCC"
                 | "CoreAuthUI"
                 | "Keychain Circle Notification"
+                | "UserNotificationCenter"
         )
     ) {
         return InterruptionClass::ProtectedSecurityModal;
@@ -186,9 +187,9 @@ pub(crate) fn classify_interruption(
     if matches!(
         row.owner_name.as_deref(),
         Some(
-            "UserNotificationCenter"
-                | "CoreServicesUIAgent"
+            "CoreServicesUIAgent"
                 | "NotificationCenter"
+                | "Notification Centre"
                 | "FollowUpUI"
                 | "Problem Reporter"
                 | "Open and Save Panel Service"
@@ -444,6 +445,11 @@ mod tests {
         assert_eq!(modal.pid, 1505);
         assert_eq!(modal.owner_name.as_deref(), Some("UserNotificationCenter"));
         assert!(modal.system_modal_likely);
+        assert_eq!(
+            modal.interruption_class,
+            InterruptionClass::ProtectedSecurityModal
+        );
+        assert!(modal.requires_human_action);
         assert!(!modal.same_pid);
         assert_eq!(modal.overlap_bounds, [400.0, 300.0, 300.0, 200.0]);
         assert!((modal.overlap_ratio - 0.075).abs() < 1e-6);
