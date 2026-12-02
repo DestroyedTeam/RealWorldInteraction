@@ -94,6 +94,20 @@ impl Backend for NativeMac {
         // The legacy pinned constructor does not gain dynamic catalog operations.
         caps["window_discovery"]["implemented"] = serde_json::json!(false);
         caps["pointer_feedback"] = crate::overlay::status_json();
+        caps["control_channels"] = serde_json::json!({
+            "native_semantic": {
+                "channel": "macos_accessibility_ax",
+                "available": self.allow_input && !self.semantic_only && unsafe { ffi::AXIsProcessTrusted() } != 0,
+                "foreground_required": false,
+                "capabilities": ["ax_press", "ax_set_value", "ax_menu_pick", "ax_focus"]
+            },
+            "synthetic_input": {
+                "channel": "macos_cgevent_post_to_pid_and_hid",
+                "available": self.allow_input && !self.semantic_only && unsafe { ffi::CGPreflightPostEventAccess() },
+                "background_window_scoped": true,
+                "foreground_system_available": true
+            }
+        });
         caps["user_input_recent_seconds"] = match crate::activity::seconds_since_user_input() {
             Some(seconds) => serde_json::json!(seconds),
             None => serde_json::Value::Null,
@@ -241,7 +255,7 @@ impl Backend for NativeMac {
             if point.iter().any(|v| !v.is_finite()) {
                 return Err(fault("invalid_arguments", "Point must be finite."));
             }
-            crate::overlay::show_at(point);
+            crate::overlay::show_persistent(point);
         } else {
             crate::overlay::hide();
         }

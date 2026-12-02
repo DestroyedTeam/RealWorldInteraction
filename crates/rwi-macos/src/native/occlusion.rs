@@ -18,6 +18,34 @@ pub(crate) struct OnScreenWindow {
     pub rect: Rect,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum InterruptionClass {
+    OrdinaryAppInterruption,
+    DismissibleOsDialog,
+    ProtectedSecurityModal,
+}
+
+impl InterruptionClass {
+    pub(crate) fn requires_human_action(self) -> bool {
+        matches!(self, Self::ProtectedSecurityModal)
+    }
+    pub(crate) fn recommended_action(self) -> &'static str {
+        match self {
+            Self::ProtectedSecurityModal => "escalate_to_human_and_wait",
+            Self::DismissibleOsDialog => "inspect_or_dismiss_dialog",
+            Self::OrdinaryAppInterruption => "inspect_dismiss_or_reclaim_foreground",
+        }
+    }
+    fn rank(self) -> u8 {
+        match self {
+            Self::OrdinaryAppInterruption => 1,
+            Self::DismissibleOsDialog => 2,
+            Self::ProtectedSecurityModal => 3,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct OccludingWindow {
     pub window: String,
@@ -30,6 +58,8 @@ pub(crate) struct OccludingWindow {
     pub overlap_bounds: [f64; 4],
     pub overlap_ratio: f64,
     pub system_modal_likely: bool,
+    pub interruption_class: InterruptionClass,
+    pub requires_human_action: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +68,7 @@ pub(crate) struct OcclusionSummary {
     pub occluding_windows: Vec<OccludingWindow>,
     pub total_occluding_windows: usize,
     pub system_modal_present: bool,
+    pub primary_interruption: Option<InterruptionClass>,
 }
 
 impl OcclusionSummary {
@@ -56,6 +87,17 @@ impl OcclusionSummary {
                 "system_modal_present".into(),
                 json!(self.system_modal_present),
             );
+            if let Some(primary) = self.primary_interruption {
+                object.insert(
+                    "interruption".into(),
+                    json!({
+                        "primary_class": primary,
+                        "requires_human_action": primary.requires_human_action(),
+                        "recommended_action": primary.recommended_action(),
+                        "top_interrupter": self.occluding_windows.first(),
+                    }),
+                );
+            }
         }
     }
 }
@@ -123,29 +165,43 @@ fn is_ignored_chrome(row: &OnScreenWindow, self_pid: u32) -> bool {
     false
 }
 
-pub(crate) fn is_system_modal_likely(
+pub(crate) fn classify_interruption(
     row: &OnScreenWindow,
     target_pid: Option<u32>,
     overlap_size: Option<[f64; 2]>,
-) -> bool {
+) -> InterruptionClass {
+    if matches!(
+        row.owner_name.as_deref(),
+        Some(
+            "SecurityAgent"
+                | "universalAccessAuthWarn"
+                | "AuthorizationHost"
+                | "TCC"
+                | "CoreAuthUI"
+                | "Keychain Circle Notification"
+        )
+    ) {
+        return InterruptionClass::ProtectedSecurityModal;
+    }
     if matches!(
         row.owner_name.as_deref(),
         Some(
             "UserNotificationCenter"
-                | "SecurityAgent"
                 | "CoreServicesUIAgent"
-                | "universalAccessAuthWarn"
                 | "NotificationCenter"
-                | "AuthorizationHost"
-                | "TCC"
                 | "FollowUpUI"
+                | "Problem Reporter"
+                | "Open and Save Panel Service"
         )
     ) {
-        return true;
+        return InterruptionClass::DismissibleOsDialog;
     }
     let foreign = target_pid.is_none_or(|pid| row.pid != pid);
     let [w, h] = overlap_size.unwrap_or([row.rect.w, row.rect.h]);
-    foreign && row.layer >= 8 && w >= 120.0 && h >= 60.0
+    if foreign && row.layer >= 8 && w >= 120.0 && h >= 60.0 {
+        return InterruptionClass::DismissibleOsDialog;
+    }
+    InterruptionClass::OrdinaryAppInterruption
 }
 
 pub(crate) fn analyze_occlusion(
@@ -168,6 +224,7 @@ pub(crate) fn analyze_occlusion(
     let mut occluding_windows = Vec::new();
     let mut total_occluding_windows = 0usize;
     let mut system_modal_present = false;
+    let mut primary_interruption: Option<InterruptionClass> = None;
     for row in &rows[..target_index] {
         if is_ignored_chrome(row, self_pid) {
             continue;
@@ -179,9 +236,16 @@ pub(crate) fn analyze_occlusion(
             continue;
         }
         total_occluding_windows += 1;
-        let system_modal_likely =
-            is_system_modal_likely(row, Some(target_pid), Some([overlap.w, overlap.h]));
+        let interruption_class =
+            classify_interruption(row, Some(target_pid), Some([overlap.w, overlap.h]));
+        let system_modal_likely = !matches!(
+            interruption_class,
+            InterruptionClass::OrdinaryAppInterruption
+        );
         system_modal_present |= system_modal_likely;
+        if primary_interruption.is_none_or(|cur| interruption_class.rank() > cur.rank()) {
+            primary_interruption = Some(interruption_class);
+        }
         if occluding_windows.len() < MAX_OCCLUDING_WINDOWS {
             let ratio = ((overlap.w * overlap.h) / target_area).clamp(0.0, 1.0);
             let overlap_ratio = (ratio * 10_000.0).round() / 10_000.0;
@@ -196,6 +260,8 @@ pub(crate) fn analyze_occlusion(
                 overlap_bounds: [overlap.x, overlap.y, overlap.w, overlap.h],
                 overlap_ratio,
                 system_modal_likely,
+                interruption_class,
+                requires_human_action: interruption_class.requires_human_action(),
             });
         }
     }
@@ -204,6 +270,7 @@ pub(crate) fn analyze_occlusion(
         occluding_windows,
         total_occluding_windows,
         system_modal_present,
+        primary_interruption,
     })
 }
 
@@ -212,7 +279,8 @@ pub(crate) fn analyze_top_windows(rows: &[OnScreenWindow], self_pid: u32) -> Vec
         .filter(|row| !is_ignored_chrome(row, self_pid) && row.rect.w >= 40.0 && row.rect.h >= 24.0)
         .take(MAX_TOP_WINDOWS)
         .map(|row| {
-            let modal = is_system_modal_likely(row, None, None);
+            let class = classify_interruption(row, None, None);
+            let modal = !matches!(class, InterruptionClass::OrdinaryAppInterruption);
             json!({
                 "window": format!("cgwindow:{}", row.id),
                 "pid": row.pid,
@@ -221,6 +289,9 @@ pub(crate) fn analyze_top_windows(rows: &[OnScreenWindow], self_pid: u32) -> Vec
                 "layer": row.layer,
                 "bounds": [row.rect.x, row.rect.y, row.rect.w, row.rect.h],
                 "system_modal_likely": modal,
+                "interruption_class": class,
+                "requires_human_action": class.requires_human_action(),
+                "recommended_action": class.recommended_action(),
             })
         })
         .collect()
@@ -481,7 +552,11 @@ mod tests {
         assert_eq!(top.len(), 2);
         assert_eq!(top[0]["owner_name"], "SecurityAgent");
         assert_eq!(top[0]["system_modal_likely"], true);
+        assert_eq!(top[0]["interruption_class"], "protected_security_modal");
+        assert_eq!(top[0]["requires_human_action"], true);
         assert_eq!(top[1]["owner_name"], "Photoshop");
         assert_eq!(top[1]["system_modal_likely"], false);
+        assert_eq!(top[1]["interruption_class"], "ordinary_app_interruption");
+        assert_eq!(top[1]["requires_human_action"], false);
     }
 }

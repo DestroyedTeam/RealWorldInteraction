@@ -2,21 +2,59 @@ use super::*;
 
 /// Promote positive occlusion/system-modal evidence to top-level snapshot fields
 /// so agents immediately see floating overlays that single-window capture hides.
-/// Unoccluded or legacy observations remain unchanged.
+/// Checks both macOS (`adapter_status.observation_consistency`) and Windows
+/// (`adapter_status`) layouts cleanly. Unoccluded observations remain unchanged.
 pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value) {
     let consistency = &observed["adapter_status"]["observation_consistency"];
-    if consistency["window_occluded"] != true {
+    let source = if consistency["window_occluded"] == true {
+        consistency
+    } else if observed["adapter_status"]["window_occluded"] == true {
+        &observed["adapter_status"]
+    } else {
         return;
-    }
+    };
     snapshot["window_occluded"] = json!(true);
-    if let Some(windows) = consistency
-        .get("occluding_windows")
-        .filter(|v| v.is_array())
-    {
+    if let Some(windows) = source.get("occluding_windows").filter(|v| v.is_array()) {
         snapshot["occluding_windows"] = windows.clone();
     }
-    if consistency["system_modal_present"] == true {
+    let modal_present = source["system_modal_present"] == true
+        || source["occluding_windows"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|r| r["system_modal_likely"] == true));
+    if modal_present {
         snapshot["system_modal_present"] = json!(true);
+    }
+    if let Some(interruption) = source.get("interruption").filter(|v| v.is_object()) {
+        snapshot["interruption"] = interruption.clone();
+    } else if let Some(top) = source["occluding_windows"]
+        .as_array()
+        .and_then(|rows| rows.first())
+    {
+        let primary_class = source["occluding_windows"]
+            .as_array()
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|r| r["interruption_class"] == "protected_security_modal")
+                    .or_else(|| {
+                        rows.iter()
+                            .find(|r| r["interruption_class"] == "dismissible_os_dialog")
+                    })
+                    .or(Some(top))
+            })
+            .and_then(|r| r["interruption_class"].as_str())
+            .unwrap_or("ordinary_app_interruption");
+        let requires_human = primary_class == "protected_security_modal";
+        let recommended = match primary_class {
+            "protected_security_modal" => "escalate_to_human_and_wait",
+            "dismissible_os_dialog" => "inspect_or_dismiss_dialog",
+            _ => "inspect_dismiss_or_reclaim_foreground",
+        };
+        snapshot["interruption"] = json!({
+            "primary_class": primary_class,
+            "requires_human_action": requires_human,
+            "recommended_action": recommended,
+            "top_interrupter": top,
+        });
     }
 }
 

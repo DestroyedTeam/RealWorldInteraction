@@ -64,6 +64,39 @@ pub(crate) struct RawCapture {
     pub print_window_fallback_reason: Option<String>,
 }
 
+fn classify_windows_interruption(class: &str, title: &str) -> (&'static str, bool, &'static str) {
+    let cls = class;
+    let ttl = title;
+    if matches!(
+        cls,
+        "Credential Dialog Xaml Host" | "ConsentUI" | "SecureDesktop"
+    ) || ttl.eq_ignore_ascii_case("User Account Control")
+        || ttl.eq_ignore_ascii_case("Windows Security")
+    {
+        return (
+            "protected_security_modal",
+            true,
+            "escalate_to_human_and_wait",
+        );
+    }
+    if matches!(
+        cls,
+        "#32770" | "Shell_Dialog" | "TaskDialog" | "Windows.UI.Core.CoreWindow"
+    ) && (cls == "#32770"
+        || cls == "Shell_Dialog"
+        || cls == "TaskDialog"
+        || ttl.contains("Notification")
+        || ttl.contains("Dialog"))
+    {
+        return ("dismissible_os_dialog", false, "inspect_or_dismiss_dialog");
+    }
+    (
+        "ordinary_app_interruption",
+        false,
+        "inspect_dismiss_or_reclaim_foreground",
+    )
+}
+
 /// Return up to 5 unique foreign higher-z windows covering probe points in `rect`
 /// (including OS/system popups so callers never hit a silent occlusion blind spot).
 /// Owned popups of `w` do not count as foreign occlusion.
@@ -98,15 +131,26 @@ pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Vec<serde_json::Value> {
         }
         seen.push(id.clone());
         if let Ok(rec) = crate::desktop::record(root, 0) {
+            let (interruption_class, requires_human_action, recommended_action) =
+                classify_windows_interruption(&rec.class, &rec.title);
             out.push(serde_json::json!({
                 "window": rec.window,
                 "pid": rec.pid,
                 "class": rec.class,
                 "title": rec.title,
                 "topmost": rec.dwm_visible_frame.is_some(),
+                "system_modal_likely": interruption_class != "ordinary_app_interruption",
+                "interruption_class": interruption_class,
+                "requires_human_action": requires_human_action,
+                "recommended_action": recommended_action,
             }));
         } else {
-            out.push(serde_json::json!({ "window": id }));
+            out.push(serde_json::json!({
+                "window": id,
+                "interruption_class": "ordinary_app_interruption",
+                "requires_human_action": false,
+                "recommended_action": "inspect_dismiss_or_reclaim_foreground",
+            }));
         }
     }
     out
