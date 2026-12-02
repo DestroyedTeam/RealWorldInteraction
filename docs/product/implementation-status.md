@@ -1,3 +1,14 @@
+<!-- RWI_CORE_UX_PERF_PARITY_2026_12_02 -->
+## 跨平台效率、兼容与诊断升级（2026-12-02，`feat/rwi-core-ux-perf-parity`）
+
+- **实战基线驱动**：综合近 24 小时 Windows/macOS 实机与 7 路 CUA Krita 鹈鹕骑单车对比基准暴露的真实短板，在严格守住原生身份绑定、协作租约、持久化禁重放、零静默抢焦点及真实能力报告等不变量前提下落地五项核心增强：
+  1. **严格 MCP 宿主兼容（`80c63cc`）**：将 `browser.session` schema 规范化为扁平根 `type: "object"` + `properties`（移除顶层 `oneOf`，保留 `SessionArgs` 运行时严格分支校验），修复 Claude Code 拒收整份 `tools/list` 问题；在 `rwi-core`、`rwi-mcp` 单元测试与真实 stdio 集成测试中为全部 53 个工具加上对象根断言。
+  2. **无损 PNG 极速编码（`80c63cc`）**：`rwi-imaging` 与 `rwi-macos/src/capture/image.rs` 切换至 `png::Compression::Fast`（`fdeflate`），在 100% 保持标准无损像素的前提下大幅降低每帧 `observe` / `capture_visual` / `computer.image` 编码耗时。
+  3. **macOS z-order 遮挡与系统弹窗诊断（`b3e3172`）**：新增只读 CoreGraphics z-order 检测模块 `crates/rwi-macos/src/native/occlusion.rs`，在 `observe`/`capture_visual` 及 `computer.snapshot` 顶层（仅在遮挡时透出）暴露与 Windows PR #3 对齐的 `window_occluded` / `occluding_windows` / `system_modal_present` 字段；当 `current_foreground` 不可得时，在 `bring_to_front` / `press_hotkey` 的 `foreground_identity_unavailable` 错误中透出上层系统弹窗（如 `UserNotificationCenter` / `SecurityAgent`）。
+  4. **平滑曲线拖拽与安全有界批处理（`47ace53`）**：`computer.drag` 新增可选 `points`（2–128 点，弧长均匀时间戳，兼容既有 `from`/`to`）并复用已交付 `ViewGeometry` 避免多余 `resolve_view` RPC；新增 `computer.batch`（1–24 步 `click`/`drag`/`hover`/`scroll`/`wait`，单合作租约、逐步确定性防重放 ID `{request_id}:s{i}`、每步复验窗口身份/几何/模态不变、异常即停并先释放租约再单次 `snapshot_after`）。
+  5. **物理键盘覆盖、自定义控件命中与 Skills 同步（`c5632a0`）**：macOS 与 Windows 键表补全 `0-9`、`[`/`]`、`=`、`-`、标点、`delete`/`home`/`end`/`pageup`/`pagedown`、`f1`-`f12`；加固 macOS `point_element` 对 CEF/自定义叶子节点缺失 `AXPosition`/`AXSize` 的严格窗口子树回退；更新 `real-world-interaction` 与 `rwi-macos` Skills。
+- **离线验证**：`cargo fmt --all -- --check`、`check_architecture.py`（0 违规）、`cargo test --workspace --locked --offline`（1,587 passed / 0 failed / 11 ignored）、`cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` 全绿。
+
 <!-- RWI_CROSS_HARNESS_AND_MACOS_FOLLOWUPS_2026_12 -->
 ## 跨项目实战审计与 macOS/MCP/Windows 体验与稳定性收口（2026-12-01）
 
