@@ -1,0 +1,318 @@
+{
+  "benchmark_suite": "windows-rwi-v2-full-benchmark-2026-12-02",
+  "generated_at": "2026-12-03T02:18:00+08:00",
+  "endpoint": {
+    "device_id": "win11-vm",
+    "address": "10.211.55.3:45128",
+    "os": "Windows 11 Pro ARM64 (aarch64-pc-windows-msvc)",
+    "session_id": 1,
+    "integrity_level": "Medium (8192)",
+    "rwi_core_base_commit": "69e5b641f2b20993d744c7c6707caa2a757831ae",
+    "shared_host_rwi_mcp_commit": "d977777",
+    "paint_benchmark_agent_sha256": "968562a89fc6885fab203317aea52b76c23a73666455ae2df591c2fd1ab6e727",
+    "final_agent_sha256": "2fc5328076e3d6488052a90462f2d76c39232773f28a593e9c6bd4f539a33616",
+    "rollback_preserved": [
+      "agent-e3adf9df...",
+      "agent-5d119895dfcd1f79a4a94ecc8926dd2ccf9e300533523ab60b1749245497f0c8",
+      "agent-9ef40140b9c95cb780a69a361b3704485a91aeb0e89f843f20d5e2720d67bb9f",
+      "agent-968562a89fc6885fab203317aea52b76c23a73666455ae2df591c2fd1ab6e727"
+    ]
+  },
+  "windows_v2_runtime_fixes": [
+    {
+      "id": "WIN-V2-FIX-1",
+      "files": ["crates/rwi-windows/src/input.rs"],
+      "symptom": "17-point drag(points) curve exceeded 320+250ms budget (2517ms -> drag_schedule_late & input_domain_fenced)",
+      "root_cause": "NativeSink::exact_input_scope executed synchronous cross-process XAML COM ElementFromPoint + 32-level UIA parent walk (~140ms) on every intermediate held-button motion sample",
+      "fix": "Run full UIA exact_input_scope on initial press (!owned_left) and fast <1ms Win32 session/window/geometry/foreground/hit-test guards on held motion samples (matching rwi-macos drag.rs)",
+      "smoke_after": "17-point circle curve + line + snapshot_after in 3437ms, 0 errors"
+    },
+    {
+      "id": "WIN-V2-FIX-2",
+      "files": ["crates/rwi-windows/src/native/foreground_ops.rs"],
+      "symptom": "bring_to_front returned foreground_lock_rejected when switching from UWP Calculator (ApplicationFrameHost + CalculatorApp CoreWindow) to Paint",
+      "root_cause": "Rust worker thread lacked Win32 message queue for AttachThreadInput, only attached outer ApplicationFrameHost thread instead of GetGUIThreadInfo(0) active CoreWindow thread, and polled 500ms",
+      "fix": "Initialize worker queue via PeekMessageW(PM_NOREMOVE), attach both outer foreground TID and active CoreWindow focus TID, and poll 1200ms (matching rwi-macos activation.rs)",
+      "smoke_after": "100% deterministic Calculator -> Paint and Paint -> Notepad foreground transitions"
+    },
+    {
+      "id": "WIN-V2-FIX-3",
+      "files": [
+        "crates/rwi-windows/src/uia/actions/win32_text.rs",
+        "crates/rwi-windows/src/uia/actions/text_focus.rs",
+        "crates/rwi-windows/src/uia/actions.rs",
+        "crates/rwi-windows/src/uia.rs"
+      ],
+      "symptom": "Windows 11 WinUI3 Notepad RichEditD2DPT UIADocument exposes TextPattern without ValuePattern, refusing background set_text",
+      "root_cause": "set_text_preflight/execute only wrote via IUIAutomationValuePattern::SetValue",
+      "fix": "Support verified same-process Win32 Edit/RichEdit* HWND WM_SETTEXT + EM_SETMODIFY + EN_UPDATE/EN_CHANGE + dual WM_GETTEXT readback and TextPattern trailing-CR verify normalization",
+      "smoke_after": "196ms background Unicode set_text on occluded Win11 Notepad with 0 focus steals"
+    }
+  ],
+  "offline_verification": {
+    "cargo_fmt_check": "PASS",
+    "check_architecture_violations": 0,
+    "host_clippy_d_warnings": "PASS (0 warnings)",
+    "windows_arm64_xwin_clippy_d_warnings": "PASS (0 warnings)",
+    "workspace_tests": {
+      "passed": 1605,
+      "failed": 0,
+      "ignored": 11,
+      "suites": 49,
+      "elapsed_seconds": 33.46
+    }
+  },
+  "w1_paint_pelican_runs": [
+    {
+      "run_id": "w1-r1-codex-sol",
+      "harness": "magpie-codex",
+      "driver": "codex",
+      "model": "casa/gpt-6.2-sol",
+      "options": {"serviceTier": "ultrafast", "reasoningEffort": "medium"},
+      "mode": "foreground",
+      "vision_capable_on_route": false,
+      "wall_seconds": 235.7,
+      "thread_items": 39,
+      "batch_calls": 5,
+      "total_strokes": 25,
+      "curve_strokes_drag_points": 8,
+      "colors_used": ["Black"],
+      "save_as_completed_by_agent": false,
+      "save_as_note": "Stopped honestly before F12 in W1-R1d because snapshot omitted UIA controls; prior diagnostic run W1-R1c on same model completed F12 + #32770 set_text save (7514 B)",
+      "canvas_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r1-codex-sol-canvas.png",
+      "window_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r1-codex-sol-window.png",
+      "canvas_bytes": 44853,
+      "thread_link": "[W1-R1d: RWI v2 Win11 Paint 鹈鹕骑单车 (magpie-codex · gpt-6.2-sol)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3A1cc70d56-c0b6-46ef-9e72-b824095a55b2%3Adelegate-task%3Awin-rwi-v2-w1-r1d-codex-sol)"
+    },
+    {
+      "run_id": "w1-r2-codex-astra",
+      "harness": "magpie-codex",
+      "driver": "codex",
+      "model": "casa/gpt-6.2-astra",
+      "options": {"serviceTier": "ultrafast", "reasoningEffort": "medium"},
+      "mode": "foreground",
+      "vision_capable_on_route": false,
+      "wall_seconds": 486.7,
+      "thread_items": 82,
+      "batch_calls": 6,
+      "total_strokes": 30,
+      "curve_strokes_drag_points": 6,
+      "colors_used": ["Black", "Orange"],
+      "save_as_completed_by_agent": true,
+      "saved_desktop_bytes": 34517,
+      "canvas_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r2-codex-astra-canvas.png",
+      "window_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r2-codex-astra-window.png",
+      "thread_link": "[W1-R2: RWI v2 Win11 Paint 鹈鹕骑单车 (magpie-codex · gpt-6.2-astra)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3A1cc70d56-c0b6-46ef-9e72-b824095a55b2%3Adelegate-task%3Awin-rwi-v2-w1-r2-codex-astra)"
+    },
+    {
+      "run_id": "w1-r3-codex-luna",
+      "harness": "magpie-codex",
+      "driver": "codex",
+      "model": "codex/gpt-6-luna",
+      "options": {"reasoningEffort": "medium"},
+      "mode": "foreground",
+      "vision_capable_on_route": true,
+      "wall_seconds": 491.1,
+      "rwi_v1_baseline_wall_seconds": 768.2,
+      "speedup_vs_v1": "1.56x (-36.1% wall time, 54 vs 75 calls)",
+      "thread_items": 133,
+      "rwi_tool_calls": 54,
+      "batch_calls": 6,
+      "total_strokes": 35,
+      "curve_strokes_drag_points": 8,
+      "colors_used": ["Black", "Red", "Orange"],
+      "save_as_completed_by_agent": true,
+      "saved_desktop_bytes": 32020,
+      "canvas_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r3-codex-luna-canvas.png",
+      "window_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r3-codex-luna-window.png",
+      "thread_link": "[W1-R3: RWI v2 Win11 Paint 鹈鹕骑单车 (magpie-codex · gpt-6-luna)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3A1cc70d56-c0b6-46ef-9e72-b824095a55b2%3Adelegate-task%3Awin-rwi-v2-w1-r3-codex-luna)"
+    },
+    {
+      "run_id": "w1-r4-claude-sol",
+      "harness": "magpie",
+      "driver": "claudeAgent",
+      "model": "casa/gpt-6.2-sol",
+      "options": {"effort": "low", "thinking": false},
+      "mode": "foreground",
+      "vision_capable_on_route": true,
+      "wall_seconds": 304.6,
+      "rwi_v1_baseline": "FAILED at step 0 (0/52 tools, invalid_function_parameters)",
+      "thread_items": 42,
+      "batch_calls": 11,
+      "total_strokes": 26,
+      "curve_strokes_drag_points": 4,
+      "colors_used": ["Black", "Red", "Orange"],
+      "save_as_completed_by_agent": true,
+      "saved_desktop_bytes": 33496,
+      "canvas_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r4-claude-sol-canvas.png",
+      "window_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r4-claude-sol-window.png",
+      "thread_link": "[W1-R4: RWI v2 Win11 Paint 鹈鹕骑单车 (magpie Claude Code · gpt-6.2-sol)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3A1cc70d56-c0b6-46ef-9e72-b824095a55b2%3Adelegate-task%3Awin-rwi-v2-w1-r4-claude-sol)"
+    },
+    {
+      "run_id": "w1-r5-claude-glm54",
+      "harness": "magpie",
+      "driver": "claudeAgent",
+      "model": "group/glm-5.4",
+      "options": {"effort": "low", "thinking": false},
+      "mode": "foreground",
+      "vision_capable_on_route": true,
+      "wall_seconds": 731.1,
+      "rwi_v1_baseline_wall_seconds": 1884.0,
+      "speedup_vs_v1": "2.58x (-61.2% wall time, 52 vs 118 calls)",
+      "thread_items": 94,
+      "rwi_tool_calls": 52,
+      "batch_calls": 8,
+      "total_strokes": 43,
+      "curve_strokes_drag_points": 20,
+      "colors_used": ["Black", "Red", "Blue", "Brown", "Orange"],
+      "save_as_completed_by_agent": true,
+      "saved_desktop_bytes": 50432,
+      "canvas_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r5-claude-glm54-canvas.png",
+      "window_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r5-claude-glm54-window.png",
+      "thread_link": "[W1-R5: RWI v2 Win11 Paint 鹈鹕骑单车 (magpie Claude Code · glm-5.4)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3A1cc70d56-c0b6-46ef-9e72-b824095a55b2%3Adelegate-task%3Awin-rwi-v2-w1-r5-claude-glm54)"
+    },
+    {
+      "run_id": "w1-r6-claude-ds",
+      "harness": "magpie",
+      "driver": "claudeAgent",
+      "model": "auto/deepseek-v4.1-flash",
+      "executed_model": "group/auto-deepseek-v4-1-flash",
+      "options": {"effort": "low", "thinking": false},
+      "mode": "foreground",
+      "vision_capable_on_route": true,
+      "wall_seconds": 370.2,
+      "rwi_v1_deepseek_wall_seconds": 4440.0,
+      "speedup_vs_v1": "12.0x (-91.7% wall time)",
+      "thread_items": 81,
+      "rwi_tool_calls": 39,
+      "batch_calls": 6,
+      "total_strokes": 39,
+      "curve_strokes_drag_points": 18,
+      "colors_used": ["Black", "Blue", "Red", "Brown", "Orange"],
+      "save_as_completed_by_agent": true,
+      "saved_desktop_bytes": 53218,
+      "canvas_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r6-claude-ds-canvas.png",
+      "window_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r6-claude-ds-window.png",
+      "thread_link": "[W1-R6: RWI v2 Win11 Paint 鹈鹕骑单车 (magpie Claude Code · deepseek-v4.1-f...](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3A1cc70d56-c0b6-46ef-9e72-b824095a55b2%3Adelegate-task%3Awin-rwi-v2-w1-r6-claude-ds)"
+    },
+    {
+      "run_id": "w1-r7-agy-gemini",
+      "harness": "antigravity",
+      "driver": "antigravity",
+      "model": "gemini-4-neon",
+      "options": {"thought_level": "low"},
+      "mode": "foreground",
+      "vision_capable_on_route": true,
+      "wall_seconds": 384.4,
+      "rwi_v1_baseline": "FAILED at MCP handshake (server/discover EOF + computer_* alias)",
+      "thread_items": 50,
+      "rwi_tool_calls": 30,
+      "batch_calls": 6,
+      "total_strokes": 31,
+      "curve_strokes_drag_points": 17,
+      "colors_used": ["Black", "Red", "Indigo", "Orange"],
+      "save_as_completed_by_agent": true,
+      "saved_desktop_bytes": 46946,
+      "canvas_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r7-agy-gemini-canvas.png",
+      "window_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r7-agy-gemini-window.png",
+      "thread_link": "[W1-R7: RWI v2 Win11 Paint 鹈鹕骑单车 (antigravity · gemini-4-neon)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3A1cc70d56-c0b6-46ef-9e72-b824095a55b2%3Adelegate-task%3Awin-rwi-v2-w1-r7-agy-gemini)"
+    },
+    {
+      "run_id": "w1-r8-agy-sonnet-bg",
+      "harness": "antigravity",
+      "driver": "antigravity",
+      "model": "claude-sonnet-5-5",
+      "options": {"thought_level": "low"},
+      "mode": "background_escalate",
+      "vision_capable_on_route": true,
+      "wall_seconds": 282.2,
+      "thread_items": 76,
+      "rwi_tool_calls": 60,
+      "batch_calls": 5,
+      "total_strokes": 29,
+      "curve_strokes_drag_points": 12,
+      "colors_used": ["Black", "Indigo", "Red", "Orange"],
+      "stage_a_background_proof": {
+        "initial_foreground": "Calculator (hwnd:7304c8)",
+        "attach_activated": false,
+        "window_occluded": true,
+        "capture_backend": "win32_print_window_render_full_content",
+        "occluding_windows": ["Calculator (topmost)"],
+        "native_live_frames_captured": 17,
+        "focus_steals": 0
+      },
+      "save_as_completed_by_agent": true,
+      "saved_desktop_bytes": 51540,
+      "canvas_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r8-agy-sonnet-bg-canvas.png",
+      "window_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w1-r8-agy-sonnet-bg-window.png",
+      "thread_link": "[W1-R8: RWI v2 Win11 Paint 后台遮挡→升级前台 (antigravity · claude-sonnet-5-5)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3A1cc70d56-c0b6-46ef-9e72-b824095a55b2%3Adelegate-task%3Awin-rwi-v2-w1-r8-agy-sonnet-bg)"
+    }
+  ],
+  "w2_w3_native_apps": {
+    "run_id": "w2-w3-native-apps",
+    "harness": "magpie",
+    "model": "casa/gpt-6.2-sol",
+    "wall_seconds": 522.8,
+    "foreground_sentinel": "Untitled - Paint (hwnd:c903da)",
+    "w2_notepad_background": {
+      "attach_activated": false,
+      "window_occluded": true,
+      "capture_backend": "win32_print_window_render_full_content",
+      "occluding_windows": ["Calculator (ApplicationFrameWindow, hwnd:7604c8, topmost: true)"],
+      "set_text_utf8": "RWI v2 Win11 ARM64 后台并行零抢焦点实测 — 鹈鹕骑单车 2026 | 137 × 42 = 5754",
+      "set_text_bytes": 93,
+      "focus_steals": 0
+    },
+    "w2_calculator_background": {
+      "attach_activated": false,
+      "expression": "137 * 42 =",
+      "display_readback": "Display is 5,754",
+      "focus_steals": 0,
+      "note": "Subagent invoked Clear, 1, 3, 7, ×, 4, 2 before context compaction; final UIAInvoke('Equals') completed in background with 0 focus steals (fg_before == fg_after == hwnd:180550)"
+    },
+    "w3_escalation_and_save": {
+      "bring_to_front": true,
+      "save_as_dialog_class": "#32770",
+      "saved_path": "C:\\Users\\vincentadamnemessis\\Desktop\\w3-unicode-note.txt",
+      "saved_exists": true,
+      "saved_bytes": 93,
+      "saved_utf8_exact_match": true
+    },
+    "screenshots": {
+      "notepad_occluded_before": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w2-w3-notepad-occluded-before.png",
+      "notepad_after": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w2-w3-notepad-after.png",
+      "calculator_after": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/w2-w3-calculator-after.png"
+    },
+    "thread_link": "[W2+W3: RWI v2 Win11 Notepad+Calculator 后台并行零抢焦点与遮挡升级保存](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3A1cc70d56-c0b6-46ef-9e72-b824095a55b2%3Adelegate-task%3Awin-rwi-v2-w2-w3-native-apps)"
+  },
+  "windows_competitor_cua_comparison": {
+    "installed_on_win11_vm": {
+      "openai_codex_appx": {
+        "package_name": "OpenAI.Codex",
+        "current_installed_version": "26.1120.6357.0",
+        "recorded_benchmark_version": "26.908.4834.0",
+        "architecture": "ARM64",
+        "entry": "mcp__node_repl__js + import('@oai/sky')"
+      },
+      "claude_desktop_cua": false,
+      "workbuddy": false,
+      "zcode": false,
+      "cuadriver": false
+    },
+    "codex_sky_benchmark_comparison": {
+      "round_1": {
+        "wall_seconds": 415.8,
+        "result": "PARTIAL / FAIL — #32770 Save As failed (point hit mismatch + set_value 0x80070057 CacheRequest error)"
+      },
+      "round_2": {
+        "wall_seconds": 201.0,
+        "input_requests": 100,
+        "drag_segments": 79,
+        "multi_point_curve_support": false,
+        "background_zero_focus_steal": false,
+        "dialog_set_value_support": false,
+        "saved_png": "outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/screenshots/competitor-codex-sky-nemessix.png"
+      }
+    }
+  }
+}

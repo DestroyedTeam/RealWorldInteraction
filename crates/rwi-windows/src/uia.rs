@@ -506,7 +506,11 @@ pub fn value_matches(w: HWND, pid: u32, epoch: &str, wanted: &str, expected: &st
                 ));
             };
             client.under_root(&root, &e)?;
-            return Ok(actual.len() <= 16384 && actual == expected);
+            let actual_str = actual.to_string();
+            return Ok(actual.len() <= 16384
+                && (actual_str == expected
+                    || (!expected.ends_with('\r')
+                        && actual_str.strip_suffix('\r') == Some(expected))));
         }
         if !traverse {
             continue;

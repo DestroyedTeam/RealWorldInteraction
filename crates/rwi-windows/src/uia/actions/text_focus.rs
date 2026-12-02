@@ -1,5 +1,8 @@
 //! Background-first Windows UIA SetFocus and ValuePattern::SetValue mutations.
-use super::*;
+use super::{
+    win32_text::{native_win32_text_hwnd, notify_win32_edit_value_changed, set_hwnd_text_execute},
+    *,
+};
 use crate::{desktop, input::Counters};
 use rwi_core::{
     Resolved,
@@ -9,15 +12,13 @@ use rwi_core::{
     },
     set_text::{SetTextNativeFacts, SetTextReadback, TextValueRead},
 };
-use windows::{
-    Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetDlgCtrlID, GetParent, GetWindowThreadProcessId, SMTO_ABORTIFHUNG,
-        SMTO_BLOCK, SendMessageTimeoutW, WM_COMMAND,
-    },
-    core::BSTR,
-};
+use windows::core::BSTR;
 
-fn classify_editable_and_writable(e: &IUIAutomationElement) -> Result<(EditableClass, bool, bool)> {
+fn classify_editable_and_writable(
+    client: &Client,
+    e: &IUIAutomationElement,
+    pid: u32,
+) -> Result<(EditableClass, bool, bool)> {
     if api("uia_password_unknown", unsafe { e.CurrentIsPassword() })?.as_bool() {
         return Ok((EditableClass::Secure, false, false));
     }
@@ -48,8 +49,8 @@ fn classify_editable_and_writable(e: &IUIAutomationElement) -> Result<(EditableC
         if readonly {
             Ok((EditableClass::PlainReadOnly, false, false))
         } else {
-            // TextPattern alone cannot perform ValuePattern::SetValue, though it is editable for focus.
-            Ok((EditableClass::PlainEditable, true, false))
+            let has_hwnd_writer = native_win32_text_hwnd(client, e, pid).is_some();
+            Ok((EditableClass::PlainEditable, true, has_hwnd_writer))
         }
     } else {
         Ok((EditableClass::Unknown, false, false))
@@ -75,7 +76,7 @@ pub(crate) fn focus_element_preflight(
     let (e, _, _) =
         locate_exact_element(&client, &root, w, pid, epoch, wanted, target.point, start)?;
     verify_actionable_element(&client, &root, w, pid, epoch, wanted, &e)?;
-    let (editable_class, value_writable, _) = classify_editable_and_writable(&e)?;
+    let (editable_class, value_writable, _) = classify_editable_and_writable(&client, &e, pid)?;
     let focusable = unsafe { e.CurrentIsKeyboardFocusable() }
         .map(|b| FocusBooleanRead {
             native_status: 0,
@@ -139,10 +140,14 @@ pub(crate) fn set_text_preflight(
     let (e, _, _) =
         locate_exact_element(&client, &root, w, pid, epoch, wanted, target.point, start)?;
     verify_actionable_element(&client, &root, w, pid, epoch, wanted, &e)?;
-    let (_, _, has_writable_value_pattern) = classify_editable_and_writable(&e)?;
+    let (_, _, has_writable_value_pattern) = classify_editable_and_writable(&client, &e, pid)?;
     let mut exact = focus_element_preflight(w, pid, epoch, target, input_authorized)?;
-    // ValuePattern::SetValue does not require keyboard focusability to replace text in background.
+    // ValuePattern::SetValue and same-process Win32 WM_SETTEXT do not require keyboard focusability in background.
     if has_writable_value_pattern {
+        exact.value_writable = FocusBooleanRead {
+            native_status: 0,
+            value: Some(true),
+        };
         exact.focused_writable = FocusBooleanRead {
             native_status: 0,
             value: Some(true),
@@ -273,80 +278,6 @@ pub(crate) fn focus_element_execute(
     })
 }
 
-fn hwnd_class_of_pid(hwnd: HWND, pid: u32) -> Option<String> {
-    if hwnd.0.is_null() {
-        return None;
-    }
-    let mut hwnd_pid = 0u32;
-    unsafe {
-        GetWindowThreadProcessId(hwnd, Some(&mut hwnd_pid));
-    }
-    if hwnd_pid != pid {
-        return None;
-    }
-    let mut buf = [0u16; 64];
-    let len = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
-    if len == 0 {
-        return None;
-    }
-    Some(String::from_utf16_lossy(&buf[..len.min(buf.len())]))
-}
-
-/// Win32 `Edit` controls inside `#32770` common file dialogs (`ComboBoxEx32 ->
-/// ComboBox -> Edit`) update their `WM_GETTEXT` buffer on `ValuePattern::SetValue`
-/// (`WM_SETTEXT`) without marking `EM_SETMODIFY` or firing `EN_UPDATE`/`EN_CHANGE`
-/// to the parent `ComboBox` / dialog sink. Notify same-process Win32 `Edit` parents
-/// with a short hung-window timeout so `IFileSaveDialog` / `IFileOpenDialog`
-/// commits the replaced text without synthetic keystrokes or focus changes.
-fn notify_win32_edit_value_changed(e: &IUIAutomationElement, pid: u32) {
-    const EM_SETMODIFY_MSG: u32 = 0x00B9;
-    const EN_CHANGE_CODE: usize = 0x0300;
-    const EN_UPDATE_CODE: usize = 0x0400;
-
-    let Ok(raw) = (unsafe { e.CurrentNativeWindowHandle() }) else {
-        return;
-    };
-    let edit_hwnd = HWND(raw.0);
-    let Some(class) = hwnd_class_of_pid(edit_hwnd, pid) else {
-        return;
-    };
-    if !class.eq_ignore_ascii_case("Edit") {
-        return;
-    }
-    let flags = SMTO_ABORTIFHUNG | SMTO_BLOCK;
-    unsafe {
-        let _ = SendMessageTimeoutW(
-            edit_hwnd,
-            EM_SETMODIFY_MSG,
-            WPARAM(1),
-            LPARAM(0),
-            flags,
-            150,
-            None,
-        );
-    }
-    let Ok(parent) = (unsafe { GetParent(edit_hwnd) }) else {
-        return;
-    };
-    if hwnd_class_of_pid(parent, pid).is_none() {
-        return;
-    };
-    let edit_id = (unsafe { GetDlgCtrlID(edit_hwnd) } as usize) & 0xffff;
-    for code in [EN_UPDATE_CODE, EN_CHANGE_CODE] {
-        unsafe {
-            let _ = SendMessageTimeoutW(
-                parent,
-                WM_COMMAND,
-                WPARAM((code << 16) | edit_id),
-                LPARAM(edit_hwnd.0 as isize),
-                flags,
-                150,
-                None,
-            );
-        }
-    }
-}
-
 fn read_value_once(pat: &IUIAutomationValuePattern, expected: &str) -> TextValueRead {
     match unsafe { pat.CurrentValue() } {
         Ok(bstr) => {
@@ -390,62 +321,73 @@ pub(crate) fn set_text_execute(
     let (e, _, _) =
         locate_exact_element(&client, &root, w, pid, epoch, wanted, target.point, start)?;
     verify_actionable_element(&client, &root, w, pid, epoch, wanted, &e)?;
-    let pat = pattern::<IUIAutomationValuePattern>(&e, UIA_ValuePatternId)?.ok_or_else(|| {
-        fault(
-            "plain_string_value_required",
-            "Target element does not expose UIA ValuePattern; no typing fallback.",
-        )
-    })?;
-    if api("uia_readonly_unknown", unsafe { pat.CurrentIsReadOnly() })?.as_bool() {
-        return Err(fault(
-            "text_target_readonly",
-            "Target ValuePattern is read-only; no value replacement sent.",
-        ));
+    if let Some(pat) = pattern::<IUIAutomationValuePattern>(&e, UIA_ValuePatternId)? {
+        if api("uia_readonly_unknown", unsafe { pat.CurrentIsReadOnly() })?.as_bool() {
+            return Err(fault(
+                "text_target_readonly",
+                "Target ValuePattern is read-only; no value replacement sent.",
+            ));
+        }
+        checkpoint("before_uia_set_value")?;
+        let before_count = counters.total_dispatches();
+        let bstr = BSTR::from(text);
+        let _call = native_call("uia_value_pattern_set_value")?;
+        counters.uia_actions += 1;
+        let after_count = counters.total_dispatches();
+        let setter_status = match unsafe { pat.SetValue(&bstr) } {
+            Ok(()) => {
+                notify_win32_edit_value_changed(&e, pid);
+                0
+            }
+            Err(err) => {
+                let mut error = fault(
+                    "set_text_unconfirmed",
+                    "IUIAutomationValuePattern::SetValue returned an error; reobserve without replaying.",
+                );
+                error.diagnostic = Some(Box::new(serde_json::json!({
+                    "version": 1,
+                    "operation_kind": "set_text",
+                    "native_setter_attempts": 1,
+                    "native_dispatch_counter_known": true,
+                    "api": "IUIAutomationValuePattern::SetValue",
+                    "attribute": "UIAValue",
+                    "native_setter_attempted": true,
+                    "native_status": err.code().0,
+                    "native_dispatch_count_before": before_count,
+                    "native_dispatch_count_after": after_count,
+                    "held_input_resources": false,
+                    "replay_allowed": false,
+                })));
+                return Err(error);
+            }
+        };
+        let first = read_value_once(&pat, text);
+        let second = read_value_once(&pat, text);
+        let context_verified = client.under_root(&root, &e).is_ok()
+            && element_id(w, pid, epoch, &runtime_id(&e).unwrap_or_default()) == wanted;
+        return Ok(SetTextReadback {
+            setter_attempts: 1,
+            setter_status,
+            first,
+            second,
+            context_verified,
+            focus_readback: None,
+            settlement: None,
+        });
     }
-    checkpoint("before_uia_set_value")?;
-    let before_count = counters.total_dispatches();
-    let bstr = BSTR::from(text);
-    let _call = native_call("uia_value_pattern_set_value")?;
-    counters.uia_actions += 1;
-    let after_count = counters.total_dispatches();
-    let setter_status = match unsafe { pat.SetValue(&bstr) } {
-        Ok(()) => {
-            notify_win32_edit_value_changed(&e, pid);
-            0
-        }
-        Err(err) => {
-            let mut error = fault(
-                "set_text_unconfirmed",
-                "IUIAutomationValuePattern::SetValue returned an error; reobserve without replaying.",
-            );
-            error.diagnostic = Some(Box::new(serde_json::json!({
-                "version": 1,
-                "operation_kind": "set_text",
-                "native_setter_attempts": 1,
-                "native_dispatch_counter_known": true,
-                "api": "IUIAutomationValuePattern::SetValue",
-                "attribute": "UIAValue",
-                "native_setter_attempted": true,
-                "native_status": err.code().0,
-                "native_dispatch_count_before": before_count,
-                "native_dispatch_count_after": after_count,
-                "held_input_resources": false,
-                "replay_allowed": false,
-            })));
-            return Err(error);
-        }
+
+    let (_, _, has_hwnd_writer) = classify_editable_and_writable(&client, &e, pid)?;
+    let Some(text_hwnd) = (if has_hwnd_writer {
+        native_win32_text_hwnd(&client, &e, pid)
+    } else {
+        None
+    }) else {
+        return Err(fault(
+            "plain_string_value_required",
+            "Target element exposes neither UIA ValuePattern nor a same-process Win32 Edit/RichEdit HWND; no typing fallback.",
+        ));
     };
-    let first = read_value_once(&pat, text);
-    let second = read_value_once(&pat, text);
-    let context_verified = client.under_root(&root, &e).is_ok()
-        && element_id(w, pid, epoch, &runtime_id(&e).unwrap_or_default()) == wanted;
-    Ok(SetTextReadback {
-        setter_attempts: 1,
-        setter_status,
-        first,
-        second,
-        context_verified,
-        focus_readback: None,
-        settlement: None,
-    })
+    set_hwnd_text_execute(
+        &client, &root, &e, w, pid, epoch, wanted, text_hwnd, text, counters,
+    )
 }

@@ -15,6 +15,21 @@
   - **双端多应用后台 + 遮挡 + 5 款竞品对比**：Mac `Calculator 579` + `TextEdit` 中英双语零抢焦与 `75.72%` Finder 遮挡 `50ms` 诊断恢复 PASS；Win11 `Calculator 5,754` + `Notepad` `196ms` 后台中英写入与 `93 B` UTF-8 落盘 PASS；5 款竞品（`@oai/sky`、`WorkBuddy CUA`、`ZCode CUA`、`Claude Code Native CUA`、`CUA Driver`）全部实机对照归档，无遗漏。
 - **报告与画廊**：[双端统一中文报告](../../outputs/validation/rwi-v2-dual-os-benchmark-2026-12-02/REPORT.zh-CN.md) · [指标 JSON](../../outputs/validation/rwi-v2-dual-os-benchmark-2026-12-02/metrics.json) · [可视化画廊](../../outputs/validation/rwi-v2-dual-os-benchmark-2026-12-02/dashboard.html)。
 
+<!-- RWI_WINDOWS_V2_FULL_BENCHMARK_2026_12_02 -->
+## Windows 11 ARM64 RWI v2 统一升级、原生补齐与多宿主全量实机基准（2026-12-03，`feat/rwi-windows-arm64-parity`）
+
+- **统一基线与受控上线**：同步 `origin/feat/rwi-core-ux-perf-parity`（`69e5b64`）并配合宿主机 `rwi-mcp`（`d977777`），在 `win11-vm`（Windows 11 Pro ARM64，Session 1，Medium IL `8192`）上线新版 `rwi-agent.exe`（最终生产包 `agent-2fc5328076e3d6488052a90462f2d76c39232773f28a593e9c6bd4f539a33616`，保留全部历史目录可秒级回滚）。
+- **三项实机暴露的 Windows 原生问题当场修复**：
+  1. **按住拖拽曲线中间点 COM UIA 瓶颈修复（`crates/rwi-windows/src/input.rs`）**：对齐 macOS `drag.rs`，首点按下执行完整 UIA 作用域校验，按住移动采样点执行 `<1ms` Win32 会话/窗口/几何/前台/命中守卫，彻底消除 17 点 `drag(points)` 圆弧触发 `drag_schedule_late`（`2517ms` → `3437ms` 含 `snapshot_after` 零超时）。
+  2. **UWP `Calculator` → Win32 前台升级线程队列修复（`crates/rwi-windows/src/native/foreground_ops.rs`）**：初始化 Rust 工作线程消息队列并同时附着外层窗口与 `GetGUIThreadInfo(0)` 活动 `CoreWindow` 线程（1200ms 轮询），解决 UWP 置顶时 `bring_to_front` 报 `foreground_lock_rejected`。
+  3. **Win11 新版 `Notepad`（`RichEditD2DPT`）后台零抢焦点 `set_text` 补齐（`crates/rwi-windows/src/uia/actions/win32_text.rs`、`text_focus.rs`、`uia.rs`）**：对同进程原生 `Edit`/`RichEdit*` `HWND` 支持有界超时 `WM_SETTEXT` + `EM_SETMODIFY` + `EN_UPDATE/EN_CHANGE` + 双重 `WM_GETTEXT` 回读，实现被遮挡 `Notepad` `196ms` 后台中英混合写入且零焦点抢占。
+- **全量矩阵实机结果（零脚本生图）**：
+  - **W1（Windows Paint `1400×900`「鹈鹕骑单车」，3 大客户端 × 6 大模型共 8 轮）**：`magpie-codex`（`gpt-6.2-sol` `235.7s`、`gpt-6.2-astra` `486.7s`/`34.5KB`、`gpt-6-luna` `491.1s`/`32.0KB` 较 v1 提速 `1.56x`）、`magpie` Claude Code（`gpt-6.2-sol` `304.6s`/`33.5KB` 从 v1 `0/52` 拒载到全通、`glm-5.4` 五色 `43` 笔 `731.1s`/`50.4KB` 较 v1 提速 `2.58x`、`deepseek-v4.1-flash` 五色 `39` 笔 `370.2s`/`53.2KB` 较 v1 提速 `12.0x`）、`antigravity`（`gemini-4-neon` 四色 `384.4s`/`46.9KB` 零失败、`claude-sonnet-5-5` 后台遮挡 `PrintWindow` + `show_native_live` 17 帧零抢焦点 + 显式升级四色绘制保存 `282.2s`/`51.5KB`）。
+  - **W2 + W3（`Notepad + Calculator` 严格后台并行零抢焦点 + 遮挡诊断升级保存）**：哨兵 `Paint` 保持前台下，后台被 `Calculator` 遮挡的 `Notepad` 准确输出 `window_occluded: true` 与 `occluding_windows: [Calculator]`，后台 `WM_SETTEXT` 写入 93 字节中英混合文本、后台 `Calculator` `UIAInvoke` 算出 `5,754` 全程 0 抢焦点，随后显式 `bring_to_front` + `#32770` 保存 `w3-unicode-note.txt`（磁盘字节级校验 100% 匹配）。
+  - **竞品 CUA 对标与离线门禁**：盘点 `win11-vm` 已装 `OpenAI.Codex`（`@oai/sky` `26.908.4834.0` / `26.1120.6357.0`）及未装项（Claude Desktop / WorkBuddy / ZCode / `cuadriver`），完成多点曲线、后台零抢焦点、`#32770` 语义落盘逐项横评；全工作区 `fmt`、架构棘轮（0 违规）、双目标 `clippy -D warnings`、`cargo test`（**`1,605 passed, 0 failed, 11 ignored`**）全绿。
+
+报告：[2026-12-03 Win11 ARM64 RWI v2 全量实机基准报告](../../outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/REPORT.zh-CN.md) · [metrics.json](../../outputs/validation/windows-rwi-v2-full-benchmark-2026-12-02/metrics.json)。
+
 <!-- RWI_CORE_UX_PERF_PARITY_2026_12_02 -->
 ## 跨平台效率、兼容与诊断升级（2026-12-02，`feat/rwi-core-ux-perf-parity`）
 
