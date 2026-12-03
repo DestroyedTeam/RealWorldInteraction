@@ -1,10 +1,10 @@
 # RWI v2.3 Windows 11 ARM64 全谱系 UI 框架、特殊系统面、真实防火墙弹窗与 Live View HUD 实机验收报告
 
 - **日期**：2026-12-03
-- **分支 / 提交**：`feat/rwi-windows-arm64-parity`（`2fc1f4c` Live HUD + 完成动画、`8e0c7a7` Skills 同步、`3062472` Windows 4 项底层缺陷修复）
-- **实机环境**：`win11-vm`（Windows 11 Pro 25H2 ARM64, Build `26200.9445`, Session 1, Medium IL `0x2000`），部署 ARM64 Release `rwi-agent.exe`（SHA-256 `5507ffe0f4af0ea4b62884dc7f29749a5a02b46c616f872a886b8730dc97d103`）
+- **分支 / 提交**：`feat/rwi-windows-arm64-parity`（`2fc1f4c` Live HUD + 完成动画、`8e0c7a7` Skills 同步、`3062472` Windows 4 项底层缺陷修复、`a9d94a7` 扁平 `LiveAction` schema + HUD 密钥脱敏 + 1280px 完成动画实时流）
+- **实机环境**：`win11-vm`（Windows 11 Pro 25H2 ARM64, Build `26200.9445`, Session 1, Medium IL `0x2000`），部署 ARM64 Release `rwi-agent.exe`（SHA-256 `090cd8f27b0cf626fe9a46c4ffeacdee66a3c91c75a06ac6308ee09bc673659d`）
 - **红线与清理**：全程 **0 触碰** 微信/个人浏览器/密码库/宿主机 `mac-host`；验收结束后已彻底删除 `C:\Users\Public\rwi-fw-lab`（`LAB_EXISTS=False`）并清理全部临时计划任务（`REMAINING_ACCEPT_TASKS=0`）。
-- **结论**：**17/17 全部通过（14 大 Windows UI 框架 + 4 类特殊系统面含真实 Win11 防火墙 `Shell_SystemDialog` 授权关闭 + Win11 Live View 全周期 HUD & 900ms 完成动画）**；离线 5 项双端门禁全绿（`cargo test` **`1,630 passed, 0 failed, 11 ignored`**）；60 张实机 PNG 经 PIL 严格校验 `BAD=0`。
+- **结论**：**17/17 全部通过（14 大 Windows UI 框架 + 4 类特殊系统面含真实 Win11 防火墙 `Shell_SystemDialog` 授权关闭 + Win11 Live View 全周期 HUD、密钥脱敏与 1280px 完成动画实时流）**；离线 5 项双端门禁全绿（`cargo test` **`1,632 passed, 0 failed, 11 ignored`**）；62 张实机 PNG 经 PIL 严格校验 `BAD=0`。
 
 ---
 
@@ -65,8 +65,8 @@
 
 合入双端共享 `crates/rwi-pointer/src/live_hud.rs` 与 `LiveAction::Complete`（`2fc1f4c`）并在 Windows 11 ARM64 原生实机跑通完整生命周期：
 - **协议与显示层隔离**：经 MCP Apps `computer.show_live` + `computer.live_panel(visible=true)` + `computer.live_panel_image` 读取实时 1280px 合成帧；同步验证 `computer.snapshot` grounding 帧 100% 干净零 HUD 像素污染。
-- **全流程实机核验**：实时叠加虚拟鼠标光标 + 280ms 点击波纹 → 滑块拖拽多点轨迹 → 底部磨砂虚拟键盘/快捷键胶囊（`set_text` 与 `press_hotkey`）→ `LiveAction::Complete` 播放 **900ms 翠绿 `✓ RWI DONE`** 完成动画并优雅退场（实测 `complete_elapsed_ms: 945.0ms`，`stop_reason: "completed"`，`frames_captured: 17`，`frames_presented: 17`）。
-- 时序实机截图：[lv01-1-cursor-ripple.png](screenshots/lv01-1-cursor-ripple.png) · [lv01-2-drag-trail.png](screenshots/lv01-2-drag-trail.png) · [lv01-3a-set-text-hud.png](screenshots/lv01-3a-set-text-hud.png) · [lv01-3b-hotkey-hud.png](screenshots/lv01-3b-hotkey-hud.png) · [lv01-grounding-clean.png](screenshots/lv01-grounding-clean.png)。
+- **全流程实机核验（含 `a9d94a7` 升级）**：实时叠加虚拟鼠标光标 + 280ms 点击波纹 → 滑块拖拽多点轨迹 → 底部磨砂虚拟键盘/快捷键胶囊（`set_text`、`press_hotkey` 与 API Key `sk-live-99887766` 琥珀色 **`KEY SECURE` / `•••••• PROTECTED`** 脱敏）→ `LiveAction::Complete` 经 `completing_frame` 实时流式输出 **1280×727 满幅翠绿 `✓ RWI DONE` 完成动画帧**并优雅退场（实测 `922.7ms`，`stop_reason: "completed"`）。
+- 时序实机截图：[lv01-1-cursor-ripple.png](screenshots/lv01-1-cursor-ripple.png) · [lv01-2-drag-trail.png](screenshots/lv01-2-drag-trail.png) · [lv01-3a-set-text-hud.png](screenshots/lv01-3a-set-text-hud.png) · [lv01-3b-hotkey-hud.png](screenshots/lv01-3b-hotkey-hud.png) · [lv01-4-protected-redaction.png](screenshots/lv01-4-protected-redaction.png) · [lv01-5-complete-animation.png](screenshots/lv01-5-complete-animation.png) · [lv01-grounding-clean.png](screenshots/lv01-grounding-clean.png)。
 
 ---
 

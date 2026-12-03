@@ -5,14 +5,15 @@
   "commits": {
     "live_hud_and_complete": "2fc1f4c",
     "skills_sync": "8e0c7a7",
-    "windows_framework_and_firewall_fixes": "3062472"
+    "windows_framework_and_firewall_fixes": "3062472",
+    "live_hud_redaction_and_hd_complete_frames": "a9d94a7"
   },
   "agent_deployment": {
     "target": "win11-vm",
     "os": "Windows 11 Pro 25H2 ARM64 (Build 26200.9445)",
     "session": 1,
     "integrity": "medium (0x2000 / 8192)",
-    "rwi_agent_sha256": "5507ffe0f4af0ea4b62884dc7f29749a5a02b46c616f872a886b8730dc97d103"
+    "rwi_agent_sha256": "090cd8f27b0cf626fe9a46c4ffeacdee66a3c91c75a06ac6308ee09bc673659d"
   },
   "offline_gates": {
     "cargo_fmt_check": "pass",
@@ -20,7 +21,7 @@
     "clippy_host_d_warnings": "pass (0 warnings)",
     "clippy_win11_arm64_xwin_d_warnings": "pass (0 warnings)",
     "cargo_test_workspace_locked_offline": {
-      "passed": 1630,
+      "passed": 1632,
       "failed": 0,
       "ignored": 11
     }
@@ -33,7 +34,7 @@
     "live_view_hud_passed": true,
     "total_cases": 17,
     "total_passed": 17,
-    "screenshots_total": 60,
+    "screenshots_total": 62,
     "screenshots_pil_bad": 0,
     "win11_lab_cleaned": true,
     "remaining_temp_tasks": 0,
@@ -94,6 +95,6 @@
     "FW11_Avalonia11_Skia": { "pass": true, "uia_nodes": 21, "bg_backend": "win32_print_window_render_full_content" },
     "SP03_CLI_CMD_WT_TUI": { "pass": true, "cmd_conhost_uia": 13, "windows_terminal_uia": 20, "cli_gui_parallel_handoff": true },
     "SP04_Real_Win11_Firewall_Shell_SystemDialog": { "pass": true, "process": "PickerHost.exe", "class": "Shell_SystemDialog", "integrity": "medium", "uipi_blocked": false, "popup_subtype": "firewall_network_alert", "uia_invoke_allow_dismissed": true },
-    "LV01_Win11_Live_View_HUD_Complete": { "pass": true, "complete_elapsed_ms": 945.0, "stop_reason": "completed", "frames_captured": 17, "frames_presented": 17, "grounding_clean": true }
+    "LV01_Win11_Live_View_HUD_Complete": { "pass": true, "complete_elapsed_ms": 922.7, "stop_reason": "completed", "frames_captured": 17, "frames_presented": 17, "grounding_clean": true, "secret_redaction_verified_1280px": true, "complete_animation_frame_streamed_1280px": true }
   }
 }
