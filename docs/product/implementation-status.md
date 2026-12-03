@@ -1,3 +1,17 @@
+<!-- RWI_V22_DUAL_OS_MULTIAPP_2026_12_03 -->
+## 双端统一 RWI v2.2 非绘图多应用生态补充验收（17/17 PASS · 11 大 UI 框架 · 严格排除微信，2026-12-03，`feat/rwi-core-ux-perf-parity`）
+
+- **安全红线核验**：双端全程 100% 严格排除微信（`WeChat.app` / `WeChat.exe` / `Weixin.exe`，零启动/零附加/零截图/零点击）；所有浏览器、文件管理器与文档测试均在本地隔离沙盒/Profile 内执行并已彻底清理（`sandbox_cleanup_leftover_exists: false`）。
+- **实测暴露并当场落地合流 3 项双端底层 Rust 产品修复至 PR #4（代码 HEAD `b1d27c2`，GitHub CI `2/2 GREEN`）**：
+  1. **macOS Chromium/Electron 惰性无障碍一次性激活（`f5c265d` + `f8ff07d`）**：新增 `crates/rwi-macos/src/native/metadata/chromium_ax.rs`（按 `(pid, process_epoch)` 有界 `HashSet` 仅设置一次 `AXManualAccessibility`/`AXEnhancedUserInterface`，匹配短名 `Chrome`/`Edge`/`Brave`/`Arc`，显式排除原生 AppKit/SwiftUI 与微信）。复测隔离 Google Chrome Web DOM AX 节点由 **`17 → 62`**，解锁纯后台填表提交与 HTTP 回执校验。
+  2. **Windows 11 WinUI 3 XAML Island 穿透误判遮挡修复（Win11 `8587ab4` → 合流 PR #4 `b1d27c2`）**：在 `crates/rwi-windows/src/{uia_semantics.rs, desktop/activity.rs, uia/observation.rs}` 增加同顶层 `GA_ROOT` `InputSiteWindowClass` 穿透判定（保留同 HWND 模态与跨窗口遮挡严格 fail-closed），彻底解决 Win11 Notepad `Ctrl+H` 查找替换浮层被误标 `occluded: true` 阻塞 `set_text`。
+  3. **Windows 端启用 `Backend::local_pixel_anchor()` 对齐 macOS（`8587ab4` → `b1d27c2`）**：修复 Windows Settings 滚轮与 LibreOffice Writer 跨 `550ms` 光标闪烁周期点击工具栏触发 `stale_reference (backend_not_opted_in)`。
+- **离线全量门禁与生产部署（`b1d27c2`）**：`cargo fmt --all -- --check` PASS、`tools/check_architecture.py` `0` 违规、macOS 主机与 `aarch64-pc-windows-msvc`（`cargo xwin`）双目标 `clippy -D warnings` `0` 警告、`cargo test --workspace --locked --offline` **`1,628 passed, 0 failed, 11 ignored`（49 suites）**；已部署签名 macOS `RWI Agent.app`（SHA-256 `f9cbf4c7...`，原证书 `24B346A9...`，**4/4 TCC 完整**）与 Win11 ARM64 `rwi-agent.exe`（SHA-256 `2e58eacd...`，PID `17808`）。
+- **双端 17/17（100% PASS）实机验收结果（36 张 PIL 校验截图 `BAD=0`）**：
+  - **macOS 9/9 PASS**：8 款跨框架确定性实测（`A1` TextEdit 纯后台中英写入+选区拖拽存盘、`A2` Clock SwiftUI 纯后台秒表 Start/Lap/Stop、`A3` Finder 隔离沙盒建夹、`A4` Preview PDFKit 纯后台翻页 `diff=62.65%`、`A5` Dictionary WebKit 纯后台查词、`A6` 隔离 Chrome 纯后台填表+HTTP 回执、`A7` Microsoft Excel 动态公式 `D2/D3/D4` 实时算出 `5000`/`1200`/`6200`、`A8` Zed GPUI Metal 关 Restricted 弹窗写码存盘）+ **`LLM-MA-1` 自主 LLM 3 应用纯后台联动**（Claude Code `codex/gpt-5.6-luna`，`412.0s` / 50 次纯 RWI 调用 / 0 Shell，全程 `fg_unchanged=True`，Display 1 Live View `196` 帧，TextEdit→Calculator `1,875`→Chrome 精确 HTTP 回执）。
+  - **Windows 11 ARM64 8/8 PASS（PR #3 `c2b87cc`）**：7 款跨框架确定性实测（`A1` Notepad 后台写 27 行+查找替换 `2/2` 落盘、`A2` Calculator 纯后台科学模式 `12²+8×7=200`、`A3` File Explorer 建夹改名 `RWI-Verified-Folder` 导航、`A4` 隔离 Edge 5 类 DOM 控件+滑块+`confirm()`+回执 `RWI-RCPT-1001`、`A5a` Settings 103 节点只读+滚轮、`A5b` Snipping Tool 双模式切换、`A5c` LibreOffice Writer 局部锚点加粗+`#32770` 保存 `.odt` XML 实盘校验 `Rwi 2026`）+ **`A6` 自主 Agent 3 应用端到端闭环**（Antigravity `gemini-4-neon`，70 次纯 RWI 调用，Win32 非激活 Live `35/35` 帧 0 抢焦，Notepad→Calculator `6,120`→Edge `RWI-RCPT-1001`→Notepad 回写落盘）。
+- **统一总报告与 36 图自包含画廊**：[RWI v2.2 双端多应用补充验收中文总报告](../../outputs/validation/rwi-v2.2-dual-os-multiapp-2026-12-03/REPORT.zh-CN.md) · [双端指标 JSON](../../outputs/validation/rwi-v2.2-dual-os-multiapp-2026-12-03/metrics.json) · [36 图 100% 自包含 Base64 WebP 交互画廊](../../outputs/validation/rwi-v2.2-dual-os-multiapp-2026-12-03/dashboard.html)。
+
 <!-- RWI_V22_DUAL_OS_COMPREHENSIVE_2026_12_03 -->
 ## 双端统一 RWI v2.2 工程缺陷根治、无上限公平全矩阵、全生态弹窗、后台拖拽、Live View 与 13 大 CUA 生态总验收（2026-12-03，`feat/rwi-core-ux-perf-parity`）
 
