@@ -6,7 +6,12 @@
 //! Live preview frames. Never modifies AI grounding screenshots (`computer.snapshot`).
 mod draw;
 mod font;
+mod icon;
 mod overlays;
+
+pub use icon::{
+    AppIconBadge, MAX_ICON_EDGE, app_icon_for_window, register_app_icon, sanitize_app_label,
+};
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
@@ -52,6 +57,7 @@ pub struct WindowTelemetry {
     pub pid: u32,
     pub pointer: Option<PointerTelemetry>,
     pub keyboard: Option<KeyboardTelemetry>,
+    pub app_icon: Option<AppIconBadge>,
 }
 
 struct Hub {
@@ -87,6 +93,7 @@ impl Hub {
                 pid,
                 pointer: None,
                 keyboard: None,
+                app_icon: None,
             });
         }
         self.entries.back_mut().unwrap()
@@ -283,7 +290,24 @@ pub fn record_keyboard(
 }
 
 pub fn snapshot_for_window(window: &str, pid: u32) -> Option<WindowTelemetry> {
-    hub().lock().ok().and_then(|g| g.snapshot(window, pid))
+    let icon = icon::app_icon_for_window(window, pid);
+    let telemetry = hub().lock().ok().and_then(|g| g.snapshot(window, pid));
+    match (telemetry, icon) {
+        (Some(mut tel), icon) => {
+            if tel.app_icon.is_none() {
+                tel.app_icon = icon;
+            }
+            Some(tel)
+        }
+        (None, Some(icon)) => Some(WindowTelemetry {
+            window: window.to_owned(),
+            pid,
+            pointer: None,
+            keyboard: None,
+            app_icon: Some(icon),
+        }),
+        (None, None) => None,
+    }
 }
 
 /// Progress `0.0..=1.0` while the completion animation is active; `None` once finished.
@@ -420,6 +444,39 @@ mod tests {
                 start + std::time::Duration::from_millis(COMPLETION_DURATION_MS + 1)
             )
             .is_none()
+        );
+    }
+
+    #[test]
+    fn app_icon_badge_renders_into_phase_pill_on_rgb_frame() {
+        let win = "cgwindow:live-hud-icon-1";
+        let rgba = [240, 80, 30, 255].repeat(32 * 32);
+        let badge = AppIconBadge::from_rgba(32, 32, rgba, "WorkBuddy").unwrap();
+        register_app_icon(win, 7777, badge);
+        let snap = snapshot_for_window(win, 7777).expect("icon-only telemetry snapshot");
+        assert!(snap.app_icon.is_some());
+
+        let mut with_icon = vec![20u8; 400 * 300 * 3];
+        let mut without_icon = with_icon.clone();
+        composite_on_rgb(
+            &mut with_icon,
+            400,
+            300,
+            [0.0, 0.0, 400.0, 300.0],
+            Some(&snap),
+            None,
+        );
+        composite_on_rgb(
+            &mut without_icon,
+            400,
+            300,
+            [0.0, 0.0, 400.0, 300.0],
+            None,
+            None,
+        );
+        assert_ne!(
+            with_icon, without_icon,
+            "icon badge + app label must render visibly onto Live HUD phase pill"
         );
     }
 

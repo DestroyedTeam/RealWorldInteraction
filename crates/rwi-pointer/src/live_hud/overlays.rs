@@ -2,6 +2,7 @@
 use super::KeyboardTelemetry;
 use super::draw::{Canvas, draw_phase_pill};
 use super::font::{GLYPH_H, draw_text, text_width};
+use super::icon::AppIconBadge;
 use std::time::Instant;
 
 pub(super) fn draw_virtual_keyboard(
@@ -142,7 +143,12 @@ pub(super) fn draw_virtual_keyboard(
     }
 }
 
-pub(super) fn draw_completion_overlay(canvas: &mut Canvas<'_>, progress: f64, scale: usize) {
+pub(super) fn draw_completion_overlay(
+    canvas: &mut Canvas<'_>,
+    progress: f64,
+    app_icon: Option<&AppIconBadge>,
+    scale: usize,
+) {
     let t = progress.clamp(0.0, 1.0) as f32;
     let alpha = if t < 0.18 {
         let u = t / 0.18;
@@ -220,5 +226,5 @@ pub(super) fn draw_completion_overlay(canvas: &mut Canvas<'_>, progress: f64, sc
         scale,
         [236, 253, 245, (255.0 * alpha).round() as u8],
     );
-    draw_phase_pill(canvas, "✓ DONE", [52, 211, 153, 255], scale, 0.95);
+    draw_phase_pill(canvas, "✓ DONE", [52, 211, 153, 255], app_icon, scale, 0.95);
 }

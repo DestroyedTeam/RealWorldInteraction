@@ -106,6 +106,9 @@ fn component_reply(result: DeviceResult, sequence: u64) -> CallToolResult {
             {
                 image["captured_unix_ms"] = json!(ms);
             }
+            if let Some(icon) = crate::gateway::app_icons::ingest_live_icon(&result.data) {
+                image["app_icon"] = icon;
+            }
         }
         _ => return failure("live_image_invalid_reply"),
     }

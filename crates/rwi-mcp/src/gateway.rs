@@ -1,4 +1,5 @@
 //! Standard MCP adapter over the task-independent device API. No OS FFI.
+mod app_icons;
 mod browser_input;
 mod browser_snapshot;
 mod cancellation;
@@ -380,11 +381,24 @@ impl ServerHandler for Gateway {
             ..Default::default()
         })
     }
+    async fn list_resource_templates(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListResourceTemplatesResult, ErrorData> {
+        Ok(ListResourceTemplatesResult {
+            resource_templates: app_icons::resource_templates(),
+            ..Default::default()
+        })
+    }
     async fn read_resource(
         &self,
         p: ReadResourceRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResult, ErrorData> {
+        if p.uri.starts_with(app_icons::URI_PREFIX) {
+            return self.read_app_icon_resource(&p.uri).await;
+        }
         live_ui::read(&p.uri)
     }
     async fn call_tool(
@@ -476,25 +490,17 @@ impl Gateway {
             }
         };
         if convenience::handles(&p.name) {
-            let mut result = self
-                .convenience(
-                    &p.name,
-                    Value::Object(p.arguments.unwrap_or_default()),
-                    context,
-                )
-                .await;
+            let args = Value::Object(p.arguments.unwrap_or_default());
+            let mut result = self.convenience(&p.name, args.clone(), context).await;
             portable_numbers(&mut result.data);
+            self.annotate_app_icons(&p.name, &args, &mut result);
             let text = presentation::snapshot_summary::project(snapshot_summary, &result);
             return Ok(mcp_result_with_text_projection(result, text));
         }
-        let mut result = self
-            .invoke(
-                &p.name,
-                Value::Object(p.arguments.unwrap_or_default()),
-                Some(context),
-            )
-            .await;
+        let args = Value::Object(p.arguments.unwrap_or_default());
+        let mut result = self.invoke(&p.name, args.clone(), Some(context)).await;
         portable_numbers(&mut result.data);
+        self.annotate_app_icons(&p.name, &args, &mut result);
         let mut text_projection = None;
         if p.name == "computer.image"
             && !result.is_error

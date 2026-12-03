@@ -59,6 +59,48 @@ impl Write for BoundedOutput {
 pub fn encode_rgb(size: [u32; 2], rgb: &[u8]) -> Result<Vec<u8>> {
     encode_rgb_limited(size, rgb, rwi_core::MAX_FRAME_BYTES)
 }
+
+/// Encode a small bounded straight-RGBA8 icon thumbnail (`1..=64` px, max `16 KiB` PNG).
+pub fn encode_rgba_icon(size: [u32; 2], rgba: &[u8]) -> Result<Vec<u8>> {
+    const MAX_ICON_BYTES: usize = 16 * 1024;
+    if size[0] == 0
+        || size[1] == 0
+        || size[0] > 64
+        || size[1] > 64
+        || rgba.len() != size[0] as usize * size[1] as usize * 4
+    {
+        return Err(fault(
+            "icon_source_layout",
+            "Icon thumbnails must be 1..=64 px straight RGBA8.",
+        ));
+    }
+    let mut out = BoundedOutput {
+        bytes: Vec::with_capacity(4096),
+        limit_exceeded: false,
+        limit: MAX_ICON_BYTES,
+    };
+    let encoded: Result<()> = (|| {
+        let mut enc = png::Encoder::new(&mut out, size[0], size[1]);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.set_compression(png::Compression::Fast);
+        let mut writer = enc
+            .write_header()
+            .map_err(|_| fault("png_encoding_failed", "Failed to encode icon PNG header."))?;
+        writer
+            .write_image_data(rgba)
+            .map_err(|_| fault("png_encoding_failed", "Failed to encode icon PNG pixels."))?;
+        Ok(())
+    })();
+    if out.limit_exceeded {
+        return Err(fault(
+            "icon_png_too_large",
+            "Encoded icon PNG exceeded 16 KiB bound.",
+        ));
+    }
+    encoded?;
+    Ok(out.bytes)
+}
 fn encode_rgb_limited(size: [u32; 2], rgb: &[u8], limit: usize) -> Result<Vec<u8>> {
     Rect {
         x: 0,
