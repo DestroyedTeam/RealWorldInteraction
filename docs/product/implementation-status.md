@@ -1,17 +1,21 @@
 <!-- RWI_BACKLOG_P2_P3_APP_ICON_2026_12_03 -->
-## [待办规划 · P2/P3 UI/UX] 目标应用原生图标极速缩略图提取与跨 Harness 呈现（2026-12-03 用户提出）
+## [已落地 · Mac 实机全通 / Win11 已排队] 目标应用原生图标极速缩略图提取与跨 Harness 呈现（P2/P3 UI/UX，2026-12-03，commit `5033d67`）
 
-- **优先级与定位**：**P2 / P3 UI/UX 体验增强**（非 P0 功能门禁，不阻塞核心交互与稳定性主线），参考 ChatGPT Computer Use / Claude Computer Use 等产品在操作目标应用时的精致视觉识别体验。
-- **核心目标**：当各大 AI Harness 通过 RWI MCP 操作 macOS（如 WorkBuddy、SwiftUI/AppKit/Electron/Qt 等）或 Windows（Win32/WPF/WinForms/UWP/Electron 等）应用时，从系统图标/缩略图缓存极速提取目标 App 的微型图标（`24×24` / `32×32` 或 `@2x 48×48`，约 `1–3 KB`），显著提升 Live View 与客户端卡片的直观观感。
-- **纯 Rust 跨平台实现方案（严守零脚本桥接与零 LLM Token 浪费）**：
-  1. **原生图标提取与内存 LRU 缓存**：
-     - **macOS（`rwi-macos`）**：纯 Rust AppKit FFI 走系统 `IconServices` 缓存——优先 `NSRunningApplication(pid).icon`，回退 `NSWorkspace.sharedWorkspace.iconForFile(bundle_or_exec_path)`，一次性光栅化为小尺寸 premultiplied RGBA，按 `(bundle_id_or_path, mtime)` 有界 LRU 缓存（命中 `<0.02ms`）。
-     - **Windows（`rwi-windows`）**：纯 Rust Win32 FFI——`SendMessageTimeoutW(WM_GETICON, ICON_SMALL2/ICON_SMALL)` → `GetClassLongPtrW(GCLP_HICONSM)` → `SHGetFileInfoW(SHGFI_ICON | SHGFI_SMALLICON)`（命中 Shell 图标缓存）→ UWP `ApplicationFrameHost` 包 Logo 解析，经 `GetDIBits` 转 32bpp RGBA 并按 `(exe_path_or_aumid, mtime)` 缓存。
-  2. **三层展示落点与 Token 隔离契约**：
-     - **Layer 1（开箱即用，0 宿主改造）**：直接叠加到纯 Rust 共享 `crates/rwi-pointer/src/live_hud.rs` 顶栏状态胶囊（`[AppIcon] AppName · LIVE/CLICK/DRAG`）及双端原生 Live PiP 浮窗标题区。
-     - **Layer 2（MCP Apps Live View）**：在 `ui://real-world-interaction/live/v9.html` 后续版本中按 `app_icon_id` 拉取缓存小图标渲染页眉与窗口切换标签。
-     - **Layer 3（AI Harness 原生工具卡片）**：严禁在 `discover`/`snapshot` 默认文本 JSON 内联 Base64 浪费模型上下文 Token；改用短引用 `app_icon_uri: "rwi://icon/<hash>"` + 只读 MCP Resource（`image/webp` / `image/png`）供支持渲染的 Harness（T3 Code / Codex / Claude Desktop / ChatGPT 等）按需拉取并客户端缓存。
-  3. **安全与降级边界**：仅读取静态应用 Bundle/EXE 图标，**绝不以窗口截屏冒充图标**（防止隐私泄露或触发截屏边界）；带超时防无响应窗口阻塞，失败自动降级为首字母胶囊，永不阻断主操作链路。
+- **落地范围与架构遵守（`5033d67`，PR #4 `feat/rwi-core-ux-perf-parity`）**：100% 纯 Rust 双端实现（零脚本桥接），严守 ADR 0002（`rwi-mcp` 保持平台无关零 OS FFI，设备端 `rwi-agent` 持有原生图标提取与有界 LRU 缓存；仅取静态 App/EXE 图标，绝不以窗口截屏冒充图标）。
+- **核心模块与跨平台能力**：
+  1. **共享 HUD 图标合成器（`crates/rwi-pointer/src/live_hud/{icon.rs, draw.rs, font.rs, overlays.rs}`）**：新增 `AppIconBadge`（`1..=64` px、16 位内容哈希）、双线性缩放 + 圆角 SDF 抗锯齿 `blit_rounded_rgba`，在 Live HUD 顶栏磨砂胶囊渲染 `[AppIcon] ● APPNAME · LIVE / CLICK / DRAG / KEY / ✓ DONE`（同时补齐位图字体 `'·'` 中点字形，并在 `worker.rs` 修复 `completing_frame` 改存叠层前原始帧，消除完成态残影）。
+  2. **双端纯 Rust 原生提取器与有界 128 项 LRU 缓存**：
+     - **macOS（`crates/rwi-macos/src/native/app_icon.rs`）**：`NSRunningApplication(pid).icon` → 回退 `NSWorkspace.sharedWorkspace.iconForFile`，纯 CoreGraphics `CGBitmapContext` 栅格化 `48×48` 直通 RGBA8 + 快速 PNG（`~2.3–4.1 KB`）；同时在 macOS 原生 Liquid Glass PiP 顶栏（`panel.rs` / `presenter.rs`）展示 `16×16` 圆角原生应用图标（不改变 `preview_layout` 既有几何契约）。
+     - **Windows（`crates/rwi-windows/src/app_icon.rs` + `rwi-imaging::encode_rgba_icon`）**：短超时 `SendMessageTimeoutW(WM_GETICON)` → `GetClassLongPtrW` → `SHGetFileInfoW(SHGFI_ICON | SHGFI_LARGEICON)` 命中 Shell 图标缓存 + `DrawIconEx` 32bpp DIB 渲染（兼容旧式 24-bit `DI_MASK` 透明通道恢复），已接线 `crates/rwi-windows/src/live/native.rs` 并通过 `aarch64-pc-windows-msvc` `xwin clippy -D warnings` 0 警告校验。
+  3. **零 LLM Token 浪费的跨 Harness 协议（`rwi-agent/src/runtime/app_icon.rs` + `rwi-mcp/src/gateway/{app_icons.rs, live_ui/image.rs, live_ui.html}`）**：
+     - 标准只读 MCP Resource Templates：`rwi://icon/{device_id}/pid/{pid}` 与 `rwi://icon/{icon_id}`（返回 `image/png` 二进制 `blob`，`<= 16 KiB`）。
+     - `computer.discover` 仅在顶层附按 PID 去重的短引用表 `app_icon_uris`（不修改 `windows[*]` 行结构，完全兼容 `WindowSelection`），`computer.attach_window` / `bind_window` 在顶层附 `app_icon_uri`，零 Base64 进模型上下文。
+     - MCP Apps `live_ui.html` 通过组件专属 `_meta["rwi/live_image"]["app_icon"]` 在顶栏渲染 `22×22` 圆角应用图标与 `RWI · <AppName>` 徽标。
+- **6/6 离线门禁 & macOS 生产实机验收（`5033d67`，仅排除微信）**：
+  - 离线门禁：`cargo fmt --check` PASS、`check_architecture.py` `0` 违规、macOS 与 Windows ARM64 `xwin clippy -D warnings` `0` 警告、`cargo test --workspace --locked --offline` **`1,650 passed, 0 failed, 11 ignored`**、`node --test crates/rwi-mcp/tests/live_ui.test.mjs` **`68/68 passed`**。
+  - macOS 生产部署：`rwi-mcp`（SHA-256 `ebfeb0c0...`）与 launchd 托管签名 `RWI Agent.app`（SHA-256 `ac533beb...`，原证书 `24B346A9...`，**4/4 macOS 27.3 TCC 完整**）。
+  - macOS 实机证据（`outputs/validation/rwi-v2.3-app-icon-2026-12-03/mac/mac_app_icon_evidence.json`）：`discover` `27` 窗 / `20` 唯一 PID 全部生成 `app_icon_uris` 且 `0` Base64；真实提取 Calculator / Finder / T3 Code / Clash Party / MenuBarAgent 全部 `48×48` 透明 PNG（`2.3–4.1 KB`），`rwi://icon/mac-host/pid/<pid>` 代理热缓存 `0.20–0.73ms` / `rwi-mcp` 命中 **`0.05–0.14ms`**；`rwi://icon/34122633c74c23f7` 按 ID 读取 `0.23ms`；实拍 Calculator Live HUD 顶栏圆角图标 + `CALCULATOR · LIVE` / `CALCULATOR · ✓ DONE` 与无残影完成态全部视觉核验通过。
+  - **Win11 协同状态**：已向 Win11 线程排队派发基于 `5033d67` 的 `win11-vm` 实机部署与全框架/UWP 图标验收任务。
 
 <!-- RWI_V23_DUAL_OS_FULL_ECOSYSTEM_2026_12_03 -->
 ## 双端统一 RWI v2.3 全谱系应用生态、系统表面与 Live View 全生命周期伴随 HUD 验收（30/30 PASS · 23+ 框架与形态 · 仅排除微信，2026-12-03，`feat/rwi-core-ux-perf-parity`）
