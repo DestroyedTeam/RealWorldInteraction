@@ -1,5 +1,6 @@
 //! Native AX metadata, focus and hit-testing. No implicit application activation.
 use super::*;
+mod chromium_ax;
 mod exact_relay;
 mod placement;
 mod settled_hit;
@@ -144,6 +145,7 @@ impl NativeMac {
         unsafe {
             ffi::AXUIElementSetMessagingTimeout(application.0, 0.05);
         }
+        chromium_ax::ensure_enabled_once(self.pid, &self.process, &application);
         let mut window_recovery = None;
         let focused =
             self.resolve_window_element_traced(&application, window.rect, &mut window_recovery)?;
