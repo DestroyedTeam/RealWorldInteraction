@@ -102,23 +102,38 @@ pub(super) fn run_worker(shared: Arc<Shared>, mut presenter: Box<dyn PanelPresen
                 };
                 if let (Some(t), Some(base), Some((win, pid, rect))) =
                     (progress, s.completing_frame.as_ref(), meta.as_ref())
-                    && let Ok(raster) = rwi_imaging::decode_original(&base.png)
                 {
-                    let hd_rgb = super::hud::decorate_panel_rgb(
-                        &raster.rgb,
-                        raster.size,
-                        win,
-                        *pid,
-                        *rect,
-                        Some(t),
-                    );
-                    if let Ok(png) = rwi_imaging::encode_rgb(raster.size, &hd_rgb) {
-                        let mut next = (**base).clone();
-                        next.image_size = raster.size;
-                        next.png = png;
-                        s.captured += 1;
-                        s.export_latest =
-                            super::CachedFrame::new(s.generation, s.captured, Arc::new(next));
+                    let clean_source = s
+                        .completing_clean_rgb
+                        .as_ref()
+                        .map(|(rgb, sz)| (rgb.as_slice(), *sz));
+                    let decoded_fallback = if clean_source.is_none() {
+                        rwi_imaging::decode_original(&base.png).ok()
+                    } else {
+                        None
+                    };
+                    let base_pixels = clean_source.or_else(|| {
+                        decoded_fallback
+                            .as_ref()
+                            .map(|r| (r.rgb.as_slice(), r.size))
+                    });
+                    if let Some((base_rgb, base_sz)) = base_pixels {
+                        let hd_rgb = super::hud::decorate_panel_rgb(
+                            base_rgb,
+                            base_sz,
+                            win,
+                            *pid,
+                            *rect,
+                            Some(t),
+                        );
+                        if let Ok(png) = rwi_imaging::encode_rgb(base_sz, &hd_rgb) {
+                            let mut next = (**base).clone();
+                            next.image_size = base_sz;
+                            next.png = png;
+                            s.captured += 1;
+                            s.export_latest =
+                                super::CachedFrame::new(s.generation, s.captured, Arc::new(next));
+                        }
                     }
                 }
                 out

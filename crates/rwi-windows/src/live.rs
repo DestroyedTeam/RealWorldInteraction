@@ -76,6 +76,9 @@ pub(crate) struct CapturedPreview {
     pub visual: VisualCapture,
     pub panel_rgb: Vec<u8>,
     pub panel_size: [u32; 2],
+    /// Clean undecorated HD RGB matching `visual.image_size` so `Mode::Completing` composites
+    /// `✓ DONE` cleanly without double-ghosting a prior `LIVE`/`ACT` HUD pill.
+    pub clean_visual_rgb: Option<Vec<u8>>,
 }
 
 pub(crate) trait SourceCapture: Send + Sync {
@@ -204,6 +207,7 @@ pub(crate) struct State {
     pub(crate) latest_panel_meta: Option<(String, u32, [f64; 4])>,
     pub(crate) completing_panel: Option<(Vec<u8>, [u32; 2])>,
     pub(crate) completing_frame: Option<Arc<VisualCapture>>,
+    pub(crate) completing_clean_rgb: Option<(Vec<u8>, [u32; 2])>,
     pub(crate) completing_since: Option<Instant>,
     pub(crate) export_latest: Option<CachedFrame>,
     pub(crate) metadata: Value,
@@ -287,8 +291,10 @@ impl State {
             ],
         );
         self.latest_panel_meta = Some(meta);
+        let image_size = frame.image_size;
         let arc_frame = Arc::new(frame);
         self.completing_frame = Some(arc_frame.clone());
+        self.completing_clean_rgb = cap.clean_visual_rgb.map(|rgb| (rgb, image_size));
         self.export_latest = CachedFrame::new(self.generation, self.captured, arc_frame);
         self.completing_panel = Some((cap.panel_rgb.clone(), cap.panel_size));
         if self.options.host_image_only {
@@ -322,6 +328,7 @@ impl State {
         self.completing_since = None;
         self.completing_panel = None;
         self.completing_frame = None;
+        self.completing_clean_rgb = None;
         self.source_retry_at = None;
         self.stop_reason = Some(reason.into());
         self.clear();
@@ -481,6 +488,7 @@ impl Session {
                 latest_panel_meta: None,
                 completing_panel: None,
                 completing_frame: None,
+                completing_clean_rgb: None,
                 completing_since: None,
                 export_latest: None,
                 metadata: Value::Null,

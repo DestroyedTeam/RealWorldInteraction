@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Write};
 mod sampling;
 mod visual;
-pub use visual::encode_visual_rgb;
+pub use visual::{encode_visual_rgb, resize_visual_rgb};
 
 pub const MAX_PIXELS: usize = 16_000_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

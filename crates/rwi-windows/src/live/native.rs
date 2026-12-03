@@ -190,16 +190,18 @@ impl SourceCapture for WindowsLiveSource {
                 icon.badge.clone(),
             );
         }
+        let (clean_visual_rgb, image_size) =
+            rwi_imaging::resize_visual_rgb(raw.raster.size, &raw.raster.rgb, max_edge)?;
         let decorated_visual = super::hud::decorate_panel_rgb(
-            &raw.raster.rgb,
-            raw.raster.size,
+            &clean_visual_rgb,
+            image_size,
             &before.window,
             before.pid,
             src_rect_f,
             None,
         );
         let (png, image_size) =
-            rwi_imaging::encode_visual_rgb(raw.raster.size, &decorated_visual, max_edge)?;
+            rwi_imaging::encode_visual_rgb(image_size, &decorated_visual, max_edge)?;
         let sx = f64::from(rect.width) / f64::from(image_size[0]);
         let sy = f64::from(rect.height) / f64::from(image_size[1]);
         let process_created = before.process_created.ok_or_else(|| {
@@ -263,6 +265,7 @@ impl SourceCapture for WindowsLiveSource {
             visual,
             panel_rgb: panel_rgb.0,
             panel_size: panel_rgb.1,
+            clean_visual_rgb: Some(clean_visual_rgb),
         })
     }
 }

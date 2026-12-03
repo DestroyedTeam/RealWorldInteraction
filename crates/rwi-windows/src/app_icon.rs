@@ -1,8 +1,19 @@
 //! Pure-Rust Windows application icon thumbnail extractor & bounded in-memory LRU cache.
 //!
-//! Uses Win32 `WM_GETICON` (with short timeout), `GetClassLongPtrW`, and `SHGetFileInfoW`
-//! (Windows Shell icon cache) + GDI `DrawIconEx` into a 48x48 32bpp DIB section — never
-//! captures window contents, never activates windows, and never spawns subprocesses.
+//! Extraction cascade (read-only, zero window activation, zero screen capture, zero subprocesses):
+//! 1. Resolve UWP `ApplicationFrameHost.exe` to its hosted `CoreWindow` child PID;
+//! 2. Packaged MSIX/Store/UWP/WinUI 3 (`GetApplicationUserModelId`) -> `shell:AppsFolder\<AUMID>`
+//!    via `IShellItemImageFactory::GetImage(48, 48, SIIGBF_ICONONLY)` + localized Shell display name;
+//! 3. Dedicated desktop `.exe` -> `IShellItemImageFactory` native 48x48/256x256 file icon;
+//! 4. Runtime window `WM_GETICON` (120ms timeout) / `GetClassLongPtrW` (prioritized for
+//!    generic interpreters such as `python.exe`/`javaw.exe`/`node.exe`);
+//! 5. `SHGetFileInfoW(SHGFI_ICON | SHGFI_LARGEICON)` (without `SHGFI_USEFILEATTRIBUTES`) +
+//!    GDI `DrawIconEx` 32bpp DIB with `DI_MASK` legacy alpha & premultiplied-alpha recovery.
+#[cfg(windows)]
+mod gdi;
+#[cfg(windows)]
+mod shell;
+
 use rwi_pointer::live_hud::AppIconBadge;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -90,14 +101,17 @@ fn exe_display_name(exe_path: &str) -> String {
     let base = exe_path.rsplit(['\\', '/']).next().unwrap_or(exe_path);
     base.strip_suffix(".exe")
         .or_else(|| base.strip_suffix(".EXE"))
+        .or_else(|| base.strip_suffix(".bin"))
+        .or_else(|| base.strip_suffix(".BIN"))
         .unwrap_or(base)
         .trim()
         .to_owned()
 }
 
 /// Convert a 32bpp BGRA buffer (with optional monochrome `DI_MASK` fallback buffer) into
-/// straight RGBA8. Modern Win32/WPF/Electron icons supply real alpha directly; legacy
-/// 24-bit icons yield `alpha == 0` on color pixels and recover exact alpha from `mask_bgra`.
+/// straight RGBA8. Detects premultiplied BGRA from GDI/Shell (`r,g,b <= a`) and cleanly
+/// unpremultiplies semi-transparent pixels to avoid dark fringes; recovers legacy 24-bit
+/// icon alpha from `mask_bgra` when all alpha bytes are zero.
 #[cfg(any(windows, test))]
 pub(crate) fn bgra_to_straight_rgba(
     color_bgra: &[u8],
@@ -107,6 +121,14 @@ pub(crate) fn bgra_to_straight_rgba(
         return None;
     }
     let has_alpha = color_bgra.chunks_exact(4).any(|px| px[3] != 0);
+    let is_premultiplied = has_alpha
+        && color_bgra
+            .chunks_exact(4)
+            .any(|px| px[3] > 0 && px[3] < 255 && (px[0] > 0 || px[1] > 0 || px[2] > 0))
+        && color_bgra
+            .chunks_exact(4)
+            .all(|px| px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
+
     let mut out = Vec::with_capacity(color_bgra.len());
     for (idx, px) in color_bgra.chunks_exact(4).enumerate() {
         let a = if has_alpha {
@@ -120,12 +142,82 @@ pub(crate) fn bgra_to_straight_rgba(
         } else {
             0
         };
-        out.extend_from_slice(&[px[2], px[1], px[0], a]);
+        let (r, g, b) = if is_premultiplied && a > 0 && a < 255 {
+            let unpre = |c: u8| -> u8 {
+                ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8
+            };
+            (unpre(px[2]), unpre(px[1]), unpre(px[0]))
+        } else {
+            (px[2], px[1], px[0])
+        };
+        out.extend_from_slice(&[r, g, b, a]);
     }
     if out.chunks_exact(4).all(|px| px[3] == 0) {
         return None;
     }
     Some(out)
+}
+
+/// Bilinear premultiplied-alpha resample to an `edge x edge` straight-RGBA8 thumbnail.
+#[cfg(any(windows, test))]
+pub(crate) fn resample_rgba_square(
+    src: &[u8],
+    src_w: u32,
+    src_h: u32,
+    edge: u32,
+) -> Option<Vec<u8>> {
+    if src_w == 0 || src_h == 0 || edge == 0 {
+        return None;
+    }
+    let expected = (src_w as usize)
+        .checked_mul(src_h as usize)?
+        .checked_mul(4)?;
+    if src.len() != expected {
+        return None;
+    }
+    let mut dst = vec![0u8; (edge as usize) * (edge as usize) * 4];
+    let scale_x = f32::from(src_w as u16) / f32::from(edge as u16);
+    let scale_y = f32::from(src_h as u16) / f32::from(edge as u16);
+    let sample = |x: u32, y: u32| -> [f32; 4] {
+        let off = ((y as usize) * (src_w as usize) + (x as usize)) * 4;
+        let a = f32::from(src[off + 3]) / 255.0;
+        [
+            f32::from(src[off]) * a,
+            f32::from(src[off + 1]) * a,
+            f32::from(src[off + 2]) * a,
+            a,
+        ]
+    };
+    for dy in 0..edge {
+        let sy = ((dy as f32 + 0.5) * scale_y - 0.5).clamp(0.0, (src_h - 1) as f32);
+        let y0 = sy.floor() as u32;
+        let y1 = (y0 + 1).min(src_h - 1);
+        let ty = sy - y0 as f32;
+        for dx in 0..edge {
+            let sx = ((dx as f32 + 0.5) * scale_x - 0.5).clamp(0.0, (src_w - 1) as f32);
+            let x0 = sx.floor() as u32;
+            let x1 = (x0 + 1).min(src_w - 1);
+            let tx = sx - x0 as f32;
+            let c00 = sample(x0, y0);
+            let c10 = sample(x1, y0);
+            let c01 = sample(x0, y1);
+            let c11 = sample(x1, y1);
+            let mut acc = [0.0f32; 4];
+            for i in 0..4 {
+                let top = c00[i] + (c10[i] - c00[i]) * tx;
+                let bot = c01[i] + (c11[i] - c01[i]) * tx;
+                acc[i] = top + (bot - top) * ty;
+            }
+            let off = ((dy as usize) * (edge as usize) + (dx as usize)) * 4;
+            if acc[3] > 1e-4 {
+                dst[off] = (acc[0] / acc[3]).round().clamp(0.0, 255.0) as u8;
+                dst[off + 1] = (acc[1] / acc[3]).round().clamp(0.0, 255.0) as u8;
+                dst[off + 2] = (acc[2] / acc[3]).round().clamp(0.0, 255.0) as u8;
+                dst[off + 3] = (acc[3] * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    Some(dst)
 }
 
 pub fn app_icon_by_id(icon_id: &str) -> Option<Arc<CachedAppIcon>> {
@@ -145,19 +237,69 @@ pub fn app_icon_for_window(hwnd_raw: isize, pid: u32) -> Option<Arc<CachedAppIco
     if pid == 0 && hwnd_raw == 0 {
         return None;
     }
-    let exe_path = query_exe_path(pid);
-    let key = match exe_path.as_deref() {
-        Some(path) => format!("exe:{}", path.to_ascii_lowercase()),
-        None => format!("hwnd:{hwnd_raw:x}:pid:{pid}"),
+    let initial_exe = query_exe_path(pid);
+    let is_uwp_host = initial_exe
+        .as_deref()
+        .is_some_and(shell::is_application_frame_host);
+    let resolved_pid = if is_uwp_host {
+        shell::resolve_hosted_uwp_pid(hwnd_raw, pid).unwrap_or(pid)
+    } else {
+        pid
     };
-    if let Ok(mut guard) = cache().lock()
-        && let Some(hit) = guard.get_by_key(&key)
+    let exe_path = if resolved_pid != pid {
+        query_exe_path(resolved_pid).or(initial_exe)
+    } else {
+        initial_exe
+    };
+    let aumid = shell::query_process_aumid(resolved_pid);
+    let is_runtime_host = exe_path
+        .as_deref()
+        .is_some_and(shell::is_generic_runtime_host);
+    let is_non_exe = exe_path
+        .as_deref()
+        .is_some_and(|p| !shell::has_exe_extension(p));
+    let prefer_window_icon = is_runtime_host || is_non_exe;
+    let effective_hwnd = if hwnd_raw != 0 {
+        hwnd_raw
+    } else if prefer_window_icon {
+        shell::find_visible_hwnd_for_pid(resolved_pid).unwrap_or(0)
+    } else {
+        0
+    };
+    // Avoid collapsing distinct hosted UWP apps, Python/Java apps, or LibreOffice (`soffice.bin`)
+    // components (Calc vs Writer) onto one cache key.
+    let cache_key = if let Some(ref id) = aumid {
+        Some(format!("aumid:{}", id.to_ascii_lowercase()))
+    } else if exe_path
+        .as_deref()
+        .is_some_and(shell::is_application_frame_host)
+    {
+        None
+    } else if prefer_window_icon && effective_hwnd != 0 {
+        Some(format!("hwnd:{effective_hwnd:x}:pid:{resolved_pid}"))
+    } else {
+        match exe_path.as_deref() {
+            Some(path) if shell::has_exe_extension(path) => {
+                Some(format!("exe:{}", path.to_ascii_lowercase()))
+            }
+            _ => Some(format!("hwnd:{effective_hwnd:x}:pid:{resolved_pid}")),
+        }
+    };
+    if let Some(ref key) = cache_key
+        && let Ok(mut guard) = cache().lock()
+        && let Some(hit) = guard.get_by_key(key)
     {
         return Some(hit);
     }
-    let extracted = Arc::new(extract_uncached(hwnd_raw, exe_path.as_deref())?);
+    let extracted = Arc::new(extract_uncached(
+        effective_hwnd,
+        exe_path.as_deref(),
+        aumid.as_deref(),
+        prefer_window_icon,
+    )?);
     if let Ok(mut guard) = cache().lock() {
-        guard.insert(key, extracted.clone());
+        let store_key = cache_key.unwrap_or_else(|| format!("id:{}", extracted.badge.icon_id));
+        guard.insert(store_key, extracted.clone());
     }
     Some(extracted)
 }
@@ -199,165 +341,62 @@ fn query_exe_path(pid: u32) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn extract_uncached(hwnd_raw: isize, exe_path: Option<&str>) -> Option<CachedAppIcon> {
-    use std::ffi::c_void;
-    use std::mem::size_of;
-    use windows::{
-        Win32::{
-            Foundation::{HWND, LPARAM, WPARAM},
-            Graphics::Gdi::{
-                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
-                DIB_RGB_COLORS, DeleteDC, DeleteObject, HBRUSH, SelectObject,
-            },
-            Storage::FileSystem::FILE_ATTRIBUTE_NORMAL,
-            UI::{
-                Shell::{
-                    SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES,
-                    SHGetFileInfoW,
-                },
-                WindowsAndMessaging::{
-                    DI_MASK, DI_NORMAL, DestroyIcon, DrawIconEx, GCLP_HICON, GCLP_HICONSM,
-                    GetClassLongPtrW, HICON, ICON_BIG, ICON_SMALL, ICON_SMALL2, SMTO_ABORTIFHUNG,
-                    SMTO_BLOCK, SendMessageTimeoutW, WM_GETICON,
-                },
-            },
-        },
-        core::PCWSTR,
-    };
-
-    let mut owned_icon: Option<HICON> = None;
-    let mut icon = HICON::default();
-
-    if hwnd_raw != 0 {
-        let hwnd = HWND(hwnd_raw as *mut c_void);
-        for kind in [ICON_BIG, ICON_SMALL2, ICON_SMALL] {
-            let mut result: usize = 0;
-            let sent = unsafe {
-                SendMessageTimeoutW(
-                    hwnd,
-                    WM_GETICON,
-                    WPARAM(kind as usize),
-                    LPARAM(0),
-                    SMTO_ABORTIFHUNG | SMTO_BLOCK,
-                    120,
-                    Some(&mut result),
-                )
-            };
-            if sent.0 != 0 && result != 0 {
-                icon = HICON(result as *mut c_void);
-                break;
-            }
-        }
-        if icon.0.is_null() {
-            for idx in [GCLP_HICON, GCLP_HICONSM] {
-                let raw = unsafe { GetClassLongPtrW(hwnd, idx) };
-                if raw != 0 {
-                    icon = HICON(raw as *mut c_void);
-                    break;
-                }
-            }
+fn extract_uncached(
+    hwnd_raw: isize,
+    exe_path: Option<&str>,
+    aumid: Option<&str>,
+    prefer_window_icon: bool,
+) -> Option<CachedAppIcon> {
+    // 1. Packaged MSIX/Store/UWP/WinUI 3 apps: crisp Fluent icon + localized display name.
+    if let Some(id) = aumid {
+        let parsing = format!(r"shell:AppsFolder\{id}");
+        if let Some((rgba, shell_name)) = shell::extract_via_shell_item(&parsing, true) {
+            let display_name = shell_name
+                .or_else(|| exe_path.map(exe_display_name))
+                .unwrap_or_default();
+            return finalize_icon(rgba, display_name);
         }
     }
 
-    if icon.0.is_null()
-        && let Some(path) = exe_path
+    // 2. Generic runtime hosts (Python/Java/Node) or non-`.exe` binaries (`soffice.bin`):
+    //    prefer runtime window HICON first (gets e.g. green LibreOffice Calc / custom PyQt icons).
+    if prefer_window_icon
+        && hwnd_raw != 0
+        && let Some(rgba) = gdi::extract_hicon_for_window(hwnd_raw, None)
     {
-        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-        let mut shfi = SHFILEINFOW::default();
-        let ok = unsafe {
-            SHGetFileInfoW(
-                PCWSTR(wide.as_ptr()),
-                FILE_ATTRIBUTE_NORMAL,
-                Some(&mut shfi),
-                size_of::<SHFILEINFOW>() as u32,
-                SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES,
-            )
-        };
-        if ok != 0 && !shfi.hIcon.0.is_null() {
-            icon = shfi.hIcon;
-            owned_icon = Some(shfi.hIcon);
-        }
+        let display_name = exe_path.map(exe_display_name).unwrap_or_default();
+        return finalize_icon(rgba, display_name);
     }
 
-    if icon.0.is_null() {
-        return None;
-    }
-
-    let draw_dib = |flags, fill_byte: u8| -> Option<Vec<u8>> {
-        let edge = ICON_EDGE_PX as i32;
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: edge,
-                biHeight: -edge,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        unsafe {
-            let hdc = CreateCompatibleDC(None);
-            if hdc.is_invalid() {
-                return None;
-            }
-            let mut bits: *mut c_void = std::ptr::null_mut();
-            let hbmp = CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok();
-            let Some(hbmp) = hbmp else {
-                let _ = DeleteDC(hdc);
-                return None;
-            };
-            if bits.is_null() {
-                let _ = DeleteObject(hbmp.into());
-                let _ = DeleteDC(hdc);
-                return None;
-            }
-            let byte_len = (ICON_EDGE_PX as usize) * (ICON_EDGE_PX as usize) * 4;
-            std::ptr::write_bytes(bits.cast::<u8>(), fill_byte, byte_len);
-            let old = SelectObject(hdc, hbmp.into());
-            let drawn = DrawIconEx(
-                hdc,
-                0,
-                0,
-                icon,
-                edge,
-                edge,
-                0,
-                Some(HBRUSH::default()),
-                flags,
-            );
-            let pixels = if drawn.is_ok() {
-                Some(std::slice::from_raw_parts(bits.cast::<u8>(), byte_len).to_vec())
-            } else {
-                None
-            };
-            let _ = SelectObject(hdc, old);
-            let _ = DeleteObject(hbmp.into());
-            let _ = DeleteDC(hdc);
-            pixels
-        }
-    };
-
-    let color_bgra = draw_dib(DI_NORMAL, 0);
-    let mask_bgra = if color_bgra
-        .as_ref()
-        .is_some_and(|buf| buf.chunks_exact(4).all(|px| px[3] == 0))
+    // 3. Dedicated desktop `.exe` (or sibling `.exe` for non-`.exe` binaries like `soffice.bin`):
+    //    crisp native 48x48/256x256 icon via IShellItemImageFactory. Never pass `.bin` directly
+    //    to Shell image extraction, which returns a blank generic binary-file sheet.
+    if let Some(path) = exe_path
+        && !shell::is_application_frame_host(path)
     {
-        draw_dib(DI_MASK, 255)
-    } else {
-        None
-    };
-
-    if let Some(owned) = owned_icon {
-        unsafe {
-            let _ = DestroyIcon(owned);
+        let shell_target = if shell::has_exe_extension(path) {
+            Some(std::borrow::Cow::Borrowed(path))
+        } else {
+            shell::sibling_exe_path(path).map(std::borrow::Cow::Owned)
+        };
+        if let Some(ref target) = shell_target
+            && let Some((rgba, _)) = shell::extract_via_shell_item(target, false)
+        {
+            let display_name = exe_display_name(path);
+            return finalize_icon(rgba, display_name);
         }
     }
 
-    let rgba = bgra_to_straight_rgba(&color_bgra?, mask_bgra.as_deref())?;
-    let png = rwi_imaging::encode_rgba_icon([ICON_EDGE_PX, ICON_EDGE_PX], &rgba).ok()?;
+    // 4. Fallback: window WM_GETICON / GetClassLongPtrW -> real-file SHGetFileInfoW (`.exe` only).
+    let shgfi_path = exe_path.filter(|p| shell::has_exe_extension(p));
+    let rgba = gdi::extract_hicon_for_window(hwnd_raw, shgfi_path)?;
     let display_name = exe_path.map(exe_display_name).unwrap_or_default();
+    finalize_icon(rgba, display_name)
+}
+
+#[cfg(windows)]
+fn finalize_icon(rgba: Vec<u8>, display_name: String) -> Option<CachedAppIcon> {
+    let png = rwi_imaging::encode_rgba_icon([ICON_EDGE_PX, ICON_EDGE_PX], &rgba).ok()?;
     let badge = AppIconBadge::from_rgba(ICON_EDGE_PX, ICON_EDGE_PX, rgba, &display_name)?;
     Some(CachedAppIcon {
         badge,
@@ -371,12 +410,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bgra_conversion_handles_modern_alpha_and_legacy_mask_icons() {
-        let modern = [255u8, 128, 32, 220, 0, 0, 0, 0];
+    fn bgra_conversion_handles_straight_premultiplied_and_legacy_mask_icons() {
+        let modern_straight = [255u8, 128, 32, 220, 0, 0, 0, 0];
         assert_eq!(
-            bgra_to_straight_rgba(&modern, None).unwrap(),
+            bgra_to_straight_rgba(&modern_straight, None).unwrap(),
             vec![32, 128, 255, 220, 0, 0, 0, 0]
         );
+
+        // Premultiplied BGRA (blue=64, green=128, red=64 at alpha=128 -> ~128, 255, 128 straight)
+        let premul = [64u8, 128, 64, 128, 0, 0, 0, 0];
+        let unpre = bgra_to_straight_rgba(&premul, None).unwrap();
+        assert_eq!(unpre[3], 128);
+        assert!(unpre[0] >= 127 && unpre[0] <= 129);
+        assert_eq!(unpre[1], 255);
+        assert!(unpre[2] >= 127 && unpre[2] <= 129);
+        assert_eq!(&unpre[4..8], &[0, 0, 0, 0]);
 
         let legacy_color = [10u8, 20, 30, 0, 40, 50, 60, 0];
         let legacy_mask = [0u8, 0, 0, 0, 255, 255, 255, 255];
@@ -384,6 +432,17 @@ mod tests {
             bgra_to_straight_rgba(&legacy_color, Some(&legacy_mask)).unwrap(),
             vec![30, 20, 10, 255, 60, 50, 40, 0]
         );
+    }
+
+    #[test]
+    fn resample_rgba_square_downscales_cleanly_preserving_alpha() {
+        let mut src = vec![0u8; 4 * 4 * 4];
+        for px in src.chunks_exact_mut(4) {
+            px.copy_from_slice(&[20, 140, 240, 200]);
+        }
+        let dst = resample_rgba_square(&src, 4, 4, 2).unwrap();
+        assert_eq!(dst.len(), 2 * 2 * 4);
+        assert_eq!(&dst[0..4], &[20, 140, 240, 200]);
     }
 
     #[test]
@@ -395,6 +454,10 @@ mod tests {
         assert_eq!(
             exe_display_name(r"C:\Windows\System32\NOTEPAD.EXE"),
             "NOTEPAD"
+        );
+        assert_eq!(
+            exe_display_name(r"C:\Program Files\LibreOffice\program\soffice.bin"),
+            "soffice"
         );
     }
 }
