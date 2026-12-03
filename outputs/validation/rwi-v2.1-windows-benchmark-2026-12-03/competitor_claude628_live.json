@@ -1,0 +1,123 @@
+{
+  "competitor": "Anthropic Claude Desktop 6.28899.6 (@ant/claude-native Rust N-API win32-arm64 engine)",
+  "note": "End-to-end Claude Cowork agent UI requires interactive Anthropic account login; benchmarked the underlying installed @ant/claude-native Windows ARM64 CUA engine directly under controlled variables (zero auth bypass).",
+  "claude1_paint_1400x900": {
+    "paint_win": {
+      "hwnd": 8258916,
+      "pid": 15900,
+      "title": "blank-competitor-claude628 - Paint",
+      "bundleId": "Microsoft.Paint_8wekyb3d8bbwe!App"
+    },
+    "app_wins": [
+      {
+        "windowId": 1,
+        "rawTitle": "blank-competitor-claude628 - Paint",
+        "isMain": true,
+        "isMinimized": false,
+        "isOffSpace": false,
+        "bounds": {
+          "x": 131,
+          "y": 70,
+          "w": 2578,
+          "h": 1649
+        },
+        "isElevated": false,
+        "isHung": false,
+        "dpi": 192,
+        "frameworkHint": "unknown"
+      }
+    ],
+    "geom_used": {
+      "bx": 131,
+      "by": 70,
+      "bw": 2578,
+      "bh": 1649,
+      "scale": 1
+    },
+    "file_dialogs_detected": [
+      {
+        "folder": "Address: C:\\Users\\Public",
+        "fileName": "blank-competitor-claude628",
+        "fileNameTooLong": false,
+        "folderPicker": false,
+        "startupName": "Startup",
+        "answering": true,
+        "rowUnread": false
+      }
+    ],
+    "focused_in_save": {
+      "inCommonFileDialog": true,
+      "leafClass": "Edit",
+      "leafCtrlId": 1001,
+      "ancestorClasses": [
+        "ComboBox",
+        "FloatNotifySink",
+        "DirectUIHWND",
+        "DUIViewWndClassName",
+        "#32770"
+      ],
+      "ancestorCtrlIds": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ownerPid": 15900,
+      "ownerHasCommonFileDialog": true,
+      "rootDisabled": false,
+      "ownerHasFormingFileDialog": false
+    },
+    "ok": true,
+    "wall_seconds": 12.44,
+    "native_ops": 33,
+    "total_strokes": 20,
+    "harvest": {
+      "slug": "competitor-claude628",
+      "window_png": "outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-claude628-window.png",
+      "canvas_png": "outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-claude628-canvas.png",
+      "saved_exists_on_vm": true,
+      "saved_bytes": 32786,
+      "paint_title": "pelican-competitor-claude628 - Paint",
+      "window_size": [
+        2578,
+        1649
+      ],
+      "canvas_size": [
+        1400,
+        900
+      ],
+      "canvas_source": "desktop_saved"
+    }
+  },
+  "claude2_fullscreen_bg": {
+    "is_other_app_fullscreen": false,
+    "notepad_found": true,
+    "notepad_bg_capture": {
+      "ok": false,
+      "err": "capture_unavailable"
+    },
+    "rwi_fg_unchanged": true
+  },
+  "claude3_system_popup": {
+    "alert_found": false,
+    "focused_during_alert": {
+      "inCommonFileDialog": false,
+      "leafClass": "Windows.UI.Input.InputSite.WindowClass",
+      "leafCtrlId": 0,
+      "ancestorClasses": [
+        "Windows.UI.Composition.DesktopWindowContentBridge",
+        "CASCADIA_HOSTING_WINDOW_CLASS"
+      ],
+      "ancestorCtrlIds": [
+        0,
+        0
+      ],
+      "ownerPid": 11892,
+      "ownerHasCommonFileDialog": false,
+      "rootDisabled": false,
+      "ownerHasFormingFileDialog": false
+    },
+    "file_dialogs_during_alert": []
+  }
+}

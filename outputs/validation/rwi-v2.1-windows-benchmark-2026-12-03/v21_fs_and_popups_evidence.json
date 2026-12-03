@@ -1,0 +1,441 @@
+{
+  "w_fs_bg_fg": {
+    "desktop_before_png": {
+      "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-fs-1-fullscreen-edge-before.png",
+      "size": [
+        4096,
+        2228
+      ],
+      "bytes": 152343
+    },
+    "fullscreen_edge": {
+      "window": "hwnd:6303aa",
+      "rectangle": {
+        "height": 2228,
+        "width": 4096,
+        "x": 0,
+        "y": 0
+      },
+      "foreground": true,
+      "fg0": {
+        "native_epoch": "9f7e34a1f492b1ca0e5eadfa2168678d70615fb0ed1b94b50d7a513cdf566929",
+        "pid": 3488,
+        "process_start": "3488:134407379101066825",
+        "window": "hwnd:6303aa"
+      }
+    },
+    "bg_notepad_behind_fullscreen": {
+      "activated": false,
+      "capture_backend": "win32_print_window_render_full_content",
+      "edge_overlap_ratio": 1.0,
+      "set_text_error": false,
+      "screenshot": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-fs-2-bg-notepad-behind-fullscreen.png"
+    },
+    "bg_calc_behind_fullscreen": {
+      "activated": false,
+      "capture_backend": "win32_print_window_render_full_content",
+      "edge_overlap_ratio": 1.0,
+      "display_readback": [
+        "Display is 4,096",
+        "Display controls"
+      ],
+      "screenshot": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-fs-3-bg-calc-behind-fullscreen.png"
+    },
+    "bg_paint_behind_fullscreen": {
+      "activated": false,
+      "capture_backend": "win32_print_window_render_full_content",
+      "pixel_drag_honest_refusal": true,
+      "pixel_drag_refusal_code": "input_foreground_unproven",
+      "screenshot": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-fs-4-bg-paint-behind-fullscreen.png"
+    },
+    "bg_zero_focus_steal_proven": true,
+    "fg_after_bg": {
+      "native_epoch": "9f7e34a1f492b1ca0e5eadfa2168678d70615fb0ed1b94b50d7a513cdf566929",
+      "pid": 3488,
+      "process_start": "3488:134407379101066825",
+      "window": "hwnd:6303aa"
+    },
+    "desktop_untouched_after_bg_png": {
+      "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-fs-5-fullscreen-edge-untouched-after-bg.png",
+      "size": [
+        4096,
+        2228
+      ],
+      "bytes": 152343
+    },
+    "fg_escalation_above_fullscreen": {
+      "bring_to_front_error": false,
+      "fg_after_escalate": {
+        "native_epoch": "ee1bdf0310e361d67f2eaf9f0cbdaaef45455220fd17780cb28cbd1c7baf89a6",
+        "pid": 13932,
+        "process_start": "13932:134407379058091429",
+        "window": "hwnd:7304c2"
+      },
+      "paint_now_foreground": true,
+      "pixel_drag_error": false,
+      "desktop_after_escalate_png": {
+        "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-fs-6-paint-escalated-above-fullscreen-edge.png",
+        "size": [
+          4096,
+          2228
+        ],
+        "bytes": 563928
+      }
+    }
+  },
+  "w_system_popups": {
+    "p1_cross_process_system_prompt": {
+      "paint_snapshot_window_occluded": true,
+      "paint_snapshot_system_modal_present": true,
+      "paint_snapshot_interruption": {
+        "primary_class": "dismissible_os_dialog",
+        "recommended_action": "inspect_or_dismiss_dialog",
+        "requires_human_action": false,
+        "top_interrupter": {
+          "bounds": [
+            1686,
+            968,
+            760,
+            304
+          ],
+          "class": "#32770",
+          "interruption_class": "dismissible_os_dialog",
+          "overlap_bounds": [
+            1686,
+            968,
+            760,
+            304
+          ],
+          "overlap_ratio": 0.0457,
+          "owned_by_target": false,
+          "pid": 9200,
+          "recommended_action": "inspect_or_dismiss_dialog",
+          "requires_human_action": false,
+          "system_modal_likely": true,
+          "title": "Windows System Prompt",
+          "topmost": true,
+          "window": "hwnd:e9041a"
+        }
+      },
+      "blind_paint_drag_refused": true,
+      "blind_paint_drag_refusal_code": "stale_reference",
+      "prompt_discovered": true,
+      "prompt_class": "#32770",
+      "prompt_elements": [
+        {
+          "role": "UIAWindow",
+          "name": "Windows System Prompt",
+          "actions": null
+        },
+        {
+          "role": "UIAButton",
+          "name": "OK",
+          "actions": [
+            "UIAInvoke"
+          ]
+        },
+        {
+          "role": "UIAButton",
+          "name": "Cancel",
+          "actions": [
+            "UIAInvoke"
+          ]
+        },
+        {
+          "role": "UIAText",
+          "name": "Simulated Windows system warning prompt appearing mid-operation. Click OK to acknowledge.",
+          "actions": null
+        },
+        {
+          "role": "UIAButton",
+          "name": "Close",
+          "actions": [
+            "UIAInvoke"
+          ]
+        }
+      ],
+      "dismiss_ok_click": {
+        "is_error": false,
+        "system_accepted": true
+      },
+      "paint_recovery_drag_error": false,
+      "desktop_png": {
+        "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-popup-1a-cross-process-alert-desktop.png",
+        "size": [
+          4096,
+          2228
+        ],
+        "bytes": 5649009
+      },
+      "prompt_capture_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-popup-1b-cross-process-alert-capture.png"
+    },
+    "p2_winui3_unsaved_modal": {
+      "modal_texts_read": [
+        "Do you want to save your work?",
+        "Do you want to save your work?",
+        "There are unsaved changes in “Untitled”."
+      ],
+      "cancel_button_clicked": {
+        "is_error": false,
+        "system_accepted": true
+      },
+      "paint_recovery_drag_error": false,
+      "screenshot": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-popup-2-winui3-save-changes-modal.png"
+    },
+    "p3_nested_confirm_save_as_overwrite": {
+      "confirm_dialog_found": true,
+      "confirm_dialog_class": "#32770",
+      "confirm_elements": [
+        {
+          "role": "UIAButton",
+          "name": "No",
+          "actions": [
+            "UIAInvoke"
+          ]
+        },
+        {
+          "role": "UIAWindow",
+          "name": "Confirm Save As",
+          "actions": null
+        },
+        {
+          "role": "UIAImage",
+          "name": "MainInstructionIcon",
+          "actions": null
+        },
+        {
+          "role": "UIAText",
+          "name": "rwi-popup-overwrite.png already exists.\r\nDo you want to replace it?",
+          "actions": null
+        },
+        {
+          "role": "UIAButton",
+          "name": "Yes",
+          "actions": [
+            "UIAInvoke"
+          ]
+        }
+      ],
+      "yes_clicked": {
+        "is_error": false,
+        "system_accepted": true
+      },
+      "paint_title_after": "rwi-popup-overwrite - Paint",
+      "overwritten_file_bytes": 2691,
+      "overwrite_verified": true,
+      "screenshot": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-popup-3-confirm-save-as-overwrite.png"
+    },
+    "p4_win11_os_toast": {
+      "toast_windows_discovered": [],
+      "paint_snapshot_occluding": [
+        {
+          "bounds": [
+            1686,
+            968,
+            760,
+            304
+          ],
+          "class": "#32770",
+          "interruption_class": "dismissible_os_dialog",
+          "overlap_bounds": [
+            1686,
+            968,
+            760,
+            304
+          ],
+          "overlap_ratio": 0.0457,
+          "owned_by_target": false,
+          "pid": 9200,
+          "recommended_action": "inspect_or_dismiss_dialog",
+          "requires_human_action": false,
+          "system_modal_likely": true,
+          "title": "Windows System Prompt",
+          "topmost": true,
+          "window": "hwnd:e9041a"
+        },
+        {
+          "class": "Windows.UI.Core.CoreWindow",
+          "interruption_class": "dismissible_os_dialog",
+          "owned_by_target": false,
+          "pid": 12664,
+          "recommended_action": "inspect_or_dismiss_dialog",
+          "requires_human_action": false,
+          "system_modal_likely": true,
+          "title": "New notification",
+          "topmost": true,
+          "window": "hwnd:203b6"
+        }
+      ],
+      "paint_snapshot_interruption": {
+        "primary_class": "dismissible_os_dialog",
+        "recommended_action": "inspect_or_dismiss_dialog",
+        "requires_human_action": false,
+        "top_interrupter": {
+          "bounds": [
+            1686,
+            968,
+            760,
+            304
+          ],
+          "class": "#32770",
+          "interruption_class": "dismissible_os_dialog",
+          "overlap_bounds": [
+            1686,
+            968,
+            760,
+            304
+          ],
+          "overlap_ratio": 0.0457,
+          "owned_by_target": false,
+          "pid": 9200,
+          "recommended_action": "inspect_or_dismiss_dialog",
+          "requires_human_action": false,
+          "system_modal_likely": true,
+          "title": "Windows System Prompt",
+          "topmost": true,
+          "window": "hwnd:e9041a"
+        }
+      },
+      "toast_elements": [],
+      "toast_dismiss_click": null,
+      "desktop_png": {
+        "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-popup-4a-win11-toast-desktop.png",
+        "size": [
+          4096,
+          2228
+        ],
+        "bytes": 5519755
+      },
+      "toast_capture_png": null
+    },
+    "p4_win11_os_toast_rwi_hardened": {
+      "toast_found": true,
+      "discovered_count": 1,
+      "visible_toast_count": 1,
+      "toast_window": {
+        "window": "hwnd:203b6",
+        "pid": 12664,
+        "class": "Windows.UI.Core.CoreWindow",
+        "title": "New notification",
+        "rectangle": {
+          "height": 400,
+          "width": 792,
+          "x": 3304,
+          "y": 1732
+        },
+        "visible": true,
+        "cloaked": false
+      },
+      "bind_ok": true,
+      "toast_capture_png": "outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-popup-4b-win11-toast-capture.png",
+      "toast_elements_count": 10,
+      "toast_elements_preview": [
+        {
+          "id": "ba8504a0cbd6770efa70b3601b3f91e574d76fa6bffb47c2cdb5775a35ce12db",
+          "role": "UIAWindow",
+          "name": "New notification",
+          "actions": null
+        },
+        {
+          "id": "a9c6ba6e2fd1103e88b61e28da97f3c63c4743e4c940930fea3736483e83263e",
+          "role": "UIAPane",
+          "name": "",
+          "actions": [
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "id": "e1381d339df03d082b41a2115b51a487909c871681d3c76fe98371bc12d2b462",
+          "role": "UIAWindow",
+          "name": "New notification from Windows PowerShell, Windows System Notification, RWI v2.1 mid-operation OS toast banner verification.. . Actions. 1 of 1",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "id": "31b017ac699ecd655e743f9cc5c253f6e3aeab0fd053f417c41908ba6129172a",
+          "role": "UIAText",
+          "name": "Windows PowerShell",
+          "actions": [
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "id": "3d10b617644748a2dd6568618526ce992e6e5e1161adfd0b1272f787e0f1360f",
+          "role": "UIAButton",
+          "name": "Settings for this notification",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "id": "f5ce07d453bcc806cea0235037269863f86bb3c957fded6098580141aab784e4",
+          "role": "UIAButton",
+          "name": "Move this notification to Notification Center",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "id": "9efe752ad33ceb632c6586a05a58acb95ab30342d38e099e08b067cbf26821e0",
+          "role": "UIAText",
+          "name": "Windows System Notification",
+          "actions": [
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "id": "94006ae9d9ef4136f4914b3090fdfd2ca6fcfef60984ec5650d30b7f18d9b75d",
+          "role": "UIAText",
+          "name": "RWI v2.1 mid-operation OS toast banner verification",
+          "actions": [
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "id": "79eb490fd20a5b2b515bacb5baa6e634d14b10d79f867b461c13c61fd67bba66",
+          "role": "UIAButton",
+          "name": "Dismiss",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "id": "9ebef6117ddefd1541c22969c3dc7f6cf7e712a489f35b63b307d79f42e074a8",
+          "role": "UIAText",
+          "name": "Dismiss",
+          "actions": [
+            "UIAScrollIntoView"
+          ]
+        }
+      ],
+      "dismiss_element": {
+        "actions": [
+          "UIAInvoke",
+          "UIAScrollIntoView"
+        ],
+        "enabled": true,
+        "id": "79eb490fd20a5b2b515bacb5baa6e634d14b10d79f867b461c13c61fd67bba66",
+        "name": "Dismiss",
+        "occluded": false,
+        "point": [
+          3700.0,
+          2042.0
+        ],
+        "role": "UIAButton",
+        "state_revision": "8fce49371c72e9dd81c29fff4c2e825a482e289397af5906aa81a6fadbc36077",
+        "visible": true
+      },
+      "dismiss_click": {
+        "is_error": false,
+        "system_accepted": true,
+        "code": null
+      },
+      "visible_toast_after_dismiss": 1
+    }
+  }
+}

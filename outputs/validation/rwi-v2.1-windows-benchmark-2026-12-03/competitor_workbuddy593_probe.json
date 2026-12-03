@@ -1,0 +1,26 @@
+{
+  "competitor": "Tencent WorkBuddy 5.9.3 (win32-x64-user)",
+  "installed_path": "C:\\Users\\vincentadamnemessis\\AppData\\Local\\Programs\\WorkBuddy\\WorkBuddy.exe",
+  "architecture": "x64 (running under Prism x64 emulation on Win11 ARM64)",
+  "autonomous_gui_cua_runtime_present": false,
+  "bundled_native_modules": [
+    {
+      "name": "@ban-dal/os-bridge",
+      "version": "1.1.2",
+      "description": "Typed native notification diagnostics for Node.js and Electron on macOS and Windows.",
+      "binary": "os-bridge.win32-x64-msvc.node (388,888 bytes)",
+      "gui_input_or_uia_capable": false
+    }
+  ],
+  "bundled_extensions": [
+    "cloud-assistant",
+    "community",
+    "edge-sync",
+    "global-search",
+    "im-channels",
+    "library",
+    "remote-desktop (v0.0.1: '本机 Workbuddy Remote 的安装、授权、权限和进程', server/index.cjs 524,258 bytes: SendInput=0, UIAutomation=0, BitBlt=0, computer-use=0; parsec=2, workbuddy-remote=1)",
+    "workbuddy-baas-v2"
+  ],
+  "verdict": "Installed live on win11-vm via winget (EXIT=0) and audited on disk. Ships human remote-desktop management (WorkBuddy Remote) and notification diagnostics (@ban-dal/os-bridge), NOT an autonomous desktop GUI Computer-Use runtime (no SendInput/UIAutomation/BitBlt CUA tool surface)."
+}

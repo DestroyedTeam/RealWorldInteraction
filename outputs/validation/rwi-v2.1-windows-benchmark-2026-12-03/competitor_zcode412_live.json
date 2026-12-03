@@ -1,0 +1,228 @@
+{
+  "competitor": "ZhipuAI ZCode 4.1.2 (@zcode/zcode-cua 0.6.6 native win32-arm64 ax_native.node)",
+  "zcode1_paint_1400x900": {
+    "paint_app": {
+      "pid": 14416,
+      "name": "blank-competitor-zcode412 - Paint",
+      "bundle_id": "C:\\Program Files\\WindowsApps\\Microsoft.Paint_11.2609.441.0_arm64__8wekyb3d8bbwe\\PaintApp\\mspaint.exe",
+      "aumid": null,
+      "active": true,
+      "window_id": 29688760
+    },
+    "paint_win": {
+      "index": 0,
+      "title": "blank-competitor-zcode412 - Paint",
+      "bounds": [
+        131,
+        70,
+        2578,
+        1649
+      ],
+      "window_id": 29688760,
+      "main": true,
+      "focused": true,
+      "cloaked": false,
+      "minimized": false
+    },
+    "displays": [
+      {
+        "id": 65537,
+        "bounds": [
+          0,
+          0,
+          4096,
+          2228
+        ],
+        "main": true,
+        "scale_factor": 2
+      }
+    ],
+    "bg_post_drag_probe": {
+      "ok": true
+    },
+    "ok": true,
+    "wall_seconds": 14.39,
+    "native_ops": 82,
+    "total_drag_segments": 69,
+    "multi_point_curve_api_supported": false,
+    "harvest": {
+      "slug": "competitor-zcode412",
+      "window_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-zcode412-window.png",
+      "canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-zcode412-canvas.png",
+      "saved_exists_on_vm": true,
+      "saved_bytes": 33460,
+      "paint_title": "pelican-competitor-zcode412 - Paint",
+      "window_size": [
+        2578,
+        1649
+      ],
+      "canvas_size": [
+        1400,
+        900
+      ],
+      "canvas_source": "desktop_saved"
+    }
+  },
+  "zcode2_fullscreen_bg": {
+    "fg_before": 10159442,
+    "notepad_found": true,
+    "calc_found": false,
+    "np_win": {
+      "index": 0,
+      "title": "zcode-fs-bg.txt - Notepad",
+      "bounds": [
+        1152,
+        600,
+        1794,
+        1020
+      ],
+      "window_id": 16711906,
+      "main": false,
+      "focused": false,
+      "cloaked": false,
+      "minimized": false
+    },
+    "np_bg_capture": {
+      "ok": false,
+      "error": "invalid_target",
+      "bytes": 0
+    },
+    "fg_after": 10159442,
+    "zero_focus_steals": true,
+    "rwi_fg_unchanged": true
+  },
+  "zcode3_system_popup": {
+    "paint_found": true,
+    "alert_found": true,
+    "alert_record": {
+      "pid": 852,
+      "name": "Windows System Prompt",
+      "bundle_id": null,
+      "aumid": null,
+      "active": false,
+      "window_id": 23003786
+    },
+    "paint_scene": {
+      "root": {
+        "window_id": 10421322,
+        "pid": 15796,
+        "tid": 15832,
+        "root_window_id": 10421322,
+        "owner_window_id": 0,
+        "bundle_id": "C:\\Program Files\\WindowsApps\\Microsoft.Paint_11.2609.441.0_arm64__8wekyb3d8bbwe\\PaintApp\\mspaint.exe",
+        "window_generation": 1,
+        "visible": true,
+        "bounds": [
+          583,
+          187,
+          3072,
+          1667
+        ],
+        "process_start_time": "134407404703984535",
+        "decorative": false
+      },
+      "host": {
+        "window_id": 10421322,
+        "pid": 15796,
+        "tid": 15832,
+        "root_window_id": 10421322,
+        "owner_window_id": 0,
+        "bundle_id": "C:\\Program Files\\WindowsApps\\Microsoft.Paint_11.2609.441.0_arm64__8wekyb3d8bbwe\\PaintApp\\mspaint.exe",
+        "window_generation": 1,
+        "visible": true,
+        "bounds": [
+          583,
+          187,
+          3072,
+          1667
+        ],
+        "process_start_time": "134407404703984535",
+        "decorative": false
+      },
+      "producer_id": "9392:134407404792458363",
+      "monitor_ready": true,
+      "mutation_sequence": 0,
+      "external_input_sequence": 0,
+      "input_monitor_counters": {
+        "own": 0,
+        "other_injected": 0,
+        "unmarked": 0,
+        "truncated_tag": 0
+      },
+      "input": {
+        "active": 10421322,
+        "focus": 8389976,
+        "capture": 0,
+        "menu_owner": 0
+      },
+      "root_input": {
+        "active": 10421322,
+        "focus": 8389976,
+        "capture": 0,
+        "menu_owner": 0
+      },
+      "input_roots": {
+        "8389976": 10421322,
+        "10421322": 10421322
+      },
+      "windows": [
+        {
+          "window_id": 10421322,
+          "pid": 15796,
+          "tid": 15832,
+          "root_window_id": 10421322,
+          "owner_window_id": 0,
+          "bundle_id": "C:\\Program Files\\WindowsApps\\Microsoft.Paint_11.2609.441.0_arm64__8wekyb3d8bbwe\\PaintApp\\mspaint.exe",
+          "window_generation": 1,
+          "visible": true,
+          "bounds": [
+            583,
+            187,
+            3072,
+            1667
+          ],
+          "process_start_time": "134407404703984535",
+          "decorative": false
+        },
+        {
+          "window_id": 4588770,
+          "pid": 15796,
+          "tid": 15832,
+          "root_window_id": 4588770,
+          "owner_window_id": 14091450,
+          "bundle_id": "C:\\Program Files\\WindowsApps\\Microsoft.Paint_11.2609.441.0_arm64__8wekyb3d8bbwe\\PaintApp\\mspaint.exe",
+          "window_generation": 2,
+          "visible": false,
+          "bounds": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "process_start_time": "134407404703984535",
+          "decorative": false
+        },
+        {
+          "window_id": 14091450,
+          "pid": 15796,
+          "tid": 15832,
+          "root_window_id": 14091450,
+          "owner_window_id": 10421322,
+          "bundle_id": "C:\\Program Files\\WindowsApps\\Microsoft.Paint_11.2609.441.0_arm64__8wekyb3d8bbwe\\PaintApp\\mspaint.exe",
+          "window_generation": 3,
+          "visible": false,
+          "bounds": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "process_start_time": "134407404703984535",
+          "decorative": false
+        }
+      ]
+    },
+    "dismiss_sent": true,
+    "alert_gone_after": false
+  }
+}

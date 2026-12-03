@@ -1,0 +1,311 @@
+{
+  "competitor": "trycua/cua (cua-driver 0.73.0 native aarch64-pc-windows-msvc)",
+  "cua1_paint_1400x900": {
+    "ok": true,
+    "wall_seconds": 43.44,
+    "cua_tool_calls": 20,
+    "batch_run_steps_calls": 5,
+    "total_drag_segments": 69,
+    "multi_point_curve_api_supported": false,
+    "screenshot_dims_used": [
+      1568.0,
+      1003.0
+    ],
+    "frame_scale": 0.6086956521739131,
+    "bg_paint_drag_probe": {
+      "exit_code": 0,
+      "json": {
+        "delivery": {
+          "mode": "unknown"
+        },
+        "effect": "unverifiable",
+        "hint": "The drag was posted but no drop was confirmed. Read what changed before repeating. If nothing moved, start the press inside the item (pixels of the latest screenshot) or use a Move control or menu instead.",
+        "next_call": {
+          "arguments": {
+            "pid": 14724,
+            "session": "rwi-cua1",
+            "since": "latest",
+            "window_id": 6685892
+          },
+          "tool": "get_window_state"
+        },
+        "route": "global_input",
+        "summary": "Sent, effect not verified: Posted drag to pid 14724 from window-pixel (905, 644) → (1046, 644), screen (1037, 715) → (1178, 715) in 150ms / 8 steps."
+      },
+      "raw": "{\n  \"delivery\": {\n    \"mode\": \"unknown\"\n  },\n  \"effect\": \"unverifiable\",\n  \"hint\": \"The drag was posted but no drop was confirmed. Read what changed before repeating. If nothing moved, start the press inside the item (pixels of the latest screenshot) or use a Move control or menu instead.\",\n  \"next_call\": {\n    \"arguments\": {\n      \"pid\": 14724,\n      \"session\": \"rwi-cua1\",\n      \"since\": \"latest\",\n      \"window_id\": 6685892\n    },\n    \"tool\": \"get_window_state\"\n  },\n  \"route\": \"global_input\",\n "
+    },
+    "thicken_exit": 0,
+    "color_clicks": {
+      "red": {
+        "exit": 0,
+        "raw": "{\n  \"delivery\": {\n    \"mode\": \"background\"\n  },\n  \"effect\": \"unverifiable\",\n  \"hint\": \"The click was sent but nothing confirmed it. Read what changed before clicking again; a repeat can toggle or doub"
+      },
+      "brown": {
+        "exit": 0,
+        "raw": "{\n  \"delivery\": {\n    \"mode\": \"background\"\n  },\n  \"effect\": \"unverifiable\",\n  \"hint\": \"The click was sent but nothing confirmed it. Read what changed before clicking again; a repeat can toggle or doub"
+      },
+      "orange": {
+        "exit": 0,
+        "raw": "{\n  \"delivery\": {\n    \"mode\": \"background\"\n  },\n  \"effect\": \"unverifiable\",\n  \"hint\": \"The click was sent but nothing confirmed it. Read what changed before clicking again; a repeat can toggle or doub"
+      }
+    },
+    "batch_results": [
+      {
+        "exit": 0,
+        "executed": 28,
+        "failed_step": null,
+        "step0": {
+          "index": 0,
+          "message": "Sent, effect not verified: Sent drag via SendInput on pid 14724 from screen (1262,1198) → (1242,1270) in 65ms / 8 steps (delivery_mode:foreground).",
+          "ok": true,
+          "target": {
+            "window": {
+              "app": null,
+              "pid": 14724,
+              "title": null,
+              "window_id": 6685892
+            }
+          },
+          "tool": "drag"
+        }
+      },
+      {
+        "exit": 0,
+        "executed": 9,
+        "failed_step": null,
+        "step0": {
+          "index": 0,
+          "message": "Sent, effect not verified: Sent drag via SendInput on pid 14724 from screen (1117,1198) → (1390,1198) in 90ms / 8 steps (delivery_mode:foreground).",
+          "ok": true,
+          "target": {
+            "window": {
+              "app": null,
+              "pid": 14724,
+              "title": null,
+              "window_id": 6685892
+            }
+          },
+          "tool": "drag"
+        }
+      },
+      {
+        "exit": 0,
+        "executed": 24,
+        "failed_step": null,
+        "step0": {
+          "index": 0,
+          "message": "Sent, effect not verified: Sent drag via SendInput on pid 14724 from screen (1480,844) → (1459,889) in 65ms / 8 steps (delivery_mode:foreground).",
+          "ok": true,
+          "target": {
+            "window": {
+              "app": null,
+              "pid": 14724,
+              "title": null,
+              "window_id": 6685892
+            }
+          },
+          "tool": "drag"
+        }
+      },
+      {
+        "exit": 0,
+        "executed": 8,
+        "failed_step": null,
+        "step0": {
+          "index": 0,
+          "message": "Sent, effect not verified: Sent drag via SendInput on pid 14724 from screen (1597,654) → (1819,673) in 90ms / 8 steps (delivery_mode:foreground).",
+          "ok": true,
+          "target": {
+            "window": {
+              "app": null,
+              "pid": 14724,
+              "title": null,
+              "window_id": 6685892
+            }
+          },
+          "tool": "drag"
+        }
+      }
+    ],
+    "save_dialog_found": true,
+    "save_set_value": {
+      "exit_code": 0,
+      "raw": "{\n  \"delivery\": {\n    \"mode\": \"background\"\n  },\n  \"effect\": \"confirmed\",\n  \"evidence\": [\n    {\n      \"detail\": \"combo box reads back 'C:\\\\Users\\\\vincentadamnemessis\\\\Desktop\\\\pelican-competitor-cuadriver073.png' (index None)\",\n      \"kind\": \"value_readback\"\n    }\n  ],\n  \"hint\": \"Send known next acti"
+    },
+    "save_click": {
+      "exit_code": 0,
+      "raw": "{\n  \"delivery\": {\n    \"mode\": \"background\"\n  },\n  \"effect\": \"unverifiable\",\n  \"hint\": \"The click was sent but nothing confirmed it. Read what changed before clicking again; a repeat can toggle or double-fire.\",\n  \"next_call\": {\n    \"arguments\": {\n      \"pid\": 14724,\n      \"session\": \"rwi-cua1\",\n    "
+    },
+    "harvest": {
+      "slug": "competitor-cuadriver073",
+      "window_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-cuadriver073-window.png",
+      "canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-cuadriver073-canvas.png",
+      "saved_exists_on_vm": true,
+      "saved_bytes": 39422,
+      "paint_title": "pelican-competitor-cuadriver073 - Paint",
+      "window_size": [
+        2578,
+        1649
+      ],
+      "canvas_size": [
+        1400,
+        900
+      ],
+      "canvas_source": "desktop_saved"
+    }
+  },
+  "cua2_fullscreen_bg": {
+    "fg_before": {
+      "native_epoch": "3ae73f0c1c9128dc97ecc45bb16e83d7c3d85525ecf2f57aeae8a3f154b94860",
+      "pid": 11456,
+      "process_start": "11456:134407393938257065",
+      "window": "hwnd:7e0070"
+    },
+    "fg_after": {
+      "native_epoch": "3ae73f0c1c9128dc97ecc45bb16e83d7c3d85525ecf2f57aeae8a3f154b94860",
+      "pid": 11456,
+      "process_start": "11456:134407393938257065",
+      "window": "hwnd:7e0070"
+    },
+    "zero_focus_steals": true,
+    "notepad_found": true,
+    "notepad_set_value": {
+      "exit_code": 0,
+      "raw": "{\n  \"delivery\": {\n    \"mode\": \"unknown\"\n  },\n  \"effect\": \"unverifiable\",\n  \"hint\": \"The value was written but not read back. Read the element again to confirm it before relying on it.\",\n  \"next_call\": {\n    \"arguments\": {\n      \"pid\": 6348,\n      \"session\": \"rwi-cua2\",\n      \"since\": \"latest\",\n      \"window_id\": 5374756\n    },\n    \"tool\": \"get_window_state\"\n  },\n  \"route\": \"accessibility\",\n  \"summ"
+    },
+    "calculator_found": true,
+    "calculator_bg_result": {
+      "steps_sent": 7,
+      "run_exit": 0,
+      "executed": 7,
+      "failed_step": null,
+      "steps_result": [
+        {
+          "index": 0,
+          "message": "Sent, effect not verified: Performed UIA Invoke on [28] (screen (1605,1686)).",
+          "ok": true,
+          "target": {
+            "window": {
+              "app": null,
+              "pid": 11972,
+              "title": null,
+              "window_id": 8454182
+            }
+          },
+          "tool": "click"
+        },
+        {
+          "index": 1,
+          "message": "Sent, effect not verified: Performed UIA Invoke on [31] (screen (1605,1486)).",
+          "ok": true,
+          "target": {
+            "window": {
+              "app": null,
+              "pid": 11972,
+              "title": null,
+              "window_id": 8454182
+            }
+          },
+          "tool": "click"
+        },
+        {
+          "index": 2,
+          "message": "Sent, effect not verified: Performed UIA Invoke on [32] (screen (2042,1486)).",
+          "ok": true,
+          "target": {
+            "window": {
+              "app": null,
+              "pid": 11972,
+              "title": null,
+              "window_id": 8454182
+            }
+          },
+          "tool": "click"
+        },
+        {
+          "index": 3,
+          "message": "Sent, effect not verified: Performed UIA Invoke on [22] (screen (2479,1285)).",
+          "ok": true,
+          "target": {
+            "window": {
+              "app": null,
+              "pid": 11972,
+              "title": null,
+              "window_id": 8454182
+            }
+          },
+          "tool": "click"
+        },
+        {
+          "index": 4,
+          "message": "Sent, effect not verified: Performed UIA Invoke on [27] (screen (1168,1686)).",
+          "ok": true,
+          "target": {
+            "window": {
+              "app": null,
+              "pid": 11972,
+              "title": null,
+              "window_id": 8454182
+            }
+          },
+          "tool": "click"
+        },
+        {
+          "index": 5,
+          "message": "Sent, effect not verified: Performed UIA Invoke on [32] (screen (2042,1486)).",
+          "ok": true,
+          "target": {
+            "window": {
+              "app": null,
+              "pid": 11972,
+              "title": null,
+              "window_id": 8454182
+            }
+          },
+          "tool": "click"
+        },
+        {
+          "index": 6,
+          "message": "Sent, effect not verified: Performed UIA Invoke on [25] (screen (2479,1887)).",
+          "ok": true,
+          "target": {
+            "window": {
+              "app": null,
+              "pid": 11972,
+              "title": null,
+              "window_id": 8454182
+            }
+          },
+          "tool": "click"
+        }
+      ],
+      "display_after": [
+        "Display is 4,096"
+      ]
+    }
+  },
+  "cua3_system_popup": {
+    "paint_state_reports_interruption_class": false,
+    "paint_state_keys": [
+      "app_name",
+      "capture_id",
+      "coordinate_frame",
+      "frame_scale",
+      "pid",
+      "screenshot_height",
+      "screenshot_mime_type",
+      "screenshot_original_width",
+      "screenshot_png_b64",
+      "screenshot_width",
+      "window_bounds",
+      "window_id",
+      "window_title"
+    ],
+    "paint_state_raw_preview": "{\n  \"app_name\": \"mspaint.exe\",\n  \"capture_id\": \"capture_2ed2c1d12db544bfbf4b83715d46194f_0000000000000017\",\n  \"coordinate_frame\": \"window\",\n  \"frame_scale\": 0.5144356955380578,\n  \"pid\": 3360,\n  \"screenshot_height\": 851,\n  \"screenshot_mime_type\": \"image/png\",\n  \"screenshot_original_width\": 3048,\n  \"s",
+    "alert_found_in_list_windows": true,
+    "alert_dismiss_click": {
+      "exit_code": 0,
+      "raw": "{\n  \"delivery\": {\n    \"mode\": \"background\"\n  },\n  \"effect\": \"unverifiable\",\n  \"hint\": \"The click was sent but nothing confirmed it. Read what changed before clicking again; a repeat can toggle or double-fire.\",\n  \"next_call\": {\n    \"arguments\": {\n      \"pid\": 852,\n      \"session\": \"rwi-cua3\",\n      "
+    }
+  }
+}

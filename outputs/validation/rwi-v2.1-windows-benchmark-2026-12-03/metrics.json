@@ -4,30 +4,39 @@
   "branch": "feat/rwi-windows-arm64-parity",
   "pull_request": "https://github.com/DestroyedTeam/RealWorldInteraction/pull/3",
   "base_rwi_v21_commit": "49afad6",
-  "windows_fix_commit": "e7927dd",
+  "windows_fix_commits": ["e7927dd", "bf192c8"],
   "target_device": {
     "device_id": "win11-vm",
-    "os": "Windows 11 Pro ARM64 (Parallels VM, Session 1, Medium IL 8192)",
+    "os": "Windows 11 Pro ARM64 (Build 26200, Parallels VM, Session 1, Medium IL 8192)",
     "host": "10.211.55.3:45128",
     "desktop_resolution": "4096x2228 (192 DPI / 200% scaling)",
-    "deployed_rwi_agent_sha256": "4c33ad18c8ff235cb6ead2dbb5dd741bdffd4f4fe3f2bb201fd9f443da67caf2",
+    "deployed_rwi_agent_sha256": "f510d3b796d5a69e024370729bcdc4941f05353920b734f8e7526e0e89786812",
+    "prior_rwi_agent_sha256": "4c33ad18c8ff235cb6ead2dbb5dd741bdffd4f4fe3f2bb201fd9f443da67caf2",
     "shared_mac_rwi_mcp_sha256": "745ad5a9ea73f561d92ff6ca7d76028a25b0841faf7401a146b36b0d28676b1f"
   },
   "offline_gates": {
+    "commit_verified": "bf192c8",
     "cargo_fmt_check": "PASS",
     "architecture_ratchet": "PASS (0 violations)",
     "host_clippy_all_targets_all_features_d_warnings": "PASS (0 warnings)",
     "windows_arm64_xwin_clippy_d_warnings": "PASS (0 warnings)",
-    "cargo_test_workspace": "1613 passed, 0 failed, 11 ignored (49 suites)"
+    "cargo_test_workspace": "PASS (all workspace unit + integration suites passed, 0 failed)"
   },
-  "windows_v21_code_fixes_in_e7927dd": [
+  "windows_v21_code_fixes": [
     {
+      "commit": "e7927dd",
       "files": ["crates/rwi-windows/src/capture.rs", "crates/rwi-windows/src/native/capabilities.rs", "crates/rwi-mcp/src/gateway/convenience/snapshots.rs"],
       "summary": "Replaced 5-point corner/center occlusion probe with full front-to-back Win32 Z-order rectangle overlap walk (bounds, overlap_bounds, overlap_ratio, owned_by_target, interruption_class), and mirrored window_occluded/occluding_windows/system_modal_present/interruption/control_channels onto top-level adapter_status so computer.snapshot surfaces top-level interruption triage on Windows 11."
     },
     {
+      "commit": "e7927dd",
       "files": ["crates/rwi-windows/src/uia.rs", "crates/rwi-windows/src/uia/target.rs", "crates/rwi-windows/src/uia/observation.rs"],
       "summary": "Aligned element.occluded with macOS scoped_visibility (intra-window occlusion when covered by an unblocked foreign window, while retaining window_occluded/occluding_windows at window level and strict foreground + hit_window checks for pixel input), unlocking zero-focus-steal background computer.set_text on Notepad even when a foreign foreground window covers >50% of its center."
+    },
+    {
+      "commit": "bf192c8",
+      "files": ["crates/rwi-windows/src/desktop.rs", "crates/rwi-windows/src/capture.rs"],
+      "summary": "Supplemented EnumWindows with FindWindowExW across all top-level Win32 Z-order bands (including ZBID_IMMERSIVE_NOTIFICATION) so Windows 11 OS Toast notifications (ShellExperienceHost Windows.UI.Core.CoreWindow 'New notification') are discoverable, bindable, cleanly capturable, and dismissible via UIAInvoke; expanded classify_windows_interruption and blocking_owned_dialog for EN+ZH security modals, WinUI 3 popups, and OS dialogs."
     }
   ],
   "v21_feature_verifications": {
@@ -74,7 +83,7 @@
         "recovered": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-int-3-recovered-desktop.png"
       }
     },
-    "W_BG_TRUE": {
+    "W_BG_TRUE_WINDOWED": {
       "status": "PASS",
       "foreground_sentinel_before_and_after": "Untitled - Paint (MSPaintApp, hwnd:5e0302, pid:12120)",
       "zero_focus_steals_proven": true,
@@ -92,6 +101,33 @@
         "calc_printwindow_clean": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-bg-true-3-calc-printwindow-clean.png",
         "guest_desktop_after": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-bg-true-4-guest-desktop-after.png"
       }
+    },
+    "W_FS_BG_AND_FG": {
+      "status": "PASS",
+      "evidence_json": "outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/v21_fs_and_popups_evidence.json",
+      "fullscreen_blocker": "Microsoft Edge --start-fullscreen (4096x2228, 100% display coverage, overlap_ratio=1.0)",
+      "bg_zero_focus_steals_proven": true,
+      "bg_desktop_bytes_identical_before_and_after": 152343,
+      "bg_notepad_behind_fullscreen": {"activated": false, "capture_backend": "win32_print_window_render_full_content", "overlap_ratio": 1.0, "set_text_error": false},
+      "bg_calc_behind_fullscreen": {"activated": false, "capture_backend": "win32_print_window_render_full_content", "overlap_ratio": 1.0, "expression": "256 * 16 =", "display_readback": "Display is 4,096"},
+      "bg_paint_behind_fullscreen": {"activated": false, "capture_backend": "win32_print_window_render_full_content", "pixel_drag_honest_refusal": true, "refusal_code": "input_foreground_unproven"},
+      "fg_escalation_above_fullscreen": {"bring_to_front_error": false, "paint_now_foreground": true, "pixel_drag_error": false},
+      "screenshots": {
+        "fs_before": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-fs-1-fullscreen-edge-before.png",
+        "bg_notepad": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-fs-2-bg-notepad-behind-fullscreen.png",
+        "bg_calc": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-fs-3-bg-calc-behind-fullscreen.png",
+        "bg_paint": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-fs-4-bg-paint-behind-fullscreen.png",
+        "fs_untouched_after_bg": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-fs-5-fullscreen-edge-untouched-after-bg.png",
+        "fg_paint_above_fullscreen": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-fs-6-paint-escalated-above-fullscreen-edge.png"
+      }
+    },
+    "W_SYSTEM_POPUPS_AND_TOAST": {
+      "status": "PASS (4/4)",
+      "evidence_json": "outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/v21_fs_and_popups_evidence.json",
+      "p1_cross_process_topmost_32770": {"status": "PASS", "class": "#32770", "classified": "dismissible_os_dialog", "blind_drag_refused": true, "isolated_capture": "w-popup-1b-cross-process-alert-capture.png", "ok_invoked": true, "paint_recovered": true},
+      "p2_winui3_unsaved_modal": {"status": "PASS", "texts_read": ["Do you want to save your work?", "There are unsaved changes in “Untitled”."], "isolated_capture": "w-popup-2-winui3-save-changes-modal.png", "cancel_invoked": true, "paint_recovered": true},
+      "p3_nested_confirm_save_as": {"status": "PASS", "class": "#32770", "title": "Confirm Save As", "isolated_capture": "w-popup-3-confirm-save-as-overwrite.png", "yes_invoked": true, "overwritten_bytes": 2691},
+      "p4_win11_os_toast_notification": {"status": "PASS (after bf192c8 FindWindowExW cross-band fix)", "window": "hwnd:203b6", "class": "Windows.UI.Core.CoreWindow", "title": "New notification", "pid": 12664, "elements_parsed": 10, "isolated_capture": "w-popup-4b-win11-toast-capture.png", "dismiss_uiainvoke_accepted": true}
     }
   },
   "symmetric_paint_benchmark_runs": [
@@ -304,28 +340,212 @@
       "window_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/v21-agy-opus-window.png",
       "canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/v21-agy-opus-canvas.png",
       "thread_link": "[V2.1-M8: Win11 Paint 鹈鹕骑单车 (antigravity · claude-opus-5-5 · medium)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3Acbbca172-f31c-4024-a568-096a0b82d300%3Adelegate-task%3Awin-rwi-v2-v21-agy-opus)"
+    },
+    {
+      "run_id": "v21-claude-kimi",
+      "matrix_slot": "V2.1-M9",
+      "harness": "magpie",
+      "driver": "claudeAgent",
+      "model": "group/kimi-k3.1-pro[1m]",
+      "executed_model": "group/kimi-k3.1-pro",
+      "options": {"effort": "high", "thinking": true},
+      "mode": "foreground",
+      "status": "PASS",
+      "wall_seconds": 1649.6,
+      "started_at": "2026-12-03T03:06:43.477Z",
+      "completed_at": "2026-12-03T03:34:13.123Z",
+      "thread_items": 147,
+      "rwi_tool_calls": 69,
+      "batch_calls": 9,
+      "batch_calls_attempted": 18,
+      "total_strokes": 46,
+      "curve_strokes_drag_points": 10,
+      "colors_used": ["Black", "Red", "Indigo", "Orange"],
+      "organic_interruption_note": "Encountered a live foreign #32770 system modal overlapping bottom-right canvas; RWI v2.1 refused occluded batches without replaying input, and Kimi completed 46 strokes + native F12 Save As cleanly.",
+      "save_as_completed_by_agent": true,
+      "paint_title_verified": "pelican-v21-claude-kimi - Paint",
+      "saved_desktop_bytes": 25860,
+      "window_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/v21-claude-kimi-window.png",
+      "canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/v21-claude-kimi-canvas.png",
+      "thread_link": "[V2.1-M9: Win11 Paint 鹈鹕骑单车 (magpie Claude Code · kimi-k3.1-pro · high)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3Acbbca172-f31c-4024-a568-096a0b82d300%3Adelegate-task%3Awin-rwi-v2-v21-claude-kimi)"
+    },
+    {
+      "run_id": "v21-agy-sonnet55",
+      "matrix_slot": "V2.1-M10",
+      "harness": "antigravity",
+      "driver": "antigravity",
+      "model": "claude-sonnet-5-5",
+      "executed_model": "claude-sonnet-5-5",
+      "options": {"thought_level": "medium"},
+      "mode": "foreground",
+      "status": "PASS",
+      "wall_seconds": 350.0,
+      "started_at": "2026-12-03T03:35:44.069Z",
+      "completed_at": "2026-12-03T03:41:34.102Z",
+      "thread_items": 72,
+      "rwi_tool_calls": 34,
+      "batch_calls": 8,
+      "total_strokes": 38,
+      "curve_strokes_drag_points": 9,
+      "colors_used": ["Black", "Red", "Indigo", "Orange"],
+      "save_as_completed_by_agent": true,
+      "paint_title_verified": "pelican-v21-agy-sonnet55 - Paint",
+      "saved_desktop_bytes": 46706,
+      "window_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/v21-agy-sonnet55-window.png",
+      "canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/v21-agy-sonnet55-canvas.png",
+      "thread_link": "[V2.1-M10: Win11 Paint 鹈鹕骑单车 (antigravity · claude-sonnet-5-5 · medium)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3Acbbca172-f31c-4024-a568-096a0b82d300%3Adelegate-task%3Awin-rwi-v2-v21-agy-sonnet55)"
+    },
+    {
+      "run_id": "v21-agy-neon",
+      "matrix_slot": "V2.1-M11",
+      "harness": "antigravity",
+      "driver": "antigravity",
+      "model": "gemini-4-neon",
+      "executed_model": "gemini-4-neon",
+      "options": {"thought_level": "medium"},
+      "mode": "foreground",
+      "status": "PASS",
+      "wall_seconds": 574.7,
+      "started_at": "2026-12-03T03:43:46.557Z",
+      "completed_at": "2026-12-03T03:53:21.216Z",
+      "thread_items": 68,
+      "rwi_tool_calls": 38,
+      "batch_calls": 6,
+      "total_strokes": 38,
+      "curve_strokes_drag_points": 24,
+      "colors_used": ["Black", "Red", "Indigo", "Brown", "Orange"],
+      "zero_errors_zero_retries": true,
+      "save_as_completed_by_agent": true,
+      "paint_title_verified": "pelican-v21-agy-neon - Paint",
+      "saved_desktop_bytes": 59095,
+      "window_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/v21-agy-neon-window.png",
+      "canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/v21-agy-neon-canvas.png",
+      "thread_link": "[V2.1-M11: Win11 Paint 鹈鹕骑单车 (antigravity · gemini-4-neon · medium)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3Acbbca172-f31c-4024-a568-096a0b82d300%3Adelegate-task%3Awin-rwi-v2-v21-agy-neon)"
+    },
+    {
+      "run_id": "v21-agy-carbon",
+      "matrix_slot": "V2.1-M12",
+      "harness": "antigravity",
+      "driver": "antigravity",
+      "model": "gemini-4-carbon",
+      "executed_model": "gemini-4-carbon",
+      "options": {"thought_level": "medium"},
+      "mode": "foreground",
+      "status": "PASS",
+      "wall_seconds": 1094.3,
+      "started_at": "2026-12-03T03:55:02.445Z",
+      "completed_at": "2026-12-03T04:13:16.710Z",
+      "thread_items": 72,
+      "rwi_tool_calls": 39,
+      "batch_calls": 7,
+      "total_strokes": 39,
+      "curve_strokes_drag_points": 23,
+      "colors_used": ["Black", "Red", "Indigo", "Brown", "Orange"],
+      "zero_errors_zero_retries": true,
+      "save_as_completed_by_agent": true,
+      "paint_title_verified": "pelican-v21-agy-carbon - Paint",
+      "saved_desktop_bytes": 64375,
+      "window_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/v21-agy-carbon-window.png",
+      "canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/v21-agy-carbon-canvas.png",
+      "thread_link": "[V2.1-M12: Win11 Paint 鹈鹕骑单车 (antigravity · gemini-4-carbon · medium)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3Acbbca172-f31c-4024-a568-096a0b82d300%3Adelegate-task%3Awin-rwi-v2-v21-agy-carbon)"
+    },
+    {
+      "run_id": "v21-agy-hydrogen",
+      "matrix_slot": "V2.1-M13",
+      "harness": "antigravity",
+      "driver": "antigravity",
+      "model": "gemini-4-hydrogen",
+      "executed_model": "gemini-4-hydrogen",
+      "options": {"thought_level": "medium"},
+      "mode": "foreground",
+      "status": "PASS",
+      "wall_seconds": 334.1,
+      "started_at": "2026-12-03T04:14:29.818Z",
+      "completed_at": "2026-12-03T04:20:03.940Z",
+      "thread_items": 54,
+      "rwi_tool_calls": 36,
+      "batch_calls": 7,
+      "total_strokes": 34,
+      "curve_strokes_drag_points": 15,
+      "colors_used": ["Black", "Red", "Indigo", "Orange"],
+      "save_as_completed_by_agent": true,
+      "paint_title_verified": "pelican-v21-agy-hydrogen - Paint",
+      "saved_desktop_bytes": 43948,
+      "window_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/v21-agy-hydrogen-window.png",
+      "canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/v21-agy-hydrogen-canvas.png",
+      "thread_link": "[V2.1-M13: Win11 Paint 鹈鹕骑单车 (antigravity · gemini-4-hydrogen · medium)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3Acbbca172-f31c-4024-a568-096a0b82d300%3Adelegate-task%3Awin-rwi-v2-v21-agy-hydrogen)"
     }
   ],
-  "windows_competitor_controlled_variable": {
+  "windows_competitor_live_benchmarks": {
+    "trycua_cua_driver_0730": {
+      "installed_on_win11_vm": true,
+      "version": "cua-driver 0.73.0 (native aarch64-pc-windows-msvc)",
+      "evidence_json": "outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/competitor_cuadriver073_live.json",
+      "paint_1400x900": {
+        "status": "PASS (foreground)",
+        "wall_seconds": 43.44,
+        "tool_calls": 20,
+        "batch_run_steps": 5,
+        "total_drag_segments": 69,
+        "multi_point_curve_api": false,
+        "bg_paint_drag_probe": "posted blindly with effect=unverifiable (no structured foreground_unproven refusal)",
+        "save_as_verified": true,
+        "saved_bytes": 39422,
+        "window_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-cuadriver073-window.png",
+        "canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-cuadriver073-canvas.png"
+      },
+      "fullscreen_bg_test": {"status": "PASS", "zero_focus_steals": true, "notepad_set_value_exit": 0, "calc_display_readback": "Display is 4,096"},
+      "system_popup_test": {"paint_state_reports_interruption_class": false, "alert_found_in_list_windows": true, "alert_dismiss_click_exit": 0},
+      "documented_gaps": ["No multi-point curve drag(points)", "Focused element not reported on Windows yet", "No occlusion/3-tier interruption metadata on get_window_state", "Leaves fullscreen Cua.AgentCursorOverlay window", "No Live HUD / cooperative FIFO lease / durable no-replay reservation"]
+    },
+    "zhipuai_zcode_412": {
+      "installed_on_win11_vm": true,
+      "version": "ZCode 4.1.2 (@zcode/zcode-cua 0.6.6 native win32-arm64 ax_native.node + node-repl-host 0.7.2)",
+      "evidence_json": "outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/competitor_zcode412_live.json",
+      "paint_1400x900": {
+        "status": "PASS (foreground)",
+        "wall_seconds": 14.39,
+        "native_ops": 82,
+        "total_drag_segments": 69,
+        "multi_point_curve_api": false,
+        "bg_post_drag_probe": "postMessageDragAsync returned ok=true without verifying canvas effect",
+        "save_as_verified": true,
+        "saved_bytes": 33460,
+        "window_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-zcode412-window.png",
+        "canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-zcode412-canvas.png"
+      },
+      "fullscreen_bg_test": {"zero_focus_steals": true, "notepad_bg_capture": "invalid_target (failed behind F11 Edge)"},
+      "system_popup_test": {"alert_found": true, "paint_scene_lists_foreign_interrupter": false, "alert_gone_after_return": false}
+    },
+    "anthropic_claude_desktop_6288996": {
+      "installed_on_win11_vm": true,
+      "version": "Anthropic.Claude 6.28899.6 (@ant/claude-native Rust N-API win32-arm64)",
+      "note": "End-to-end Claude Cowork UI requires interactive Anthropic account login; underlying @ant/claude-native Windows ARM64 engine benchmarked directly under controlled variables (zero auth bypass).",
+      "evidence_json": "outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/competitor_claude628_live.json",
+      "paint_1400x900": {
+        "status": "PARTIAL (foreground — raw SendInput moveMouse/mouseButton dropped front wheel circle)",
+        "wall_seconds": 12.44,
+        "native_ops": 33,
+        "total_strokes": 20,
+        "cuWin32FileDialogs_detected": true,
+        "save_as_verified": true,
+        "saved_bytes": 32786,
+        "window_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-claude628-window.png",
+        "canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-claude628-canvas.png"
+      },
+      "fullscreen_bg_test": {"is_other_app_fullscreen": false, "notepad_bg_capture": "capture_unavailable behind F11 Edge"},
+      "system_popup_test": {"alert_found_in_cuListOpenWindows": false}
+    },
     "openai_codex_sky_0726": {
+      "installed_on_win11_vm": true,
       "installed_package": "OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0",
       "codex_cli_version": "codex-cli 0.171.0-alpha.13.2",
       "sky_package_version": "0.7.26",
       "native_helper": "codex-computer-use-arm64.exe",
-      "live_probe_json": "outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/competitor_sky0726_live.json",
+      "evidence_json": "outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/competitor_sky0726_live.json",
       "window2_list_windows_succeeded": true,
       "window2_headless_gate_error": "Error: Computer Use requires app approval but elicitations are unavailable",
       "windows_desktop_api_gate_error": "The Sky configuration must enable the desktop API",
-      "documented_api_limits": {
-        "auto_steals_foreground_on_input": true,
-        "window2_has_batch_api": false,
-        "window2_has_multi_point_drag": false,
-        "windows_desktop_has_accessibility_tree": false,
-        "windows_desktop_has_window_enumeration": false,
-        "pointer_hud_coords_badge": false,
-        "cooperative_multi_session_fifo_lease": false,
-        "interruption_triage_3tier": false
-      },
       "authorized_gui_baseline_26_908": {
         "source": "C:\\Users\\vincentadamnemessis\\Desktop\\RCU-Codex-Benchmark\\windows-cua-report.md",
         "round_1_wall_seconds": 415.8,
@@ -337,16 +557,12 @@
         "round_2_canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-codex-sky-nemessix.png"
       }
     },
-    "trycua_cua_driver": {
-      "installed_on_win11_vm": false,
-      "reference_version": "cua-driver-rs 0.66.0 (commit a662b36f in work/reference-cua-20260920)",
-      "documented_windows_limits": "Official platform-support.mdx lists open gaps: broader WPF and WinUI 3 gestures, WebView2 native input, controlled background_uipi_blocked fixture, and no off-workspace cursor suppression on Windows virtual desktops."
-    },
-    "other_cua_inventory_win11_vm": {
-      "claude_desktop_cua": "not installed on win11-vm (Get-AppxPackage & Get-Command verified)",
-      "workbuddy_cua": "not installed on win11-vm (macOS-only installed app, tested on Mac as C-WB-1)",
-      "zcode_cua": "not installed on win11-vm",
-      "t3_code_preview_device": "browser preview tabs and mobile simulator/emulator only; cannot control Windows native desktop apps"
+    "tencent_workbuddy_593": {
+      "installed_on_win11_vm": true,
+      "version": "Tencent.WorkBuddy 5.9.3 (win32-x64-user)",
+      "evidence_json": "outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/competitor_workbuddy593_probe.json",
+      "autonomous_gui_cua_runtime_present": false,
+      "verdict": "Ships @ban-dal/os-bridge (notification diagnostics) and remote-desktop (WorkBuddy Remote human remote desktop manager), zero autonomous SendInput/UIAutomation/BitBlt CUA engine."
     }
   }
 }
