@@ -178,7 +178,9 @@ pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf) {
         }
         if matches!(
             mode,
-            ChromiumAxMode::ChromiumBrowser | ChromiumAxMode::FlutterApp
+            ChromiumAxMode::ChromiumBrowser
+                | ChromiumAxMode::ElectronApp
+                | ChromiumAxMode::FlutterApp
         ) && ffi::AXUIElementSetAttributeValue(
             application.0,
             enhanced.as_concrete_TypeRef().cast(),

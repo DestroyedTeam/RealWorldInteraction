@@ -202,11 +202,12 @@ impl Gateway {
             Err(e) => return err("invalid_arguments", &e.to_string()),
         };
         if a.action != rwi_core::LiveAction::Start {
-            if matches!(
-                a.action,
-                rwi_core::LiveAction::Stop | rwi_core::LiveAction::Complete
-            ) {
+            if a.action == rwi_core::LiveAction::Stop {
                 self.presence.remove_target(&a.target);
+            } else if a.action == rwi_core::LiveAction::Complete {
+                // Keep the MCP Apps view lease alive briefly so the ~900 ms completion
+                // animation frames can be rendered before the session terminates.
+                self.presence.refresh_lifetime(&a.target, 2_000);
             }
             let mut result = self.invoke_device("computer.live", args, context).await;
             if !result.is_error
@@ -216,8 +217,12 @@ impl Gateway {
                 self.presence.refresh_lifetime(&a.target, ms);
             }
             if !result.is_error && a.action == rwi_core::LiveAction::Status {
-                self.presence
-                    .decorate_dom_observation(&a.target, &mut result.data);
+                if result.data["status"] == "stopped" {
+                    self.presence.remove_target(&a.target);
+                } else {
+                    self.presence
+                        .decorate_dom_observation(&a.target, &mut result.data);
+                }
             }
             return result;
         }
