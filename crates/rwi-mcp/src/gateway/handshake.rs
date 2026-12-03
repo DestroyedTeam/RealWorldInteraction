@@ -9,9 +9,13 @@
 
 use rmcp::{
     ErrorData, RoleServer,
-    model::{ClientRequest, ErrorCode, JsonRpcMessage, ServerResult},
+    model::{ClientRequest, ErrorCode, JsonRpcMessage, ServerResult, Tool},
     service::{RxJsonRpcMessage, TxJsonRpcMessage},
     transport::{IntoTransport, Transport},
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 pub(super) fn canonical_tool_name(name: &str) -> Option<String> {
@@ -28,7 +32,49 @@ pub(super) fn canonical_tool_name(name: &str) -> Option<String> {
     None
 }
 
-pub(super) fn transport<T, E, A>(transport: T) -> impl Transport<RoleServer, Error = E> + 'static
+/// Hosts that strictly enforce `^[a-zA-Z0-9_-]{1,64}$` on MCP tool names
+/// (such as Antigravity/Jetski/Gemini) reject dotted tool names in `tools/list`.
+/// Detect them via pre-initialize extension probes (e.g. `server/discover`) or
+/// `clientInfo.name`, with an explicit `RWI_MCP_TOOL_NAMES` override.
+pub(super) fn advertise_underscore_names(
+    client_name: Option<&str>,
+    saw_pre_init_probe: bool,
+) -> bool {
+    if let Ok(style) = std::env::var("RWI_MCP_TOOL_NAMES") {
+        let lower = style.trim().to_ascii_lowercase();
+        if lower == "underscore" {
+            return true;
+        }
+        if lower == "dot" {
+            return false;
+        }
+    }
+    if saw_pre_init_probe {
+        return true;
+    }
+    client_name.is_some_and(|name| {
+        let lower = name.to_ascii_lowercase();
+        ["antigravity", "jetski", "gemini", "codeium", "windsurf"]
+            .iter()
+            .any(|needle| lower.contains(needle))
+    })
+}
+
+pub(super) fn apply_tool_name_style(tools: &mut [Tool], underscore: bool) {
+    if !underscore {
+        return;
+    }
+    for tool in tools {
+        if tool.name.contains('.') {
+            tool.name = tool.name.replace('.', "_").into();
+        }
+    }
+}
+
+pub(super) fn transport<T, E, A>(
+    transport: T,
+    saw_pre_init_probe: Arc<AtomicBool>,
+) -> impl Transport<RoleServer, Error = E> + 'static
 where
     T: IntoTransport<RoleServer, E, A>,
     E: std::error::Error + Send + Sync + 'static,
@@ -36,12 +82,14 @@ where
     PreInitTransport {
         inner: transport.into_transport(),
         seen_initialize: false,
+        saw_pre_init_probe,
     }
 }
 
 struct PreInitTransport<T> {
     inner: T,
     seen_initialize: bool,
+    saw_pre_init_probe: Arc<AtomicBool>,
 }
 
 impl<T: Transport<RoleServer>> Transport<RoleServer> for PreInitTransport<T> {
@@ -72,10 +120,17 @@ impl<T: Transport<RoleServer>> Transport<RoleServer> for PreInitTransport<T> {
                         ClientRequest::PingRequest(_) => {
                             JsonRpcMessage::response(ServerResult::empty(()), req.id)
                         }
-                        _ => JsonRpcMessage::error(
-                            ErrorData::new(ErrorCode::METHOD_NOT_FOUND, "Method not found", None),
-                            Some(req.id),
-                        ),
+                        _ => {
+                            self.saw_pre_init_probe.store(true, Ordering::Relaxed);
+                            JsonRpcMessage::error(
+                                ErrorData::new(
+                                    ErrorCode::METHOD_NOT_FOUND,
+                                    "Method not found",
+                                    None,
+                                ),
+                                Some(req.id),
+                            )
+                        }
                     };
                     if self.inner.send(reply).await.is_err() {
                         return None;

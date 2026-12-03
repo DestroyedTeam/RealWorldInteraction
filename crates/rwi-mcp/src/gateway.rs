@@ -53,6 +53,7 @@ struct Gateway {
     presentation: Arc<Mutex<presentation::Presentation>>,
     repl: Arc<repl::Repl>,
     presence: Arc<presence::Views>,
+    saw_pre_init_probe: Arc<std::sync::atomic::AtomicBool>,
     instance: String,
 }
 impl Gateway {
@@ -92,6 +93,7 @@ impl Gateway {
             presentation: Arc::new(Mutex::new(presentation::Presentation::default())),
             repl: Arc::new(repl::Repl::default()),
             presence: Arc::new(presence::Views::default()),
+            saw_pre_init_probe: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             instance: uuid::Uuid::new_v4().simple().to_string(),
         }
     }
@@ -365,8 +367,19 @@ impl ServerHandler for Gateway {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let ui_supported = live_ui::negotiated(&context);
+        let mut tools = Self::advertised_tools(ui_supported);
+        let client_name = context
+            .peer
+            .peer_info()
+            .map(|info| info.client_info.name.as_str());
+        let underscore = handshake::advertise_underscore_names(
+            client_name,
+            self.saw_pre_init_probe
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
+        handshake::apply_tool_name_style(&mut tools, underscore);
         Ok(ListToolsResult {
-            tools: Self::advertised_tools(ui_supported),
+            tools,
             ..Default::default()
         })
     }
@@ -553,7 +566,10 @@ pub fn run(path: Option<&Path>) -> io::Result<()> {
         let _abort = Abort(feed.abort_handle());
         let service = gateway
             .clone()
-            .serve(handshake::transport((bounded_read, tokio::io::stdout())))
+            .serve(handshake::transport(
+                (bounded_read, tokio::io::stdout()),
+                gateway.saw_pre_init_probe.clone(),
+            ))
             .await
             .map_err(io::Error::other)?;
         let result = service.waiting().await.map_err(io::Error::other);

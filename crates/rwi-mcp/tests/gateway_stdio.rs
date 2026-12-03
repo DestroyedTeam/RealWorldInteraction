@@ -463,7 +463,19 @@ fn pre_initialize_probe_returns_method_not_found_and_allows_initialize() {
         json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
         true,
     );
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 53);
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 53);
+    assert!(tools.iter().all(|t| {
+        let name = t["name"].as_str().unwrap();
+        !name.contains('.')
+            && !name.is_empty()
+            && name.len() <= 64
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    }));
+    assert!(tools.iter().any(|t| t["name"] == json!("computer_targets")));
+    assert!(tools.iter().any(|t| t["name"] == json!("computer_batch")));
 
     // Simulate hosts (such as Antigravity) sanitizing dotted names to underscores in tools/call.
     let alias = rpc(
