@@ -41,7 +41,28 @@ fn run_loop(shared: &Arc<Shared>) {
         if state.mode == Mode::Stopped {
             return;
         }
-        if matches!(state.mode, Mode::Paused | Mode::Hidden | Mode::Completing)
+        if state.mode == Mode::Completing {
+            if state.presentation_allowed()
+                && let Some(base) = state.completing_frame.clone()
+            {
+                let progress = state
+                    .completing_since
+                    .and_then(|t| rwi_pointer::live_hud::completion_progress(t, Instant::now()))
+                    .unwrap_or(1.0);
+                let mut animated = (*base).clone();
+                if let Some(decorated) = hud_render::decorate_live_capture(&base, Some(progress)) {
+                    animated.png = decorated;
+                }
+                state.captured += 1;
+                let frame = Arc::new(animated);
+                state.export_latest =
+                    image::CachedFrame::new(state.generation, state.captured, frame.clone());
+                state.latest = Some(frame);
+            }
+            let _ = shared.wake.wait_timeout(state, Duration::from_millis(45));
+            continue;
+        }
+        if matches!(state.mode, Mode::Paused | Mode::Hidden)
             || !state.presentation_allowed()
             || state.native_pending()
             || !state.source_retry_ready(Instant::now())

@@ -376,8 +376,7 @@ impl State {
                 self.clear();
             }
             LiveAction::Complete if self.mode != Mode::Stopped => {
-                if self.options.host_image_only
-                    || self.mode == Mode::Hidden
+                if self.mode == Mode::Hidden
                     || !self.presentation_allowed()
                     || self.completing_panel.is_none()
                 {

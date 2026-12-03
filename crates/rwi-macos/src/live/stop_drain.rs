@@ -10,8 +10,7 @@ pub(super) fn expire_completing(state: &mut State) {
     }
 }
 pub(super) fn begin_complete(state: &mut State) {
-    if state.options.host_image_only
-        || state.mode == Mode::Hidden
+    if state.mode == Mode::Hidden
         || !state.presentation_allowed()
         || state.completing_frame.is_none()
     {

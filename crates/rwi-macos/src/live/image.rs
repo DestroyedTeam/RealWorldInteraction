@@ -61,7 +61,9 @@ impl Controls {
                 "The image request belongs to another Host view.",
             ));
         }
-        if !s.accepts(s.generation) {
+        let readable =
+            s.accepts(s.generation) || (s.mode == Mode::Completing && s.presentation_allowed());
+        if !readable {
             return Err(fault(
                 "live_image_unavailable",
                 "Preview is hidden, paused, stopped, expired or awaiting real Host presence.",

@@ -173,10 +173,24 @@ pub fn is_sensitive_hint(hint: &str) -> bool {
         || hint.contains("密钥")
 }
 
+pub fn is_sensitive_value(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.len() < 8 {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("sk-")
+        || lower.starts_with("ghp_")
+        || lower.starts_with("gho_")
+        || lower.starts_with("github_pat_")
+        || lower.starts_with("bearer ")
+        || trimmed.starts_with("AKIA")
+}
+
 /// Sanitize typed text for display on the Live virtual keyboard HUD.
 /// Never leaks sensitive/password inputs and converts non-ASCII cleanly for bitmap rendering.
 pub fn sanitize_typed_text(raw: &str, sensitive_hint: Option<&str>) -> (String, bool) {
-    if sensitive_hint.is_some_and(is_sensitive_hint) {
+    if sensitive_hint.is_some_and(is_sensitive_hint) || is_sensitive_value(raw) {
         return ("•••••• PROTECTED".into(), true);
     }
     let mut ascii_part = String::new();
@@ -407,5 +421,21 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn api_key_and_secret_prefixes_redact_even_without_field_hint() {
+        for secret in [
+            "sk-live-99887766",
+            "ghp_1234567890ab",
+            "AKIAIOSFODNN7EXAMPLE",
+        ] {
+            let (preview, redacted) = sanitize_typed_text(secret, None);
+            assert!(redacted, "must redact {secret}");
+            assert_eq!(preview, "•••••• PROTECTED");
+        }
+        let (plain, redacted) = sanitize_typed_text("Live-HUD-Verified", None);
+        assert!(!redacted);
+        assert_eq!(plain, "Live-HUD-Verified");
     }
 }

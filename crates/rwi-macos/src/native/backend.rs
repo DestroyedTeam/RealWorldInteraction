@@ -284,12 +284,17 @@ impl Backend for NativeMac {
                 rwi_pointer::live_hud::PointerKind::Semantic,
                 r.point,
             );
+            let hint = r
+                .scope
+                .element
+                .as_deref()
+                .and_then(|id| self.objects.lock().ok().and_then(|o| o.attributes_for(id)));
             rwi_pointer::live_hud::record_keyboard(
                 &self.window_name(),
                 self.pid,
                 vec!["SET".into()],
                 Some(text),
-                r.scope.element.as_deref(),
+                hint.as_deref().or(r.scope.element.as_deref()),
             );
         }
         result
@@ -377,12 +382,18 @@ impl Backend for NativeMac {
             // Purely visual feedback for the user; never input and never the
             // real cursor. Failure to draw is not an input failure.
             crate::overlay::show_at(target.point);
+            let hint = target
+                .scope
+                .element
+                .as_deref()
+                .and_then(|id| self.objects.lock().ok().and_then(|o| o.attributes_for(id)));
             crate::live::hud_render::record_intent(
                 &self.window_name(),
                 self.pid,
                 target,
                 intent,
                 value,
+                hint.as_deref(),
             );
         }
         result

@@ -22,8 +22,9 @@ pub(crate) fn record_intent(
     target: &Resolved,
     intent: &Intent,
     value: Option<&str>,
+    element_hint: Option<&str>,
 ) {
-    let hint = target.scope.element.as_deref();
+    let hint = element_hint.or(target.scope.element.as_deref());
     match intent {
         Intent::Click => {
             let kind = if target.native_action.is_some() {
