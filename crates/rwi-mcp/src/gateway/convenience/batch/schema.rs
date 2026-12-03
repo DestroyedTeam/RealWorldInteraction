@@ -68,6 +68,10 @@ pub(in crate::gateway::convenience) struct BatchArgs {
     /// Preview max_edge (64..=2048, default 1280) when snapshot_after=true.
     #[serde(default = "batch_snapshot_edge")]
     pub(in crate::gateway::convenience) max_edge: u32,
+    /// Optional inter-step settle pause (0..=2000 ms, default 0) before subsequent
+    /// coordinate steps on delayed-paint canvases (e.g. Qt/Krita).
+    #[serde(default)]
+    pub(in crate::gateway::convenience) step_settle_ms: u64,
 }
 
 impl BatchAction {
@@ -98,9 +102,19 @@ pub(super) fn validate_batch(args: &BatchArgs) -> Result<bool, DeviceResult> {
     if !(64..=2048).contains(&args.max_edge) {
         return Err(invalid("max_edge must be 64..=2048."));
     }
+    if args.step_settle_ms > MAX_BATCH_WAIT_MS {
+        return Err(invalid("step_settle_ms must be 0..=2000."));
+    }
     let mut needs_view = false;
     let mut total_time_ms: u64 = 0;
+    let mut coord_count: u64 = 0;
     for action in &args.actions {
+        if action.needs_view() {
+            if coord_count > 0 && args.step_settle_ms > 0 {
+                total_time_ms = total_time_ms.saturating_add(args.step_settle_ms);
+            }
+            coord_count += 1;
+        }
         match action {
             BatchAction::Click { x, y, click_count } => {
                 needs_view = true;

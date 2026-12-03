@@ -10,6 +10,13 @@ use schema::validate_batch;
 pub(super) use schema::{BatchAction, BatchArgs};
 
 const BATCH_LEASE_TTL_MS: u64 = 30_000;
+const PRE_DISPATCH_SETTLE_RETRY_MS: u64 = 180;
+
+fn pre_dispatch_surface_retryable(result: &DeviceResult, code: &str) -> bool {
+    matches!(code, "local_pixel_surface_changed" | "stale_reference")
+        && result.data["dispatch"] == "rejected_before_dispatch"
+        && result.data["native_dispatch_entered"] == false
+}
 
 fn hard_abort_code(code: &str) -> bool {
     matches!(
@@ -137,6 +144,20 @@ where
             }
             BatchAction::Wait { .. } => unreachable!(),
         };
+
+        if mutated
+            && args.step_settle_ms > 0
+            && !sleep(Duration::from_millis(args.step_settle_ms)).await
+        {
+            cancelled = true;
+            failed_step = Some(index);
+            first_error_code.get_or_insert_with(|| "operation_cancelled".into());
+            first_error_message.get_or_insert_with(|| "Batch inter-step settle cancelled.".into());
+            steps.push(
+                json!({"step":index,"kind":kind,"request_id":step_request_id,"ok":false,"code":"operation_cancelled"}),
+            );
+            break;
+        }
 
         let resolved_anchor = if !mutated {
             let r = call(
@@ -350,7 +371,52 @@ where
         act_args["target"] = json!(args.target);
         act_args["request_id"] = json!(step_request_id);
         act_args["lease"] = json!(lease.as_deref().expect("validated lease"));
-        let act = call("computer.act", act_args, false).await;
+        let mut act = call("computer.act", act_args.clone(), false).await;
+        let mut settled_retry = false;
+        let initial_code = error_code(&act);
+        if mutated
+            && (act.is_error || act.data["dispatch"] != "returned")
+            && pre_dispatch_surface_retryable(&act, &initial_code)
+            && let Some(base) = &baseline
+        {
+            if !sleep(Duration::from_millis(PRE_DISPATCH_SETTLE_RETRY_MS)).await {
+                cancelled = true;
+                failed_step = Some(index);
+                first_error_code.get_or_insert_with(|| "operation_cancelled".into());
+                first_error_message.get_or_insert_with(|| "Batch settle retry cancelled.".into());
+                steps.push(json!({"step":index,"kind":kind,"request_id":step_request_id,"ok":false,"code":"operation_cancelled"}));
+                break;
+            }
+            let obs2 = call(
+                "computer.observe",
+                json!({"target":args.target,"inline_image":false}),
+                false,
+            )
+            .await;
+            if !obs2.is_error
+                && obs2.data["scene"]["binding"]["scope"]["pid"].as_u64() == Some(base.pid)
+                && obs2.data["scene"]["binding"]["scope"]["window"].as_str()
+                    == Some(base.window.as_str())
+                && base.geometry.matches_scene(&obs2.data["scene"])
+                && obs2.data["scene"]["blocked"] == false
+                && obs2.data["scene"]["mutation_ready"] == true
+                && let Ok([ox, oy]) = base.geometry.original_point(anchor_view)
+            {
+                let frame2 = obs2.data["frame"].as_str().unwrap_or("");
+                let res2 = call(
+                    "computer.resolve",
+                    json!({"target":args.target,"frame":frame2,"locator":{"kind":"pixel","x":ox,"y":oy}}),
+                    false,
+                )
+                .await;
+                if !res2.is_error && !res2.data["reference"].is_null() {
+                    act_args["reference"] = res2.data["reference"].clone();
+                    act_args["request_id"] = json!(format!("{step_request_id}:r1"));
+                    act = call("computer.act", act_args, false).await;
+                    settled_retry = true;
+                }
+            }
+        }
         mutated = true;
 
         let step_ok = !act.is_error
@@ -365,6 +431,9 @@ where
                 "dispatch": act.data["dispatch"],
                 "ok": true,
             });
+            if settled_retry {
+                row["settled_retry"] = json!(true);
+            }
             if let Some(count) = extra_waypoints {
                 row["waypoints"] = json!(count);
             }

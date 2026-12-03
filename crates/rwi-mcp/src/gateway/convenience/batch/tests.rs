@@ -195,6 +195,7 @@ async fn batch_executes_multi_step_sequence_revalidates_geometry_and_takes_one_f
             stop_on_error: true,
             snapshot_after: true,
             max_edge: 1280,
+            step_settle_ms: 0,
         },
         Some(geom),
         |tool, args, cleanup| {
@@ -272,6 +273,7 @@ async fn batch_aborts_immediately_if_window_moves_or_resizes_mid_batch() {
             stop_on_error: false, // Hard-abort MUST ignore stop_on_error=false!
             snapshot_after: false,
             max_edge: 1280,
+            step_settle_ms: 0,
         },
         Some(geom),
         |_, _, _| ready(replies.pop_front().expect("planned reply")),
@@ -285,4 +287,95 @@ async fn batch_aborts_immediately_if_window_moves_or_resizes_mid_batch() {
     assert_eq!(res.data["failed_step"], 1);
     assert_eq!(res.data["stopped_early"], true);
     assert_eq!(res.data["steps"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn batch_settles_and_refreshes_once_on_pre_dispatch_surface_change_never_after_dispatch() {
+    let geom = sample_geometry();
+    let p0 = geom.desktop_point([10.0, 10.0]).unwrap();
+    let p1 = geom.desktop_point([30.0, 30.0]).unwrap();
+    let mut replies = VecDeque::from([
+        DeviceResult::value(json!({"lease":"lease-s"})),
+        DeviceResult::value(
+            json!({"reference":"ref-0","point":p0,"scope":{"pid":77,"window":"cgwindow:10"}}),
+        ),
+        returned_act("settle-1:s0"),
+        DeviceResult::value(scene_matching_geometry(77, "cgwindow:10")),
+        DeviceResult::value(json!({"reference":"ref-1","point":p1})),
+        // Pre-dispatch rejection on step 1: zero input sent -> 1 bounded settle refresh allowed.
+        DeviceResult {
+            is_error: true,
+            data: json!({
+                "code": "local_pixel_surface_changed",
+                "dispatch": "rejected_before_dispatch",
+                "native_dispatch_entered": false,
+                "message": "Canvas flushed after prior stroke."
+            }),
+            images: vec![],
+        },
+        DeviceResult::value(scene_matching_geometry(77, "cgwindow:10")),
+        DeviceResult::value(json!({"reference":"ref-1-fresh","point":p1})),
+        returned_act("settle-1:s1:r1"),
+        DeviceResult::value(json!({"released":true})),
+    ]);
+    let mut sleeps = Vec::new();
+    let mut act_ids = Vec::new();
+    let res = execute(
+        BatchArgs {
+            target: "krita".into(),
+            request_id: "settle-1".into(),
+            view_id: Some("view-1".into()),
+            actions: vec![
+                BatchAction::Click {
+                    x: 10.0,
+                    y: 10.0,
+                    click_count: 1,
+                },
+                BatchAction::Click {
+                    x: 30.0,
+                    y: 30.0,
+                    click_count: 1,
+                },
+            ],
+            stop_on_error: true,
+            snapshot_after: false,
+            max_edge: 1280,
+            step_settle_ms: 50,
+        },
+        Some(geom),
+        |tool, args, _| {
+            if tool == "computer.act" {
+                act_ids.push(args["request_id"].as_str().unwrap().to_owned());
+            }
+            ready(replies.pop_front().expect("planned reply"))
+        },
+        |d| {
+            sleeps.push(d.as_millis() as u64);
+            ready(true)
+        },
+        |_, _, _| {},
+    )
+    .await;
+    assert!(!res.is_error, "{res:?}");
+    assert_eq!(res.data["completed_steps"], 2);
+    assert_eq!(res.data["steps"][1]["settled_retry"], json!(true));
+    assert_eq!(sleeps, vec![50, PRE_DISPATCH_SETTLE_RETRY_MS]);
+    assert_eq!(
+        act_ids,
+        vec!["settle-1:s0", "settle-1:s1", "settle-1:s1:r1"]
+    );
+    // Never retry once native_dispatch_entered is true!
+    let post_dispatch = DeviceResult {
+        is_error: true,
+        data: json!({
+            "code": "local_pixel_surface_changed",
+            "dispatch": "uncertain",
+            "native_dispatch_entered": true
+        }),
+        images: vec![],
+    };
+    assert!(!pre_dispatch_surface_retryable(
+        &post_dispatch,
+        "local_pixel_surface_changed"
+    ));
 }
