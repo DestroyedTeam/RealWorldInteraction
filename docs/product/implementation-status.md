@@ -1,3 +1,20 @@
+<!-- RWI_V22_DUAL_OS_COMPREHENSIVE_2026_12_03 -->
+## 双端统一 RWI v2.2 工程缺陷根治、全矩阵补齐、四类异常合规与六大竞品实测（2026-12-03，`feat/rwi-core-ux-perf-parity`）
+
+- **先行落地 4 项工程级修复并合流至 PR #4（HEAD `9d28b13`，CI `2/2 GREEN`）**：
+  1. **Antigravity 原生下划线工具名通告（`ebf4ab2`）**：`rwi-mcp` 握手层识别 strict-regex 宿主后在 `tools/list` 原生发布 53/53 无点号 `computer_*`/`browser_*` 工具名（Codex/Claude 保持点号），3 个全新 Antigravity 线程实机 3/3 自动发现全部 53 个工具。
+  2. **Apple ID/钥匙串安全模态扩展 + 同进程 `owned_popups` 顶层透出（`a9be9f7`）**：补齐 `FollowUpUI`/`AuthKit`/`CoreServicesUIAgent`/`LocalAuthenticationRemoteUI` 中英文安全模态分类（`protected_security_modal` + `requires_human_action: true`）；并在 `computer.snapshot` 顶层透出同 PID 跨屏/不重叠弹窗（如 Krita `PNG image` 导出窗）。
+  3. **`computer.batch` 步间稳定等待与严格派发前单次刷新（`8dab19f`）**：新增 `step_settle_ms`（`0..=2000ms`）与严格派发前 180ms 稳定刷新（绝不重放已发输入），消除 Qt 延迟重绘引发的 `local_pixel_surface_changed`；E2 实机 1 批 3 曲线 3/3 通关。
+  4. **合流 Win11 跨带 Toast 发现与安全弹窗分类修复（`bf192c8` → `9d28b13`）**：通过 `FindWindowExW` 补齐 `EnumWindows` 遗漏的 `ZBID_IMMERSIVE_NOTIFICATION` 通知带窗口，实机发现并 `UIAInvoke Dismiss` Win11 原生 Toast（`hwnd:203b6`）。
+- **离线全量门禁（`9d28b13`）**：`cargo fmt --all -- --check` PASS、`tools/check_architecture.py` `0` 违规、macOS 主机与 `aarch64-pc-windows-msvc`（`cargo xwin`）双目标 `clippy -D warnings` `0` 警告、`cargo test --workspace --locked --offline` **`1,615 passed, 0 failed, 11 ignored`（49 suites）**。
+- **生产部署**：Mac 宿主 `rwi-mcp`（SHA-256 `4c3ae273...`，保留回滚包）、签名 `RWI Agent.app`（SHA-256 `84910446...`，原证书 `24B346A9...`，TCC 4/4 完整）；Win11 ARM64 `rwi-agent.exe`（SHA-256 `f510d3b7...`）。
+- **双端四类异常合规审计 100% PASS**：Mac `E1–E4`（4/4 PASS：100% Krita 遮挡下 Calc 后台算出 `7×8=56` + TextEdit 显式夺回、TextEdit 突袭恢复 + `batch step_settle_ms=180` 3/3 曲线、`owned_popups` Cancel/OK/Close 三连合规处置、macOS 27.3 TCC/Apple ID/钥匙串 0 自动点击边界）；Win11 `W-FS-BG/FG` + `W-POPUP P1–P4`（100% F11 Edge 背后零抢焦 Notepad/Calc `4,096` + 显式破全屏 + `#32770`/WinUI 3/Confirm Save As/原生 Toast 4/4 通关）。
+- **双端 3-Harness × 全模型矩阵补齐（保留全部历史优质产物）**：
+  - **Mac Krita（Display 3 后台 + `Size: 9.61 px` 干净笔刷，新增 14 项 v2.2 + 留存 10 项 v2/v2.1）**：Antigravity `gemini-4-carbon`（38 calls / 0 shell / 4 色落盘 **`119.8 KB`**，Mac 细节冠军）、`claude-opus-5-5`（29 calls / 3 色落盘 **`109.0 KB`**）、`gemini-4-hydrogen`（42 calls / 3 色落盘 **`102.4 KB`**）；Claude Code `gpt-5.6-terra`（40 calls / 3 色落盘 **`79.3 KB`**）、`gpt-5.6-luna`（**`75.2 KB`**）、`gpt-6.2-sol`（从 v2.1 中止翻盘至 **`62.6 KB`** 落盘）、`kimi-k3.1-pro[1m]`（全线稿）；ChatGPT Codex 补齐 `gpt-5.6-terra`（三色精品）、`deepseek-v4.1-flash`（44 calls 全线稿）、`gpt-6.2-sol`（`owned_popups` 落盘 `43.3 KB`）、`gpt-6.2-astra`、`chatgpt-auto`、`glm-5.4`、`kimi-k3.1-pro`；同步完整保留 v2.1 `deepseek-v4.1-flash`（`127.9 KB`）、`gemini-4-neon`（`116.9 KB`）、`gpt-5.6-luna`（`97.8 KB`）等经典产物。
+  - **Win11 Paint（`1400×900`，13/13 100% PASS）**：补齐 `kimi-k3.1-pro`、`claude-sonnet-5-5`（34 calls 最少）、`gemini-4-neon`（0 错 `59.1 KB`）、`gemini-4-carbon`（0 错 **`64.4 KB`** 最高细节）、`gemini-4-hydrogen`（`334.1s` 最快）。
+- **双端六大竞品控制变量横评（允许前台操作）**：覆盖开源 `trycua/cua`（`cua-driver 0.73.0` Mac `--direct` 宿主 TCC 归责拒止拖拽 vs Win11 69 直线无曲线）、ChatGPT/Codex `SkyComputerUseClient`（`C-OAI-2` 跨宿主 `-10000`、`C-OAI-2b` 已签名 `CodexCLI.app` 9.61px 前台公平复测 44 calls 落盘 `29.2 KB` 仍掉点成 4 条杂线+散点）、WorkBuddy CUA（`C-WB-2` 同模型 `deepseek-v4.1-flash` 50 calls 仅留 1 红点 vs RWI `127.9 KB`、Win11 5.9.3 无自主 GUI CUA 引擎）、ZCode（Mac 双跳 `8A5X4JJ39T` 签名门禁 vs Win11 69 直线且全屏后台 `invalid_target`）、Claude Code/Desktop Native CUA（Mac `2.1.76` 无 CLI MCP / 进程内锁定 vs Win11 `@ant/claude-native` 丢前轮）、T3 Code `0.1.13`（休眠 `@cursor/sdk` 无 executor）。
+- **总报告与 100% 自包含 Base64 WebP 画廊**：[RWI v2.2 双端全面总报告](../../outputs/validation/rwi-v2.2-dual-os-comprehensive-2026-12-03/REPORT.zh-CN.md) · [全量指标 JSON](../../outputs/validation/rwi-v2.2-dual-os-comprehensive-2026-12-03/metrics.json) · [46 图自包含 Base64 WebP 交互画廊](../../outputs/validation/rwi-v2.2-dual-os-comprehensive-2026-12-03/dashboard.html)。
+
 <!-- RWI_V21_DUAL_OS_UNIFIED_BENCHMARK_2026_12_03 -->
 ## 双端统一 RWI v2.1 升级、核心特性实机验证、3-Harness 对称多模型矩阵与竞品横评（2026-12-03，`feat/rwi-core-ux-perf-parity`）
 
