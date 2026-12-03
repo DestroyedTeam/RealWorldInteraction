@@ -1,9 +1,9 @@
 //! Shared native node metadata/revision reader; no UIA mutation or cached authority.
 use super::*;
 use crate::uia_semantics::{
-    UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL_INTO_VIEW, UIA_ACTION_SELECT,
-    UIA_ACTION_TOGGLE, UIA_DESCRIPTION_TRANSPORT_CHARS, UIA_VALUE_TRANSPORT_CHARS,
-    bounded_transport_text, control_type_role, expand_collapse_label,
+    HitMatch, UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL_INTO_VIEW,
+    UIA_ACTION_SELECT, UIA_ACTION_TOGGLE, UIA_DESCRIPTION_TRANSPORT_CHARS,
+    UIA_VALUE_TRANSPORT_CHARS, bounded_transport_text, control_type_role, expand_collapse_label,
     resolve_same_window_occlusion, runtime_id_host_hwnd, toggle_state_label,
 };
 
@@ -217,25 +217,26 @@ impl<'a> Reader<'a> {
                         }
                     }
                     Some(_) => {
-                        let hit_matched = client.hit_matches(e, point, start)?;
-                        let xaml_island_fallthrough = if hit_matched != Some(true) {
-                            let elem_hwnd = unsafe { e.CachedNativeWindowHandle() }
-                                .ok()
-                                .filter(|h| !h.0.is_null())
-                                .map(|h| HWND(h.0))
-                                .or_else(|| {
-                                    rid.as_deref()
-                                        .and_then(runtime_id_host_hwnd)
-                                        .map(|raw| HWND(raw as *mut std::ffi::c_void))
-                                });
-                            crate::desktop::activity::same_window_xaml_island_fallthrough(
-                                w, point, elem_hwnd,
-                            )
-                        } else {
-                            false
-                        };
+                        let hit_match = client.hit_matches(e, point, start)?;
+                        let xaml_island_fallthrough =
+                            if matches!(hit_match, HitMatch::OtherElement | HitMatch::Unknown) {
+                                let elem_hwnd = unsafe { e.CachedNativeWindowHandle() }
+                                    .ok()
+                                    .filter(|h| !h.0.is_null())
+                                    .map(|h| HWND(h.0))
+                                    .or_else(|| {
+                                        rid.as_deref()
+                                            .and_then(runtime_id_host_hwnd)
+                                            .map(|raw| HWND(raw as *mut std::ffi::c_void))
+                                    });
+                                crate::desktop::activity::same_window_xaml_island_fallthrough(
+                                    w, point, elem_hwnd,
+                                )
+                            } else {
+                                false
+                            };
                         resolve_same_window_occlusion(
-                            hit_matched,
+                            hit_match,
                             xaml_island_fallthrough,
                             self.window_blocked,
                             offscreen,

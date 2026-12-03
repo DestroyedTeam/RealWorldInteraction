@@ -90,6 +90,80 @@ pub fn crop_bgra_window_to_rgb(window_rect: Rect, crop_rect: Rect, bgra: &[u8]) 
     bgra_to_rgb([crop_rect.width, crop_rect.height], crop_stride, &cropped)
 }
 
+/// Return true when a window is DPI-virtualized by DWM (not Per-Monitor DPI aware
+/// and its window DPI differs from the hosting monitor's effective DPI). On such
+/// windows Win32 `PrintWindow` renders at logical DPI into the top-left corner of
+/// a physical-pixel DIB, leaving black margins; WGC captures the DWM surface.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_dpi_virtualized_window(awareness: i32, window_dpi: u32, monitor_dpi: u32) -> bool {
+    const DPI_AWARENESS_PER_MONITOR_AWARE: i32 = 2;
+    awareness != DPI_AWARENESS_PER_MONITOR_AWARE
+        && window_dpi > 0
+        && monitor_dpi > 0
+        && window_dpi != monitor_dpi
+}
+
+/// Scale a top-down 32-bpp BGRA window texture of `src_size` into physical
+/// `window_rect`, cropping to `crop_rect` and converting to packed 24-bpp RGB.
+/// Used when WGC returns a logical-DPI texture smaller than physical `window_rect`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn scale_and_crop_bgra_to_rgb(
+    src_size: [u32; 2],
+    window_rect: Rect,
+    crop_rect: Rect,
+    bgra: &[u8],
+) -> Result<Vec<u8>> {
+    let window_rect = window_rect.checked()?;
+    let crop_rect = crop_rect.checked()?;
+    if src_size[0] == 0 || src_size[1] == 0 {
+        return Err(fault(
+            "wgc_texture_zero_size",
+            "Captured window texture had zero width or height.",
+        ));
+    }
+    if !window_rect.contains(crop_rect) {
+        return Err(fault(
+            "wgc_crop_out_of_bounds",
+            "Target visible frame or ROI lies outside window bounds.",
+        ));
+    }
+    let src_w = src_size[0] as usize;
+    let src_h = src_size[1] as usize;
+    let expected = src_w
+        .checked_mul(src_h)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| fault("capture_buffer_overflow", "Source BGRA size overflowed."))?;
+    if bgra.len() < expected {
+        return Err(fault(
+            "capture_buffer_short",
+            "Captured BGRA buffer was shorter than expected.",
+        ));
+    }
+    let dx = (crop_rect.x - window_rect.x) as u64;
+    let dy = (crop_rect.y - window_rect.y) as u64;
+    let win_w = u64::from(window_rect.width);
+    let win_h = u64::from(window_rect.height);
+    let out_w = crop_rect.width as usize;
+    let out_h = crop_rect.height as usize;
+    let mut rgb = vec![0u8; out_w * out_h * 3];
+    for row in 0..out_h {
+        let sy = (((dy + row as u64) * u64::from(src_size[1])) / win_h)
+            .min(u64::from(src_size[1] - 1)) as usize;
+        let row_src = sy * src_w * 4;
+        let row_dst = row * out_w * 3;
+        for col in 0..out_w {
+            let sx = (((dx + col as u64) * u64::from(src_size[0])) / win_w)
+                .min(u64::from(src_size[0] - 1)) as usize;
+            let s = row_src + sx * 4;
+            let d = row_dst + col * 3;
+            rgb[d] = bgra[s + 2];
+            rgb[d + 1] = bgra[s + 1];
+            rgb[d + 2] = bgra[s];
+        }
+    }
+    Ok(rgb)
+}
+
 /// Compute a centered target origin for `window` inside `display` without
 /// silently resizing or clipping a window that exceeds the display bounds.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -205,5 +279,39 @@ mod tests {
                 .code,
             "window_exceeds_display"
         );
+    }
+
+    #[test]
+    fn dpi_virtualized_detection_and_scale_crop_cover_hidpi_legacy_windows() {
+        // DPI-unaware (0) at 96 DPI on a 192 DPI (200%) monitor is virtualized.
+        assert!(is_dpi_virtualized_window(0, 96, 192));
+        // System-aware (1) on mismatched monitor DPI is virtualized.
+        assert!(is_dpi_virtualized_window(1, 96, 144));
+        // Same DPI (100% display) or Per-Monitor-Aware (2) is not virtualized.
+        assert!(!is_dpi_virtualized_window(0, 96, 96));
+        assert!(!is_dpi_virtualized_window(2, 192, 192));
+        assert!(!is_dpi_virtualized_window(2, 96, 192));
+        assert!(!is_dpi_virtualized_window(0, 0, 192));
+
+        // 2x2 logical BGRA upscaled into 4x4 physical window and cropped to bottom-right 2x2.
+        let mut bgra = vec![0u8; 2 * 2 * 4];
+        // Logical pixel (1,1) = index 3 -> BGRA (11, 22, 33, 255) -> RGB (33, 22, 11)
+        bgra[12..16].copy_from_slice(&[11, 22, 33, 255]);
+        let win = Rect {
+            x: 10,
+            y: 20,
+            width: 4,
+            height: 4,
+        };
+        let crop = Rect {
+            x: 12,
+            y: 22,
+            width: 2,
+            height: 2,
+        };
+        let rgb = scale_and_crop_bgra_to_rgb([2, 2], win, crop, &bgra).unwrap();
+        assert_eq!(rgb.len(), 2 * 2 * 3);
+        assert_eq!(&rgb[..3], &[33, 22, 11]);
+        assert_eq!(&rgb[9..12], &[33, 22, 11]);
     }
 }

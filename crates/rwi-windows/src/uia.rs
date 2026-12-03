@@ -244,7 +244,8 @@ impl Client {
         e: &IUIAutomationElement,
         point: [f64; 2],
         start: Instant,
-    ) -> Result<Option<bool>> {
+    ) -> Result<crate::uia_semantics::HitMatch> {
+        use crate::uia_semantics::HitMatch;
         let call = native_call("uia_element_from_point")?;
         let hit = unsafe {
             self.automation.ElementFromPoint(POINT {
@@ -253,26 +254,69 @@ impl Client {
             })
         };
         drop(call);
-        let Ok(mut hit) = hit else { return Ok(None) };
-        for _ in 0..8 {
+        let Ok(hit_root) = hit else {
+            return Ok(HitMatch::Unknown);
+        };
+        let mut cur = hit_root.clone();
+        let mut hit_has_parent = false;
+        let mut reached_root = false;
+        for step in 0..8 {
             checkpoint("uia_hit_ancestor")?;
             if start.elapsed() > Duration::from_millis(1500) {
-                return Ok(None);
+                return Ok(HitMatch::Unknown);
             }
             let call = native_call("uia_hit_compare")?;
-            let same = unsafe { self.automation.CompareElements(e, &hit) }.ok();
+            let same = unsafe { self.automation.CompareElements(e, &cur) }.ok();
             if same.is_some_and(|b| b.as_bool()) {
-                return Ok(Some(true));
+                return Ok(HitMatch::Matched);
             }
-            let parent = self.related(&hit, 2);
+            let parent = self.related(&cur, 2);
             drop(call);
             match parent {
-                Ok(Some(p)) => hit = p,
-                Ok(None) => return Ok(Some(false)),
-                Err(_) => return Ok(None),
+                Ok(Some(p)) => {
+                    if step == 0 {
+                        hit_has_parent = true;
+                    }
+                    cur = p;
+                }
+                Ok(None) => {
+                    reached_root = true;
+                    break;
+                }
+                Err(_) => return Ok(HitMatch::Unknown),
             }
         }
-        Ok(None)
+        if !reached_root {
+            return Ok(HitMatch::Unknown);
+        }
+        // Check whether a framework provider (e.g. JavaFX GlassWndClass or Avalonia
+        // non-hit-testable TextBlock) returned a non-desktop ancestor container of `e`
+        // rather than a sibling overlay/modal.
+        if hit_has_parent {
+            let mut anc = match self.related(e, 2) {
+                Ok(Some(p)) => p,
+                _ => return Ok(HitMatch::OtherElement),
+            };
+            for _ in 0..8 {
+                checkpoint("uia_hit_ancestor")?;
+                if start.elapsed() > Duration::from_millis(1500) {
+                    return Ok(HitMatch::Unknown);
+                }
+                let call = native_call("uia_hit_compare")?;
+                let same = unsafe { self.automation.CompareElements(&anc, &hit_root) }.ok();
+                if same.is_some_and(|b| b.as_bool()) {
+                    return Ok(HitMatch::AncestorContainer);
+                }
+                let parent = self.related(&anc, 2);
+                drop(call);
+                match parent {
+                    Ok(Some(p)) => anc = p,
+                    Ok(None) => break,
+                    Err(_) => return Ok(HitMatch::Unknown),
+                }
+            }
+        }
+        Ok(HitMatch::OtherElement)
     }
 }
 #[derive(Debug, Clone, Serialize)]

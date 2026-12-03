@@ -202,6 +202,16 @@ fn protected_security_subtype(
     {
         return Some("uac_consent");
     }
+    let win11_firewall_host = (cls == "Shell_SystemDialog" || proc_lower == "pickerhost.exe")
+        && (ttl_lower.contains("windows security") || ttl.contains("Windows 安全中心"));
+    if win11_firewall_host
+        || ttl_lower.contains("windows security alert")
+        || ttl_lower.contains("windows defender firewall")
+        || ttl.contains("Windows 安全中心警报")
+        || ttl.contains("Windows Defender 防火墙")
+    {
+        return Some("firewall_network_alert");
+    }
     if cls == "Credential Dialog Xaml Host"
         || proc_lower == "credentialuibroker.exe"
         || ttl_lower.contains("windows security") && !ttl_lower.contains("security alert")
@@ -217,13 +227,6 @@ fn protected_security_subtype(
     {
         return Some("smartscreen_filter");
     }
-    if ttl_lower.contains("windows security alert")
-        || ttl_lower.contains("windows defender firewall")
-        || ttl.contains("Windows 安全中心警报")
-        || ttl.contains("Windows Defender 防火墙")
-    {
-        return Some("firewall_network_alert");
-    }
     if matches!(proc_lower, "csrss.exe" | "winlogon.exe" | "lsass.exe") && uipi_blocked {
         return Some("system_security_modal");
     }
@@ -238,6 +241,7 @@ fn is_os_dialog_class(cls: &str) -> bool {
         cls,
         "#32770"
             | "Shell_Dialog"
+            | "Shell_SystemDialog"
             | "TaskDialog"
             | "OperationStatusWindow"
             | "MsiDialogCloseClass"
@@ -284,6 +288,9 @@ fn os_dialog_subtype(
     }
     if cls == "MsiDialogCloseClass" || proc_lower == "msiexec.exe" {
         return Some("os_installer_dialog");
+    }
+    if cls == "Shell_SystemDim" {
+        return Some("system_modal_dim_backdrop");
     }
     if matches!(proc_lower, "useroobebroker.exe" | "pickerhost.exe") {
         return Some("os_privacy_consent_dialog");
@@ -461,6 +468,29 @@ mod tests {
         let tc = classify_interruption(&toast);
         assert_eq!(tc.interruption_class, "dismissible_os_dialog");
         assert_eq!(tc.popup_subtype, "win11_os_toast");
+
+        // Win11 24H2 Windows Defender Firewall dialog (PickerHost.exe / Shell_SystemDialog)
+        // uses title "Windows Security" and pairs with full-screen Shell_SystemDim backdrop.
+        let mut fw = base();
+        fw.class = "Shell_SystemDialog";
+        fw.title = "Windows Security";
+        fw.process_name = Some("PickerHost.exe");
+        fw.style = WS_POPUP_MASK;
+        fw.ex_style = WS_EX_TOPMOST_MASK;
+        let fwc = classify_interruption(&fw);
+        assert_eq!(fwc.interruption_class, "protected_security_modal");
+        assert_eq!(fwc.popup_subtype, "firewall_network_alert");
+        assert!(fwc.requires_human_action);
+
+        let mut dim = base();
+        dim.class = "Shell_SystemDim";
+        dim.title = "";
+        dim.process_name = Some("PickerHost.exe");
+        dim.style = WS_POPUP_MASK;
+        dim.ex_style = WS_EX_TOPMOST_MASK;
+        let dimc = classify_interruption(&dim);
+        assert_eq!(dimc.interruption_class, "dismissible_os_dialog");
+        assert_eq!(dimc.popup_subtype, "system_modal_dim_backdrop");
     }
 
     #[test]
