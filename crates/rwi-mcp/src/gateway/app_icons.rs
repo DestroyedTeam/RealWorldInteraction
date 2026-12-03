@@ -11,14 +11,38 @@ pub(super) const URI_PREFIX: &str = "rwi://icon/";
 const MAX_CACHED_ICONS: usize = 64;
 const MAX_ICON_PNG_BYTES: usize = 16 * 1024;
 const MAX_ICON_EDGE: u32 = 64;
+const LOGO_DATA_URL_PREFIX: &str = "data:image/png;base64,";
+pub(super) const MAX_LOGO_DATA_URL_LEN: usize = 4096;
+const MAX_RAW_LOGO_PNG_BYTES: usize =
+    ((MAX_LOGO_DATA_URL_LEN - LOGO_DATA_URL_PREFIX.len()) / 4) * 3;
+const ICON_FETCH_TIMEOUT_MS: u64 = 150;
+
+#[derive(Clone, Debug)]
+pub(super) struct CachedIconInfo {
+    pub label: String,
+    pub bundle_id: Option<String>,
+    pub logo_data_url: Option<String>,
+}
 
 #[derive(Clone, Debug)]
 struct CachedIcon {
     id: String,
     device_pid_key: Option<String>,
     label: String,
+    bundle_id: Option<String>,
     size: [u32; 2],
     base64: String,
+    logo_data_url: Option<String>,
+}
+
+impl CachedIcon {
+    fn info(&self) -> CachedIconInfo {
+        CachedIconInfo {
+            label: self.label.clone(),
+            bundle_id: self.bundle_id.clone(),
+            logo_data_url: self.logo_data_url.clone(),
+        }
+    }
 }
 
 struct Store {
@@ -74,6 +98,29 @@ fn valid_hex_id(id: &str) -> bool {
     id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+pub(super) fn sanitize_bundle_id(value: Option<&str>) -> Option<String> {
+    let trimmed = value?.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 512
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn compact_logo_data_url(png: &[u8], b64: &str) -> Option<String> {
+    if LOGO_DATA_URL_PREFIX.len() + b64.len() <= MAX_LOGO_DATA_URL_LEN {
+        return Some(format!("{LOGO_DATA_URL_PREFIX}{b64}"));
+    }
+    let compact = rwi_imaging::compact_icon_png(png, MAX_RAW_LOGO_PNG_BYTES)?;
+    let encoded = STANDARD.encode(&compact);
+    let url = format!("{LOGO_DATA_URL_PREFIX}{encoded}");
+    (url.len() <= MAX_LOGO_DATA_URL_LEN).then_some(url)
+}
+
 fn validate_and_parse(icon_val: &Value, device_pid_key: Option<String>) -> Option<CachedIcon> {
     let id = icon_val.get("id")?.as_str()?;
     if !valid_hex_id(id) {
@@ -106,12 +153,16 @@ fn validate_and_parse(icon_val: &Value, device_pid_key: Option<String>) -> Optio
         .chars()
         .take(48)
         .collect::<String>();
+    let bundle_id = sanitize_bundle_id(icon_val.get("bundle_id").and_then(Value::as_str));
+    let logo_data_url = compact_logo_data_url(&png, b64);
     Some(CachedIcon {
         id: id.to_owned(),
         device_pid_key,
         label,
+        bundle_id,
         size: [w, h],
         base64: b64.to_owned(),
+        logo_data_url,
     })
 }
 
@@ -242,6 +293,51 @@ fn parse_icon_uri(uri: &str) -> Option<ParsedIconUri<'_>> {
 }
 
 impl Gateway {
+    pub(super) fn cached_icon_info(device_id: &str, pid: u32) -> Option<CachedIconInfo> {
+        if device_id.is_empty() || pid == 0 {
+            return None;
+        }
+        let key = format!("{device_id}:{pid}");
+        store().lock().ok()?.by_device_pid(&key).map(|c| c.info())
+    }
+
+    pub(super) async fn fetch_icon_info(
+        &self,
+        device_id: &str,
+        pid: u32,
+    ) -> Option<CachedIconInfo> {
+        if let Some(hit) = Self::cached_icon_info(device_id, pid) {
+            return Some(hit);
+        }
+        if device_id.is_empty() || pid == 0 || !self.routes.contains_key(device_id) {
+            return None;
+        }
+        let key = format!("{device_id}:{pid}");
+        let reply = tokio::time::timeout(
+            std::time::Duration::from_millis(ICON_FETCH_TIMEOUT_MS),
+            self.request(
+                device_id,
+                None,
+                Call::Cached {
+                    tool: "computer.app_icon".into(),
+                    arguments: json!({ "pid": pid }),
+                },
+            ),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        if reply.result.is_error {
+            return None;
+        }
+        let item = validate_and_parse(&reply.result.data["app_icon"], Some(key))?;
+        let info = item.info();
+        if let Ok(mut guard) = store().lock() {
+            guard.put(item);
+        }
+        Some(info)
+    }
+
     pub(super) fn annotate_app_icons(&self, tool: &str, args: &Value, result: &mut DeviceResult) {
         let dev = self.route_id(tool, args).ok().or_else(|| {
             args.get("device_id")

@@ -62,6 +62,7 @@ pub struct CachedAppIcon {
     pub badge: AppIconBadge,
     pub png: Vec<u8>,
     pub display_name: String,
+    pub bundle_id: Option<String>,
 }
 
 impl CachedAppIcon {
@@ -70,14 +71,18 @@ impl CachedAppIcon {
     }
 
     pub fn metadata_json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut out = serde_json::json!({
             "id": self.badge.icon_id,
             "label": self.display_name,
             "uri": self.uri(),
             "size": [self.badge.width, self.badge.height],
             "mime": "image/png",
             "bytes": self.png.len(),
-        })
+        });
+        if let Some(bundle_id) = &self.bundle_id {
+            out["bundle_id"] = serde_json::json!(bundle_id);
+        }
+        out
     }
 }
 
@@ -271,6 +276,7 @@ fn encode_icon_png(edge: u32, rgba: &[u8]) -> Option<Vec<u8>> {
 fn extract_uncached(pid: u32, exec_path: Option<&str>) -> Option<CachedAppIcon> {
     autoreleasepool(|_| unsafe {
         let mut display_name = exec_path.map(basename_label).unwrap_or_default();
+        let mut bundle_id: Option<String> = None;
         let mut ns_icon: *mut AnyObject = std::ptr::null_mut();
 
         if let Some(running_cls) = AnyClass::get(c"NSRunningApplication") {
@@ -282,7 +288,19 @@ fn extract_uncached(pid: u32, exec_path: Option<&str>) -> Option<CachedAppIcon> 
                 if let Some(loc) = nsstring_to_rust(msg_send![app, localizedName]) {
                     display_name = loc;
                 }
+                bundle_id = nsstring_to_rust(msg_send![app, bundleIdentifier]);
                 ns_icon = msg_send![app, icon];
+            }
+        }
+
+        if bundle_id.is_none()
+            && let Some(bundle_root) = exec_path.and_then(app_bundle_root)
+            && let Some(bundle_cls) = AnyClass::get(c"NSBundle")
+        {
+            let ns_path = NSString::from_str(bundle_root);
+            let bundle: *mut AnyObject = msg_send![bundle_cls, bundleWithPath: &*ns_path];
+            if !bundle.is_null() {
+                bundle_id = nsstring_to_rust(msg_send![bundle, bundleIdentifier]);
             }
         }
 
@@ -305,6 +323,7 @@ fn extract_uncached(pid: u32, exec_path: Option<&str>) -> Option<CachedAppIcon> 
             badge,
             png,
             display_name,
+            bundle_id,
         })
     })
 }

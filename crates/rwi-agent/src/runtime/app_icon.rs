@@ -21,30 +21,40 @@ fn valid_hex_id(id: &str) -> bool {
     id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn lookup_icon(args: &IconArgs) -> Option<(String, String, [u32; 2], Vec<u8>)> {
+struct ResolvedIcon {
+    id: String,
+    label: String,
+    bundle_id: Option<String>,
+    size: [u32; 2],
+    png: Vec<u8>,
+}
+
+fn lookup_icon(args: &IconArgs) -> Option<ResolvedIcon> {
     #[cfg(target_os = "macos")]
     {
         if let Some(id) = args.icon_id.as_deref()
             && valid_hex_id(id)
             && let Some(ic) = rwi_macos::app_icon::app_icon_by_id(id)
         {
-            return Some((
-                ic.badge.icon_id.clone(),
-                ic.display_name.clone(),
-                [ic.badge.width, ic.badge.height],
-                ic.png.clone(),
-            ));
+            return Some(ResolvedIcon {
+                id: ic.badge.icon_id.clone(),
+                label: ic.display_name.clone(),
+                bundle_id: ic.bundle_id.clone(),
+                size: [ic.badge.width, ic.badge.height],
+                png: ic.png.clone(),
+            });
         }
         if let Some(pid) = args.pid
             && pid > 0
             && let Some(ic) = rwi_macos::app_icon::app_icon_for_pid(pid)
         {
-            return Some((
-                ic.badge.icon_id.clone(),
-                ic.display_name.clone(),
-                [ic.badge.width, ic.badge.height],
-                ic.png.clone(),
-            ));
+            return Some(ResolvedIcon {
+                id: ic.badge.icon_id.clone(),
+                label: ic.display_name.clone(),
+                bundle_id: ic.bundle_id.clone(),
+                size: [ic.badge.width, ic.badge.height],
+                png: ic.png.clone(),
+            });
         }
     }
     #[cfg(windows)]
@@ -53,12 +63,13 @@ fn lookup_icon(args: &IconArgs) -> Option<(String, String, [u32; 2], Vec<u8>)> {
             && valid_hex_id(id)
             && let Some(ic) = rwi_windows::app_icon::app_icon_by_id(id)
         {
-            return Some((
-                ic.badge.icon_id.clone(),
-                ic.display_name.clone(),
-                [ic.badge.width, ic.badge.height],
-                ic.png.clone(),
-            ));
+            return Some(ResolvedIcon {
+                id: ic.badge.icon_id.clone(),
+                label: ic.display_name.clone(),
+                bundle_id: None,
+                size: [ic.badge.width, ic.badge.height],
+                png: ic.png.clone(),
+            });
         }
         if (args.pid.unwrap_or(0) > 0 || args.hwnd.unwrap_or(0) != 0)
             && let Some(ic) = rwi_windows::app_icon::app_icon_for_window(
@@ -66,12 +77,13 @@ fn lookup_icon(args: &IconArgs) -> Option<(String, String, [u32; 2], Vec<u8>)> {
                 args.pid.unwrap_or(0),
             )
         {
-            return Some((
-                ic.badge.icon_id.clone(),
-                ic.display_name.clone(),
-                [ic.badge.width, ic.badge.height],
-                ic.png.clone(),
-            ));
+            return Some(ResolvedIcon {
+                id: ic.badge.icon_id.clone(),
+                label: ic.display_name.clone(),
+                bundle_id: None,
+                size: [ic.badge.width, ic.badge.height],
+                png: ic.png.clone(),
+            });
         }
     }
     let _ = args;
@@ -107,20 +119,24 @@ impl Runtime {
             );
         }
         match tokio::task::spawn_blocking(move || lookup_icon(&args)).await {
-            Ok(Some((id, label, size, png))) if png.len() <= MAX_ICON_BYTES => {
+            Ok(Some(icon)) if icon.png.len() <= MAX_ICON_BYTES => {
+                let mut app_icon = json!({
+                    "id": icon.id,
+                    "label": icon.label,
+                    "uri": format!("rwi://icon/{}", icon.id),
+                    "size": icon.size,
+                    "mime": "image/png",
+                    "bytes": icon.png.len(),
+                    "base64": STANDARD.encode(&icon.png),
+                });
+                if let Some(bundle_id) = icon.bundle_id {
+                    app_icon["bundle_id"] = json!(bundle_id);
+                }
                 DeviceResult::value(json!({
                     "result_kind": "app_icon_thumbnail",
                     "capture_on_read": false,
                     "input_sent": false,
-                    "app_icon": {
-                        "id": id,
-                        "label": label,
-                        "uri": format!("rwi://icon/{id}"),
-                        "size": size,
-                        "mime": "image/png",
-                        "bytes": png.len(),
-                        "base64": STANDARD.encode(&png),
-                    }
+                    "app_icon": app_icon,
                 }))
             }
             Ok(_) => DeviceResult::error(

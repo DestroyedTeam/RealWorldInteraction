@@ -22,6 +22,7 @@ mod progress;
 mod repl;
 mod routing;
 mod shutdown;
+mod tool_surface;
 mod tools;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, model::*, service::RequestContext};
 use rwi_core::device::{self, Call, DeviceResult, Request};
@@ -54,6 +55,7 @@ struct Gateway {
     presentation: Arc<Mutex<presentation::Presentation>>,
     repl: Arc<repl::Repl>,
     presence: Arc<presence::Views>,
+    tool_surface: Arc<Mutex<tool_surface::Registry>>,
     saw_pre_init_probe: Arc<std::sync::atomic::AtomicBool>,
     instance: String,
 }
@@ -94,6 +96,7 @@ impl Gateway {
             presentation: Arc::new(Mutex::new(presentation::Presentation::default())),
             repl: Arc::new(repl::Repl::default()),
             presence: Arc::new(presence::Views::default()),
+            tool_surface: Arc::new(Mutex::new(tool_surface::Registry::default())),
             saw_pre_init_probe: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             instance: uuid::Uuid::new_v4().simple().to_string(),
         }
@@ -508,7 +511,7 @@ impl Gateway {
             portable_numbers(&mut result.data);
             self.annotate_app_icons(&p.name, &args, &mut result);
             let text = presentation::snapshot_summary::project(snapshot_summary, &result);
-            return Ok(mcp_result_with_text_projection(result, text));
+            return Ok(self.finish_tool_reply(&p.name, &args, result, text).await);
         }
         let args = Value::Object(p.arguments.unwrap_or_default());
         let mut result = self.invoke(&p.name, args.clone(), Some(context)).await;
@@ -533,7 +536,9 @@ impl Gateway {
                 text_projection = cache.targets_text_for(&result, mode);
             }
         }
-        Ok(mcp_result_with_text_projection(result, text_projection))
+        Ok(self
+            .finish_tool_reply(&p.name, &args, result, text_projection)
+            .await)
     }
 }
 pub fn run(path: Option<&Path>) -> io::Result<()> {
