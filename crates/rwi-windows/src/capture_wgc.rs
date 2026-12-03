@@ -335,5 +335,14 @@ fn convert_or_crop_wgc_bgra(
         };
         return crop_bgra_window_to_rgb(synth_win, synth_crop, bgra).map_err(|e| e.code);
     }
+    if tex_w > 0 && tex_h > 0 {
+        return crate::capture_policy::scale_and_crop_bgra_to_rgb(
+            [tex_w, tex_h],
+            win_rect,
+            crop_rect,
+            bgra,
+        )
+        .map_err(|e| e.code);
+    }
     Err("wgc_dimension_smaller_than_crop".into())
 }

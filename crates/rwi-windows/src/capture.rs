@@ -1,7 +1,10 @@
 //! Visible desktop BitBlt plus PrintWindow(PW_RENDERFULLCONTENT) for occluded
 //! background windows. Never restores, activates, resizes or injects OS input.
 use crate::{
-    capture_policy::{crop_bgra_window_to_rgb, is_mostly_black_rgb, occlusion_probe_points},
+    capture_policy::{
+        crop_bgra_window_to_rgb, is_dpi_virtualized_window, is_mostly_black_rgb,
+        occlusion_probe_points,
+    },
     desktop::{api, window_id},
     popup_policy::{
         PopupStyleFacts, WS_EX_TOOLWINDOW_MASK, WS_EX_TOPMOST_MASK, WS_POPUP_MASK,
@@ -20,9 +23,15 @@ use windows::{
         Foundation::{HWND, POINT},
         Graphics::Gdi::*,
         Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
-        UI::WindowsAndMessaging::{
-            FindWindowExW, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetWindow,
-            GetWindowDisplayAffinity, GetWindowLongPtrW, WindowFromPoint,
+        UI::{
+            HiDpi::{
+                GetAwarenessFromDpiAwarenessContext, GetDpiForMonitor, GetDpiForWindow,
+                GetWindowDpiAwarenessContext, MDT_EFFECTIVE_DPI,
+            },
+            WindowsAndMessaging::{
+                FindWindowExW, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetWindow,
+                GetWindowDisplayAffinity, GetWindowLongPtrW, WindowFromPoint,
+            },
         },
     },
     core::PCWSTR,
@@ -296,6 +305,19 @@ pub(crate) fn capture_window(
     Ok((png, timing, backend, print_window_fallback_reason))
 }
 
+fn dpi_virtualized_window(w: HWND) -> bool {
+    let awareness = unsafe { GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(w)) };
+    let win_dpi = unsafe { GetDpiForWindow(w) };
+    let mon = unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) };
+    let (mut mx, mut my) = (0u32, 0u32);
+    let mon_dpi = if unsafe { GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut mx, &mut my) }.is_ok() {
+        mx
+    } else {
+        0
+    };
+    is_dpi_virtualized_window(awareness.0, win_dpi, mon_dpi)
+}
+
 pub(crate) fn capture_window_rgb(
     w: HWND,
     window_rect: Option<Rect>,
@@ -304,7 +326,12 @@ pub(crate) fn capture_window_rgb(
     mode: VisualFeedbackMode,
 ) -> Result<RawCapture> {
     if occluded && let Some(win_rect) = window_rect {
-        match print_window_rgb(w, win_rect, crop_rect, mode) {
+        let pw_attempt = if dpi_virtualized_window(w) {
+            Err("print_window_skipped_dpi_virtualized".to_owned())
+        } else {
+            print_window_rgb(w, win_rect, crop_rect, mode)
+        };
+        match pw_attempt {
             Ok(raw) => return Ok(raw),
             Err(pw_reason) => {
                 match crate::capture_wgc::capture_hwnd_rgb(w, win_rect, crop_rect, mode, &pw_reason)

@@ -140,24 +140,47 @@ pub(crate) fn runtime_id_host_hwnd(rid: &[i32]) -> Option<usize> {
     }
 }
 
+/// Result of comparing an observed UIA element `e` against the UIA element
+/// returned by `ElementFromPoint(center)` within the same top-level window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) enum HitMatch {
+    /// `ElementFromPoint` returned `e` itself or a descendant of `e`.
+    Matched,
+    /// `ElementFromPoint` returned a non-desktop ancestor container of `e`
+    /// (for example JavaFX `GlassWndClass` `UIAWindow` or Avalonia parent
+    /// containers whose `ElementProviderFromPoint` does not drill into `e`).
+    AncestorContainer,
+    /// `ElementFromPoint` returned an unrelated element (e.g. sibling overlay/modal).
+    OtherElement,
+    /// Hit-testing was unavailable or timed out before proof completed.
+    Unknown,
+}
+
 /// Resolve element occlusion when `WindowFromPoint` hits the bound top-level
-/// window itself. Same-HWND overlays/modals still report occluded; only proven
-/// DirectComposition XAML Island child-HWND fallthrough under the same unblocked
-/// window clears a false occlusion when UIA reports the control on-screen.
+/// window itself. Same-HWND sibling overlays/modals still report occluded; only
+/// an exact hit, a non-desktop ancestor container fallback (JavaFX/Avalonia), or
+/// proven DirectComposition XAML Island child-HWND fallthrough under the same
+/// unblocked window clears a false occlusion when UIA reports the control on-screen.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn resolve_same_window_occlusion(
-    hit_matched: Option<bool>,
+    hit_match: HitMatch,
     xaml_island_fallthrough: bool,
     window_blocked: bool,
     offscreen: Option<bool>,
     inside_window: bool,
 ) -> Option<bool> {
-    if hit_matched == Some(true)
-        || (xaml_island_fallthrough && !window_blocked && offscreen == Some(false) && inside_window)
-    {
-        Some(false)
-    } else {
-        hit_matched.map(|hit| !hit)
+    let on_screen_unblocked = !window_blocked && offscreen == Some(false) && inside_window;
+    match hit_match {
+        HitMatch::Matched => Some(false),
+        HitMatch::AncestorContainer if on_screen_unblocked => Some(false),
+        HitMatch::OtherElement | HitMatch::Unknown
+            if xaml_island_fallthrough && on_screen_unblocked =>
+        {
+            Some(false)
+        }
+        HitMatch::AncestorContainer | HitMatch::OtherElement => Some(true),
+        HitMatch::Unknown => None,
     }
 }
 
@@ -224,34 +247,80 @@ mod tests {
         assert_eq!(runtime_id_host_hwnd(&[42, 0]), None);
         // Direct hit is never occluded.
         assert_eq!(
-            resolve_same_window_occlusion(Some(true), false, true, Some(true), false),
+            resolve_same_window_occlusion(HitMatch::Matched, false, true, Some(true), false),
             Some(false)
         );
         // Same-window WinUI 3 XAML Island over sibling Win32 HWND clears false occlusion.
         assert_eq!(
-            resolve_same_window_occlusion(Some(false), true, false, Some(false), true),
+            resolve_same_window_occlusion(HitMatch::OtherElement, true, false, Some(false), true),
             Some(false)
         );
         assert_eq!(
-            resolve_same_window_occlusion(None, true, false, Some(false), true),
+            resolve_same_window_occlusion(HitMatch::Unknown, true, false, Some(false), true),
             Some(false)
+        );
+        // Ancestor container ElementFromPoint (e.g. JavaFX GlassWndClass / Avalonia TextBlock)
+        // clears false occlusion only when window is unblocked, on-screen, and inside bounds.
+        assert_eq!(
+            resolve_same_window_occlusion(
+                HitMatch::AncestorContainer,
+                false,
+                false,
+                Some(false),
+                true
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            resolve_same_window_occlusion(
+                HitMatch::AncestorContainer,
+                false,
+                true,
+                Some(false),
+                true
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            resolve_same_window_occlusion(
+                HitMatch::AncestorContainer,
+                false,
+                false,
+                Some(true),
+                true
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            resolve_same_window_occlusion(
+                HitMatch::AncestorContainer,
+                false,
+                false,
+                Some(false),
+                false
+            ),
+            Some(true)
         );
         // Blocked window, offscreen control, outside bounds, or non-island same-HWND overlay stay occluded.
         assert_eq!(
-            resolve_same_window_occlusion(Some(false), true, true, Some(false), true),
+            resolve_same_window_occlusion(HitMatch::OtherElement, true, true, Some(false), true),
             Some(true)
         );
         assert_eq!(
-            resolve_same_window_occlusion(Some(false), true, false, Some(true), true),
+            resolve_same_window_occlusion(HitMatch::OtherElement, true, false, Some(true), true),
             Some(true)
         );
         assert_eq!(
-            resolve_same_window_occlusion(Some(false), true, false, Some(false), false),
+            resolve_same_window_occlusion(HitMatch::OtherElement, true, false, Some(false), false),
             Some(true)
         );
         assert_eq!(
-            resolve_same_window_occlusion(Some(false), false, false, Some(false), true),
+            resolve_same_window_occlusion(HitMatch::OtherElement, false, false, Some(false), true),
             Some(true)
+        );
+        assert_eq!(
+            resolve_same_window_occlusion(HitMatch::Unknown, false, false, Some(false), true),
+            None
         );
     }
 }
