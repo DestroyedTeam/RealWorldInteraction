@@ -1,0 +1,803 @@
+{
+  "w_hud": {
+    "drag_receipt": {
+      "deduplicated": false,
+      "details_ref": "13ec9139b4194d448daa24e870774c46",
+      "dispatch": "returned",
+      "frame": "b9a19e8e-aa65-466e-8a43-80bfc6247c8b",
+      "goal_verified": false,
+      "input_domain_fenced": false,
+      "operation_ref": {
+        "agent_instance": "e76b80f8-5b9e-489f-bffe-f9aee54768a0",
+        "context_generation": "a600093e-f4d6-4a7b-8550-ae459b7461c1",
+        "device_id": "win11-vm",
+        "execution_nonce": "c:db71ed7c-2441-4e99-8881-f653d0ef00ba",
+        "ref_version": 1
+      },
+      "replay": "forbidden",
+      "request_id": "v21-hud-drag-1796240704",
+      "scope": {
+        "element": null,
+        "pid": 7040,
+        "window": "hwnd:2b0416"
+      },
+      "system_accepted": true
+    },
+    "dwell_telemetry": {
+      "active_highlight_ms": 800,
+      "anchor": {
+        "dpi": 192,
+        "point": [
+          1501,
+          998
+        ]
+      },
+      "capture_state": {
+        "active_suspensions": 0,
+        "applied_revision": 28,
+        "error": null,
+        "measurement": "presenter model/last native submission, not proof of visible pixels or display latency",
+        "presenter": "running",
+        "resource_release_uncertain": false,
+        "revision": 28,
+        "visibility_known": true,
+        "visible": true
+      },
+      "capture_suspensions": 6,
+      "continuous_expression": true,
+      "coordinates_badge": true,
+      "design_scope": "user-approved development build; not formal UIOS acceptance",
+      "dpi_cap": 288,
+      "dwell_ms": 3200,
+      "error": null,
+      "expression": {
+        "angle": 0.0,
+        "animating": true,
+        "light": 0.85,
+        "phase": "pointer",
+        "pressure": 0.7053750291761799,
+        "scale_x": 0.9576774982494292,
+        "scale_y": 0.9788387491247146
+      },
+      "fade_ms": 450,
+      "grounding_capture": "presenter hidden with acknowledgement during GDI copy; feedback is not included in grounding PNG",
+      "idle_marker": true,
+      "implemented": true,
+      "initialized_from_service": true,
+      "input_injection": false,
+      "keyboard_feedback": false,
+      "label_font": "Segoe UI native GDI",
+      "last_coordinates": [
+        1501,
+        998
+      ],
+      "last_raster_ms": 12.767959,
+      "lifetime": "agent_service",
+      "max_raster_ms": 18.2025,
+      "mode": "device_native_a1_diamond",
+      "phase": "pointer",
+      "position_filter": false,
+      "position_retention": "agent_lifetime; restart seeds the current OS cursor without moving it",
+      "preferences": {
+        "animate": true,
+        "animation_setting_known": true,
+        "contrast_setting_known": true,
+        "theme": "light"
+      },
+      "raster_logical_size": 160,
+      "render_submissions": 32,
+      "settle_ms": 180.0,
+      "started": true,
+      "stopped": false,
+      "updates_requested": 15,
+      "visible": true,
+      "visual_latency_attested": false
+    },
+    "explicit_center_feedback": {
+      "active_highlight_ms": 800,
+      "anchor": {
+        "dpi": 192,
+        "point": [
+          1501,
+          998
+        ]
+      },
+      "capture_state": {
+        "active_suspensions": 0,
+        "applied_revision": 29,
+        "error": null,
+        "measurement": "presenter model/last native submission, not proof of visible pixels or display latency",
+        "presenter": "running",
+        "resource_release_uncertain": false,
+        "revision": 29,
+        "visibility_known": true,
+        "visible": true
+      },
+      "capture_suspensions": 6,
+      "continuous_expression": true,
+      "coordinates_badge": true,
+      "correlation_id": null,
+      "design_scope": "user-approved development build; not formal UIOS acceptance",
+      "device_call_wall": {
+        "cpu_measured": false,
+        "elapsed_us": 6308,
+        "scope": "executor_call"
+      },
+      "dpi_cap": 288,
+      "dwell_ms": 3200,
+      "error": null,
+      "expression": {
+        "angle": -2.570325036937024,
+        "animating": true,
+        "light": 0.9899646786725242,
+        "phase": "pointer",
+        "pressure": 0.22032809446118573,
+        "scale_x": 1.106750038908778,
+        "scale_y": 0.9534002489740148
+      },
+      "fade_ms": 450,
+      "grounding_capture": "presenter hidden with acknowledgement during GDI copy; feedback is not included in grounding PNG",
+      "idle_marker": true,
+      "implemented": true,
+      "initialized_from_service": true,
+      "input_domain_fenced": false,
+      "input_injection": false,
+      "keyboard_feedback": false,
+      "label_font": "Segoe UI native GDI",
+      "last_coordinates": [
+        1501,
+        998
+      ],
+      "last_raster_ms": 5.670332999999999,
+      "lifetime": "agent_service",
+      "max_raster_ms": 18.2025,
+      "mode": "device_native_a1_diamond",
+      "native_dispatch_entered": false,
+      "operation": {
+        "cancel_requested": false,
+        "finish_requested": true,
+        "native_call_depth": 0,
+        "native_call_pending": false,
+        "phase": "finished",
+        "resource_release_uncertain": false,
+        "resources_released": true,
+        "stage": "finished",
+        "strong_native_preemption": false,
+        "terminal": true
+      },
+      "operation_ref": {
+        "agent_instance": "e76b80f8-5b9e-489f-bffe-f9aee54768a0",
+        "context_generation": "a600093e-f4d6-4a7b-8550-ae459b7461c1",
+        "device_id": "win11-vm",
+        "execution_nonce": "e:ca4639cc-396d-47b3-aa4b-5d4806350d78",
+        "ref_version": 1
+      },
+      "phase": "pointer",
+      "position_filter": false,
+      "position_retention": "agent_lifetime; restart seeds the current OS cursor without moving it",
+      "preferences": {
+        "animate": true,
+        "animation_setting_known": true,
+        "contrast_setting_known": true,
+        "theme": "light"
+      },
+      "raster_logical_size": 160,
+      "render_submissions": 33,
+      "settle_ms": 180.0,
+      "started": true,
+      "stopped": false,
+      "updates_requested": 16,
+      "visible": true,
+      "visual_latency_attested": false
+    },
+    "explicit_edge_feedback": {
+      "active_highlight_ms": 800,
+      "anchor": {
+        "dpi": 192,
+        "point": [
+          2047,
+          1113
+        ]
+      },
+      "capture_state": {
+        "active_suspensions": 0,
+        "applied_revision": 30,
+        "error": null,
+        "measurement": "presenter model/last native submission, not proof of visible pixels or display latency",
+        "presenter": "running",
+        "resource_release_uncertain": false,
+        "revision": 30,
+        "visibility_known": true,
+        "visible": true
+      },
+      "capture_suspensions": 6,
+      "continuous_expression": true,
+      "coordinates_badge": true,
+      "correlation_id": null,
+      "design_scope": "user-approved development build; not formal UIOS acceptance",
+      "device_call_wall": {
+        "cpu_measured": false,
+        "elapsed_us": 6439,
+        "scope": "executor_call"
+      },
+      "dpi_cap": 288,
+      "dwell_ms": 3200,
+      "error": null,
+      "expression": {
+        "angle": 0.0,
+        "animating": false,
+        "light": 0.85,
+        "phase": "idle",
+        "pressure": 0.0,
+        "scale_x": 1.0,
+        "scale_y": 1.0
+      },
+      "fade_ms": 450,
+      "grounding_capture": "presenter hidden with acknowledgement during GDI copy; feedback is not included in grounding PNG",
+      "idle_marker": true,
+      "implemented": true,
+      "initialized_from_service": true,
+      "input_domain_fenced": false,
+      "input_injection": false,
+      "keyboard_feedback": false,
+      "label_font": "Segoe UI native GDI",
+      "last_coordinates": [
+        2047,
+        1113
+      ],
+      "last_raster_ms": 5.534667,
+      "lifetime": "agent_service",
+      "max_raster_ms": 18.2025,
+      "mode": "device_native_a1_diamond",
+      "native_dispatch_entered": false,
+      "operation": {
+        "cancel_requested": false,
+        "finish_requested": true,
+        "native_call_depth": 0,
+        "native_call_pending": false,
+        "phase": "finished",
+        "resource_release_uncertain": false,
+        "resources_released": true,
+        "stage": "finished",
+        "strong_native_preemption": false,
+        "terminal": true
+      },
+      "operation_ref": {
+        "agent_instance": "e76b80f8-5b9e-489f-bffe-f9aee54768a0",
+        "context_generation": "a600093e-f4d6-4a7b-8550-ae459b7461c1",
+        "device_id": "win11-vm",
+        "execution_nonce": "f:279ec418-7a41-430a-a1a8-caf436b12242",
+        "ref_version": 1
+      },
+      "phase": "idle",
+      "position_filter": false,
+      "position_retention": "agent_lifetime; restart seeds the current OS cursor without moving it",
+      "preferences": {
+        "animate": true,
+        "animation_setting_known": true,
+        "contrast_setting_known": true,
+        "theme": "light"
+      },
+      "raster_logical_size": 160,
+      "render_submissions": 40,
+      "settle_ms": 180.0,
+      "started": true,
+      "stopped": false,
+      "updates_requested": 17,
+      "visible": true,
+      "visual_latency_attested": false
+    },
+    "desktop_center_png": {
+      "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-hud-desktop-center.png",
+      "size": [
+        4096,
+        2228
+      ],
+      "bytes": 6846485
+    },
+    "zoom_crop_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-hud-zoom-crop.png",
+    "desktop_edge_png": {
+      "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-hud-desktop-edge-flip.png",
+      "size": [
+        4096,
+        2228
+      ],
+      "bytes": 6849313
+    }
+  },
+  "w_coop": {
+    "session_a_claim": {
+      "contended": false,
+      "correlation_id": null,
+      "device_call_wall": {
+        "cpu_measured": false,
+        "elapsed_us": 1209,
+        "scope": "executor_call"
+      },
+      "input_domain_fenced": false,
+      "lease": "930903b2-ce50-4b8c-92ed-59c41c024eaf",
+      "native_dispatch_entered": false,
+      "operation": {
+        "cancel_requested": false,
+        "finish_requested": true,
+        "native_call_depth": 0,
+        "native_call_pending": false,
+        "phase": "finished",
+        "resource_release_uncertain": false,
+        "resources_released": true,
+        "stage": "finished",
+        "strong_native_preemption": false,
+        "terminal": true
+      },
+      "operation_ref": {
+        "agent_instance": "e76b80f8-5b9e-489f-bffe-f9aee54768a0",
+        "context_generation": "a600093e-f4d6-4a7b-8550-ae459b7461c1",
+        "device_id": "win11-vm",
+        "execution_nonce": "11:3a16262e-0217-4e31-8d1f-11c724f3d545",
+        "ref_version": 1
+      },
+      "previous_holder": null,
+      "ttl_ms": 12000,
+      "waited_ms": 1
+    },
+    "session_c_wait0_refusal": {
+      "is_error": true,
+      "data": {
+        "code": "desktop_busy",
+        "correlation_id": null,
+        "device_call_wall": {
+          "cpu_measured": false,
+          "elapsed_us": 6324,
+          "scope": "executor_call"
+        },
+        "diagnostic": {
+          "contended_with": "cooperating_rwi_session",
+          "cross_process": true,
+          "holder": {
+            "acquired_unix_ms": 1796240730222,
+            "expires_unix_ms": 1796240742222,
+            "holder": "session-A-primary-painter",
+            "pid": 8320,
+            "target": "win11-vm:e76b80f8-5b9e-489f-bffe-f9aee54768a0:a600093e-f4d6-4a7b-8550-ae459b7461c1",
+            "ttl_ms": 12000
+          },
+          "queue_depth": 0,
+          "recommended_next": "Another cooperating RWI session owns this desktop (distinct from physical human input). Wait for its turn or pass wait_ms (up to 30000) on computer.claim to queue politely.",
+          "remaining_ms": 11991,
+          "waited_ms": 6
+        },
+        "goal_verified": false,
+        "input_domain_fenced": false,
+        "message": "Another cooperating RWI session (pid=8320, target=win11-vm:e76b80f8-5b9e-489f-bffe-f9aee54768a0:a600093e-f4d6-4a7b-8550-ae459b7461c1, holder=session-A-primary-painter) owns this desktop (~11991ms remaining); wait for its turn or pass wait_ms on computer.claim.",
+        "native_dispatch_entered": false,
+        "operation": {
+          "cancel_requested": false,
+          "finish_requested": true,
+          "native_call_depth": 0,
+          "native_call_pending": false,
+          "phase": "finished",
+          "resource_release_uncertain": false,
+          "resources_released": true,
+          "stage": "finished",
+          "strong_native_preemption": false,
+          "terminal": true
+        },
+        "operation_ref": {
+          "agent_instance": "e76b80f8-5b9e-489f-bffe-f9aee54768a0",
+          "context_generation": "107f3872-5a79-417b-a342-6ab8dbbfa2d9",
+          "device_id": "win11-vm",
+          "execution_nonce": "1:3d68c58c-21c5-4b0f-97c1-33e3cd368e66",
+          "ref_version": 1
+        }
+      }
+    },
+    "session_b_fifo_queued_claim": {
+      "wall_ms": 1832.3,
+      "claim_reply": {
+        "is_error": false,
+        "data": {
+          "contended": true,
+          "correlation_id": null,
+          "device_call_wall": {
+            "cpu_measured": false,
+            "elapsed_us": 1826077,
+            "scope": "executor_call"
+          },
+          "input_domain_fenced": false,
+          "lease": "b8ba5f3d-8571-42b7-bc12-1192b19eac96",
+          "native_dispatch_entered": false,
+          "operation": {
+            "cancel_requested": false,
+            "finish_requested": true,
+            "native_call_depth": 0,
+            "native_call_pending": false,
+            "phase": "finished",
+            "resource_release_uncertain": false,
+            "resources_released": true,
+            "stage": "finished",
+            "strong_native_preemption": false,
+            "terminal": true
+          },
+          "operation_ref": {
+            "agent_instance": "e76b80f8-5b9e-489f-bffe-f9aee54768a0",
+            "context_generation": "aece8b1c-0725-4cf9-a68d-69e9ae711bec",
+            "device_id": "win11-vm",
+            "execution_nonce": "3:3d004607-b490-4d48-9066-39298b856777",
+            "ref_version": 1
+          },
+          "previous_holder": {
+            "acquired_unix_ms": 1796240730222,
+            "expires_unix_ms": 1796240742222,
+            "holder": "session-A-primary-painter",
+            "pid": 8320,
+            "target": "win11-vm:e76b80f8-5b9e-489f-bffe-f9aee54768a0:a600093e-f4d6-4a7b-8550-ae459b7461c1",
+            "ttl_ms": 12000
+          },
+          "ttl_ms": 10000,
+          "waited_ms": 1825
+        }
+      }
+    },
+    "session_a_release": {
+      "correlation_id": null,
+      "device_call_wall": {
+        "cpu_measured": false,
+        "elapsed_us": 1600,
+        "scope": "executor_call"
+      },
+      "input_domain_fenced": false,
+      "native_dispatch_entered": false,
+      "operation": {
+        "cancel_requested": false,
+        "finish_requested": true,
+        "native_call_depth": 0,
+        "native_call_pending": false,
+        "phase": "finished",
+        "resource_release_uncertain": false,
+        "resources_released": true,
+        "stage": "finished",
+        "strong_native_preemption": false,
+        "terminal": true
+      },
+      "operation_ref": {
+        "agent_instance": "e76b80f8-5b9e-489f-bffe-f9aee54768a0",
+        "context_generation": "a600093e-f4d6-4a7b-8550-ae459b7461c1",
+        "device_id": "win11-vm",
+        "execution_nonce": "12:3ac3b9ec-40fb-44b0-ad59-2523f1348a55",
+        "ref_version": 1
+      },
+      "released": true
+    },
+    "concurrent_convenience_drags": {
+      "session_a_drag": {
+        "is_error": false,
+        "dispatch": "returned"
+      },
+      "session_b_drag": {
+        "is_error": true,
+        "dispatch": null
+      }
+    },
+    "dual_session_paint_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-coop-dual-session-paint.png"
+  },
+  "w_int": {
+    "app_interruption_snapshot_top": {
+      "window_occluded": true,
+      "occluding_windows": [
+        {
+          "bounds": [
+            791,
+            320,
+            738,
+            1003
+          ],
+          "class": "ApplicationFrameWindow",
+          "interruption_class": "ordinary_app_interruption",
+          "overlap_bounds": [
+            791,
+            320,
+            738,
+            1003
+          ],
+          "overlap_ratio": 0.1741,
+          "owned_by_target": false,
+          "pid": 11972,
+          "recommended_action": "inspect_dismiss_or_reclaim_foreground",
+          "requires_human_action": false,
+          "system_modal_likely": false,
+          "title": "Calculator",
+          "topmost": true,
+          "window": "hwnd:c1041a"
+        }
+      ],
+      "interruption": {
+        "primary_class": "ordinary_app_interruption",
+        "recommended_action": "inspect_dismiss_or_reclaim_foreground",
+        "requires_human_action": false,
+        "top_interrupter": {
+          "bounds": [
+            791,
+            320,
+            738,
+            1003
+          ],
+          "class": "ApplicationFrameWindow",
+          "interruption_class": "ordinary_app_interruption",
+          "overlap_bounds": [
+            791,
+            320,
+            738,
+            1003
+          ],
+          "overlap_ratio": 0.1741,
+          "owned_by_target": false,
+          "pid": 11972,
+          "recommended_action": "inspect_dismiss_or_reclaim_foreground",
+          "requires_human_action": false,
+          "system_modal_likely": false,
+          "title": "Calculator",
+          "topmost": true,
+          "window": "hwnd:c1041a"
+        }
+      }
+    },
+    "app_interruption_desktop_png": {
+      "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-int-1-app-interruption-desktop.png",
+      "size": [
+        4096,
+        2228
+      ],
+      "bytes": 6718613
+    },
+    "reclaim_bring_to_front": {
+      "is_error": false,
+      "data": {
+        "activation": {
+          "after_foreground": {
+            "native_epoch": "56bd6c6f425da2570a0a326f1c8d478f01a48f947ce2a9af81a11d901d88f96f",
+            "pid": 7040,
+            "process_start": "7040:134407143115404659",
+            "window": "hwnd:2b0416"
+          },
+          "before_foreground": {
+            "native_epoch": "ef7d86bbcf408ead34af52d21d99d47cae2ca1146b891bea138da085b0217018",
+            "pid": 11972,
+            "process_start": "11972:134344284801905239",
+            "window": "hwnd:c1041a"
+          },
+          "coverage": "sampled_native_identity; not continuous human-input attestation",
+          "foreground": {
+            "native_epoch": "56bd6c6f425da2570a0a326f1c8d478f01a48f947ce2a9af81a11d901d88f96f",
+            "pid": 7040,
+            "process_start": "7040:134407143115404659",
+            "window": "hwnd:2b0416"
+          },
+          "foreground_lock_attached": false,
+          "goal_verified": false,
+          "input_authority_granted": false,
+          "native_requests": 1,
+          "route": "win32_SetForegroundWindow_once; no synthetic keystroke or style hack",
+          "set_foreground_returned": true,
+          "state": "foreground_observed"
+        },
+        "deduplicated": false,
+        "details_ref": "c64116a893a24422becfdbd53984e2a6",
+        "dispatch": "returned",
+        "frame": "4d044879-2de6-4127-bba5-381242fa9164",
+        "goal_verified": false,
+        "input_domain_fenced": false,
+        "operation_ref": {
+          "agent_instance": "e76b80f8-5b9e-489f-bffe-f9aee54768a0",
+          "context_generation": "a600093e-f4d6-4a7b-8550-ae459b7461c1",
+          "device_id": "win11-vm",
+          "execution_nonce": "1d:bc1e2e7e-502f-454d-8efb-e7c7a764702e",
+          "ref_version": 1
+        },
+        "replay": "forbidden",
+        "request_id": "v21-int-btf-1796240704",
+        "scope": {
+          "element": null,
+          "pid": 7040,
+          "window": "hwnd:2b0416"
+        },
+        "system_accepted": null
+      }
+    },
+    "os_dialog_snapshot_top": {
+      "window_occluded": true,
+      "system_modal_present": true,
+      "occluding_windows": [
+        {
+          "bounds": [
+            817,
+            364,
+            1898,
+            1031
+          ],
+          "class": "#32770",
+          "interruption_class": "dismissible_os_dialog",
+          "overlap_bounds": [
+            817,
+            364,
+            1892,
+            1031
+          ],
+          "overlap_ratio": 0.4589,
+          "owned_by_target": true,
+          "pid": 7040,
+          "recommended_action": "inspect_or_dismiss_dialog",
+          "requires_human_action": false,
+          "system_modal_likely": true,
+          "title": "Save as",
+          "topmost": true,
+          "window": "hwnd:46058c"
+        }
+      ],
+      "interruption": {
+        "primary_class": "dismissible_os_dialog",
+        "recommended_action": "inspect_or_dismiss_dialog",
+        "requires_human_action": false,
+        "top_interrupter": {
+          "bounds": [
+            817,
+            364,
+            1898,
+            1031
+          ],
+          "class": "#32770",
+          "interruption_class": "dismissible_os_dialog",
+          "overlap_bounds": [
+            817,
+            364,
+            1892,
+            1031
+          ],
+          "overlap_ratio": 0.4589,
+          "owned_by_target": true,
+          "pid": 7040,
+          "recommended_action": "inspect_or_dismiss_dialog",
+          "requires_human_action": false,
+          "system_modal_likely": true,
+          "title": "Save as",
+          "topmost": true,
+          "window": "hwnd:46058c"
+        }
+      }
+    },
+    "control_channels": {
+      "native_semantic": {
+        "available": true,
+        "capabilities": [
+          "uia_invoke",
+          "uia_toggle",
+          "uia_select",
+          "uia_value",
+          "win32_wm_settext"
+        ],
+        "channel": "windows_uia_and_win32_wm_settext",
+        "foreground_required": false
+      },
+      "synthetic_input": {
+        "available": true,
+        "background_window_scoped": false,
+        "channel": "windows_sendinput_foreground_gated",
+        "foreground_system_available": true
+      }
+    },
+    "os_dialog_desktop_png": {
+      "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-int-2-os-dialog-desktop.png",
+      "size": [
+        4096,
+        2228
+      ],
+      "bytes": 6798972
+    },
+    "recovery_drag": {
+      "is_error": false,
+      "dispatch": "returned"
+    },
+    "recovered_desktop_png": {
+      "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-int-3-recovered-desktop.png",
+      "size": [
+        4096,
+        2228
+      ],
+      "bytes": 6797375
+    }
+  },
+  "w_bg_true": {
+    "fg_initial": {
+      "native_epoch": "688b874f0915ccb33a5b7674d9dde2461cf4e42e3561e8e48db042ca256923cc",
+      "pid": 12120,
+      "process_start": "12120:134407155213417531",
+      "window": "hwnd:5e0302"
+    },
+    "fg_after": {
+      "native_epoch": "688b874f0915ccb33a5b7674d9dde2461cf4e42e3561e8e48db042ca256923cc",
+      "pid": 12120,
+      "process_start": "12120:134407155213417531",
+      "window": "hwnd:5e0302"
+    },
+    "zero_focus_steals_proven": true,
+    "notepad_attach_activated": false,
+    "calc_attach_activated": false,
+    "notepad_occluding_windows": [
+      {
+        "bounds": [
+          331,
+          380,
+          2078,
+          1209
+        ],
+        "class": "MSPaintApp",
+        "interruption_class": "ordinary_app_interruption",
+        "overlap_bounds": [
+          331,
+          380,
+          1139,
+          750
+        ],
+        "overlap_ratio": 0.5952,
+        "owned_by_target": false,
+        "pid": 12120,
+        "recommended_action": "inspect_dismiss_or_reclaim_foreground",
+        "requires_human_action": false,
+        "system_modal_likely": false,
+        "title": "Untitled - Paint",
+        "topmost": true,
+        "window": "hwnd:5e0302"
+      }
+    ],
+    "calc_occluding_windows": [
+      {
+        "bounds": [
+          331,
+          380,
+          2078,
+          1209
+        ],
+        "class": "MSPaintApp",
+        "interruption_class": "ordinary_app_interruption",
+        "overlap_bounds": [
+          1531,
+          380,
+          738,
+          719
+        ],
+        "overlap_ratio": 0.7126,
+        "owned_by_target": false,
+        "pid": 12120,
+        "recommended_action": "inspect_dismiss_or_reclaim_foreground",
+        "requires_human_action": false,
+        "system_modal_likely": false,
+        "title": "Untitled - Paint",
+        "topmost": true,
+        "window": "hwnd:5e0302"
+      }
+    ],
+    "notepad_set_text_error": false,
+    "calculator_display_readback": [
+      "Display is 8,712",
+      "Display controls"
+    ],
+    "guest_desktop_before_png": {
+      "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-bg-true-1-guest-desktop-before.png",
+      "size": [
+        4096,
+        2228
+      ],
+      "bytes": 7257935
+    },
+    "notepad_printwindow_clean_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-bg-true-2-notepad-printwindow-clean.png",
+    "calc_printwindow_clean_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-bg-true-3-calc-printwindow-clean.png",
+    "guest_desktop_after_png": {
+      "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-bg-true-4-guest-desktop-after.png",
+      "size": [
+        4096,
+        2228
+      ],
+      "bytes": 7269384
+    }
+  },
+  "deployed_agent_sha256": "4c33ad18c8ff235cb6ead2dbb5dd741bdffd4f4fe3f2bb201fd9f443da67caf2"
+}

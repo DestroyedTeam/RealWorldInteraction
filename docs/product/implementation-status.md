@@ -1,3 +1,16 @@
+<!-- RWI_V21_WINDOWS_BENCHMARK_2026_12_03 -->
+## Windows 11 ARM64 RWI v2.1 升级、四特性实机验收与 8 路对称多模型基准（2026-12-03，`feat/rwi-windows-arm64-parity`）
+
+- **基线同步与 Windows 专项修复（`e7927dd`）**：合入 RWI v2.1 基线 `49afad6`（统一指针 `(x,y)` HUD 与 `3200ms` 驻留、多会话协作 FIFO 排队租约、3 级中断分类、30s 目录 TTL），并针对 Win11 实机暴露的两处缺口完成修复部署（`rwi-agent.exe` SHA-256 `4c33ad18c8ff235cb6ead2dbb5dd741bdffd4f4fe3f2bb201fd9f443da67caf2`，Session 1，Medium IL `8192`）：
+  1. `crates/rwi-windows/src/capture.rs`、`native/capabilities.rs`、`crates/rwi-mcp/src/gateway/convenience/snapshots.rs`：升级为全 Win32 Z-order 矩形相交遍历并向 `computer.snapshot` 顶层透出 `window_occluded`/`interruption`；
+  2. `crates/rwi-windows/src/uia.rs`、`uia/target.rs`、`uia/observation.rs`：对齐 macOS `scoped_visibility`，将 `element.occluded` 限定为窗口内遮挡（同时保留窗口级 Z-order 遮挡与像素输入前台守卫），打通 `Notepad` 在前台覆盖 `59.52%` 中心点下的零抢焦点 `set_text`。
+- **离线门禁（`e7927dd`）**：`cargo fmt --check`、`tools/check_architecture.py`（0 违规）、macOS 与 `aarch64-pc-windows-msvc` 双目标 `clippy -D warnings`（0 警告）、`cargo test --workspace --locked --offline`（**`1,613 passed, 0 failed, 11 ignored`**）全绿。
+- **RWI v2.1 四特性与 8 路对称实机结果（28 张 PIL 校验截图）**：
+  - **W-HUD / W-COOP / W-INT / W-BG-TRUE 4/4 PASS**：实拍验证 `1501,998` 实时坐标胶囊与边缘翻转；`Session B` FIFO 排队 `1825ms` 接棒与 `Session C` `desktop_busy` 归因；`Calculator`（`ordinary_app_interruption`）与 `#32770`（`dismissible_os_dialog`）自动分类恢复；前景 `Paint` 物理覆盖 `Notepad` `59.52%` 与 `Calculator` `71.26%` 下并行写入与算出 `8,712` 全程 0 抢焦点。
+  - **8 路 Paint `1400×900`「鹈鹕骑单车」+ `#32770` 保存 8/8 PASS**：覆盖 `magpie-codex`（`gpt-6.2-sol` `531.3s`、`gpt-5.6-luna` `522.4s`、`glm-5.4` `805.7s`）、`magpie` Claude Code（`gpt-6-luna` `728.8s`、`gpt-5.6-luna` `579.3s`、`gpt-6.2-astra` `469.9s`、`deepseek-v4-pro` 纯文本零视觉 `979.9s`）、`antigravity`（`claude-opus-5-5` `407.9s` 最快且视觉最佳）。
+  - **Win11 竞品实机探测**：验证本机 `OpenAI.Codex 26.1120.6357.0`（`@oai/sky` v`0.7.26`）受强耦合 Codex Desktop 弹窗门禁拦截且输入自动抢前台、`windows-desktop` 默认禁用且无 UIA 树；并归档 `trycua/cua` `0.66.0` 与其余 CUA 实机盘点。
+- **报告与数据**：[RWI v2.1 Win11 验收报告](../../outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/REPORT.zh-CN.md) · [metrics.json](../../outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/metrics.json) · [v21_feature_evidence.json](../../outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/v21_feature_evidence.json) · [competitor_sky0726_live.json](../../outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/competitor_sky0726_live.json)。
+
 <!-- RWI_V2_DUAL_OS_UNIFIED_BENCHMARK_2026_12_03 -->
 ## 双端统一 RWI v2 升级、Antigravity MCP 兼容修复与全量实机对比验收（2026-12-03，`feat/rwi-core-ux-perf-parity`）
 

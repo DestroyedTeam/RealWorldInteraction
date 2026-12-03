@@ -1,0 +1,135 @@
+{
+  "c1_paint_pelican": {
+    "prepare": {
+      "slug": "competitor-sky0726",
+      "mode": "foreground",
+      "paint_window": {
+        "class": "MSPaintApp",
+        "cloaked": false,
+        "dwm_visible_frame": {
+          "height": 1649,
+          "width": 2578,
+          "x": 131,
+          "y": 70
+        },
+        "enabled": true,
+        "foreground": true,
+        "minimized": false,
+        "native_epoch": "42929c49b7b2fd54a2c57c79d7463f24f9a31701d3313ca04665a961f2590093",
+        "owner_chain": [],
+        "owner_chain_complete": true,
+        "parent": "hwnd:1000c",
+        "pid": 2904,
+        "process_created": "134407361645543313",
+        "rectangle": {
+          "height": 1660,
+          "width": 2600,
+          "x": 120,
+          "y": 70
+        },
+        "title": "blank-competitor-sky0726 - Paint",
+        "title_truncated": false,
+        "visible": true,
+        "window": "hwnd:1c04ec",
+        "window_dpi": 192,
+        "window_dpi_awareness": 2,
+        "z_index": 8
+      },
+      "foreground": {
+        "native_epoch": "42929c49b7b2fd54a2c57c79d7463f24f9a31701d3313ca04665a961f2590093",
+        "pid": 2904,
+        "process_start": "2904:134407361645543313",
+        "window": "hwnd:1c04ec"
+      }
+    },
+    "sky_result": {
+      "package": "OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0",
+      "sky_version": "0.7.26",
+      "api_surface": "Window2ComputerUseClient (@oai/sky)",
+      "has_batch_api": false,
+      "has_multi_point_drag": false,
+      "has_pointer_hud_config": false,
+      "calls": 3,
+      "drag_calls": 0,
+      "color_clicks": 0,
+      "errors": [],
+      "paint_window_initial": {
+        "app": "Microsoft.Paint_8wekyb3d8bbwe!App",
+        "id": 1836268,
+        "title": "blank-competitor-sky0726 - Paint"
+      },
+      "ok": false,
+      "wall_seconds": 3.89,
+      "fatal_error": "Error: Computer Use requires app approval but elicitations are unavailable\n    at file:///C:/Program%20Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/@oai/sky/dist/project/cua/sky_js/src/targets/windows/internal/helper_transport.js:1:4922\n    at Generator.next (<anonymous>)\n    at file:///C:/Program%20Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/@oai/sky/dist/lib/js/oai_js/node_modules/tslib/tslib.es6.js:1:614\n    at new Promise (<anonymous>)\n    at t (file:///C:/Program%20Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/@oai/sky/dist/lib/js/oai_js/node_modules/tslib/tslib.es6.js:1:359)\n    at nt (file:///C:/Program%20Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/@oai/sky/dist/project/cua/sky_js/src/targets/windows/internal/helper_transport.js:1:4690)\n    at V.<anonymous> (file:///C:/Program%20Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/@oai/sky/dist/project/cua/sky_js/src/targets/windows/internal/helper_transport.js:1:9941)\n    at Generator.next (<anonymous>)\n    at i (file:///C:/Program%20Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/@oai/sky/dist/lib/js/oai_js/node_modules/tslib/tslib.es6.js:1:416)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)"
+    },
+    "harvest": {
+      "slug": "competitor-sky0726",
+      "window_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-sky0726-window.png",
+      "canvas_png": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-sky0726-canvas.png",
+      "saved_exists_on_vm": false,
+      "saved_bytes": 0,
+      "paint_title": "blank-competitor-sky0726 - Paint",
+      "window_size": [
+        2578,
+        1649
+      ],
+      "canvas_size": [
+        1400,
+        900
+      ],
+      "canvas_source": "public_fallback"
+    }
+  },
+  "c2_bg_occlusion": {
+    "fg_before": {
+      "window": "hwnd:4404de",
+      "pid": 8164,
+      "title": "",
+      "class": ""
+    },
+    "fg_after": {
+      "window": "hwnd:4404de",
+      "pid": 8164,
+      "title": "",
+      "class": ""
+    },
+    "stole_foreground_focus": false,
+    "sky_result": {
+      "sky_version": "0.7.26",
+      "steps": [],
+      "calc_window": {
+        "app": "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+        "id": 7471874,
+        "title": "Calculator"
+      },
+      "notepad_window": {
+        "app": "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+        "id": 6881392,
+        "title": "sky-bg-probe.txt - Notepad"
+      },
+      "ok": false,
+      "fatal_error": "Error: Computer Use requires app approval but elicitations are unavailable\n    at file:///C:/Program%20Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/@oai/sky/dist/project/cua/sky_js/src/targets/windows/internal/helper_transport.js:1:4922\n    at Generator.next (<anonymous>)\n    at file:///C:/Program%20Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/@oai/sky/dist/lib/js/oai_js/node_modules/tslib/tslib.es6.js:1:614\n    at new Promise (<anonymous>)\n    at t (file:///C:/Program%20Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/@oai/sky/dist/lib/js/oai_js/node_modules/tslib/tslib.es6.js:1:359)\n    at nt (file:///C:/Program%20Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/@oai/sky/dist/project/cua/sky_js/src/targets/windows/internal/helper_transport.js:1:4690)\n    at V.<anonymous> (file:///C:/Program%20Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/@oai/sky/dist/project/cua/sky_js/src/targets/windows/internal/helper_transport.js:1:9941)\n    at Generator.next (<anonymous>)\n    at i (file:///C:/Program%20Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_arm64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/@oai/sky/dist/lib/js/oai_js/node_modules/tslib/tslib.es6.js:1:416)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)"
+    },
+    "desktop_before_png": {
+      "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-sky0726-bg-1-before.png",
+      "size": [
+        4096,
+        2228
+      ],
+      "bytes": 7259041
+    },
+    "desktop_after_png": {
+      "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/competitor-sky0726-bg-2-after.png",
+      "size": [
+        4096,
+        2228
+      ],
+      "bytes": 7259032
+    }
+  },
+  "c3_windows_desktop_api_probe": {
+    "api": "windows-desktop",
+    "ok": false,
+    "error": "The Sky configuration must enable the desktop API"
+  }
+}
