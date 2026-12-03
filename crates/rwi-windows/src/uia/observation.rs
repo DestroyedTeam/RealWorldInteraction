@@ -3,7 +3,8 @@ use super::*;
 use crate::uia_semantics::{
     UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL_INTO_VIEW, UIA_ACTION_SELECT,
     UIA_ACTION_TOGGLE, UIA_DESCRIPTION_TRANSPORT_CHARS, UIA_VALUE_TRANSPORT_CHARS,
-    bounded_transport_text, control_type_role, expand_collapse_label, toggle_state_label,
+    bounded_transport_text, control_type_role, expand_collapse_label,
+    resolve_same_window_occlusion, runtime_id_host_hwnd, toggle_state_label,
 };
 
 fn cached_bool(e: &IUIAutomationElement, prop: UIA_PROPERTY_ID) -> Option<bool> {
@@ -199,14 +200,14 @@ impl<'a> Reader<'a> {
                     f64::from(bounds.x) + f64::from(bounds.width) / 2.,
                     f64::from(bounds.y) + f64::from(bounds.height) / 2.,
                 ];
+                let inside_window = self.window_bounds.is_some_and(|wb| {
+                    point[0] >= f64::from(wb.x)
+                        && point[0] < f64::from(wb.x) + f64::from(wb.width)
+                        && point[1] >= f64::from(wb.y)
+                        && point[1] < f64::from(wb.y) + f64::from(wb.height)
+                });
                 let occluded = match hit_window(point) {
                     Some(h) if h != window_id(w) => {
-                        let inside_window = self.window_bounds.is_some_and(|wb| {
-                            point[0] >= f64::from(wb.x)
-                                && point[0] < f64::from(wb.x) + f64::from(wb.width)
-                                && point[1] >= f64::from(wb.y)
-                                && point[1] < f64::from(wb.y) + f64::from(wb.height)
-                        });
                         if self.window_blocked || offscreen == Some(true) || !inside_window {
                             Some(true)
                         } else if offscreen == Some(false) {
@@ -215,7 +216,32 @@ impl<'a> Reader<'a> {
                             None
                         }
                     }
-                    Some(_) => client.hit_matches(e, point, start)?.map(|hit| !hit),
+                    Some(_) => {
+                        let hit_matched = client.hit_matches(e, point, start)?;
+                        let xaml_island_fallthrough = if hit_matched != Some(true) {
+                            let elem_hwnd = unsafe { e.CachedNativeWindowHandle() }
+                                .ok()
+                                .filter(|h| !h.0.is_null())
+                                .map(|h| HWND(h.0))
+                                .or_else(|| {
+                                    rid.as_deref()
+                                        .and_then(runtime_id_host_hwnd)
+                                        .map(|raw| HWND(raw as *mut std::ffi::c_void))
+                                });
+                            crate::desktop::activity::same_window_xaml_island_fallthrough(
+                                w, point, elem_hwnd,
+                            )
+                        } else {
+                            false
+                        };
+                        resolve_same_window_occlusion(
+                            hit_matched,
+                            xaml_island_fallthrough,
+                            self.window_blocked,
+                            offscreen,
+                            inside_window,
+                        )
+                    }
                     None => None,
                 };
                 let visible = if classification_error.is_some() {

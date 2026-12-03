@@ -104,6 +104,48 @@ pub(crate) fn window_hierarchy_facts(w: HWND, selected: &WindowRecord) -> Value 
     })
 }
 
+/// Detect WinUI 3 / DirectComposition XAML Island child-HWND fallthrough where
+/// legacy `WindowFromPoint` hits a sibling Win32 child HWND (e.g. `RichEditD2DPT`)
+/// under the exact same top-level `root` window while the UIA control belongs to
+/// a visible DirectComposition XAML Island child HWND composited visually above it.
+pub(crate) fn same_window_xaml_island_fallthrough(
+    root: HWND,
+    point: [f64; 2],
+    elem_hwnd: Option<HWND>,
+) -> bool {
+    let Some(elem_hwnd) = elem_hwnd else {
+        return false;
+    };
+    if elem_hwnd.0.is_null()
+        || !point.iter().all(|x| x.is_finite())
+        || !unsafe { IsWindow(Some(elem_hwnd)) }.as_bool()
+        || !unsafe { IsWindowVisible(root) }.as_bool()
+    {
+        return false;
+    }
+    let hit = unsafe {
+        WindowFromPoint(POINT {
+            x: point[0].round() as i32,
+            y: point[1].round() as i32,
+        })
+    };
+    if hit.0.is_null() || hit == elem_hwnd {
+        return false;
+    }
+    if unsafe { GetAncestor(hit, GA_ROOT) } != root
+        || unsafe { GetAncestor(elem_hwnd, GA_ROOT) } != root
+    {
+        return false;
+    }
+    let mut buf = [0u16; 128];
+    let len = unsafe { GetClassNameW(elem_hwnd, &mut buf) } as usize;
+    if len == 0 {
+        return false;
+    }
+    let class = String::from_utf16_lossy(&buf[..len.min(buf.len())]);
+    crate::uia_semantics::is_xaml_island_host_class(&class)
+}
+
 /// Advisory per-process and owned-popup window inventory for `Observation.popups`.
 /// Reports owned dialogs (including cross-process owned dialogs), active modal
 /// popups, menu owners and same-PID visible top-level windows without guessing.
