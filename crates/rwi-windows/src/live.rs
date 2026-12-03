@@ -203,6 +203,7 @@ pub(crate) struct State {
     pub(crate) latest_panel: Option<(Vec<u8>, [u32; 2])>,
     pub(crate) latest_panel_meta: Option<(String, u32, [f64; 4])>,
     pub(crate) completing_panel: Option<(Vec<u8>, [u32; 2])>,
+    pub(crate) completing_frame: Option<Arc<VisualCapture>>,
     pub(crate) completing_since: Option<Instant>,
     pub(crate) export_latest: Option<CachedFrame>,
     pub(crate) metadata: Value,
@@ -287,15 +288,15 @@ impl State {
         );
         self.latest_panel_meta = Some(meta);
         let arc_frame = Arc::new(frame);
+        self.completing_frame = Some(arc_frame.clone());
         self.export_latest = CachedFrame::new(self.generation, self.captured, arc_frame);
+        self.completing_panel = Some((cap.panel_rgb.clone(), cap.panel_size));
         if self.options.host_image_only {
             self.latest_panel = None;
-            self.completing_panel = None;
             self.visible = false;
             self.image_present = false;
             self.window_id = None;
         } else {
-            self.completing_panel = Some((cap.panel_rgb.clone(), cap.panel_size));
             self.latest_panel = Some((cap.panel_rgb, cap.panel_size));
         }
         self.last_error = None;
@@ -320,6 +321,7 @@ impl State {
         self.mode = Mode::Stopped;
         self.completing_since = None;
         self.completing_panel = None;
+        self.completing_frame = None;
         self.source_retry_at = None;
         self.stop_reason = Some(reason.into());
         self.clear();
@@ -376,8 +378,7 @@ impl State {
                 self.clear();
             }
             LiveAction::Complete if self.mode != Mode::Stopped => {
-                if self.options.host_image_only
-                    || self.mode == Mode::Hidden
+                if self.mode == Mode::Hidden
                     || !self.presentation_allowed()
                     || self.completing_panel.is_none()
                 {
@@ -479,6 +480,7 @@ impl Session {
                 latest_panel: None,
                 latest_panel_meta: None,
                 completing_panel: None,
+                completing_frame: None,
                 completing_since: None,
                 export_latest: None,
                 metadata: Value::Null,
