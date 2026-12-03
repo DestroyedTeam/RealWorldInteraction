@@ -41,12 +41,12 @@ fn run_loop(shared: &Arc<Shared>) {
         if state.mode == Mode::Stopped {
             return;
         }
-        if matches!(state.mode, Mode::Paused | Mode::Hidden)
+        if matches!(state.mode, Mode::Paused | Mode::Hidden | Mode::Completing)
             || !state.presentation_allowed()
             || state.native_pending()
             || !state.source_retry_ready(Instant::now())
         {
-            let _ = shared.wake.wait_timeout(state, Duration::from_millis(100));
+            let _ = shared.wake.wait_timeout(state, Duration::from_millis(50));
             continue;
         }
         let (source, additional_sources, generation, options, display) = (
@@ -89,7 +89,12 @@ fn run_loop(shared: &Arc<Shared>) {
         if state.accepts(generation) {
             state.last_capture_ms = Some(start.elapsed().as_millis());
             match capture {
-                Ok(frame) => state.capture_succeeded(frame),
+                Ok(mut frame) => {
+                    if let Some(decorated) = hud_render::decorate_live_capture(&frame, None) {
+                        frame.png = decorated;
+                    }
+                    state.capture_succeeded(frame);
+                }
                 Err(error) => state.capture_failed(error),
             }
         }

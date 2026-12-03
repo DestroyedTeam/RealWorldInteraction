@@ -2,6 +2,7 @@
 //! presenter renders from this crate so the marker cannot drift between them.
 //! Nothing here dispatches input or reads a cursor position.
 pub mod coords;
+pub mod live_hud;
 pub mod material;
 pub mod motion;
 

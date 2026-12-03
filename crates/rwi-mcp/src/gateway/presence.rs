@@ -202,7 +202,10 @@ impl Gateway {
             Err(e) => return err("invalid_arguments", &e.to_string()),
         };
         if a.action != rwi_core::LiveAction::Start {
-            if a.action == rwi_core::LiveAction::Stop {
+            if matches!(
+                a.action,
+                rwi_core::LiveAction::Stop | rwi_core::LiveAction::Complete
+            ) {
                 self.presence.remove_target(&a.target);
             }
             let mut result = self.invoke_device("computer.live", args, context).await;

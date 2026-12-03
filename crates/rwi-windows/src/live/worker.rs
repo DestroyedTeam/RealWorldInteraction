@@ -22,7 +22,10 @@ pub(super) fn run_worker(shared: Arc<Shared>, mut presenter: Box<dyn PanelPresen
                 && s.source_retry_ready(now);
             let want_window = !s.options.host_image_only
                 && allowed
-                && matches!(s.mode, Mode::Running | Mode::Recovering | Mode::Paused);
+                && matches!(
+                    s.mode,
+                    Mode::Running | Mode::Recovering | Mode::Paused | Mode::Completing
+                );
             if should_capture {
                 s.capture_pending = true;
             }
@@ -76,22 +79,48 @@ pub(super) fn run_worker(shared: Arc<Shared>, mut presenter: Box<dyn PanelPresen
             }
         }
 
-        let panel_input = {
-            let Ok(s) = shared.state.lock() else {
+        let (panel_input, completing_active) = {
+            let Ok(mut s) = shared.state.lock() else {
                 break;
             };
-            if s.options.host_image_only {
+            s.expire();
+            if s.mode == Mode::Stopped {
+                break;
+            }
+            let completing = s.mode == Mode::Completing;
+            let input = if s.options.host_image_only {
                 None
             } else {
+                let meta = s.latest_panel_meta.clone();
+                let frame = if completing && s.presentation_allowed() {
+                    let progress = s.completing_since.and_then(|at| {
+                        rwi_pointer::live_hud::completion_progress(at, Instant::now())
+                    });
+                    match (progress, s.completing_panel.as_ref(), meta) {
+                        (Some(t), Some((rgb, sz)), Some((win, pid, rect))) => Some((
+                            super::hud::decorate_panel_rgb(rgb, *sz, &win, pid, rect, Some(t)),
+                            *sz,
+                        )),
+                        _ => None,
+                    }
+                } else if s.mode == Mode::Running && s.presentation_allowed() {
+                    match (s.latest_panel.as_ref(), meta) {
+                        (Some((rgb, sz)), Some((win, pid, rect))) => Some((
+                            super::hud::decorate_panel_rgb(rgb, *sz, &win, pid, rect, None),
+                            *sz,
+                        )),
+                        (Some(raw), None) => Some(raw.clone()),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
                 Some((
                     want_window && s.mode != Mode::Stopped && s.presentation_allowed(),
-                    if s.mode == Mode::Running && s.presentation_allowed() {
-                        s.latest_panel.clone()
-                    } else {
-                        None
-                    },
+                    frame,
                 ))
-            }
+            };
+            (input, completing)
         };
 
         if let Some((show_win, frame_opt)) = panel_input {
@@ -132,8 +161,12 @@ pub(super) fn run_worker(shared: Arc<Shared>, mut presenter: Box<dyn PanelPresen
         if s.mode == Mode::Stopped {
             break;
         }
-        let wait = Duration::from_millis(interval_ms)
-            .min(s.deadline.saturating_duration_since(Instant::now()));
+        let wait = if completing_active {
+            Duration::from_millis(40)
+        } else {
+            Duration::from_millis(interval_ms)
+        }
+        .min(s.deadline.saturating_duration_since(Instant::now()));
         let _ = shared.wake.wait_timeout(s, wait);
     }
 

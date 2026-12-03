@@ -10,6 +10,8 @@ pub enum LiveAction {
     Pause,
     Hide,
     Resume,
+    /// Play a brief emerald task-completion animation on the Live panel and close cleanly.
+    Complete,
     Stop,
     Status,
 }
