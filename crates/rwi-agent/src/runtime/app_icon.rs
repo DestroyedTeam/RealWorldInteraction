@@ -60,18 +60,18 @@ fn lookup_icon(args: &IconArgs) -> Option<(String, String, [u32; 2], Vec<u8>)> {
                 ic.png.clone(),
             ));
         }
-        if args.pid.unwrap_or(0) > 0 || args.hwnd.unwrap_or(0) != 0 {
-            if let Some(ic) = rwi_windows::app_icon::app_icon_for_window(
+        if (args.pid.unwrap_or(0) > 0 || args.hwnd.unwrap_or(0) != 0)
+            && let Some(ic) = rwi_windows::app_icon::app_icon_for_window(
                 args.hwnd.unwrap_or(0),
                 args.pid.unwrap_or(0),
-            ) {
-                return Some((
-                    ic.badge.icon_id.clone(),
-                    ic.display_name.clone(),
-                    [ic.badge.width, ic.badge.height],
-                    ic.png.clone(),
-                ));
-            }
+            )
+        {
+            return Some((
+                ic.badge.icon_id.clone(),
+                ic.display_name.clone(),
+                [ic.badge.width, ic.badge.height],
+                ic.png.clone(),
+            ));
         }
     }
     let _ = args;

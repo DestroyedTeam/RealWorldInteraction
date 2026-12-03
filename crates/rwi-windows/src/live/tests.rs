@@ -57,8 +57,9 @@ impl SourceCapture for FakeSource {
         };
         Ok(CapturedPreview {
             visual,
-            panel_rgb: rgb,
+            panel_rgb: rgb.clone(),
             panel_size: [1, 1],
+            clean_visual_rgb: Some(rgb),
         })
     }
     fn check_display(&self, _display: Option<&PreviewDisplay>) -> Result<()> {
@@ -204,4 +205,6 @@ fn live_complete_plays_bounded_animation_and_stops_with_completed_reason() {
     assert_eq!(done["status"], "stopped");
     assert_eq!(done["stop_reason"], "completed");
     assert_eq!(done["worker_done"], true);
+    let state = session.shared.state.lock().unwrap();
+    assert!(state.completing_clean_rgb.is_none());
 }
