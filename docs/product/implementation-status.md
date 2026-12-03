@@ -1,3 +1,19 @@
+<!-- RWI_V21_DUAL_OS_UNIFIED_BENCHMARK_2026_12_03 -->
+## 双端统一 RWI v2.1 升级、核心特性实机验证、3-Harness 对称多模型矩阵与竞品横评（2026-12-03，`feat/rwi-core-ux-perf-parity`）
+
+- **统一基线与双端增强**：在 PR #4（`feat/rwi-core-ux-perf-parity`）合流 PR #3（`c8bc9c3`）及本轮 Win11 专项修复（`e7927dd` → `91561b3`），纯 Rust 落地 6 项核心升级：
+  1. **统一双端指针反馈 HUD（`052621f`）**：`crates/rwi-pointer/src/coords.rs` 实现 4×6 清晰像素字体右下角实时 `(x,y)` 磨砂坐标胶囊与边缘自动防裁切翻转；双端对齐 `3200ms` 驻留 + `450ms` 硬件淡出，并修复 Mac 标签坐标偏移与毫秒时钟 BUG。
+  2. **多会话协作租约 FIFO 排队与占用者归因（`74d2cb9`）**：`rwi-core/src/lease.rs` 引入原子 `.holder.json` 与 `claim_cooperative(wait_ms)` FIFO 排队，严格区分协同 RWI 会话与物理人工输入（对人类 HID 始终立即让行）。
+  3. **3 级意外中断/弹窗分级 + macOS 27.3 分裂 TCC 遥测 + `control_channels`（`f23f1af`、`b2c851b`、`eb6f890`）**：双端统一透出 `ordinary_app_interruption` / `dismissible_os_dialog` / `protected_security_modal`（`requires_human_action: true`）；实机捕获 macOS 27.3 `UserNotificationCenter` 录屏 TCC 同意窗后即时升级为 `protected_security_modal`；暴露 `native_semantic` 与 `synthetic_input` 控制通道及 macOS 27.3 分裂 TCC 模型。
+  4. **实战摩擦消除与 Windows Z-order 遮挡对齐（`49afad6`、`91561b3`）**：`CATALOG_TTL_MS` 扩至 `30s`、修复 Mac `bring_to_front` 同 PID 竞态与 Krita 动态 `(N.N MiB)` 标题防抖；Win11 升级全 Z-order 矩形相交遮挡遍历并解耦窗口内 `element.occluded`，打通外部前台覆盖 `>59%` 下的后台 `Notepad` `WM_SETTEXT` 写入。
+- **离线门禁（`91561b3`）**：`cargo fmt --all -- --check` PASS、`tools/check_architecture.py` `0` 违规、macOS 主机与 `aarch64-pc-windows-msvc`（`cargo xwin`）双目标 `clippy -D warnings` `0` 警告、`cargo test --workspace --locked --offline` **`1,613 passed, 0 failed, 11 ignored`（49 suites）**。
+- **双端 7 项新特性实机验收（7/7 PASS）**：Mac `M-COOP`（`waited_ms=1210`）、`M-HUD`（`[1858,243]` 3200ms 驻留/淡出）、`M-INT`（33.9% 遮挡分级 + 1 次 `bring_to_front` 夺回）；Win11 `W-HUD`（`1501,998` 坐标牌 + 边缘左翻）、`W-COOP`（`waited_ms=1825` + 像素新鲜度防盲写）、`W-INT`（Calculator + `#32770` 分级恢复）、`W-BG-TRUE`（客体内部前景 Paint 物理覆盖 Notepad `59.52%` 与 Calculator `71.26%` 下 0 抢焦并行写入与算得 `8,712`）。
+- **对称 3-Harness × 多模型矩阵 & 竞品控制变量横评**：
+  - **Win11 Paint（`1400×900`）**：8/8 全通且 `#32770` 一次落盘，`antigravity / claude-opus-5-5 (medium)` 以 `407.9s` / 40 次调用夺魁；零视觉 `auto/deepseek-v4-pro` 靠 UIA 精确成画较 v1 提速 `4.53×`。
+  - **Mac Krita（`1200×800` Display 3 全程 0 抢前台）**：5/7 完整成图（`antigravity / gemini-4-neon (xhigh)` 37 次调用画出扶把踩踏四色成图并无 `*` 落盘 `116,929 B`；`deepseek-v4.1-flash` `127,892 B`；`gpt-5.6-luna` `97,814 B`；`gpt-6-luna` 双宿主 34/64 次调用）；另如实归档 `casa/gpt-6.2-sol (medium)` 在纯视觉色轮下的保守退缩/滑条像素守卫复盘。
+  - **控制变量竞品实测**：Mac `WorkBuddy CUA v0.0.3`（`C-WB-1` 同模型同宿主：87 次调用 = RWI 的 `2.56×`、六边形车轮 + 杂线、抢前台且触发 macOS 27.3 Host TCC 录屏弹窗）；Mac `Codex SkyComputerUseClient`（`C-OAI-1` 副屏全报 `-10005`、`C-OAI-1b` 主屏仅留 4 黑斑、抢前台、非 Codex 宿主报 `-10000`）；Win11 `OpenAI.Codex @oai/sky v0.7.26`（实机受审批弹窗阻塞、结构性 `activate_window` 抢前台、无曲线/无 batch）。
+- **报告与自包含画廊**：[RWI v2.1 双端统一中文报告](../../outputs/validation/rwi-v2.1-dual-os-benchmark-2026-12-03/REPORT.zh-CN.md) · [统一指标 JSON](../../outputs/validation/rwi-v2.1-dual-os-benchmark-2026-12-03/metrics.json) · [100% 自包含 Base64 WebP 可视化画廊](../../outputs/validation/rwi-v2.1-dual-os-benchmark-2026-12-03/dashboard.html)（前序 v2 画廊亦已重写为自包含版：[rwi-v2 dashboard.html](../../outputs/validation/rwi-v2-dual-os-benchmark-2026-12-02/dashboard.html)）。
+
 <!-- RWI_V2_DUAL_OS_UNIFIED_BENCHMARK_2026_12_03 -->
 ## 双端统一 RWI v2 升级、Antigravity MCP 兼容修复与全量实机对比验收（2026-12-03，`feat/rwi-core-ux-perf-parity`）
 
