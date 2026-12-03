@@ -51,11 +51,41 @@ fn image_result(reply: LiveImageReply, query: &LiveImageQuery) -> rwi_core::Resu
     result.data["captured_unix_ms"] = json!(image.captured_unix_ms);
     result.data["png_sha256"] = json!(rwi_core::digest(png));
     result.data["png_bytes"] = json!(png.len());
+    if let Some(icon_meta) = image.details.get("app_icon")
+        && let Some(icon_id) = icon_meta.get("id").and_then(serde_json::Value::as_str)
+        && let Some((label, icon_png)) = cached_app_icon_png(icon_id)
+    {
+        result.data["app_icon"] = json!({
+            "id": icon_id,
+            "label": label,
+            "uri": format!("rwi://icon/{icon_id}"),
+            "size": icon_meta.get("size").cloned().unwrap_or_else(|| json!([48, 48])),
+            "mime": "image/png",
+            "base64": STANDARD.encode(&icon_png),
+        });
+    }
     result.images.push(DeviceImage {
         mime: "image/png".into(),
         base64: STANDARD.encode(png),
     });
     Ok(result)
+}
+
+fn cached_app_icon_png(icon_id: &str) -> Option<(String, Vec<u8>)> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(ic) = rwi_macos::app_icon::app_icon_by_id(icon_id) {
+            return Some((ic.display_name.clone(), ic.png.clone()));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(ic) = rwi_windows::app_icon::app_icon_by_id(icon_id) {
+            return Some((ic.display_name.clone(), ic.png.clone()));
+        }
+    }
+    let _ = icon_id;
+    None
 }
 impl Runtime {
     pub(super) async fn cached_live_image(

@@ -1,5 +1,6 @@
 //! Anti-aliased SDF rendering primitives and pointer/phase compositor for RWI Live View HUD.
 use super::font::{GLYPH_H, draw_text, text_width};
+use super::icon::AppIconBadge;
 use super::overlays::{draw_completion_overlay, draw_virtual_keyboard};
 use super::{PointerKind, PointerTelemetry, WindowTelemetry};
 use std::time::Instant;
@@ -169,6 +170,54 @@ impl<'a> Canvas<'a> {
             }
         }
     }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn blit_rounded_rgba(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        icon: &AppIconBadge,
+        opacity: f32,
+    ) {
+        if w <= 1.0 || h <= 1.0 || opacity <= 0.01 {
+            return;
+        }
+        let cx = x0 + w * 0.5;
+        let cy = y0 + h * 0.5;
+        let hw = (w * 0.5).max(1.0);
+        let hh = (h * 0.5).max(1.0);
+        let rad = radius.min(hw).min(hh);
+        let min_x = x0.floor().max(0.0) as i32;
+        let max_x = (x0 + w).ceil().min(self.w as f32) as i32;
+        let min_y = y0.floor().max(0.0) as i32;
+        let max_y = (y0 + h).ceil().min(self.h as f32) as i32;
+        for y in min_y..max_y {
+            let py_f = y as f32 + 0.5;
+            let py = (py_f - cy).abs() - (hh - rad);
+            let v = (py_f - y0) / h;
+            for x in min_x..max_x {
+                let px_f = x as f32 + 0.5;
+                let px = (px_f - cx).abs() - (hw - rad);
+                let dist = px.max(0.0).hypot(py.max(0.0)) + px.max(py).min(0.0) - rad;
+                if dist > 1.0 {
+                    continue;
+                }
+                let mask = (0.5 - dist).clamp(0.0, 1.0);
+                let u = (px_f - x0) / w;
+                let [r, g, b, sa] = icon.sample_bilinear(u, v);
+                let a = sa * mask * opacity;
+                if a > 0.002 {
+                    self.blend_px(x, y, r.round() as u8, g.round() as u8, b.round() as u8, a);
+                }
+                let rim = (0.65 - dist.abs()).clamp(0.0, 1.0);
+                if rim > 0.0 {
+                    self.blend_px(x, y, 255, 255, 255, 0.22 * rim * opacity);
+                }
+            }
+        }
+    }
 }
 
 fn map_point(pt: [f64; 2], src_rect: [f64; 4], w: usize, h: usize) -> Option<[f32; 2]> {
@@ -200,16 +249,29 @@ pub(super) fn draw_phase_pill(
     canvas: &mut Canvas<'_>,
     label: &str,
     dot_color: [u8; 4],
+    app_icon: Option<&AppIconBadge>,
     scale: usize,
     opacity: f32,
 ) {
+    let s = scale as f32;
     let pad_x = (6 * scale) as f32;
     let pad_y = (4 * scale) as f32;
-    let dot_r = (3.0 * scale as f32).max(2.5);
-    let tw = text_width(label, scale) as f32;
+    let dot_r = (3.0 * s).max(2.5);
     let th = (GLYPH_H * scale) as f32;
-    let pill_w = pad_x * 2.0 + dot_r * 2.0 + (5 * scale) as f32 + tw;
-    let pill_h = th + pad_y * 2.0;
+    let show_app_name = app_icon.is_some_and(|ic| !ic.label.is_empty()) && canvas.w >= 260;
+    let combined = match (app_icon, show_app_name) {
+        (Some(ic), true) => format!("{} · {label}", ic.label),
+        _ => label.to_owned(),
+    };
+    let tw = text_width(&combined, scale) as f32;
+    let icon_side = if app_icon.is_some() {
+        (th + 6.0 * s).min(26.0 * (s * 0.5).max(1.0))
+    } else {
+        0.0
+    };
+    let icon_gap = if app_icon.is_some() { 5.0 * s } else { 0.0 };
+    let pill_h = (th + pad_y * 2.0).max(icon_side + 4.0 * s);
+    let pill_w = pad_x * 2.0 + icon_side + icon_gap + dot_r * 2.0 + (5 * scale) as f32 + tw;
     let x0 = (8 * scale) as f32;
     let y0 = (8 * scale) as f32;
     canvas.fill_rounded_rect(
@@ -218,15 +280,26 @@ pub(super) fn draw_phase_pill(
         pill_w,
         pill_h,
         pill_h * 0.5,
-        [10, 20, 34, 214],
-        Some((
-            [dot_color[0], dot_color[1], dot_color[2], 165],
-            (scale as f32).max(1.0),
-        )),
+        [10, 20, 34, 218],
+        Some(([dot_color[0], dot_color[1], dot_color[2], 165], s.max(1.0))),
         opacity,
     );
+    let mut cursor_x = x0 + pad_x;
+    if let Some(icon) = app_icon {
+        let icon_y = y0 + (pill_h - icon_side) * 0.5;
+        canvas.blit_rounded_rgba(
+            cursor_x,
+            icon_y,
+            icon_side,
+            icon_side,
+            (icon_side * 0.24).max(2.0),
+            icon,
+            opacity,
+        );
+        cursor_x += icon_side + icon_gap;
+    }
     canvas.draw_circle(
-        x0 + pad_x + dot_r,
+        cursor_x + dot_r,
         y0 + pill_h * 0.5,
         dot_r,
         dot_color,
@@ -237,9 +310,9 @@ pub(super) fn draw_phase_pill(
         canvas.w,
         canvas.h,
         canvas.ch,
-        (x0 + pad_x + dot_r * 2.0 + (5 * scale) as f32).round() as i32,
-        (y0 + pad_y).round() as i32,
-        label,
+        (cursor_x + dot_r * 2.0 + (5 * scale) as f32).round() as i32,
+        (y0 + (pill_h - th) * 0.5).round() as i32,
+        &combined,
         scale,
         [232, 248, 255, (255.0 * opacity).round() as u8],
     );
@@ -376,8 +449,9 @@ pub(super) fn composite(
         ch: channels,
     };
 
+    let app_icon = telemetry.and_then(|t| t.app_icon.as_ref());
     if let Some(t) = completion_progress {
-        draw_completion_overlay(&mut canvas, t, scale);
+        draw_completion_overlay(&mut canvas, t, app_icon, scale);
         return;
     }
 
@@ -409,5 +483,5 @@ pub(super) fn composite(
         }
     }
 
-    draw_phase_pill(&mut canvas, phase.0, phase.1, scale, 0.92);
+    draw_phase_pill(&mut canvas, phase.0, phase.1, app_icon, scale, 0.92);
 }

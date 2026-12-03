@@ -1,4 +1,5 @@
 pub(crate) mod activation;
+pub mod app_icon;
 mod backend;
 mod coverage;
 mod delegation;

@@ -31,6 +31,9 @@ pub(crate) struct Presenter {
 struct Panel {
     window: Retained<AnyObject>,
     image: Retained<AnyObject>,
+    app_icon_view: Retained<AnyObject>,
+    app_icon_id: Option<String>,
+    show_app_icon: bool,
     toggle: Retained<AnyObject>,
     placeholder: Retained<AnyObject>,
     source_label: Retained<AnyObject>,
@@ -374,6 +377,11 @@ impl Presenter {
                     .as_u64()
                     .map(|n| n.to_string())
                     .unwrap_or_else(|| "?".into());
+                if let Some(pid) = state.metadata["window"]["pid"].as_u64()
+                    && let Ok(pid_u32) = u32::try_from(pid)
+                {
+                    panel.set_app_icon(pid_u32);
+                }
                 let caption = format!(
                     "屏幕 {} · {}",
                     source_screen,

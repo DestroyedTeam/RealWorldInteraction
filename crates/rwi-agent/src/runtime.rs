@@ -1,3 +1,4 @@
+mod app_icon;
 mod capabilities;
 mod dispatch;
 #[cfg(all(test, feature = "fixture"))]

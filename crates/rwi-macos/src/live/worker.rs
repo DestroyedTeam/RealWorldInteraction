@@ -111,10 +111,23 @@ fn run_loop(shared: &Arc<Shared>) {
             state.last_capture_ms = Some(start.elapsed().as_millis());
             match capture {
                 Ok(mut frame) => {
+                    if let Some(icon) = crate::native::app_icon::app_icon_for_pid(frame.window.pid)
+                    {
+                        rwi_pointer::live_hud::register_app_icon(
+                            &frame.window.window,
+                            frame.window.pid,
+                            icon.badge.clone(),
+                        );
+                        if let Some(obj) = frame.details.as_object_mut() {
+                            obj.insert("app_icon".into(), icon.metadata_json());
+                        }
+                    }
+                    let raw_for_complete = Arc::new(frame.clone());
                     if let Some(decorated) = hud_render::decorate_live_capture(&frame, None) {
                         frame.png = decorated;
                     }
                     state.capture_succeeded(frame);
+                    state.completing_frame = Some(raw_for_complete);
                 }
                 Err(error) => state.capture_failed(error),
             }

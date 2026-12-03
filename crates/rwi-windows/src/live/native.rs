@@ -182,6 +182,14 @@ impl SourceCapture for WindowsLiveSource {
             f64::from(rect.height),
         ];
         let panel_rgb = downsample_panel_rgb(raw.raster.size, &raw.raster.rgb, 360);
+        let app_icon = crate::app_icon::app_icon_for_window(target_hwnd.0 as isize, before.pid);
+        if let Some(ref icon) = app_icon {
+            rwi_pointer::live_hud::register_app_icon(
+                &before.window,
+                before.pid,
+                icon.badge.clone(),
+            );
+        }
         let decorated_visual = super::hud::decorate_panel_rgb(
             &raw.raster.rgb,
             raw.raster.size,
@@ -247,6 +255,7 @@ impl SourceCapture for WindowsLiveSource {
                 "capture_timing": raw.timing,
                 "resize_and_encode_ms": resize_start.elapsed().as_secs_f64() * 1000.0,
                 "additional_sources": extra_meta,
+                "app_icon": app_icon.as_ref().map(|ic| ic.metadata_json()),
             }),
             png,
         };

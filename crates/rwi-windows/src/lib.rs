@@ -2,6 +2,7 @@
 #[cfg(windows)]
 pub mod agent_binding;
 pub mod agent_contract;
+pub mod app_icon;
 mod contract;
 #[cfg(any(windows, test))]
 mod document_context;

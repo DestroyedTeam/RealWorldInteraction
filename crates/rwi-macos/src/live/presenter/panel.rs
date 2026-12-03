@@ -79,6 +79,17 @@ impl Panel {
             // Keep the complete normalized task title accessible, not the compact glyph-width heading.
             let _: () = msg_send![&*label,setAccessibilityLabel:&*title];
             let _: () = msg_send![&*content,addSubview:&*label];
+            let app_icon_view = view(c"NSImageView", rect(38., height - 27., 16., 16.))?;
+            let _: () = msg_send![&*app_icon_view, setImageScaling: 3usize];
+            let _: () = msg_send![&*app_icon_view, setEditable: false];
+            let _: () = msg_send![&*app_icon_view, setWantsLayer: true];
+            let icon_layer: *mut AnyObject = msg_send![&*app_icon_view, layer];
+            if !icon_layer.is_null() {
+                let _: () = msg_send![icon_layer, setCornerRadius: 4.0f64];
+                let _: () = msg_send![icon_layer, setMasksToBounds: true];
+            }
+            let _: () = msg_send![&*app_icon_view, setHidden: true];
+            let _: () = msg_send![&*content, addSubview: &*app_icon_view];
             let source_label = view(c"NSTextField", layout.source)?;
             let _: () = msg_send![&*source_label,setEditable:false];
             let _: () = msg_send![&*source_label,setSelectable:false];
@@ -142,6 +153,9 @@ impl Panel {
             Ok(Self {
                 window,
                 image,
+                app_icon_view,
+                app_icon_id: None,
+                show_app_icon: width >= 160.,
                 toggle,
                 placeholder,
                 source_label,
@@ -206,6 +220,44 @@ impl Panel {
         }
         self.placement_confirmed = true;
         Ok(true)
+    }
+    pub(super) fn set_app_icon(&mut self, pid: u32) {
+        if !self.show_app_icon {
+            return;
+        }
+        let icon = crate::native::app_icon::app_icon_for_pid(pid);
+        let next_id = icon.as_ref().map(|ic| ic.badge.icon_id.clone());
+        if self.app_icon_id == next_id {
+            return;
+        }
+        unsafe {
+            match icon {
+                Some(ic) => {
+                    let png = &ic.png;
+                    if let Ok(ns_data) = class(c"NSData")
+                        && let Ok(ns_image) = class(c"NSImage")
+                    {
+                        let data: *mut AnyObject = msg_send![ns_data, dataWithBytes: png.as_ptr().cast::<std::ffi::c_void>(), length: png.len()];
+                        let allocated: Allocated<AnyObject> = msg_send![ns_image, alloc];
+                        let img: Option<Retained<AnyObject>> =
+                            msg_send![allocated, initWithData: data];
+                        if let Some(img) = img {
+                            let _: () = msg_send![&*self.app_icon_view, setImage: &*img];
+                            let _: () = msg_send![&*self.app_icon_view, setHidden: false];
+                            if !ic.display_name.is_empty() {
+                                let tip = NSString::from_str(&ic.display_name);
+                                let _: () = msg_send![&*self.app_icon_view, setToolTip: &*tip];
+                            }
+                        }
+                    }
+                }
+                None => {
+                    let _: () = msg_send![&*self.app_icon_view, setImage: std::ptr::null_mut::<AnyObject>()];
+                    let _: () = msg_send![&*self.app_icon_view, setHidden: true];
+                }
+            }
+        }
+        self.app_icon_id = next_id;
     }
     pub(super) fn clear(&self) {
         unsafe {
