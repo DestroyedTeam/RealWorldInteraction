@@ -41,6 +41,8 @@ pub mod pipe;
 #[cfg(any(windows, test))]
 mod pointer_feedback;
 #[cfg(any(windows, test))]
+mod popup_policy;
+#[cfg(any(windows, test))]
 mod revalidation;
 #[cfg(windows)]
 mod uia;

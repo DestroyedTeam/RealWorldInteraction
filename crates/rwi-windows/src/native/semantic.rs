@@ -34,6 +34,8 @@ impl NativeWindows {
             ));
         }
         let _dpi = DpiScope::enter()?;
+        let pre_window = self.current()?;
+        desktop::integrity::require_uipi_compatible(pre_window.pid)?;
         let now = self.revalidate(target)?;
         if !grounding_matches(expected, &now, target)
             || !now.mutation_ready
@@ -109,6 +111,8 @@ impl NativeWindows {
     ) -> Result<rwi_core::semantic_focus::FocusReadback> {
         self.check_identity()?;
         let _dpi = DpiScope::enter()?;
+        let pre_window = self.current()?;
+        desktop::integrity::require_uipi_compatible(pre_window.pid)?;
         let now = self.revalidate(reference)?;
         if !grounding_matches(expected, &now, reference)
             || !now.mutation_ready
@@ -172,6 +176,8 @@ impl NativeWindows {
     ) -> Result<rwi_core::set_text::SetTextReadback> {
         self.check_identity()?;
         let _dpi = DpiScope::enter()?;
+        let pre_window = self.current()?;
+        desktop::integrity::require_uipi_compatible(pre_window.pid)?;
         let now = self.revalidate(reference)?;
         if !grounding_matches(expected, &now, reference)
             || !now.mutation_ready
@@ -247,6 +253,8 @@ impl NativeWindows {
     ) -> Result<rwi_core::window_local::WindowLocalReadback> {
         self.check_identity()?;
         let _dpi = DpiScope::enter()?;
+        let pre_window = self.current()?;
+        desktop::integrity::require_uipi_compatible(pre_window.pid)?;
         let now = self.window_local_revalidate_impl(reference)?;
         let same_window_context = now.binding.as_ref().is_some_and(|b| {
             b.scope == expected.scope

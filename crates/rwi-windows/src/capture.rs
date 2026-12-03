@@ -3,6 +3,10 @@
 use crate::{
     capture_policy::{crop_bgra_window_to_rgb, is_mostly_black_rgb, occlusion_probe_points},
     desktop::{api, window_id},
+    popup_policy::{
+        PopupStyleFacts, WS_EX_TOOLWINDOW_MASK, WS_EX_TOPMOST_MASK, WS_POPUP_MASK,
+        classify_interruption, display_affinity_label, is_non_blocking_overlay,
+    },
 };
 use rwi_core::{
     Result, VisualFeedback, VisualFeedbackMode, fault,
@@ -17,7 +21,8 @@ use windows::{
         Graphics::Gdi::*,
         Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
         UI::WindowsAndMessaging::{
-            FindWindowExW, GA_ROOT, GW_OWNER, GetAncestor, GetWindow, WindowFromPoint,
+            FindWindowExW, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetWindow,
+            GetWindowDisplayAffinity, GetWindowLongPtrW, WindowFromPoint,
         },
     },
     core::PCWSTR,
@@ -69,53 +74,73 @@ pub(crate) struct RawCapture {
     pub print_window_fallback_reason: Option<String>,
 }
 
-fn classify_windows_interruption(class: &str, title: &str) -> (&'static str, bool, &'static str) {
-    let cls = class;
-    let ttl_lower = title.to_ascii_lowercase();
-    if matches!(
-        cls,
-        "Credential Dialog Xaml Host" | "ConsentUI" | "SecureDesktop"
-    ) || ttl_lower.contains("user account control")
-        || ttl_lower.contains("windows security")
-        || ttl_lower.contains("smartscreen")
-        || title.contains("用户帐户控制")
-        || title.contains("Windows 安全中心")
-    {
-        return (
-            "protected_security_modal",
-            true,
-            "escalate_to_human_and_wait",
-        );
+/// Read-only `GetWindowDisplayAffinity` probe (`WDA_NONE`, `WDA_MONITOR`, or
+/// `WDA_EXCLUDEFROMCAPTURE`). Returns `0` (`WDA_NONE`) when unavailable.
+pub(crate) fn window_display_affinity(w: HWND) -> u32 {
+    let mut affinity = 0u32;
+    if unsafe { GetWindowDisplayAffinity(w, &mut affinity) }.is_ok() {
+        affinity
+    } else {
+        0
     }
-    if matches!(
-        cls,
-        "#32770"
-            | "Shell_Dialog"
-            | "TaskDialog"
-            | "OperationStatusWindow"
-            | "MsiDialogCloseClass"
-            | "NUIDialog"
-            | "Xaml_WindowedPopupClass"
-    ) || (cls == "Windows.UI.Core.CoreWindow"
-        && (ttl_lower.contains("notification")
-            || ttl_lower.contains("dialog")
-            || ttl_lower.contains("toast")
-            || ttl_lower.contains("quick settings")
-            || title.contains("通知")
-            || title.contains("提示")))
+}
+
+fn build_occlusion_entry(
+    cur: HWND,
+    rec: &crate::WindowRecord,
+    owned_by_target: bool,
+    style: u32,
+    ex_style: u32,
+    bounds: Option<([i32; 4], [i64; 4], f64)>,
+) -> serde_json::Value {
+    let sec = crate::desktop::integrity::inspect_target_process(rec.pid);
+    let affinity = window_display_affinity(cur);
+    let classif = classify_interruption(&PopupStyleFacts {
+        class: &rec.class,
+        title: &rec.title,
+        process_name: sec.process_name.as_deref(),
+        style,
+        ex_style,
+        display_affinity: affinity,
+        uipi_blocked: sec.uipi_blocked,
+        target_elevated: sec.target_elevated,
+        owned_by_target,
+    });
+    let mut obj = serde_json::json!({
+        "window": rec.window,
+        "pid": rec.pid,
+        "process_name": sec.process_name,
+        "class": rec.class,
+        "title": rec.title,
+        "owned_by_target": owned_by_target,
+        "topmost": (ex_style & WS_EX_TOPMOST_MASK) != 0,
+        "tool_window": (ex_style & WS_EX_TOOLWINDOW_MASK) != 0,
+        "popup_style": (style & WS_POPUP_MASK) != 0,
+        "integrity_level": sec.target_integrity,
+        "target_elevated": sec.target_elevated,
+        "uipi_blocked": sec.uipi_blocked,
+        "display_affinity": display_affinity_label(affinity),
+        "capture_protected": classif.capture_protected,
+        "system_modal_likely": classif.system_modal_likely,
+        "interruption_class": classif.interruption_class,
+        "popup_subtype": classif.popup_subtype,
+        "requires_human_action": classif.requires_human_action,
+        "recommended_action": classif.recommended_action,
+    });
+    if let Some((b, ob, ratio)) = bounds
+        && let Some(map) = obj.as_object_mut()
     {
-        return ("dismissible_os_dialog", false, "inspect_or_dismiss_dialog");
+        map.insert("bounds".into(), serde_json::json!(b));
+        map.insert("overlap_bounds".into(), serde_json::json!(ob));
+        map.insert("overlap_ratio".into(), serde_json::json!(ratio));
     }
-    (
-        "ordinary_app_interruption",
-        false,
-        "inspect_dismiss_or_reclaim_foreground",
-    )
+    obj
 }
 
 /// Return up to 5 unique higher-z windows overlapping `rect` in front-to-back
-/// Win32 Z-order (`GetTopWindow` -> `GW_HWNDNEXT` + `WindowFromPoint` fallback),
-/// including OS/system popups and modal owned `#32770` dialogs blocking `w`.
+/// Win32 Z-order (`FindWindowExW` across all ZBID bands + `WindowFromPoint`
+/// fallback), classifying OS dialogs, third-party ad/app popups, elevated UIPI
+/// modals, and capture-protected surfaces while skipping click-through/IME HUDs.
 pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Vec<serde_json::Value> {
     let target = window_id(w);
     let target_disabled = crate::desktop::record(w, 0).is_ok_and(|r| !r.enabled);
@@ -142,58 +167,49 @@ pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Vec<serde_json::Value> {
             && rec.visible
             && !rec.minimized
             && rec.cloaked == Some(false)
-            && !matches!(
-                rec.class.as_str(),
-                "RWI.PointerFeedback.v1"
-                    | "RWI.LivePanel.v1"
-                    | "Progman"
-                    | "WorkerW"
-                    | "Shell_TrayWnd"
-                    | "DummyDWMListenerWindow"
-            )
             && let Some(crect) = rec.dwm_visible_frame.or(rec.rectangle)
             && crect.width > 0
             && crect.height > 0
         {
-            let owner = unsafe { GetWindow(cur, GW_OWNER) }.unwrap_or_default();
-            let owned_by_target = owner == w;
-            let blocking_owned_dialog = owned_by_target
-                && (target_disabled
-                    || matches!(
-                        rec.class.as_str(),
-                        "#32770" | "TaskDialog" | "Xaml_WindowedPopupClass" | "NUIDialog"
-                    ));
-            if !owned_by_target || blocking_owned_dialog {
-                let cx0 = i64::from(crect.x);
-                let cy0 = i64::from(crect.y);
-                let cx1 = cx0 + i64::from(crect.width);
-                let cy1 = cy0 + i64::from(crect.height);
-                let ix0 = rx0.max(cx0);
-                let iy0 = ry0.max(cy0);
-                let ix1 = rx1.min(cx1);
-                let iy1 = ry1.min(cy1);
-                if ix1 > ix0 && iy1 > iy0 {
-                    seen.push(id);
-                    let overlap_area = ((ix1 - ix0) * (iy1 - iy0)) as f64;
-                    let overlap_ratio =
-                        ((overlap_area / target_area) * 10_000.0).round() / 10_000.0;
-                    let (interruption_class, requires_human_action, recommended_action) =
-                        classify_windows_interruption(&rec.class, &rec.title);
-                    out.push(serde_json::json!({
-                        "window": rec.window,
-                        "pid": rec.pid,
-                        "class": rec.class,
-                        "title": rec.title,
-                        "owned_by_target": owned_by_target,
-                        "bounds": [crect.x, crect.y, crect.width, crect.height],
-                        "overlap_bounds": [ix0, iy0, ix1 - ix0, iy1 - iy0],
-                        "overlap_ratio": overlap_ratio.clamp(0.0, 1.0),
-                        "topmost": z == 0 || rec.dwm_visible_frame.is_some(),
-                        "system_modal_likely": interruption_class != "ordinary_app_interruption",
-                        "interruption_class": interruption_class,
-                        "requires_human_action": requires_human_action,
-                        "recommended_action": recommended_action,
-                    }));
+            let style = unsafe { GetWindowLongPtrW(cur, GWL_STYLE) } as u32;
+            let ex_style = unsafe { GetWindowLongPtrW(cur, GWL_EXSTYLE) } as u32;
+            if !is_non_blocking_overlay(&rec.class, ex_style) {
+                let owner = unsafe { GetWindow(cur, GW_OWNER) }.unwrap_or_default();
+                let owned_by_target = owner == w;
+                let blocking_owned_dialog = owned_by_target
+                    && (target_disabled
+                        || matches!(
+                            rec.class.as_str(),
+                            "#32770" | "TaskDialog" | "Xaml_WindowedPopupClass" | "NUIDialog"
+                        ));
+                if !owned_by_target || blocking_owned_dialog {
+                    let cx0 = i64::from(crect.x);
+                    let cy0 = i64::from(crect.y);
+                    let cx1 = cx0 + i64::from(crect.width);
+                    let cy1 = cy0 + i64::from(crect.height);
+                    let ix0 = rx0.max(cx0);
+                    let iy0 = ry0.max(cy0);
+                    let ix1 = rx1.min(cx1);
+                    let iy1 = ry1.min(cy1);
+                    if ix1 > ix0 && iy1 > iy0 {
+                        seen.push(id);
+                        let overlap_area = ((ix1 - ix0) * (iy1 - iy0)) as f64;
+                        let overlap_ratio = (((overlap_area / target_area) * 10_000.0).round()
+                            / 10_000.0)
+                            .clamp(0.0, 1.0);
+                        out.push(build_occlusion_entry(
+                            cur,
+                            &rec,
+                            owned_by_target,
+                            style,
+                            ex_style,
+                            Some((
+                                [crect.x, crect.y, crect.width as i32, crect.height as i32],
+                                [ix0, iy0, ix1 - ix0, iy1 - iy0],
+                                overlap_ratio,
+                            )),
+                        ));
+                    }
                 }
             }
         }
@@ -225,26 +241,27 @@ pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Vec<serde_json::Value> {
         if owner == w && !target_disabled {
             continue;
         }
-        seen.push(id.clone());
         if let Ok(rec) = crate::desktop::record(root, 0) {
-            let (interruption_class, requires_human_action, recommended_action) =
-                classify_windows_interruption(&rec.class, &rec.title);
-            out.push(serde_json::json!({
-                "window": rec.window,
-                "pid": rec.pid,
-                "class": rec.class,
-                "title": rec.title,
-                "owned_by_target": owner == w,
-                "topmost": rec.dwm_visible_frame.is_some(),
-                "system_modal_likely": interruption_class != "ordinary_app_interruption",
-                "interruption_class": interruption_class,
-                "requires_human_action": requires_human_action,
-                "recommended_action": recommended_action,
-            }));
+            let style = unsafe { GetWindowLongPtrW(root, GWL_STYLE) } as u32;
+            let ex_style = unsafe { GetWindowLongPtrW(root, GWL_EXSTYLE) } as u32;
+            if is_non_blocking_overlay(&rec.class, ex_style) {
+                continue;
+            }
+            seen.push(id);
+            out.push(build_occlusion_entry(
+                root,
+                &rec,
+                owner == w,
+                style,
+                ex_style,
+                None,
+            ));
         } else {
+            seen.push(id.clone());
             out.push(serde_json::json!({
                 "window": id,
                 "interruption_class": "ordinary_app_interruption",
+                "popup_subtype": "standard_app_window",
                 "requires_human_action": false,
                 "recommended_action": "inspect_dismiss_or_reclaim_foreground",
             }));

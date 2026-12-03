@@ -6,6 +6,18 @@ use super::*;
 /// (`adapter_status`) layouts cleanly. Unoccluded observations remain unchanged.
 pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value) {
     let consistency = &observed["adapter_status"]["observation_consistency"];
+    let target_protected = observed["adapter_status"]["capture_protected"] == true
+        || observed["adapter_status"]["native_details"]["capture_protected"] == true;
+    if target_protected {
+        snapshot["capture_protected"] = json!(true);
+        if let Some(affinity) = observed["adapter_status"]
+            .get("display_affinity")
+            .or_else(|| observed["adapter_status"]["native_details"].get("display_affinity"))
+            .filter(|v| !v.is_null())
+        {
+            snapshot["display_affinity"] = affinity.clone();
+        }
+    }
     let source = if consistency["window_occluded"] == true {
         consistency
     } else if observed["adapter_status"]["window_occluded"] == true {
@@ -28,32 +40,50 @@ pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value)
     }
     if let Some(interruption) = source.get("interruption").filter(|v| v.is_object()) {
         snapshot["interruption"] = interruption.clone();
-    } else if let Some(top) = source["occluding_windows"]
-        .as_array()
-        .and_then(|rows| rows.first())
+    } else if let Some(rows) = source["occluding_windows"].as_array()
+        && !rows.is_empty()
     {
-        let primary_class = source["occluding_windows"]
-            .as_array()
-            .and_then(|rows| {
-                rows.iter()
-                    .find(|r| r["interruption_class"] == "protected_security_modal")
-                    .or_else(|| {
-                        rows.iter()
-                            .find(|r| r["interruption_class"] == "dismissible_os_dialog")
-                    })
-                    .or(Some(top))
-            })
-            .and_then(|r| r["interruption_class"].as_str())
-            .unwrap_or("ordinary_app_interruption");
-        let requires_human = primary_class == "protected_security_modal";
-        let recommended = match primary_class {
-            "protected_security_modal" => "escalate_to_human_and_wait",
-            "dismissible_os_dialog" => "inspect_or_dismiss_dialog",
-            _ => "inspect_dismiss_or_reclaim_foreground",
+        let priority = |cls: &str| -> u8 {
+            match cls {
+                "protected_security_modal" => 5,
+                "elevated_uipi_modal" => 4,
+                "dismissible_os_dialog" => 3,
+                "app_popup_overlay" => 2,
+                _ => 1,
+            }
         };
+        let top = rows
+            .iter()
+            .max_by_key(|r| {
+                priority(
+                    r["interruption_class"]
+                        .as_str()
+                        .unwrap_or("ordinary_app_interruption"),
+                )
+            })
+            .unwrap_or(&rows[0]);
+        let primary_class = top["interruption_class"]
+            .as_str()
+            .unwrap_or("ordinary_app_interruption");
+        let requires_human = top["requires_human_action"].as_bool().unwrap_or(matches!(
+            primary_class,
+            "protected_security_modal" | "elevated_uipi_modal"
+        ));
+        let recommended = top["recommended_action"]
+            .as_str()
+            .unwrap_or(match primary_class {
+                "protected_security_modal" => "escalate_to_human_and_wait",
+                "elevated_uipi_modal" => "escalate_to_human_or_run_elevated",
+                "dismissible_os_dialog" => "inspect_or_dismiss_dialog",
+                "app_popup_overlay" => "inspect_close_or_dismiss_app_popup",
+                _ => "inspect_dismiss_or_reclaim_foreground",
+            });
         snapshot["interruption"] = json!({
             "primary_class": primary_class,
+            "popup_subtype": top["popup_subtype"],
             "requires_human_action": requires_human,
+            "uipi_blocked": top["uipi_blocked"],
+            "capture_protected": top["capture_protected"],
             "recommended_action": recommended,
             "top_interrupter": top,
         });
@@ -504,5 +534,29 @@ mod f16_capture_phase_optin_copy_oracle {
             default_ok && detailed_ok && completed_ok,
             "Expected retained known capture phases hidden only by default; full cache and explicit timings stay intact."
         );
+    }
+
+    #[test]
+    fn promote_snapshot_occlusion_surfaces_capture_protected_and_uipi_priority() {
+        let mut snap = json!({});
+        promote_snapshot_occlusion(
+            &mut snap,
+            &json!({
+                "adapter_status": {
+                    "capture_protected": true,
+                    "display_affinity": "exclude_from_capture",
+                    "window_occluded": true,
+                    "occluding_windows": [
+                        {"window": "hwnd:1", "interruption_class": "app_popup_overlay", "popup_subtype": "borderless_topmost_ad_or_promo", "requires_human_action": false},
+                        {"window": "hwnd:2", "interruption_class": "elevated_uipi_modal", "popup_subtype": "elevated_uipi_dialog", "uipi_blocked": true, "requires_human_action": true, "recommended_action": "escalate_to_human_or_run_elevated"}
+                    ]
+                }
+            }),
+        );
+        assert_eq!(snap["capture_protected"], true);
+        assert_eq!(snap["display_affinity"], "exclude_from_capture");
+        assert_eq!(snap["interruption"]["primary_class"], "elevated_uipi_modal");
+        assert_eq!(snap["interruption"]["requires_human_action"], true);
+        assert_eq!(snap["interruption"]["uipi_blocked"], true);
     }
 }
