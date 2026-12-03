@@ -451,6 +451,9 @@ impl Backend for NativeWindows {
     fn observe(&mut self) -> Result<Scene> {
         self.scene(true, None, crate::revalidation::Scope::FullTree, None)
     }
+    fn local_pixel_anchor(&self) -> bool {
+        true
+    }
     fn observe_region(&mut self, region: [u32; 4]) -> Result<Scene> {
         self.scene(
             true,

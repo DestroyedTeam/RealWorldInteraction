@@ -113,6 +113,54 @@ pub fn bounded_transport_text(raw: &str, max_chars: usize) -> (Option<String>, b
     (Some(taken), truncated)
 }
 
+/// WinUI 3 / DirectComposition XAML Island child host classes whose visuals are
+/// composited above sibling Win32 child HWNDs (such as `RichEditD2DPT` in
+/// Windows 11 Notepad) even when legacy `WindowFromPoint`/`ElementFromPoint`
+/// falls through to the underlying sibling HWND.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_xaml_island_host_class(class: &str) -> bool {
+    matches!(
+        class,
+        "InputSiteWindowClass"
+            | "Windows.UI.Input.InputSite.WindowClass"
+            | "Microsoft.UI.Content.DesktopChildSiteBridge"
+            | "Windows.UI.Composition.DesktopWindowContentBridge"
+            | "Xaml_WindowedPopupClass"
+    )
+}
+
+/// Extract the hosting Win32 HWND encoded in a standard UIA `UiaAppendRuntimeId`
+/// (`[0x2A, hwnd, ...]`) runtime ID when a leaf control has no `NativeWindowHandle`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn runtime_id_host_hwnd(rid: &[i32]) -> Option<usize> {
+    if rid.len() >= 2 && rid[0] == 42 && rid[1] != 0 {
+        Some(rid[1] as u32 as usize)
+    } else {
+        None
+    }
+}
+
+/// Resolve element occlusion when `WindowFromPoint` hits the bound top-level
+/// window itself. Same-HWND overlays/modals still report occluded; only proven
+/// DirectComposition XAML Island child-HWND fallthrough under the same unblocked
+/// window clears a false occlusion when UIA reports the control on-screen.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn resolve_same_window_occlusion(
+    hit_matched: Option<bool>,
+    xaml_island_fallthrough: bool,
+    window_blocked: bool,
+    offscreen: Option<bool>,
+    inside_window: bool,
+) -> Option<bool> {
+    if hit_matched == Some(true)
+        || (xaml_island_fallthrough && !window_blocked && offscreen == Some(false) && inside_window)
+    {
+        Some(false)
+    } else {
+        hit_matched.map(|hit| !hit)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +206,52 @@ mod tests {
         assert_eq!(expand_collapse_label(1), Some("expanded"));
         assert!(SUPPORTED_NATIVE_ACTIONS.contains(&UIA_ACTION_INVOKE));
         assert!(SUPPORTED_NATIVE_ACTIONS.contains(&UIA_ACTION_SCROLL_INTO_VIEW));
+    }
+
+    #[test]
+    fn xaml_island_fallthrough_clears_false_occlusion_without_weakening_real_occlusion() {
+        assert!(is_xaml_island_host_class("InputSiteWindowClass"));
+        assert!(is_xaml_island_host_class(
+            "Microsoft.UI.Content.DesktopChildSiteBridge"
+        ));
+        assert!(!is_xaml_island_host_class("RichEditD2DPT"));
+        assert!(!is_xaml_island_host_class("Chrome_WidgetWin_1"));
+        assert_eq!(
+            runtime_id_host_hwnd(&[42, 14_681_122, 4, 93]),
+            Some(14_681_122)
+        );
+        assert_eq!(runtime_id_host_hwnd(&[7, 14_681_122]), None);
+        assert_eq!(runtime_id_host_hwnd(&[42, 0]), None);
+        // Direct hit is never occluded.
+        assert_eq!(
+            resolve_same_window_occlusion(Some(true), false, true, Some(true), false),
+            Some(false)
+        );
+        // Same-window WinUI 3 XAML Island over sibling Win32 HWND clears false occlusion.
+        assert_eq!(
+            resolve_same_window_occlusion(Some(false), true, false, Some(false), true),
+            Some(false)
+        );
+        assert_eq!(
+            resolve_same_window_occlusion(None, true, false, Some(false), true),
+            Some(false)
+        );
+        // Blocked window, offscreen control, outside bounds, or non-island same-HWND overlay stay occluded.
+        assert_eq!(
+            resolve_same_window_occlusion(Some(false), true, true, Some(false), true),
+            Some(true)
+        );
+        assert_eq!(
+            resolve_same_window_occlusion(Some(false), true, false, Some(true), true),
+            Some(true)
+        );
+        assert_eq!(
+            resolve_same_window_occlusion(Some(false), true, false, Some(false), false),
+            Some(true)
+        );
+        assert_eq!(
+            resolve_same_window_occlusion(Some(false), false, false, Some(false), true),
+            Some(true)
+        );
     }
 }
