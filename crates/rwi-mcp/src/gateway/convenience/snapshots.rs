@@ -6,6 +6,14 @@ use super::*;
 /// (`adapter_status`) layouts cleanly. Unoccluded observations remain unchanged.
 pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value) {
     let consistency = &observed["adapter_status"]["observation_consistency"];
+    let owned = consistency
+        .get("owned_popups")
+        .or_else(|| observed["adapter_status"].get("owned_popups"))
+        .or_else(|| observed["adapter_status"]["native_details"].get("owned_popups"))
+        .filter(|v| v.as_array().is_some_and(|rows| !rows.is_empty()));
+    if let Some(popups) = owned {
+        snapshot["owned_popups"] = popups.clone();
+    }
     let source = if consistency["window_occluded"] == true {
         consistency
     } else if observed["adapter_status"]["window_occluded"] == true {
@@ -170,10 +178,11 @@ pub(super) fn snapshot_occlusion_promotion_and_foreground_modal_diagnostics() {
     let mut clean = json!({"target":"t","frame":"f"});
     promote_snapshot_occlusion(
         &mut clean,
-        &json!({"adapter_status":{"observation_consistency":{"window_occluded":false,"occluding_windows":[]}}}),
+        &json!({"adapter_status":{"observation_consistency":{"window_occluded":false,"occluding_windows":[],"owned_popups":[{"window":"cgwindow:13907","pid":500,"title":"PNG image","overlaps_target":false}]}}}),
     );
     assert!(clean.get("window_occluded").is_none());
     assert!(clean.get("occluding_windows").is_none());
+    assert_eq!(clean["owned_popups"][0]["title"], "PNG image");
 
     let mut occluded = json!({"target":"t","frame":"f"});
     promote_snapshot_occlusion(
