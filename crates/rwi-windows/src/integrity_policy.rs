@@ -18,6 +18,8 @@ pub const IMAGE_MACHINE_ARM64: u16 = 0xaa64;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TargetSecurityFacts {
     pub target_pid: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub process_name: Option<String>,
     pub agent_integrity_rid: Option<u32>,
     pub agent_integrity: Option<&'static str>,
     pub agent_ui_access: Option<bool>,
@@ -25,6 +27,8 @@ pub struct TargetSecurityFacts {
     pub target_integrity: Option<&'static str>,
     pub target_elevated: Option<bool>,
     pub uipi_blocked: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uipi_inferred_from_access_denied: Option<bool>,
     pub process_arch: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub probe_error: Option<String>,
@@ -57,6 +61,19 @@ pub fn uipi_blocks(agent_rid: u32, agent_ui_access: bool, target_rid: u32) -> bo
         target_rid >= INTEGRITY_SYSTEM
     } else {
         true
+    }
+}
+
+/// Fail-closed UIPI inference when `OpenProcess` / `OpenProcessToken` returns
+/// `E_ACCESSDENIED` (`0x80070005`) or `ERROR_ACCESS_DENIED` (`5`) while the
+/// agent runs below `INTEGRITY_SYSTEM` (e.g. targeting `SYSTEM` / `Protected`
+/// or cross-privilege admin processes like `csrss.exe` / elevated services).
+pub fn infer_uipi_from_access_denied(agent_rid: Option<u32>, error_code: u32) -> Option<bool> {
+    let is_access_denied = error_code == 0x8007_0005 || error_code == 5;
+    if is_access_denied && agent_rid.is_some_and(|rid| rid < INTEGRITY_SYSTEM) {
+        Some(true)
+    } else {
+        None
     }
 }
 
@@ -177,6 +194,7 @@ mod tests {
     fn target_security_facts_serialization_omits_absent_probe_error() {
         let facts = TargetSecurityFacts {
             target_pid: 4242,
+            process_name: Some("Taskmgr.exe".into()),
             agent_integrity_rid: Some(INTEGRITY_MEDIUM),
             agent_integrity: Some(integrity_label(INTEGRITY_MEDIUM)),
             agent_ui_access: Some(false),
@@ -184,6 +202,7 @@ mod tests {
             target_integrity: Some(integrity_label(INTEGRITY_HIGH)),
             target_elevated: Some(true),
             uipi_blocked: Some(uipi_blocks(INTEGRITY_MEDIUM, false, INTEGRITY_HIGH)),
+            uipi_inferred_from_access_denied: None,
             process_arch: Some(process_arch_label(
                 IMAGE_MACHINE_UNKNOWN,
                 IMAGE_MACHINE_ARM64,
@@ -192,7 +211,29 @@ mod tests {
         };
         let v = serde_json::to_value(&facts).unwrap();
         assert_eq!(v["uipi_blocked"], true);
+        assert_eq!(v["process_name"], "Taskmgr.exe");
         assert_eq!(v["process_arch"], "arm64");
         assert!(v.get("probe_error").is_none());
+        assert!(v.get("uipi_inferred_from_access_denied").is_none());
+    }
+
+    #[test]
+    fn access_denied_probe_fails_closed_for_non_system_agent() {
+        assert_eq!(
+            infer_uipi_from_access_denied(Some(INTEGRITY_MEDIUM), 0x8007_0005),
+            Some(true)
+        );
+        assert_eq!(
+            infer_uipi_from_access_denied(Some(INTEGRITY_HIGH), 0x8007_0005),
+            Some(true)
+        );
+        assert_eq!(
+            infer_uipi_from_access_denied(Some(INTEGRITY_SYSTEM), 0x8007_0005),
+            None
+        );
+        assert_eq!(
+            infer_uipi_from_access_denied(Some(INTEGRITY_MEDIUM), 0x8007_0057),
+            None
+        );
     }
 }

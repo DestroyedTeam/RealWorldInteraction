@@ -1,14 +1,18 @@
-//! Target process integrity (UIPI) and ARM64/WOW64 architecture inspection.
+//! Target process integrity (UIPI), executable name, and ARM64/WOW64 inspection.
 use super::{Handle, api};
 use crate::integrity_policy::{
-    TargetSecurityFacts, integrity_label, process_arch_label, uipi_blocks,
+    TargetSecurityFacts, infer_uipi_from_access_denied, integrity_label, process_arch_label,
+    uipi_blocks,
 };
 use rwi_core::{Result, fault, operation::native_call};
 use std::mem::size_of;
-use windows::Win32::{
-    Foundation::*,
-    Security::*,
-    System::{SystemInformation::IMAGE_FILE_MACHINE, Threading::*},
+use windows::{
+    Win32::{
+        Foundation::*,
+        Security::*,
+        System::{SystemInformation::IMAGE_FILE_MACHINE, Threading::*},
+    },
+    core::PWSTR,
 };
 
 fn read_token_integrity(token: HANDLE) -> Result<(u32, bool, bool)> {
@@ -88,14 +92,38 @@ fn query_process_arch(process: HANDLE) -> Option<&'static str> {
         .map(|_| process_arch_label(process_machine.0, native_machine.0))
 }
 
-/// Read-only inspection of target PID integrity level, UIPI compatibility and
-/// ARM64/x64/x86 execution architecture. Never opens the process with write rights.
+fn query_process_name(process: HANDLE) -> Option<String> {
+    let mut buf = [0u16; 512];
+    let mut len = buf.len() as u32;
+    unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+    }
+    .ok()?;
+    let full = String::from_utf16_lossy(&buf[..len as usize]);
+    let base = full
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(&full)
+        .trim()
+        .to_owned();
+    (!base.is_empty()).then_some(base)
+}
+
+/// Read-only inspection of target PID integrity level, UIPI compatibility,
+/// executable basename and ARM64/x64/x86 execution architecture. Never opens
+/// the process with write rights. Fails closed on `ERROR_ACCESS_DENIED`.
 pub(crate) fn inspect_target_process(pid: u32) -> TargetSecurityFacts {
     let agent = current_agent_integrity().ok();
     let agent_rid = agent.map(|(rid, _)| rid);
     let agent_ui_access = agent.map(|(_, ua)| ua);
     let base = TargetSecurityFacts {
         target_pid: pid,
+        process_name: None,
         agent_integrity_rid: agent_rid,
         agent_integrity: agent_rid.map(integrity_label),
         agent_ui_access,
@@ -103,24 +131,35 @@ pub(crate) fn inspect_target_process(pid: u32) -> TargetSecurityFacts {
         target_integrity: None,
         target_elevated: None,
         uipi_blocked: None,
+        uipi_inferred_from_access_denied: None,
         process_arch: None,
         probe_error: None,
     };
     let process = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
         Ok(handle) => Handle(handle),
         Err(error) => {
+            let code = error.code().0 as u32;
+            let inferred = infer_uipi_from_access_denied(agent_rid, code);
             return TargetSecurityFacts {
-                probe_error: Some(format!("OpenProcess(0x{:08x})", error.code().0 as u32)),
+                uipi_blocked: inferred,
+                uipi_inferred_from_access_denied: inferred.filter(|&b| b),
+                probe_error: Some(format!("OpenProcess(0x{code:08x})")),
                 ..base
             };
         }
     };
+    let process_name = query_process_name(process.0);
     let process_arch = query_process_arch(process.0);
     let mut token = HANDLE::default();
     if let Err(error) = unsafe { OpenProcessToken(process.0, TOKEN_QUERY, &mut token) } {
+        let code = error.code().0 as u32;
+        let inferred = infer_uipi_from_access_denied(agent_rid, code);
         return TargetSecurityFacts {
+            process_name,
             process_arch,
-            probe_error: Some(format!("OpenProcessToken(0x{:08x})", error.code().0 as u32)),
+            uipi_blocked: inferred,
+            uipi_inferred_from_access_denied: inferred.filter(|&b| b),
+            probe_error: Some(format!("OpenProcessToken(0x{code:08x})")),
             ..base
         };
     }
@@ -129,6 +168,7 @@ pub(crate) fn inspect_target_process(pid: u32) -> TargetSecurityFacts {
         Ok((target_rid, target_elevated, _target_ui_access)) => {
             let blocked = agent.map(|(a_rid, a_ua)| uipi_blocks(a_rid, a_ua, target_rid));
             TargetSecurityFacts {
+                process_name,
                 target_integrity_rid: Some(target_rid),
                 target_integrity: Some(integrity_label(target_rid)),
                 target_elevated: Some(target_elevated),
@@ -138,6 +178,7 @@ pub(crate) fn inspect_target_process(pid: u32) -> TargetSecurityFacts {
             }
         }
         Err(error) => TargetSecurityFacts {
+            process_name,
             process_arch,
             probe_error: Some(error.code),
             ..base

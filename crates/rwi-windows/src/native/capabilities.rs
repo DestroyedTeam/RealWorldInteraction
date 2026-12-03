@@ -100,6 +100,17 @@ impl NativeWindows {
         if let (Some(dst), Value::Object(src)) = (caps.as_object_mut(), part2) {
             dst.extend(src);
         }
+        if let Some(protected) = self
+            .diagnostics
+            .get("capture_protected")
+            .and_then(Value::as_bool)
+            && protected
+        {
+            caps["capture_protected"] = json!(true);
+            if let Some(affinity) = self.diagnostics.get("display_affinity") {
+                caps["display_affinity"] = affinity.clone();
+            }
+        }
         if let Some(window_occluded) = self
             .diagnostics
             .get("window_occluded")
@@ -115,27 +126,34 @@ impl NativeWindows {
                 if window_occluded {
                     let system_modal = rows.iter().any(|r| r["system_modal_likely"] == true);
                     caps["system_modal_present"] = json!(system_modal);
-                    let primary = rows
-                        .iter()
-                        .find(|r| r["interruption_class"] == "protected_security_modal")
-                        .or_else(|| {
-                            rows.iter()
-                                .find(|r| r["interruption_class"] == "dismissible_os_dialog")
-                        })
-                        .or_else(|| rows.first());
+                    let primary = rows.iter().max_by_key(|r| {
+                        let cls = r["interruption_class"]
+                            .as_str()
+                            .unwrap_or("ordinary_app_interruption");
+                        crate::popup_policy::interruption_priority(cls)
+                    });
                     if let Some(top) = primary {
                         let cls = top["interruption_class"]
                             .as_str()
                             .unwrap_or("ordinary_app_interruption");
+                        let requires_human = top["requires_human_action"].as_bool().unwrap_or(
+                            matches!(cls, "protected_security_modal" | "elevated_uipi_modal"),
+                        );
+                        let recommended = top["recommended_action"].as_str().unwrap_or(match cls {
+                            "protected_security_modal" => "escalate_to_human_and_wait",
+                            "elevated_uipi_modal" => "escalate_to_human_or_run_elevated",
+                            "dismissible_os_dialog" => "inspect_or_dismiss_dialog",
+                            "app_popup_overlay" => "inspect_close_or_dismiss_app_popup",
+                            _ => "inspect_dismiss_or_reclaim_foreground",
+                        });
                         caps["interruption"] = json!({
                             "primary_class": cls,
-                            "requires_human_action": cls == "protected_security_modal",
-                            "recommended_action": match cls {
-                                "protected_security_modal" => "escalate_to_human_and_wait",
-                                "dismissible_os_dialog" => "inspect_or_dismiss_dialog",
-                                _ => "inspect_dismiss_or_reclaim_foreground",
-                            },
-                            "top_interrupter": rows.first(),
+                            "popup_subtype": top["popup_subtype"],
+                            "requires_human_action": requires_human,
+                            "uipi_blocked": top["uipi_blocked"],
+                            "capture_protected": top["capture_protected"],
+                            "recommended_action": recommended,
+                            "top_interrupter": top,
                         });
                     }
                 }
