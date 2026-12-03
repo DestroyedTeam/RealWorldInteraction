@@ -310,6 +310,21 @@ fn root_window_state(root: &IUIAutomationElement) -> (Option<bool>, Option<Strin
     (modal, interaction_state, blocked_by_modal)
 }
 
+fn root_window_context(
+    w: HWND,
+    blocked_by_modal: Option<bool>,
+) -> (Option<rwi_imaging::Rect>, bool) {
+    let record = crate::desktop::record(w, 0).ok();
+    let window_bounds = record.as_ref().and_then(|r| r.rectangle);
+    let window_blocked = blocked_by_modal == Some(true)
+        || record.as_ref().is_some_and(|r| {
+            !r.enabled
+                || crate::desktop::activity::window_hierarchy_facts(w, r)["blocked_by_owned_popup"]
+                    == true
+        });
+    (window_bounds, window_blocked)
+}
+
 /// Pixel preflight still attests the native UIA root identity. No descendant
 /// enumeration or document values are needed by its full-image hash binding.
 /// This is NOT exposed as a full observation or a semantic authority snapshot.
@@ -355,6 +370,7 @@ pub fn walk(w: HWND, pid: u32, epoch: &str) -> Result<Walk> {
         }
         Err(e) => (None, Some(e.code)),
     };
+    let (window_bounds, window_blocked) = root_window_context(w, blocked_by_modal);
     let mut reader = observation::Reader::new(
         &client,
         w,
@@ -362,6 +378,8 @@ pub fn walk(w: HWND, pid: u32, epoch: &str) -> Result<Walk> {
         epoch,
         start,
         focused.as_ref().map(|f| f.runtime.clone()),
+        window_bounds,
+        window_blocked,
     );
     // Exact focus may be deeper than the bounded tree. Observe it first using
     // the SAME native metadata reader, never invent a container keyboard target.

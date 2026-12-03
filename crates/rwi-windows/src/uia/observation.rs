@@ -55,12 +55,15 @@ pub(super) struct Reader<'a> {
     pid: u32,
     epoch: &'a str,
     start: Instant,
+    window_bounds: Option<rwi_imaging::Rect>,
+    window_blocked: bool,
     projection: crate::uia_focus::Projection,
     pub(super) documents: crate::document_context::Documents,
     pub(super) elements: Vec<Element>,
     pub(super) details: Vec<serde_json::Value>,
 }
 impl<'a> Reader<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         client: &'a Client,
         w: HWND,
@@ -68,6 +71,8 @@ impl<'a> Reader<'a> {
         epoch: &'a str,
         start: Instant,
         focus: Option<Vec<i32>>,
+        window_bounds: Option<rwi_imaging::Rect>,
+        window_blocked: bool,
     ) -> Self {
         Self {
             client,
@@ -75,6 +80,8 @@ impl<'a> Reader<'a> {
             pid,
             epoch,
             start,
+            window_bounds,
+            window_blocked,
             projection: crate::uia_focus::Projection::new(focus),
             documents: crate::document_context::Documents::default(),
             elements: vec![],
@@ -193,7 +200,21 @@ impl<'a> Reader<'a> {
                     f64::from(bounds.y) + f64::from(bounds.height) / 2.,
                 ];
                 let occluded = match hit_window(point) {
-                    Some(h) if h != window_id(w) => Some(true),
+                    Some(h) if h != window_id(w) => {
+                        let inside_window = self.window_bounds.is_some_and(|wb| {
+                            point[0] >= f64::from(wb.x)
+                                && point[0] < f64::from(wb.x) + f64::from(wb.width)
+                                && point[1] >= f64::from(wb.y)
+                                && point[1] < f64::from(wb.y) + f64::from(wb.height)
+                        });
+                        if self.window_blocked || offscreen == Some(true) || !inside_window {
+                            Some(true)
+                        } else if offscreen == Some(false) {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    }
                     Some(_) => client.hit_matches(e, point, start)?.map(|hit| !hit),
                     None => None,
                 };
