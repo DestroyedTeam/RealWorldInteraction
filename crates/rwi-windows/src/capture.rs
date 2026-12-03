@@ -11,13 +11,16 @@ use rwi_core::{
 use rwi_imaging::{Raster, Rect, bgra_to_rgb, encode_rgb};
 use serde::Serialize;
 use std::{ffi::c_void, mem::size_of, time::Instant};
-use windows::Win32::{
-    Foundation::{HWND, POINT},
-    Graphics::Gdi::*,
-    Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
-    UI::WindowsAndMessaging::{
-        GA_ROOT, GW_HWNDNEXT, GW_OWNER, GetAncestor, GetTopWindow, GetWindow, WindowFromPoint,
+use windows::{
+    Win32::{
+        Foundation::{HWND, POINT},
+        Graphics::Gdi::*,
+        Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
+        UI::WindowsAndMessaging::{
+            FindWindowExW, GA_ROOT, GW_OWNER, GetAncestor, GetWindow, WindowFromPoint,
+        },
     },
+    core::PCWSTR,
 };
 
 const PW_RENDERFULLCONTENT_FLAG: u32 = 2;
@@ -68,12 +71,15 @@ pub(crate) struct RawCapture {
 
 fn classify_windows_interruption(class: &str, title: &str) -> (&'static str, bool, &'static str) {
     let cls = class;
-    let ttl = title;
+    let ttl_lower = title.to_ascii_lowercase();
     if matches!(
         cls,
         "Credential Dialog Xaml Host" | "ConsentUI" | "SecureDesktop"
-    ) || ttl.eq_ignore_ascii_case("User Account Control")
-        || ttl.eq_ignore_ascii_case("Windows Security")
+    ) || ttl_lower.contains("user account control")
+        || ttl_lower.contains("windows security")
+        || ttl_lower.contains("smartscreen")
+        || title.contains("用户帐户控制")
+        || title.contains("Windows 安全中心")
     {
         return (
             "protected_security_modal",
@@ -83,12 +89,20 @@ fn classify_windows_interruption(class: &str, title: &str) -> (&'static str, boo
     }
     if matches!(
         cls,
-        "#32770" | "Shell_Dialog" | "TaskDialog" | "Windows.UI.Core.CoreWindow"
-    ) && (cls == "#32770"
-        || cls == "Shell_Dialog"
-        || cls == "TaskDialog"
-        || ttl.contains("Notification")
-        || ttl.contains("Dialog"))
+        "#32770"
+            | "Shell_Dialog"
+            | "TaskDialog"
+            | "OperationStatusWindow"
+            | "MsiDialogCloseClass"
+            | "NUIDialog"
+            | "Xaml_WindowedPopupClass"
+    ) || (cls == "Windows.UI.Core.CoreWindow"
+        && (ttl_lower.contains("notification")
+            || ttl_lower.contains("dialog")
+            || ttl_lower.contains("toast")
+            || ttl_lower.contains("quick settings")
+            || title.contains("通知")
+            || title.contains("提示")))
     {
         return ("dismissible_os_dialog", false, "inspect_or_dismiss_dialog");
     }
@@ -113,12 +127,14 @@ pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Vec<serde_json::Value> {
     let mut seen = Vec::new();
     let mut out = Vec::new();
 
-    let mut cur = unsafe { GetTopWindow(None) }.unwrap_or_default();
+    let mut cur =
+        unsafe { FindWindowExW(None, None, PCWSTR::null(), PCWSTR::null()) }.unwrap_or_default();
     for z in 0..512 {
         if cur.0.is_null() || cur == w || out.len() >= 5 {
             break;
         }
-        let next = unsafe { GetWindow(cur, GW_HWNDNEXT) }.unwrap_or_default();
+        let next = unsafe { FindWindowExW(None, Some(cur), PCWSTR::null(), PCWSTR::null()) }
+            .unwrap_or_default();
         let id = window_id(cur);
         if id != target
             && !seen.contains(&id)
@@ -142,7 +158,11 @@ pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Vec<serde_json::Value> {
             let owner = unsafe { GetWindow(cur, GW_OWNER) }.unwrap_or_default();
             let owned_by_target = owner == w;
             let blocking_owned_dialog = owned_by_target
-                && (target_disabled || matches!(rec.class.as_str(), "#32770" | "TaskDialog"));
+                && (target_disabled
+                    || matches!(
+                        rec.class.as_str(),
+                        "#32770" | "TaskDialog" | "Xaml_WindowedPopupClass" | "NUIDialog"
+                    ));
             if !owned_by_target || blocking_owned_dialog {
                 let cx0 = i64::from(crect.x);
                 let cy0 = i64::from(crect.y);
