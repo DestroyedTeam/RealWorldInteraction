@@ -88,21 +88,48 @@ pub(super) fn run_worker(shared: Arc<Shared>, mut presenter: Box<dyn PanelPresen
                 break;
             }
             let completing = s.mode == Mode::Completing;
+            let meta = s.latest_panel_meta.clone();
+            let completing_rgb = if completing && s.presentation_allowed() {
+                let progress = s
+                    .completing_since
+                    .and_then(|at| rwi_pointer::live_hud::completion_progress(at, Instant::now()));
+                let out = match (progress, s.completing_panel.as_ref(), meta.as_ref()) {
+                    (Some(t), Some((rgb, sz)), Some((win, pid, rect))) => Some((
+                        super::hud::decorate_panel_rgb(rgb, *sz, win, *pid, *rect, Some(t)),
+                        *sz,
+                    )),
+                    _ => None,
+                };
+                if let (Some(t), Some(base), Some((win, pid, rect))) =
+                    (progress, s.completing_frame.as_ref(), meta.as_ref())
+                    && let Ok(raster) = rwi_imaging::decode_original(&base.png)
+                {
+                    let hd_rgb = super::hud::decorate_panel_rgb(
+                        &raster.rgb,
+                        raster.size,
+                        win,
+                        *pid,
+                        *rect,
+                        Some(t),
+                    );
+                    if let Ok(png) = rwi_imaging::encode_rgb(raster.size, &hd_rgb) {
+                        let mut next = (**base).clone();
+                        next.image_size = raster.size;
+                        next.png = png;
+                        s.captured += 1;
+                        s.export_latest =
+                            super::CachedFrame::new(s.generation, s.captured, Arc::new(next));
+                    }
+                }
+                out
+            } else {
+                None
+            };
             let input = if s.options.host_image_only {
                 None
             } else {
-                let meta = s.latest_panel_meta.clone();
-                let frame = if completing && s.presentation_allowed() {
-                    let progress = s.completing_since.and_then(|at| {
-                        rwi_pointer::live_hud::completion_progress(at, Instant::now())
-                    });
-                    match (progress, s.completing_panel.as_ref(), meta) {
-                        (Some(t), Some((rgb, sz)), Some((win, pid, rect))) => Some((
-                            super::hud::decorate_panel_rgb(rgb, *sz, &win, pid, rect, Some(t)),
-                            *sz,
-                        )),
-                        _ => None,
-                    }
+                let frame = if completing_rgb.is_some() {
+                    completing_rgb
                 } else if s.mode == Mode::Running && s.presentation_allowed() {
                     match (s.latest_panel.as_ref(), meta) {
                         (Some((rgb, sz)), Some((win, pid, rect))) => Some((

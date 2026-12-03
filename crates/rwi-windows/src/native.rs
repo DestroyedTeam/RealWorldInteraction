@@ -523,7 +523,7 @@ impl Backend for NativeWindows {
         text: &str,
     ) -> Result<rwi_core::set_text::SetTextReadback> {
         let r = self.set_text_impl(expected, reference, text);
-        crate::live::hud::tap_set_text(reference, text, r)
+        crate::live::hud::tap_set_text(&self.diagnostics, reference, text, r)
     }
     fn window_local_revalidate(&mut self, reference: &Resolved) -> Result<Scene> {
         self.window_local_revalidate_impl(reference)
@@ -569,14 +569,7 @@ impl Backend for NativeWindows {
             && matches!(intent, Intent::Click)
         {
             let r = self.dispatch_native_action(expected, target, action);
-            return crate::live::hud::tap_act(
-                &target.scope.window,
-                target.scope.pid,
-                target,
-                intent,
-                value,
-                r,
-            );
+            return crate::live::hud::tap_act(&self.diagnostics, target, intent, value, r);
         }
         if self.agent_input.is_some() {
             self.fresh_agent_selected_proof(expected, target)?;
@@ -635,7 +628,7 @@ impl Backend for NativeWindows {
             &mut self.input_counters,
             self.agent_input.as_deref(),
         );
-        crate::live::hud::tap_act(&window.window, window.pid, target, intent, value, res)
+        crate::live::hud::tap_act(&self.diagnostics, target, intent, value, res)
     }
     fn inspect(&mut self, scope: &Scope, predicate: &Predicate, expected: &str) -> Result<Oracle> {
         self.check_identity()?;
