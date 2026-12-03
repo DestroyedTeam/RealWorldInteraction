@@ -31,7 +31,17 @@ pub(crate) fn read(w: HWND, pid: u32, epoch: &str, target: &rwi_core::Resolved) 
         ));
     }
     client.under_root(&root, &e)?;
-    let mut reader = observation::Reader::new(&client, w, pid, epoch, start, focused_runtime);
+    let (window_bounds, window_blocked) = root_window_context(w, blocked_by_modal);
+    let mut reader = observation::Reader::new(
+        &client,
+        w,
+        pid,
+        epoch,
+        start,
+        focused_runtime,
+        window_bounds,
+        window_blocked,
+    );
     reader.append(&e, None)?;
     checkpoint("uia_target_read_returned")?;
     Ok(Walk {

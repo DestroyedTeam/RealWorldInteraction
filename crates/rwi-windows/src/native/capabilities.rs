@@ -100,6 +100,50 @@ impl NativeWindows {
         if let (Some(dst), Value::Object(src)) = (caps.as_object_mut(), part2) {
             dst.extend(src);
         }
+        if let Some(window_occluded) = self
+            .diagnostics
+            .get("window_occluded")
+            .and_then(Value::as_bool)
+        {
+            caps["window_occluded"] = json!(window_occluded);
+            if let Some(rows) = self
+                .diagnostics
+                .get("occluding_windows")
+                .and_then(Value::as_array)
+            {
+                caps["occluding_windows"] = json!(rows);
+                if window_occluded {
+                    let system_modal = rows.iter().any(|r| r["system_modal_likely"] == true);
+                    caps["system_modal_present"] = json!(system_modal);
+                    let primary = rows
+                        .iter()
+                        .find(|r| r["interruption_class"] == "protected_security_modal")
+                        .or_else(|| {
+                            rows.iter()
+                                .find(|r| r["interruption_class"] == "dismissible_os_dialog")
+                        })
+                        .or_else(|| rows.first());
+                    if let Some(top) = primary {
+                        let cls = top["interruption_class"]
+                            .as_str()
+                            .unwrap_or("ordinary_app_interruption");
+                        caps["interruption"] = json!({
+                            "primary_class": cls,
+                            "requires_human_action": cls == "protected_security_modal",
+                            "recommended_action": match cls {
+                                "protected_security_modal" => "escalate_to_human_and_wait",
+                                "dismissible_os_dialog" => "inspect_or_dismiss_dialog",
+                                _ => "inspect_dismiss_or_reclaim_foreground",
+                            },
+                            "top_interrupter": rows.first(),
+                        });
+                    }
+                }
+            }
+        }
+        if let Some(channels) = self.diagnostics.get("control_channels") {
+            caps["control_channels"] = channels.clone();
+        }
         let semantic_available = self.semantic_mutation_available();
         caps["window_selected"] = json!(self.selected.is_some());
         caps["current_foreground"] = current_foreground;

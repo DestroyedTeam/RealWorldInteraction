@@ -10,6 +10,8 @@ pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value)
         consistency
     } else if observed["adapter_status"]["window_occluded"] == true {
         &observed["adapter_status"]
+    } else if observed["adapter_status"]["native_details"]["window_occluded"] == true {
+        &observed["adapter_status"]["native_details"]
     } else {
         return;
     };

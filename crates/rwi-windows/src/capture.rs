@@ -15,7 +15,9 @@ use windows::Win32::{
     Foundation::{HWND, POINT},
     Graphics::Gdi::*,
     Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
-    UI::WindowsAndMessaging::{GA_ROOT, GW_OWNER, GetAncestor, GetWindow, WindowFromPoint},
+    UI::WindowsAndMessaging::{
+        GA_ROOT, GW_HWNDNEXT, GW_OWNER, GetAncestor, GetTopWindow, GetWindow, WindowFromPoint,
+    },
 };
 
 const PW_RENDERFULLCONTENT_FLAG: u32 = 2;
@@ -97,14 +99,91 @@ fn classify_windows_interruption(class: &str, title: &str) -> (&'static str, boo
     )
 }
 
-/// Return up to 5 unique foreign higher-z windows covering probe points in `rect`
-/// (including OS/system popups so callers never hit a silent occlusion blind spot).
-/// Owned popups of `w` do not count as foreign occlusion.
+/// Return up to 5 unique higher-z windows overlapping `rect` in front-to-back
+/// Win32 Z-order (`GetTopWindow` -> `GW_HWNDNEXT` + `WindowFromPoint` fallback),
+/// including OS/system popups and modal owned `#32770` dialogs blocking `w`.
 pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Vec<serde_json::Value> {
     let target = window_id(w);
+    let target_disabled = crate::desktop::record(w, 0).is_ok_and(|r| !r.enabled);
+    let target_area = (f64::from(rect.width) * f64::from(rect.height)).max(1.0);
+    let rx0 = i64::from(rect.x);
+    let ry0 = i64::from(rect.y);
+    let rx1 = rx0 + i64::from(rect.width);
+    let ry1 = ry0 + i64::from(rect.height);
     let mut seen = Vec::new();
     let mut out = Vec::new();
+
+    let mut cur = unsafe { GetTopWindow(None) }.unwrap_or_default();
+    for z in 0..512 {
+        if cur.0.is_null() || cur == w || out.len() >= 5 {
+            break;
+        }
+        let next = unsafe { GetWindow(cur, GW_HWNDNEXT) }.unwrap_or_default();
+        let id = window_id(cur);
+        if id != target
+            && !seen.contains(&id)
+            && let Ok(rec) = crate::desktop::record(cur, z)
+            && rec.visible
+            && !rec.minimized
+            && rec.cloaked == Some(false)
+            && !matches!(
+                rec.class.as_str(),
+                "RWI.PointerFeedback.v1"
+                    | "RWI.LivePanel.v1"
+                    | "Progman"
+                    | "WorkerW"
+                    | "Shell_TrayWnd"
+                    | "DummyDWMListenerWindow"
+            )
+            && let Some(crect) = rec.dwm_visible_frame.or(rec.rectangle)
+            && crect.width > 0
+            && crect.height > 0
+        {
+            let owner = unsafe { GetWindow(cur, GW_OWNER) }.unwrap_or_default();
+            let owned_by_target = owner == w;
+            let blocking_owned_dialog = owned_by_target
+                && (target_disabled || matches!(rec.class.as_str(), "#32770" | "TaskDialog"));
+            if !owned_by_target || blocking_owned_dialog {
+                let cx0 = i64::from(crect.x);
+                let cy0 = i64::from(crect.y);
+                let cx1 = cx0 + i64::from(crect.width);
+                let cy1 = cy0 + i64::from(crect.height);
+                let ix0 = rx0.max(cx0);
+                let iy0 = ry0.max(cy0);
+                let ix1 = rx1.min(cx1);
+                let iy1 = ry1.min(cy1);
+                if ix1 > ix0 && iy1 > iy0 {
+                    seen.push(id);
+                    let overlap_area = ((ix1 - ix0) * (iy1 - iy0)) as f64;
+                    let overlap_ratio =
+                        ((overlap_area / target_area) * 10_000.0).round() / 10_000.0;
+                    let (interruption_class, requires_human_action, recommended_action) =
+                        classify_windows_interruption(&rec.class, &rec.title);
+                    out.push(serde_json::json!({
+                        "window": rec.window,
+                        "pid": rec.pid,
+                        "class": rec.class,
+                        "title": rec.title,
+                        "owned_by_target": owned_by_target,
+                        "bounds": [crect.x, crect.y, crect.width, crect.height],
+                        "overlap_bounds": [ix0, iy0, ix1 - ix0, iy1 - iy0],
+                        "overlap_ratio": overlap_ratio.clamp(0.0, 1.0),
+                        "topmost": z == 0 || rec.dwm_visible_frame.is_some(),
+                        "system_modal_likely": interruption_class != "ordinary_app_interruption",
+                        "interruption_class": interruption_class,
+                        "requires_human_action": requires_human_action,
+                        "recommended_action": recommended_action,
+                    }));
+                }
+            }
+        }
+        cur = next;
+    }
+
     for [x, y] in occlusion_probe_points(rect) {
+        if out.len() >= 5 {
+            break;
+        }
         let hit = unsafe {
             WindowFromPoint(POINT {
                 x: x.round() as i32,
@@ -119,14 +198,11 @@ pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Vec<serde_json::Value> {
         }
         let root = unsafe { GetAncestor(hit, GA_ROOT) };
         let id = window_id(root);
-        if root == w || id == target {
+        if root == w || id == target || seen.contains(&id) {
             continue;
         }
         let owner = unsafe { GetWindow(root, GW_OWNER) }.unwrap_or_default();
-        if owner == w {
-            continue;
-        }
-        if seen.contains(&id) {
+        if owner == w && !target_disabled {
             continue;
         }
         seen.push(id.clone());
@@ -138,6 +214,7 @@ pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Vec<serde_json::Value> {
                 "pid": rec.pid,
                 "class": rec.class,
                 "title": rec.title,
+                "owned_by_target": owner == w,
                 "topmost": rec.dwm_visible_frame.is_some(),
                 "system_modal_likely": interruption_class != "ordinary_app_interruption",
                 "interruption_class": interruption_class,
