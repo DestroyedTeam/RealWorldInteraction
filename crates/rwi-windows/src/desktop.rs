@@ -372,6 +372,25 @@ pub fn windows() -> Result<(Vec<WindowRecord>, bool)> {
     };
     let _call = native_call("EnumWindows")?;
     let result = unsafe { EnumWindows(Some(cb), LPARAM((&mut list as *mut List) as isize)) };
+    // EnumWindows skips Windows 10/11 Immersive Z-order bands (e.g. ShellExperienceHost
+    // Toast notifications `Windows.UI.Core.CoreWindow` "New notification"). Supplement
+    // with FindWindowExW across all top-level bands so OS toasts/banners are discoverable.
+    let mut band_cur = HWND::default();
+    while list.handles.len() < 1024 {
+        let Ok(next) =
+            (unsafe { FindWindowExW(None, Some(band_cur), PCWSTR::null(), PCWSTR::null()) })
+        else {
+            break;
+        };
+        if next.0.is_null() {
+            break;
+        }
+        band_cur = next;
+        let raw = next.0 as usize;
+        if !list.handles.contains(&raw) {
+            list.handles.push(raw);
+        }
+    }
     drop(_call);
     if list.complete {
         api("window_enumeration_failed", result)?;
