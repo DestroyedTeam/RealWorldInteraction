@@ -486,7 +486,8 @@ impl Backend for NativeWindows {
         self.focus_window_impl(reference, expected)
     }
     fn hotkey(&mut self, key: &str, expected: &rwi_core::ForegroundState) -> Result<Value> {
-        self.hotkey_impl(key, expected)
+        let r = self.hotkey_impl(key, expected);
+        crate::live::hud::tap_hotkey(&expected.window, expected.pid, key, r)
     }
     fn move_window(
         &mut self,
@@ -521,7 +522,8 @@ impl Backend for NativeWindows {
         reference: &Resolved,
         text: &str,
     ) -> Result<rwi_core::set_text::SetTextReadback> {
-        self.set_text_impl(expected, reference, text)
+        let r = self.set_text_impl(expected, reference, text);
+        crate::live::hud::tap_set_text(reference, text, r)
     }
     fn window_local_revalidate(&mut self, reference: &Resolved) -> Result<Scene> {
         self.window_local_revalidate_impl(reference)
@@ -566,7 +568,15 @@ impl Backend for NativeWindows {
         if let Some(action) = target.native_action.as_deref()
             && matches!(intent, Intent::Click)
         {
-            return self.dispatch_native_action(expected, target, action);
+            let r = self.dispatch_native_action(expected, target, action);
+            return crate::live::hud::tap_act(
+                &target.scope.window,
+                target.scope.pid,
+                target,
+                intent,
+                value,
+                r,
+            );
         }
         if self.agent_input.is_some() {
             self.fresh_agent_selected_proof(expected, target)?;
@@ -613,7 +623,7 @@ impl Backend for NativeWindows {
                 "Monotonic input grant deadline is missing; obtain a fresh input grant.",
             )
         })?;
-        input::dispatch(
+        let res = input::dispatch(
             &grant,
             deadline,
             &self.identity,
@@ -624,7 +634,8 @@ impl Backend for NativeWindows {
             &plan,
             &mut self.input_counters,
             self.agent_input.as_deref(),
-        )
+        );
+        crate::live::hud::tap_act(&window.window, window.pid, target, intent, value, res)
     }
     fn inspect(&mut self, scope: &Scope, predicate: &Predicate, expected: &str) -> Result<Oracle> {
         self.check_identity()?;

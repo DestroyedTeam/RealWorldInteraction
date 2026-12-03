@@ -276,7 +276,23 @@ impl Backend for NativeMac {
         r: &Resolved,
         text: &str,
     ) -> Result<rwi_core::set_text::SetTextReadback> {
-        self.dispatch_set_text(expected, r, text)
+        let result = self.dispatch_set_text(expected, r, text);
+        if result.is_ok() {
+            rwi_pointer::live_hud::record_pointer(
+                &self.window_name(),
+                self.pid,
+                rwi_pointer::live_hud::PointerKind::Semantic,
+                r.point,
+            );
+            rwi_pointer::live_hud::record_keyboard(
+                &self.window_name(),
+                self.pid,
+                vec!["SET".into()],
+                Some(text),
+                r.scope.element.as_deref(),
+            );
+        }
+        result
     }
     fn focus_element_preflight(
         &mut self,
@@ -361,6 +377,13 @@ impl Backend for NativeMac {
             // Purely visual feedback for the user; never input and never the
             // real cursor. Failure to draw is not an input failure.
             crate::overlay::show_at(target.point);
+            crate::live::hud_render::record_intent(
+                &self.window_name(),
+                self.pid,
+                target,
+                intent,
+                value,
+            );
         }
         result
     }

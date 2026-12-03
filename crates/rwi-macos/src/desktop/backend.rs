@@ -410,7 +410,7 @@ impl Backend for NativeMacDesktop {
         text: &str,
     ) -> Result<rwi_core::set_text::SetTextReadback> {
         self.check_identity()?;
-        self.selected()?.dispatch_set_text(expected, r, text)
+        self.selected()?.set_text(expected, r, text)
     }
     fn focus_element_preflight(
         &mut self,
@@ -463,13 +463,18 @@ impl Backend for NativeMacDesktop {
                 "System keyboard input requires an input-authorized original desktop, not a fixed window attachment.",
             ));
         }
-        crate::native::hotkey::post(
-            &self.identity,
-            self.uid,
-            &self.dispatches,
+        crate::live::hud_render::tap_hotkey(
+            &f.window,
+            f.pid,
             key,
-            f,
-            &mut self.keyboard_dispatch,
+            crate::native::hotkey::post(
+                &self.identity,
+                self.uid,
+                &self.dispatches,
+                key,
+                f,
+                &mut self.keyboard_dispatch,
+            ),
         )
     }
     fn move_window(

@@ -169,3 +169,39 @@ fn live_rejects_self_pid_and_missing_native_display() {
     .unwrap();
     assert_eq!(err2.code, "live_display_missing");
 }
+
+#[test]
+fn live_complete_plays_bounded_animation_and_stops_with_completed_reason() {
+    let opts: LiveOptions = serde_json::from_value(json!({
+        "display": {"id": 1},
+        "interval_ms": 250,
+        "duration_ms": 30_000,
+    }))
+    .unwrap();
+    let display = PreviewDisplay {
+        id: 1,
+        device: "DISPLAY1".into(),
+        primary: true,
+        built_in: true,
+        uuid: None,
+        bounds: [0.0, 0.0, 1920.0, 1080.0],
+    };
+    let session = Session::start_with(
+        Arc::new(FakeSource {
+            pid: std::process::id().wrapping_add(8),
+        }),
+        opts,
+        Some(display),
+        Box::new(NoopPresenter),
+    )
+    .unwrap();
+    let ctrl = session.controller();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while ctrl.status()["frames_captured"].as_u64().unwrap_or(0) == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let done = ctrl.control(LiveAction::Complete).unwrap();
+    assert_eq!(done["status"], "stopped");
+    assert_eq!(done["stop_reason"], "completed");
+    assert_eq!(done["worker_done"], true);
+}

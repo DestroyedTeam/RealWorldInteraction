@@ -1,4 +1,5 @@
 //! Context-owned preview workers. Only the AppKit presenter touches windows.
+pub(crate) mod hud_render;
 mod image;
 mod presentation_mode;
 mod presenter;
@@ -44,6 +45,7 @@ enum Mode {
     Recovering,
     Paused,
     Hidden,
+    Completing,
     Stopped,
 }
 struct State {
@@ -55,6 +57,8 @@ struct State {
     display: Option<Display>,
     deadline: Instant,
     latest: Option<Arc<VisualCapture>>,
+    completing_frame: Option<Arc<VisualCapture>>,
+    completing_since: Option<Instant>,
     export_latest: Option<image::CachedFrame>,
     metadata: Value,
     captured: u64,
@@ -117,6 +121,7 @@ impl State {
         self.metadata = json!({"window":frame.window,"title":frame.details["title"],"display":frame.details["display"],"captured_unix_ms":frame.captured_unix_ms,"image_size":frame.image_size,"family":frame.details["family"]});
         self.captured += 1;
         let frame = Arc::new(frame);
+        self.completing_frame = Some(frame.clone());
         self.export_latest = image::CachedFrame::new(self.generation, self.captured, frame.clone());
         self.latest = Some(frame);
         self.last_error = None;
@@ -141,6 +146,8 @@ impl State {
             return;
         }
         self.mode = Mode::Stopped;
+        self.completing_since = None;
+        self.completing_frame = None;
         self.source_retry_at = None;
         self.stop_reason = Some(reason.into());
         self.clear();
@@ -153,6 +160,7 @@ impl State {
         {
             self.clear();
         }
+        stop_drain::expire_completing(self);
         if self.mode != Mode::Stopped && Instant::now() >= self.deadline {
             self.stop("duration_expired");
         }
@@ -175,6 +183,7 @@ impl State {
             }
             LiveAction::Hide if self.mode != Mode::Stopped => {
                 self.mode = Mode::Hidden;
+                self.completing_since = None;
                 self.last_error = None;
                 self.reset_source_recovery();
                 self.clear();
@@ -188,6 +197,7 @@ impl State {
                 self.deadline = Instant::now() + Duration::from_millis(self.options.duration_ms);
                 self.clear();
             }
+            LiveAction::Complete if self.mode != Mode::Stopped => stop_drain::begin_complete(self),
             LiveAction::Stop => self.stop("requested"),
             _ => (),
         }
@@ -273,6 +283,8 @@ impl Session {
                 options,
                 display,
                 latest: None,
+                completing_frame: None,
+                completing_since: None,
                 export_latest: None,
                 metadata: Value::Null,
                 captured: 0,

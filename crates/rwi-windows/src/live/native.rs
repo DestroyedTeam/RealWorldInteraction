@@ -17,9 +17,12 @@ use std::{mem::size_of, sync::Arc, time::Instant};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-        Graphics::Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, ReleaseDC, SRCCOPY,
-            StretchDIBits,
+        Graphics::{
+            Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute},
+            Gdi::{
+                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, ReleaseDC, SRCCOPY,
+                StretchDIBits,
+            },
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
@@ -172,9 +175,23 @@ impl SourceCapture for WindowsLiveSource {
             ));
         }
         let resize_start = Instant::now();
-        let (png, image_size) =
-            rwi_imaging::encode_visual_rgb(raw.raster.size, &raw.raster.rgb, max_edge)?;
+        let src_rect_f = [
+            f64::from(rect.x),
+            f64::from(rect.y),
+            f64::from(rect.width),
+            f64::from(rect.height),
+        ];
         let panel_rgb = downsample_panel_rgb(raw.raster.size, &raw.raster.rgb, 360);
+        let decorated_visual = super::hud::decorate_panel_rgb(
+            &raw.raster.rgb,
+            raw.raster.size,
+            &before.window,
+            before.pid,
+            src_rect_f,
+            None,
+        );
+        let (png, image_size) =
+            rwi_imaging::encode_visual_rgb(raw.raster.size, &decorated_visual, max_edge)?;
         let sx = f64::from(rect.width) / f64::from(image_size[0]);
         let sy = f64::from(rect.height) / f64::from(image_size[1]);
         let process_created = before.process_created.ok_or_else(|| {
@@ -392,6 +409,13 @@ impl Win32PanelPresenter {
         }
         .map_err(|e| json!({"code": "live_panel_create_failed", "os": e.code().0}))?;
         unsafe {
+            let corner = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(
+                h,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                std::ptr::from_ref(&corner).cast(),
+                size_of_val(&corner) as u32,
+            );
             let _ = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
             let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
         }

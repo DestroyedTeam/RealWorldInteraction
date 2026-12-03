@@ -15,7 +15,7 @@ fn settled(state: &State, action: LiveAction) -> bool {
     match action {
         LiveAction::Pause => !state.image_present,
         LiveAction::Hide => !state.visible && !state.image_present,
-        LiveAction::Stop => {
+        LiveAction::Stop | LiveAction::Complete => {
             state.mode == Mode::Stopped
                 && state.worker_done
                 && !state.capture_pending
@@ -34,7 +34,7 @@ fn settled(state: &State, action: LiveAction) -> bool {
 }
 
 fn annotate_stop(action: LiveAction, started: Instant, mut status: Value) -> Value {
-    if action == LiveAction::Stop {
+    if matches!(action, LiveAction::Stop | LiveAction::Complete) {
         let known = status["status"] == "stopped"
             && [
                 "worker_done",
@@ -51,9 +51,14 @@ fn annotate_stop(action: LiveAction, started: Instant, mut status: Value) -> Val
             && status["native_call_pending"] == false
             && status["presenter_visible"] == false
             && status["presenter_image_present"] == false;
+        let budget_ms = if action == LiveAction::Complete {
+            rwi_pointer::live_hud::COMPLETION_DURATION_MS + 350
+        } else {
+            500
+        };
         status["stop_completion"] = json!({
             "state": if !known { "unknown" } else if drained { "drained" } else { "pending" },
-            "soft_wait_budget_ms": 500,
+            "soft_wait_budget_ms": budget_ms,
             "wait_elapsed_ms": started.elapsed().as_millis(),
         });
     }
@@ -63,7 +68,11 @@ fn annotate_stop(action: LiveAction, started: Instant, mut status: Value) -> Val
 impl Controls {
     pub(crate) fn control_value(&self, action: LiveAction) -> Value {
         let started = Instant::now();
-        let budget = Duration::from_millis(if action == LiveAction::Stop { 500 } else { 250 });
+        let budget = Duration::from_millis(match action {
+            LiveAction::Stop => 500,
+            LiveAction::Complete => rwi_pointer::live_hud::COMPLETION_DURATION_MS + 350,
+            _ => 250,
+        });
         if let Ok(mut s) = self.shared.state.lock() {
             s.control(action);
             self.shared.wake.notify_all();

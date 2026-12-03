@@ -1,6 +1,7 @@
 //! Context-owned Windows Live preview sessions, cached image export, and
 //! optional non-activating Win32 topmost preview panel.
 mod controls;
+pub(crate) mod hud;
 #[cfg(windows)]
 pub(crate) mod native;
 #[cfg(test)]
@@ -114,6 +115,7 @@ pub(crate) enum Mode {
     Recovering,
     Paused,
     Hidden,
+    Completing,
     Stopped,
 }
 
@@ -199,6 +201,9 @@ pub(crate) struct State {
     pub(crate) display: Option<PreviewDisplay>,
     pub(crate) deadline: Instant,
     pub(crate) latest_panel: Option<(Vec<u8>, [u32; 2])>,
+    pub(crate) latest_panel_meta: Option<(String, u32, [f64; 4])>,
+    pub(crate) completing_panel: Option<(Vec<u8>, [u32; 2])>,
+    pub(crate) completing_since: Option<Instant>,
     pub(crate) export_latest: Option<CachedFrame>,
     pub(crate) metadata: Value,
     pub(crate) captured: u64,
@@ -270,14 +275,27 @@ impl State {
             "additional_sources": frame.details["additional_sources"],
         });
         self.captured += 1;
+        let meta = (
+            frame.window.window.clone(),
+            frame.window.pid,
+            [
+                f64::from(frame.source_rect.x),
+                f64::from(frame.source_rect.y),
+                f64::from(frame.source_rect.width),
+                f64::from(frame.source_rect.height),
+            ],
+        );
+        self.latest_panel_meta = Some(meta);
         let arc_frame = Arc::new(frame);
         self.export_latest = CachedFrame::new(self.generation, self.captured, arc_frame);
         if self.options.host_image_only {
             self.latest_panel = None;
+            self.completing_panel = None;
             self.visible = false;
             self.image_present = false;
             self.window_id = None;
         } else {
+            self.completing_panel = Some((cap.panel_rgb.clone(), cap.panel_size));
             self.latest_panel = Some((cap.panel_rgb, cap.panel_size));
         }
         self.last_error = None;
@@ -300,6 +318,8 @@ impl State {
             return;
         }
         self.mode = Mode::Stopped;
+        self.completing_since = None;
+        self.completing_panel = None;
         self.source_retry_at = None;
         self.stop_reason = Some(reason.into());
         self.clear();
@@ -311,6 +331,13 @@ impl State {
             .is_some_and(|v| v.expire(Instant::now()))
         {
             self.clear();
+        }
+        if self.mode == Mode::Completing
+            && self.completing_since.is_none_or(|at| {
+                rwi_pointer::live_hud::completion_progress(at, Instant::now()).is_none()
+            })
+        {
+            self.stop("completed");
         }
         if self.mode != Mode::Stopped && Instant::now() >= self.deadline {
             self.stop("duration_expired");
@@ -334,6 +361,7 @@ impl State {
             }
             LiveAction::Hide if self.mode != Mode::Stopped => {
                 self.mode = Mode::Hidden;
+                self.completing_since = None;
                 self.last_error = None;
                 self.reset_source_recovery();
                 self.clear();
@@ -346,6 +374,20 @@ impl State {
                 self.reset_source_recovery();
                 self.deadline = Instant::now() + Duration::from_millis(self.options.duration_ms);
                 self.clear();
+            }
+            LiveAction::Complete if self.mode != Mode::Stopped => {
+                if self.options.host_image_only
+                    || self.mode == Mode::Hidden
+                    || !self.presentation_allowed()
+                    || self.completing_panel.is_none()
+                {
+                    self.stop("completed");
+                } else if self.mode != Mode::Completing {
+                    self.mode = Mode::Completing;
+                    self.completing_since = Some(Instant::now());
+                    self.source_retry_at = None;
+                    self.clear();
+                }
             }
             LiveAction::Stop => self.stop("requested"),
             _ => (),
@@ -435,6 +477,9 @@ impl Session {
                 options,
                 display,
                 latest_panel: None,
+                latest_panel_meta: None,
+                completing_panel: None,
+                completing_since: None,
                 export_latest: None,
                 metadata: Value::Null,
                 captured: 0,
