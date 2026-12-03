@@ -35,11 +35,7 @@ pub(super) fn require_foreground_pointer_hit(native: &NativeMac, point: [f64; 2]
     let root = native.resolve_window_element(&application, native.window_record()?.rect)?;
     let hit = hit_test(&application, point)?;
     let bounds = ax_rect(&hit)?;
-    let same_window = unsafe { ffi::CFEqual(hit.0, root.0) != 0 }
-        || hit
-            .attr("AXWindow")
-            .ok()
-            .is_some_and(|owner| unsafe { ffi::CFEqual(owner.0, root.0) != 0 });
+    let same_window = metadata::same_owning_window(&hit, &root, native.pid) == Some(true);
     if !foreground_hit_matches(
         hit.pid().ok() == Some(native.pid),
         same_window,
@@ -105,8 +101,7 @@ fn point_element(
         let mut same_window = false;
         if let Ok(bounds) = bounds_result {
             same_window = unsafe { ffi::CFEqual(hit.0, window.0) != 0 }
-                || hit
-                    .attr("AXWindow")
+                || metadata::owning_window(&hit, pid)
                     .ok()
                     .is_some_and(|owner| unsafe { ffi::CFEqual(owner.0, window.0) != 0 });
             if same_window && application_hit_geometry(bounds, point) {

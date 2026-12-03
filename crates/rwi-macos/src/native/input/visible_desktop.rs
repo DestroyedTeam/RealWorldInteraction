@@ -37,11 +37,7 @@ pub(super) fn guard(
     let window = native.resolve_window_element(&app, native.window_record()?.rect)?;
     let system = unsafe { Cf::owned(ffi::AXUIElementCreateSystemWide())? };
     let hit = hit_test(&system, point)?;
-    let same_window = unsafe { ffi::CFEqual(hit.0, window.0) != 0 }
-        || hit
-            .attr("AXWindow")
-            .ok()
-            .is_some_and(|w| unsafe { ffi::CFEqual(w.0, window.0) != 0 });
+    let same_window = metadata::same_owning_window(&hit, &window, native.pid) == Some(true);
     if !physical_hit_matches(hit.pid()? == native.pid, same_window, ax_rect(&hit)?, point) {
         return Err(fault(
             "visible_desktop_hit_unproven",

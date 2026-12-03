@@ -78,20 +78,18 @@ pub(super) fn observed(
                 element.element.role.as_deref(),
                 hit_settle::BUDGET.saturating_sub(started.elapsed()),
             )?;
-            let same_window = if unsafe { ffi::CFEqual(hit.0, window.0) != 0 } {
-                Some(true)
-            } else {
-                hit.attr("AXWindow")
-                    .ok()
-                    .map(|owner| unsafe { ffi::CFEqual(owner.0, window.0) != 0 })
-            };
+            let same_window = super::same_owning_window(&hit, window, expected_owner);
             let rect = ax_rect(&hit).ok();
             let geometry = rect.is_some_and(|rect| rect.contains(same_point));
+            let hit_window = super::owning_window(&hit, expected_owner)
+                .ok()
+                .as_ref()
+                .and_then(ffi::window_number_for_ax_element);
             let record = serde_json::json!({
                 "sample":records.len()+1,"elapsed_ms":started.elapsed().as_millis(),
                 "point":same_point,"node_pid":expected_owner,
                 "node_window":ffi::window_number_for_ax_element(window),
-                "hit_pid":hit_owner,"hit_window":hit.attr("AXWindow").ok().as_ref().and_then(ffi::window_number_for_ax_element),
+                "hit_pid":hit_owner,"hit_window":hit_window,
                 "hit_role":hit.attr("AXRole").ok().and_then(|role|role.string().ok()).map(|role|role.chars().take(64).collect::<String>()),
                 "hit_rect":rect.map(|rect|[rect.x,rect.y,rect.w,rect.h]),
                 "equal":exact,"equivalent":equivalent,"label_equivalent":equivalent && !exact,

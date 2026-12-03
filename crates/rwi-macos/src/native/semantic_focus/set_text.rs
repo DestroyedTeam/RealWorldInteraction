@@ -176,7 +176,7 @@ impl NativeMac {
         let window =
             self.resolve_window_element(&sample.application, self.window_record()?.rect)?;
         let foreground = read_foreground_custody(self.pid, Some(&sample.foreground))?;
-        let element_window = sample.element.attr("AXWindow")?;
+        let element_window = metadata::owning_window(&sample.element, sample.owner)?;
         ax_type(&element_window)?;
         if guard.identity != sample.meta.identity
             || guard.binding != sample.meta.binding

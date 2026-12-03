@@ -454,6 +454,9 @@ impl NativeMac {
         for window in &windows {
             pending.push_back((window.retained(), 0usize));
         }
+        if let Ok(extras) = application.attr("AXExtrasMenuBar") {
+            pending.push_back((extras, 0usize));
+        }
         let search_start = Instant::now();
         let mut searched = 0usize;
         let mut search_truncated = false;

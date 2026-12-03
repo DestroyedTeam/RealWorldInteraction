@@ -264,6 +264,7 @@ impl Backend for NativeMacDesktop {
             "displays":display_records,"display_catalog_complete":display_list.is_some(),
             "display_uuid_complete":display_uuid_complete,
             "semantic_dialog_probe":semantic_probe,
+            "menu_bar_extras":query.pid.map(crate::native::menubar_extras_probe).unwrap_or(Value::Null),
             "unknown_or_invalid_rows":unknown,"unavailable_native_titles":missing_titles,
             "enumeration_complete":unknown==0 && (query.title_contains.is_none() || missing_titles==0),
             "coverage":"bounded on-screen CG rows with independently known same-UID process identity; hidden/minimized windows are outside scope; missing titles may omit title-filter matches",

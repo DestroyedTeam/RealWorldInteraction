@@ -1,10 +1,14 @@
 //! Native AX metadata, focus and hit-testing. No implicit application activation.
 use super::*;
+mod ax_window;
 mod chromium_ax;
 mod exact_relay;
+mod menubar_extras;
 mod placement;
 mod settled_hit;
 mod windows;
+pub(in crate::native) use ax_window::{owning_window, same_owning_window};
+pub(crate) use menubar_extras::menubar_extras_probe;
 use placement::panel_placement_position;
 
 impl NativeMac {

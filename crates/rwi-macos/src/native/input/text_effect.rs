@@ -131,7 +131,9 @@ fn custody(
             == Some(native.window)
         && unsafe {
             ffi::CFEqual(
-                budget.query(|| facts.hit.native().attr("AXWindow"))?.0,
+                budget
+                    .query(|| metadata::owning_window(facts.hit.native(), native.pid))?
+                    .0,
                 facts.window.native().0,
             ) != 0
         };

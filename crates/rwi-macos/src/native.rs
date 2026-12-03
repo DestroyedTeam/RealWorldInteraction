@@ -15,6 +15,7 @@ pub(crate) use live_family::LiveFamilyCapture;
 mod focus_availability;
 mod focused_window;
 mod metadata;
+pub(crate) use metadata::menubar_extras_probe;
 mod objects;
 pub(crate) mod occlusion;
 mod semantic;
