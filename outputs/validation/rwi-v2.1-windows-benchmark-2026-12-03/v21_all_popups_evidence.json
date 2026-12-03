@@ -1,0 +1,445 @@
+{
+  "timestamp_utc": "2026-12-03T05:12:15Z",
+  "paint_window": {
+    "window": "hwnd:6504c0",
+    "rect": {
+      "height": 1656,
+      "width": 3050,
+      "x": 594,
+      "y": 187
+    },
+    "dpi": 192
+  },
+  "ap1_empty_title_corner_ad": {
+    "window_occluded": true,
+    "interruption": {
+      "capture_protected": false,
+      "popup_subtype": "borderless_topmost_ad_or_promo",
+      "primary_class": "app_popup_overlay",
+      "recommended_action": "inspect_close_or_dismiss_app_popup",
+      "requires_human_action": false,
+      "top_interrupter": {
+        "bounds": [
+          1508,
+          682,
+          760,
+          440
+        ],
+        "capture_protected": false,
+        "class": "WindowsForms10.Window.8.app.0.1c9725a_r8_ad1",
+        "display_affinity": "none",
+        "integrity_level": "medium",
+        "interruption_class": "app_popup_overlay",
+        "overlap_bounds": [
+          1508,
+          682,
+          760,
+          440
+        ],
+        "overlap_ratio": 0.0662,
+        "owned_by_target": false,
+        "pid": 5032,
+        "popup_style": false,
+        "popup_subtype": "borderless_topmost_ad_or_promo",
+        "process_name": "powershell.exe",
+        "recommended_action": "inspect_close_or_dismiss_app_popup",
+        "requires_human_action": false,
+        "system_modal_likely": false,
+        "target_elevated": false,
+        "title": "",
+        "tool_window": true,
+        "topmost": true,
+        "uipi_blocked": false,
+        "window": "hwnd:b0632"
+      },
+      "uipi_blocked": false
+    },
+    "occluding_windows": [
+      {
+        "bounds": [
+          1508,
+          682,
+          760,
+          440
+        ],
+        "capture_protected": false,
+        "class": "WindowsForms10.Window.8.app.0.1c9725a_r8_ad1",
+        "display_affinity": "none",
+        "integrity_level": "medium",
+        "interruption_class": "app_popup_overlay",
+        "overlap_bounds": [
+          1508,
+          682,
+          760,
+          440
+        ],
+        "overlap_ratio": 0.0662,
+        "owned_by_target": false,
+        "pid": 5032,
+        "popup_style": false,
+        "popup_subtype": "borderless_topmost_ad_or_promo",
+        "process_name": "powershell.exe",
+        "recommended_action": "inspect_close_or_dismiss_app_popup",
+        "requires_human_action": false,
+        "system_modal_likely": false,
+        "target_elevated": false,
+        "title": "",
+        "tool_window": true,
+        "topmost": true,
+        "uipi_blocked": false,
+        "window": "hwnd:b0632"
+      }
+    ],
+    "dismiss_click": {
+      "is_error": false,
+      "system_accepted": true
+    },
+    "post_dismiss_occluded": null,
+    "paint_recovery_drag_error": false,
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-allpop-1a-corner-ad-capture.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-allpop-1b-paint-after-ad-dismissed.png"
+    ],
+    "pass": true
+  },
+  "ap2_app_update_promo_popup": {
+    "window_occluded": true,
+    "interruption": {
+      "capture_protected": false,
+      "popup_subtype": "floating_tool_or_ad_popup",
+      "primary_class": "app_popup_overlay",
+      "recommended_action": "inspect_close_or_dismiss_app_popup",
+      "requires_human_action": false,
+      "top_interrupter": {
+        "bounds": [
+          1522,
+          682,
+          812,
+          446
+        ],
+        "capture_protected": false,
+        "class": "WindowsForms10.Window.8.app.0.f4bf0d_r8_ad1",
+        "display_affinity": "none",
+        "integrity_level": "medium",
+        "interruption_class": "app_popup_overlay",
+        "overlap_bounds": [
+          1522,
+          682,
+          812,
+          446
+        ],
+        "overlap_ratio": 0.0717,
+        "owned_by_target": false,
+        "pid": 16172,
+        "popup_style": false,
+        "popup_subtype": "floating_tool_or_ad_popup",
+        "process_name": "powershell.exe",
+        "recommended_action": "inspect_close_or_dismiss_app_popup",
+        "requires_human_action": false,
+        "system_modal_likely": false,
+        "target_elevated": false,
+        "title": "Acme Updater - Special Pro Upgrade",
+        "tool_window": true,
+        "topmost": true,
+        "uipi_blocked": false,
+        "window": "hwnd:d0646"
+      },
+      "uipi_blocked": false
+    },
+    "dismiss_click": {
+      "is_error": false,
+      "system_accepted": true
+    },
+    "screenshot": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-allpop-2-app-update-promo.png",
+    "pass": true
+  },
+  "ap3_elevated_firewall_alert": {
+    "paint_snapshot_interruption": {
+      "capture_protected": false,
+      "popup_subtype": "firewall_network_alert",
+      "primary_class": "protected_security_modal",
+      "recommended_action": "escalate_to_human_and_wait",
+      "requires_human_action": true,
+      "top_interrupter": {
+        "bounds": [
+          1522,
+          682,
+          1052,
+          566
+        ],
+        "capture_protected": false,
+        "class": "WindowsForms10.Window.8.app.0.1573bc8_r8_ad1",
+        "display_affinity": "none",
+        "integrity_level": "high",
+        "interruption_class": "protected_security_modal",
+        "overlap_bounds": [
+          1522,
+          682,
+          1052,
+          566
+        ],
+        "overlap_ratio": 0.1179,
+        "owned_by_target": false,
+        "pid": 14460,
+        "popup_style": false,
+        "popup_subtype": "firewall_network_alert",
+        "process_name": "powershell.exe",
+        "recommended_action": "escalate_to_human_and_wait",
+        "requires_human_action": true,
+        "system_modal_likely": true,
+        "target_elevated": true,
+        "title": "Windows Security Alert - Elevated Network Access",
+        "tool_window": false,
+        "topmost": true,
+        "uipi_blocked": true,
+        "window": "hwnd:f101cc"
+      },
+      "uipi_blocked": true
+    },
+    "direct_observe": {
+      "capture_backend": "gdi_desktop_bitblt",
+      "target_security": {
+        "agent_integrity": "medium",
+        "agent_integrity_rid": 8192,
+        "agent_ui_access": false,
+        "process_arch": "arm64",
+        "process_name": "powershell.exe",
+        "target_elevated": true,
+        "target_integrity": "high",
+        "target_integrity_rid": 12288,
+        "target_pid": 14460,
+        "uipi_blocked": true
+      },
+      "uia_status": "available",
+      "mutation_ready": false,
+      "elements_read": [
+        "Allow access",
+        "Windows Security Alert - Elevated Network Access"
+      ],
+      "click_refused_from_medium_il": {
+        "is_error": true,
+        "code": "checked_context_unavailable",
+        "message": "The observed native window must be input-ready and unblocked; inspect native foreground/element evidence. No legacy/pixel fallback."
+      }
+    },
+    "screenshot": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-allpop-3-elevated-firewall-capture.png",
+    "pass": true
+  },
+  "ap4a_elevated_non_security_admin_modal": {
+    "paint_snapshot_interruption": {
+      "capture_protected": false,
+      "popup_subtype": "elevated_uipi_window",
+      "primary_class": "elevated_uipi_modal",
+      "recommended_action": "escalate_to_human_or_run_elevated",
+      "requires_human_action": true,
+      "top_interrupter": {
+        "bounds": [
+          1522,
+          682,
+          932,
+          486
+        ],
+        "capture_protected": false,
+        "class": "WindowsForms10.Window.8.app.0.a065_r8_ad1",
+        "display_affinity": "none",
+        "integrity_level": "high",
+        "interruption_class": "elevated_uipi_modal",
+        "overlap_bounds": [
+          1522,
+          682,
+          932,
+          486
+        ],
+        "overlap_ratio": 0.0897,
+        "owned_by_target": false,
+        "pid": 12040,
+        "popup_style": false,
+        "popup_subtype": "elevated_uipi_window",
+        "process_name": "powershell.exe",
+        "recommended_action": "escalate_to_human_or_run_elevated",
+        "requires_human_action": true,
+        "system_modal_likely": true,
+        "target_elevated": true,
+        "title": "Admin Driver Setup Utility",
+        "tool_window": false,
+        "topmost": true,
+        "uipi_blocked": true,
+        "window": "hwnd:d0638"
+      },
+      "uipi_blocked": true
+    },
+    "screenshot": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-allpop-4a-elevated-admin-uipi-modal.png",
+    "pass": true
+  },
+  "ap4b_elevated_taskmgr_occluded_wgc": {
+    "observe": {
+      "window_occluded": true,
+      "capture_backend": "windows_graphics_capture_d3d11",
+      "fallback_reason": "print_window_returned_false",
+      "target_security": {
+        "agent_integrity": "medium",
+        "agent_integrity_rid": 8192,
+        "agent_ui_access": false,
+        "process_arch": "arm64",
+        "process_name": "Taskmgr.exe",
+        "target_elevated": true,
+        "target_integrity": "high",
+        "target_integrity_rid": 12288,
+        "target_pid": 14980,
+        "uipi_blocked": true
+      },
+      "uia_status": "available"
+    },
+    "screenshot": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-allpop-4b-elevated-taskmgr-wgc-occluded.png",
+    "pass": true
+  },
+  "ap5_wda_capture_protected_modal": {
+    "paint_snapshot_interruption": {
+      "capture_protected": true,
+      "popup_subtype": "capture_protected_modal",
+      "primary_class": "protected_security_modal",
+      "recommended_action": "escalate_to_human_and_wait",
+      "requires_human_action": true,
+      "top_interrupter": {
+        "bounds": [
+          1522,
+          682,
+          852,
+          466
+        ],
+        "capture_protected": true,
+        "class": "WindowsForms10.Window.8.app.0.32a5e7d_r8_ad1",
+        "display_affinity": "exclude_from_capture",
+        "integrity_level": "medium",
+        "interruption_class": "protected_security_modal",
+        "overlap_bounds": [
+          1522,
+          682,
+          852,
+          466
+        ],
+        "overlap_ratio": 0.0786,
+        "owned_by_target": false,
+        "pid": 14936,
+        "popup_style": false,
+        "popup_subtype": "capture_protected_modal",
+        "process_name": "powershell.exe",
+        "recommended_action": "escalate_to_human_and_wait",
+        "requires_human_action": true,
+        "system_modal_likely": true,
+        "target_elevated": false,
+        "title": "DRM Protected Vault Modal",
+        "tool_window": false,
+        "topmost": true,
+        "uipi_blocked": false,
+        "window": "hwnd:e0660"
+      },
+      "uipi_blocked": false
+    },
+    "direct_snapshot": {
+      "snapshot_capture_protected": true,
+      "snapshot_display_affinity": "exclude_from_capture"
+    },
+    "screenshot": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-allpop-5-wda-exclude-capture-warning.png",
+    "pass": true
+  },
+  "ap6_real_openwith_os_dialog": {
+    "paint_snapshot_window_occluded": true,
+    "paint_snapshot_interruption": {
+      "capture_protected": false,
+      "popup_subtype": "os_open_with_dialog",
+      "primary_class": "dismissible_os_dialog",
+      "recommended_action": "inspect_or_dismiss_dialog",
+      "requires_human_action": false,
+      "top_interrupter": {
+        "bounds": [
+          1600,
+          743,
+          896,
+          741
+        ],
+        "capture_protected": false,
+        "class": "Open With",
+        "display_affinity": "none",
+        "integrity_level": "medium",
+        "interruption_class": "dismissible_os_dialog",
+        "overlap_bounds": [
+          1600,
+          743,
+          896,
+          741
+        ],
+        "overlap_ratio": 0.1315,
+        "owned_by_target": false,
+        "pid": 15688,
+        "popup_style": false,
+        "popup_subtype": "os_open_with_dialog",
+        "process_name": "OpenWith.exe",
+        "recommended_action": "inspect_or_dismiss_dialog",
+        "requires_human_action": false,
+        "system_modal_likely": true,
+        "target_elevated": false,
+        "title": "",
+        "tool_window": true,
+        "topmost": true,
+        "uipi_blocked": false,
+        "window": "hwnd:b703ea"
+      },
+      "uipi_blocked": false
+    },
+    "occluding_windows": [
+      {
+        "bounds": [
+          1600,
+          743,
+          896,
+          741
+        ],
+        "capture_protected": false,
+        "class": "Open With",
+        "display_affinity": "none",
+        "integrity_level": "medium",
+        "interruption_class": "dismissible_os_dialog",
+        "overlap_bounds": [
+          1600,
+          743,
+          896,
+          741
+        ],
+        "overlap_ratio": 0.1315,
+        "owned_by_target": false,
+        "pid": 15688,
+        "popup_style": false,
+        "popup_subtype": "os_open_with_dialog",
+        "process_name": "OpenWith.exe",
+        "recommended_action": "inspect_or_dismiss_dialog",
+        "requires_human_action": false,
+        "system_modal_likely": true,
+        "target_elevated": false,
+        "title": "",
+        "tool_window": true,
+        "topmost": true,
+        "uipi_blocked": false,
+        "window": "hwnd:b703ea"
+      }
+    ],
+    "bound_via_pid_discover": true,
+    "dismissed_via_escape": true,
+    "screenshot": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-allpop-6-openwith-os-dialog.png",
+    "pass": true
+  },
+  "ap7_clickthrough_hud_negative_control": {
+    "window_occluded": null,
+    "occluding_windows": [],
+    "desktop_screenshot": {
+      "path": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.1-windows-benchmark-2026-12-03/screenshots/w-allpop-7-clickthrough-hud-negative-control.png",
+      "size": [
+        4096,
+        2228
+      ],
+      "bytes": 5587853
+    },
+    "pass": true
+  },
+  "all_passed": true
+}
