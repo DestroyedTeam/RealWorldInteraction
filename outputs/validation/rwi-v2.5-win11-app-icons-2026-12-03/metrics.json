@@ -1,0 +1,81 @@
+{
+  "run_id": "rwi-v2.5-win11-app-icons-2026-12-03",
+  "date": "2026-12-04",
+  "branch": "feat/rwi-windows-arm64-parity",
+  "base_cherry_pick_commit": "03e8f38",
+  "source_macos_commit": "5033d67",
+  "windows_fix_commit": "1f00edf",
+  "device": {
+    "device_id": "win11-vm",
+    "os": "Windows 11 Pro ARM64 (Parallels Desktop VM)",
+    "rwi_agent_sha256": "b9cea35b584f0fe75b48c561b54496fc9706e3dd6d4f9fe985cca91b689eb54b",
+    "session": 1,
+    "agent_pid": 14556
+  },
+  "offline_gates": {
+    "cargo_fmt_check": "pass",
+    "check_architecture_violations": 0,
+    "host_clippy_warnings": 0,
+    "windows_arm64_xwin_clippy_warnings": 0,
+    "cargo_test": {
+      "passed": 1644,
+      "failed": 0,
+      "ignored": 11,
+      "suites": 49
+    },
+    "live_ui_mjs": {
+      "passed": 68,
+      "failed": 0
+    }
+  },
+  "mcp_resources": {
+    "templates_present": [
+      "rwi://icon/{device_id}/pid/{pid}",
+      "rwi://icon/{icon_id}"
+    ],
+    "discover_windows_polluted": false,
+    "bind_icon_uri_present": true,
+    "attach_icon_uri_present": true,
+    "by_content_id_lookup_ms": 0.158,
+    "by_content_id_lookup_ok": true
+  },
+  "app_icons_summary": {
+    "apps_tested": 9,
+    "apps_passed": 9,
+    "unique_sha256_hashes": 9,
+    "valid_48x48_rgba_count": 9,
+    "png_bytes_min": 2121,
+    "png_bytes_max": 3478,
+    "mcp_hot_ms_min": 0.122,
+    "mcp_hot_ms_max": 0.343,
+    "agent_hot_ms_min": 0.65,
+    "agent_hot_ms_max": 2.09,
+    "cold_ms_min": 27.61,
+    "cold_ms_max": 525.91
+  },
+  "live_hud_summary": {
+    "targets_verified": [
+      "calculator_uwp",
+      "paint_winui3",
+      "libreoffice_vcl",
+      "vscode_electron"
+    ],
+    "all_passed": true,
+    "live_icon_meta_present_all": true,
+    "double_hud_ghosting_fixed": true,
+    "grounding_snapshot_clean": true,
+    "complete_animation_ms": {
+      "calculator_uwp": 961.4,
+      "paint_winui3": 909.0,
+      "libreoffice_vcl": 943.0,
+      "vscode_electron": 911.0
+    }
+  },
+  "artifacts": {
+    "pil_verified_pngs": 23,
+    "pil_bad_pngs": 0,
+    "cleanup_lab_exists": false,
+    "cleanup_remaining_tasks": 0
+  },
+  "pass": true
+}

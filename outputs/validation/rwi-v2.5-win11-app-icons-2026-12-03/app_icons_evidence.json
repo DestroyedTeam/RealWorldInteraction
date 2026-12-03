@@ -1,0 +1,468 @@
+{
+  "timestamp_utc": "2026-12-03T17:05:01Z",
+  "resource_templates": [
+    "rwi://icon/{device_id}/pid/{pid}",
+    "rwi://icon/{icon_id}"
+  ],
+  "resource_templates_ok": true,
+  "discover_app_icon_uris_count": 1,
+  "discover_windows_polluted": false,
+  "unique_app_icon_hashes": 9,
+  "hash_groups": {
+    "d17a8e53dec16cc5": [
+      "calc_uwp"
+    ],
+    "fb2a2ed264663c6c": [
+      "settings_uwp"
+    ],
+    "81e4218dadf3fdba": [
+      "notepad_winui3"
+    ],
+    "a2a6fc0dbf3f2944": [
+      "paint_winui3"
+    ],
+    "48c8296a49d3ca1d": [
+      "explorer_win32"
+    ],
+    "649ea0f67fa5efa9": [
+      "cmd_win32"
+    ],
+    "3d335a8cbfb235cb": [
+      "vscode_electron"
+    ],
+    "895ead32a82bf201": [
+      "libreoffice_vcl"
+    ],
+    "472ac8c7b1070169": [
+      "taskmgr_high_il"
+    ]
+  },
+  "contact_sheet": {
+    "width": 1040,
+    "height": 780,
+    "bytes": 35737
+  },
+  "icons": {
+    "calc_uwp": {
+      "label": "Calculator (UWP ApplicationFrameHost)",
+      "window_found": true,
+      "class": "ApplicationFrameWindow",
+      "title": "Calculator",
+      "pid": 15256,
+      "uri": "rwi://icon/win11-vm/pid/15256",
+      "in_discover_uris": false,
+      "mime": "image/png",
+      "cold_ms": 525.91,
+      "mcp_hot_ms": 0.343,
+      "agent_hot_ms": 0.91,
+      "stats": {
+        "file": "screenshots/icons/calc_uwp.png",
+        "mode": "RGBA",
+        "width": 48,
+        "height": 48,
+        "bytes": 2232,
+        "sha256": "d17a8e53dec16cc5",
+        "transparent_ratio": 0.252,
+        "fully_transparent_ratio": 0.25,
+        "opaque_color_stddev": 49.17,
+        "valid_48x48_rgba": true
+      },
+      "pass": true
+    },
+    "settings_uwp": {
+      "label": "Settings (UWP ApplicationFrameHost)",
+      "window_found": true,
+      "class": "ApplicationFrameWindow",
+      "title": "Settings",
+      "pid": 22032,
+      "uri": "rwi://icon/win11-vm/pid/22032",
+      "in_discover_uris": false,
+      "mime": "image/png",
+      "cold_ms": 221.62,
+      "mcp_hot_ms": 0.294,
+      "agent_hot_ms": 0.96,
+      "stats": {
+        "file": "screenshots/icons/settings_uwp.png",
+        "mode": "RGBA",
+        "width": 48,
+        "height": 48,
+        "bytes": 3235,
+        "sha256": "fb2a2ed264663c6c",
+        "transparent_ratio": 0.402,
+        "fully_transparent_ratio": 0.336,
+        "opaque_color_stddev": 45.04,
+        "valid_48x48_rgba": true
+      },
+      "pass": true
+    },
+    "notepad_winui3": {
+      "label": "Notepad (MSIX WinUI 3)",
+      "window_found": true,
+      "class": "Notepad",
+      "title": "a6-invoice-2026.txt - Notepad",
+      "pid": 1924,
+      "uri": "rwi://icon/win11-vm/pid/1924",
+      "in_discover_uris": false,
+      "mime": "image/png",
+      "cold_ms": 78.04,
+      "mcp_hot_ms": 0.253,
+      "agent_hot_ms": 0.79,
+      "stats": {
+        "file": "screenshots/icons/notepad_winui3.png",
+        "mode": "RGBA",
+        "width": 48,
+        "height": 48,
+        "bytes": 2210,
+        "sha256": "81e4218dadf3fdba",
+        "transparent_ratio": 0.281,
+        "fully_transparent_ratio": 0.276,
+        "opaque_color_stddev": 55.31,
+        "valid_48x48_rgba": true
+      },
+      "pass": true
+    },
+    "paint_winui3": {
+      "label": "Paint (MSIX WinUI 3)",
+      "window_found": true,
+      "class": "MSPaintApp",
+      "title": "Untitled - Paint",
+      "pid": 21000,
+      "uri": "rwi://icon/win11-vm/pid/21000",
+      "in_discover_uris": false,
+      "mime": "image/png",
+      "cold_ms": 86.84,
+      "mcp_hot_ms": 0.257,
+      "agent_hot_ms": 0.81,
+      "stats": {
+        "file": "screenshots/icons/paint_winui3.png",
+        "mode": "RGBA",
+        "width": 48,
+        "height": 48,
+        "bytes": 3478,
+        "sha256": "a2a6fc0dbf3f2944",
+        "transparent_ratio": 0.422,
+        "fully_transparent_ratio": 0.355,
+        "opaque_color_stddev": 65.93,
+        "valid_48x48_rgba": true
+      },
+      "pass": true
+    },
+    "explorer_win32": {
+      "label": "File Explorer (Win32+WinUI3)",
+      "window_found": true,
+      "class": "CabinetWClass",
+      "title": "exp - File Explorer",
+      "pid": 13888,
+      "uri": "rwi://icon/win11-vm/pid/13888",
+      "in_discover_uris": false,
+      "mime": "image/png",
+      "cold_ms": 27.61,
+      "mcp_hot_ms": 0.21,
+      "agent_hot_ms": 0.71,
+      "stats": {
+        "file": "screenshots/icons/explorer_win32.png",
+        "mode": "RGBA",
+        "width": 48,
+        "height": 48,
+        "bytes": 2571,
+        "sha256": "48c8296a49d3ca1d",
+        "transparent_ratio": 0.161,
+        "fully_transparent_ratio": 0.154,
+        "opaque_color_stddev": 71.34,
+        "valid_48x48_rgba": true
+      },
+      "pass": true
+    },
+    "cmd_win32": {
+      "label": "Classic cmd.exe (ConsoleWindowClass)",
+      "window_found": true,
+      "class": "CASCADIA_HOSTING_WINDOW_CLASS",
+      "title": "RWI_ICON_CMD",
+      "pid": 19568,
+      "uri": "rwi://icon/win11-vm/pid/19568",
+      "in_discover_uris": false,
+      "mime": "image/png",
+      "cold_ms": 90.61,
+      "mcp_hot_ms": 0.258,
+      "agent_hot_ms": 2.09,
+      "stats": {
+        "file": "screenshots/icons/cmd_win32.png",
+        "mode": "RGBA",
+        "width": 48,
+        "height": 48,
+        "bytes": 2121,
+        "sha256": "649ea0f67fa5efa9",
+        "transparent_ratio": 0.252,
+        "fully_transparent_ratio": 0.243,
+        "opaque_color_stddev": 54.75,
+        "valid_48x48_rgba": true
+      },
+      "pass": true
+    },
+    "vscode_electron": {
+      "label": "VS Code (Electron)",
+      "window_found": true,
+      "class": "Chrome_WidgetWin_1",
+      "title": "exp - Visual Studio Code",
+      "pid": 19880,
+      "uri": "rwi://icon/win11-vm/pid/19880",
+      "in_discover_uris": false,
+      "mime": "image/png",
+      "cold_ms": 126.28,
+      "mcp_hot_ms": 0.14,
+      "agent_hot_ms": 0.65,
+      "stats": {
+        "file": "screenshots/icons/vscode_electron.png",
+        "mode": "RGBA",
+        "width": 48,
+        "height": 48,
+        "bytes": 2174,
+        "sha256": "3d335a8cbfb235cb",
+        "transparent_ratio": 0.481,
+        "fully_transparent_ratio": 0.401,
+        "opaque_color_stddev": 21.08,
+        "valid_48x48_rgba": true
+      },
+      "pass": true
+    },
+    "libreoffice_vcl": {
+      "label": "LibreOffice Calc (C++ VCL)",
+      "window_found": true,
+      "class": "SALFRAME",
+      "title": "Untitled 1 — LibreOffice Calc",
+      "pid": 19740,
+      "uri": "rwi://icon/win11-vm/pid/19740",
+      "in_discover_uris": false,
+      "mime": "image/png",
+      "cold_ms": 389.2,
+      "mcp_hot_ms": 0.122,
+      "agent_hot_ms": 1.06,
+      "stats": {
+        "file": "screenshots/icons/libreoffice_vcl.png",
+        "mode": "RGBA",
+        "width": 48,
+        "height": 48,
+        "bytes": 2916,
+        "sha256": "895ead32a82bf201",
+        "transparent_ratio": 0.239,
+        "fully_transparent_ratio": 0.218,
+        "opaque_color_stddev": 64.54,
+        "valid_48x48_rgba": true
+      },
+      "pass": true
+    },
+    "taskmgr_high_il": {
+      "label": "Task Manager (High-IL WinUI 3)",
+      "window_found": true,
+      "class": "TaskManagerWindow",
+      "title": "Task Manager",
+      "pid": 21296,
+      "uri": "rwi://icon/win11-vm/pid/21296",
+      "in_discover_uris": false,
+      "mime": "image/png",
+      "cold_ms": 38.5,
+      "mcp_hot_ms": 0.188,
+      "agent_hot_ms": 0.78,
+      "stats": {
+        "file": "screenshots/icons/taskmgr_high_il.png",
+        "mode": "RGBA",
+        "width": 48,
+        "height": 48,
+        "bytes": 2696,
+        "sha256": "472ac8c7b1070169",
+        "transparent_ratio": 0.259,
+        "fully_transparent_ratio": 0.252,
+        "opaque_color_stddev": 51.47,
+        "valid_48x48_rgba": true
+      },
+      "pass": true
+    }
+  },
+  "live_hud": {
+    "calculator_uwp": {
+      "bind_icon_uri": "rwi://icon/win11-vm/pid/11972",
+      "attach_icon_uri": "rwi://icon/win11-vm/pid/11972",
+      "live_icon_meta": {
+        "id": "2708358f4a1bf229",
+        "label": "Calculator",
+        "mime": "image/png",
+        "size": [
+          48,
+          48
+        ],
+        "uri": "rwi://icon/2708358f4a1bf229"
+      },
+      "live_icon_meta_has_b64": true,
+      "shot_live": {
+        "width": 1280,
+        "height": 994,
+        "bytes": 146183,
+        "mean_luma": 239.2,
+        "stddev": 35.14,
+        "non_blank": true
+      },
+      "shot_click": {
+        "width": 1280,
+        "height": 994,
+        "bytes": 149796,
+        "mean_luma": 238.86,
+        "stddev": 35.83,
+        "non_blank": true
+      },
+      "shot_done": {
+        "width": 1280,
+        "height": 994,
+        "bytes": 115627,
+        "mean_luma": 141.69,
+        "stddev": 28.05,
+        "non_blank": true
+      },
+      "shot_grounding": {
+        "width": 1280,
+        "height": 994,
+        "bytes": 145524,
+        "mean_luma": 241.66,
+        "stddev": 28.69,
+        "non_blank": true
+      },
+      "complete_elapsed_ms": 961.4,
+      "complete_stop_reason": "completed",
+      "pass": true
+    },
+    "by_content_id_lookup": {
+      "uri": "rwi://icon/2708358f4a1bf229",
+      "ms": 0.158,
+      "ok": true
+    },
+    "paint_winui3": {
+      "bind_icon_uri": "rwi://icon/win11-vm/pid/21000",
+      "attach_icon_uri": "rwi://icon/win11-vm/pid/21000",
+      "live_icon_meta": {
+        "id": "2b03289c4435fd9d",
+        "label": "Paint",
+        "mime": "image/png",
+        "size": [
+          48,
+          48
+        ],
+        "uri": "rwi://icon/2b03289c4435fd9d"
+      },
+      "live_icon_meta_has_b64": true,
+      "shot_live": {
+        "width": 1280,
+        "height": 694,
+        "bytes": 210178,
+        "mean_luma": 238.83,
+        "stddev": 26.84,
+        "non_blank": true
+      },
+      "shot_click": null,
+      "shot_done": {
+        "width": 1280,
+        "height": 694,
+        "bytes": 156091,
+        "mean_luma": 140.09,
+        "stddev": 27.6,
+        "non_blank": true
+      },
+      "shot_grounding": {
+        "width": 1280,
+        "height": 694,
+        "bytes": 207907,
+        "mean_luma": 241.67,
+        "stddev": 16.17,
+        "non_blank": true
+      },
+      "complete_elapsed_ms": 909.0,
+      "complete_stop_reason": "completed",
+      "pass": true
+    },
+    "libreoffice_vcl": {
+      "bind_icon_uri": "rwi://icon/win11-vm/pid/19740",
+      "attach_icon_uri": "rwi://icon/win11-vm/pid/19740",
+      "live_icon_meta": {
+        "id": "70ff99459957e6bc",
+        "label": "soffice",
+        "mime": "image/png",
+        "size": [
+          48,
+          48
+        ],
+        "uri": "rwi://icon/70ff99459957e6bc"
+      },
+      "live_icon_meta_has_b64": true,
+      "shot_live": {
+        "width": 1280,
+        "height": 666,
+        "bytes": 20198,
+        "mean_luma": 251.21,
+        "stddev": 24.68,
+        "non_blank": true
+      },
+      "shot_click": null,
+      "shot_done": {
+        "width": 1280,
+        "height": 666,
+        "bytes": 29702,
+        "mean_luma": 147.08,
+        "stddev": 28.48,
+        "non_blank": true
+      },
+      "shot_grounding": {
+        "width": 1280,
+        "height": 666,
+        "bytes": 86610,
+        "mean_luma": 249.25,
+        "stddev": 15.31,
+        "non_blank": true
+      },
+      "complete_elapsed_ms": 943.0,
+      "complete_stop_reason": "completed",
+      "pass": true
+    },
+    "vscode_electron": {
+      "bind_icon_uri": "rwi://icon/win11-vm/pid/19880",
+      "attach_icon_uri": "rwi://icon/win11-vm/pid/19880",
+      "live_icon_meta": {
+        "id": "27f96739ed520ab5",
+        "label": "Code",
+        "mime": "image/png",
+        "size": [
+          48,
+          48
+        ],
+        "uri": "rwi://icon/27f96739ed520ab5"
+      },
+      "live_icon_meta_has_b64": true,
+      "shot_live": {
+        "width": 1280,
+        "height": 799,
+        "bytes": 84298,
+        "mean_luma": 24.82,
+        "stddev": 17.59,
+        "non_blank": true
+      },
+      "shot_click": null,
+      "shot_done": {
+        "width": 1280,
+        "height": 799,
+        "bytes": 84940,
+        "mean_luma": 22.56,
+        "stddev": 17.48,
+        "non_blank": true
+      },
+      "shot_grounding": {
+        "width": 1280,
+        "height": 799,
+        "bytes": 82131,
+        "mean_luma": 24.45,
+        "stddev": 15.53,
+        "non_blank": true
+      },
+      "complete_elapsed_ms": 911.0,
+      "complete_stop_reason": "completed",
+      "pass": true
+    }
+  },
+  "pass": true
+}

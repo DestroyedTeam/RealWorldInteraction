@@ -1,3 +1,16 @@
+<!-- RWI_V25_WIN11_APP_ICONS_2026_12_04 -->
+## Windows 11 ARM64 RWI v2.5 目标应用原生图标极速缩略图与 Live View HUD 徽章实机验收（2026-12-04，`feat/rwi-windows-arm64-parity`）
+
+- **双端基线合流与 Windows 纯 Rust 原生图标提取加固（`03e8f38`、`1f00edf`）**：
+  1. **零冲突合流 `5033d67` → `03e8f38`**：合入跨端共享 Live HUD 图标合成器（`crates/rwi-pointer/src/live_hud/{icon,draw,font,overlays}.rs`）、`rwi://icon/{device_id}/pid/{pid}` 与 `rwi://icon/{icon_id}` MCP Resource 模板、`discover`/`bind_window`/`attach_window` 顶层零污染 URI 注解及 `live_ui.html` 内联徽章渲染。
+  2. **Windows 原生多路径提取器加固（`1f00edf`，`crates/rwi-windows/src/app_icon{,.rs,/shell.rs,/gdi.rs}`）**：零 PowerShell/.NET 子进程；经 `EnumChildWindows`/`EnumWindows` 消歧 `ApplicationFrameHost.exe` 至真实托管 UWP `CoreWindow` 子进程 PID；调用 `GetApplicationUserModelId` + `SHCreateItemFromParsingName("shell:AppsFolder\\<AUMID>")` + `IShellItemImageFactory` 提取 48×48 Fluent 透明图标及本地化名称；移除 `SHGetFileInfoW` 误带 `SHGFI_USEFILEATTRIBUTES`；对 `soffice.bin` 等非 `.exe` PE 进程及通用运行时宿主（`python.exe`/`javaw.exe`/`node.exe`）优先经可见窗口 `WM_GETICON` 或兄弟 `.exe` 提取真实图标（避免 `.bin` 通用白纸回退），并增加预乘 BGRA 反预乘与双线性预乘重采样。
+  3. **消除 Windows `Mode::Completing` 双重 HUD 胶囊重影（`1f00edf`，`rwi-imaging/src/visual.rs`、`rwi-windows/src/live{,.rs,/native.rs,/worker.rs}`）**：先等比缩放至目标 `image_size` 再 1:1 叠加 HUD，并将未叠加 HUD 的 `completing_clean_rgb` 单独提供给 `Mode::Completing` 完成动画帧，彻底消除 `✓ DONE` 背后的 `ACT`/`LIVE` 残影。
+- **6 项离线门禁与部署（`1f00edf`）**：`cargo fmt --all -- --check` PASS、`tools/check_architecture.py` `0` 违规、macOS 与 `aarch64-pc-windows-msvc` 双目标 `clippy -D warnings` `0` 警告、`cargo test --workspace --locked --offline` **`1,644 passed, 0 failed, 11 ignored`**、`live_ui.test.mjs` **`68/68 passed`**；已部署 ARM64 `rwi-agent.exe`（SHA-256 `b9cea35b584f0fe75b48c561b54496fc9706e3dd6d4f9fe985cca91b689eb54b`，Session 1，PID `14556`）。
+- **Win11 实机验收全绿（`9/9` 真实应用、`23/23` PIL 校验 PNG `BAD=0`）**：
+  - **9 类真实应用原生 48×48 RGBA 提取（9/9 唯一 SHA-256 哈希，零通用白纸回退）**：UWP Calculator（`2,232 B`）、UWP Settings（`3,235 B`）、MSIX WinUI 3 Notepad（`2,210 B`）、MSIX WinUI 3 Paint（`3,478 B`）、File Explorer（`2,571 B`）、Windows Terminal / `cmd`（`2,121 B`）、VS Code Electron（`2,174 B`）、LibreOffice Calc `soffice.bin`（`2,916 B` 官方图标）、High-IL Task Manager（`2,696 B`）；MCP 热缓存 **`0.12–0.34 ms`**，Agent 端热缓存 **`0.65–2.09 ms`**，内容 ID 回读 `rwi://icon/<id>` **`0.158 ms`**，`discover` 零 `windows[*]` 污染，`bind_window`/`attach_window` 均返回 `app_icon_uri`。
+  - **Live View HUD 实拍（4/4 PASS）**：UWP Calculator（同 `ApplicationFrameHost` 下精准显示计算器图标 + `CALCULATOR · ACT` 点击 `8` 波纹 + 零重影 `CALCULATOR · ✓ DONE` `961.4 ms`）、Paint（调色盘图标 + `PAINT · ✓ DONE` `909.0 ms`）、LibreOffice Calc（`SOFFICE · LIVE` + `943.0 ms`）、VS Code（蓝丝带图标 + `CODE · LIVE` + `911.0 ms`）；全部 `_meta["rwi/live_image"]["app_icon"]` 完整且 `computer.snapshot` grounding 帧 100% 洁净。
+  - **清理核验**：`C:\Users\Public\rwi-icon-lab` 已删除（`lab_exists=False`），`RwiLiveAccept-Icon*` 计划任务归零（`tasks=0`），零触碰禁区应用。报告：[RWI v2.5 Win11 应用原生图标验收报告](../../outputs/validation/rwi-v2.5-win11-app-icons-2026-12-03/REPORT.zh-CN.md) · [metrics.json](../../outputs/validation/rwi-v2.5-win11-app-icons-2026-12-03/metrics.json) · [app_icons_evidence.json](../../outputs/validation/rwi-v2.5-win11-app-icons-2026-12-03/app_icons_evidence.json)。
+
 <!-- RWI_V23_V24_WIN11_FRAMEWORKS_AND_COMPLEX_HYBRID_2026_12_03 -->
 ## Windows 11 ARM64 RWI v2.3 全谱系 UI 框架/系统面/Live HUD 与 v2.4 生产级复杂多引擎混合应用验收（2026-12-03，`feat/rwi-windows-arm64-parity`）
 
