@@ -387,8 +387,9 @@ fn extract_uncached(
         }
     }
 
-    // 4. Fallback: window WM_GETICON / GetClassLongPtrW -> real-file SHGetFileInfoW (`.exe` only).
-    let shgfi_path = exe_path.filter(|p| shell::has_exe_extension(p));
+    // 4. Fallback: window WM_GETICON / GetClassLongPtrW -> real-file SHGetFileInfoW (`.exe` only, never ApplicationFrameHost).
+    let shgfi_path =
+        exe_path.filter(|p| shell::has_exe_extension(p) && !shell::is_application_frame_host(p));
     let rgba = gdi::extract_hicon_for_window(hwnd_raw, shgfi_path)?;
     let display_name = exe_path.map(exe_display_name).unwrap_or_default();
     finalize_icon(rgba, display_name)

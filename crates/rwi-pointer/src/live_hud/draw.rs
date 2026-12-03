@@ -438,7 +438,8 @@ pub(super) fn composite(
     now: Instant,
 ) {
     let (w, h) = (width as usize, height as usize);
-    if w < 32 || h < 32 || channels < 3 || buf.len() < w * h * channels {
+    let required = w.checked_mul(h).and_then(|n| n.checked_mul(channels));
+    if w < 32 || h < 32 || channels < 3 || required.is_none_or(|n| buf.len() < n) {
         return;
     }
     let scale = ((w.min(h) as f32) / 260.0).round().clamp(1.0, 3.0) as usize;

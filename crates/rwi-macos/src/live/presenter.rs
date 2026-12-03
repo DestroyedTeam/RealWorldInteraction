@@ -333,23 +333,20 @@ impl Presenter {
                     let progress = state.completing_since.and_then(|at| {
                         rwi_pointer::live_hud::completion_progress(at, Instant::now())
                     });
-                    match (progress, state.completing_frame.as_ref()) {
-                        (Some(t), Some(frozen)) => {
-                            if let Some(png) = hud_render::decorate_live_capture(frozen, Some(t))
-                                && panel.present(&png).is_ok()
-                            {
-                                state.presented += 1;
-                                state.image_present = true;
-                            }
+                    if progress.is_some() && state.completing_frame.is_some() {
+                        if let Some(frame) = state.latest.take()
+                            && panel.present(&frame.png).is_ok()
+                        {
+                            state.presented += 1;
+                            state.image_present = true;
                         }
-                        _ => {
-                            state.stop("completed");
-                            self.panels.remove(&id);
-                            state.visible = false;
-                            state.image_present = false;
-                            shared.wake.notify_all();
-                            continue;
-                        }
+                    } else {
+                        state.stop("completed");
+                        self.panels.remove(&id);
+                        state.visible = false;
+                        state.image_present = false;
+                        shared.wake.notify_all();
+                        continue;
                     }
                 } else if state.mode == Mode::Running
                     && let Some(frame) = state.latest.take()

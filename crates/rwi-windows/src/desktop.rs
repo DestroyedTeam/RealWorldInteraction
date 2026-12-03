@@ -379,7 +379,10 @@ pub fn windows() -> Result<(Vec<WindowRecord>, bool)> {
     // modals, `ShellExperienceHost` Toasts, and XAML Tray Overflow flyouts)
     // keep their true top Z-order on Page 0 instead of trailing EnumWindows.
     let mut band_cur = HWND::default();
-    while list.handles.len() < 1024 {
+    for _ in 0..1024 {
+        if list.handles.len() >= 1024 {
+            break;
+        }
         let Ok(next) =
             (unsafe { FindWindowExW(None, Some(band_cur), PCWSTR::null(), PCWSTR::null()) })
         else {
@@ -388,11 +391,12 @@ pub fn windows() -> Result<(Vec<WindowRecord>, bool)> {
         if next.0.is_null() {
             break;
         }
-        band_cur = next;
         let raw = next.0 as usize;
-        if !list.handles.contains(&raw) {
-            list.handles.push(raw);
+        if list.handles.contains(&raw) {
+            break;
         }
+        list.handles.push(raw);
+        band_cur = next;
     }
     let result = unsafe { EnumWindows(Some(cb), LPARAM((&mut list as *mut List) as isize)) };
     drop(_call);

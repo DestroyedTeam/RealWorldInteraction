@@ -551,6 +551,10 @@ impl Session {
                 s.source = source;
                 s.options.additional_windows.clear();
                 s.metadata = Value::Null;
+                s.latest_panel_meta = None;
+                s.completing_panel = None;
+                s.completing_frame = None;
+                s.completing_clean_rgb = None;
                 s.reset_source_recovery();
                 s.clear();
                 if matches!(s.mode, Mode::Paused | Mode::Recovering)

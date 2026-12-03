@@ -335,6 +335,12 @@ struct Win32PanelPresenter {
 // HWND is exclusively created, pumped, painted and destroyed on the single `rwi-win-live-{id}` worker thread.
 unsafe impl Send for Win32PanelPresenter {}
 
+impl Drop for Win32PanelPresenter {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
 unsafe extern "system" fn live_panel_wndproc(
     hwnd: HWND,
     msg: u32,

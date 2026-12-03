@@ -42,24 +42,41 @@ fn run_loop(shared: &Arc<Shared>) {
             return;
         }
         if state.mode == Mode::Completing {
-            if state.presentation_allowed()
+            let pending = if state.presentation_allowed()
                 && let Some(base) = state.completing_frame.clone()
             {
                 let progress = state
                     .completing_since
                     .and_then(|t| rwi_pointer::live_hud::completion_progress(t, Instant::now()))
                     .unwrap_or(1.0);
+                Some((state.generation, base, progress))
+            } else {
+                None
+            };
+            if let Some((complete_gen, base, progress)) = pending {
+                drop(state);
                 let mut animated = (*base).clone();
                 if let Some(decorated) = hud_render::decorate_live_capture(&base, Some(progress)) {
                     animated.png = decorated;
                 }
-                state.captured += 1;
-                let frame = Arc::new(animated);
-                state.export_latest =
-                    image::CachedFrame::new(state.generation, state.captured, frame.clone());
-                state.latest = Some(frame);
+                let Ok(mut state) = shared.state.lock() else {
+                    return;
+                };
+                state.expire();
+                if state.mode == Mode::Completing
+                    && state.generation == complete_gen
+                    && state.presentation_allowed()
+                {
+                    state.captured += 1;
+                    let frame = Arc::new(animated);
+                    state.export_latest =
+                        image::CachedFrame::new(state.generation, state.captured, frame.clone());
+                    state.latest = Some(frame);
+                }
+                let _ = shared.wake.wait_timeout(state, Duration::from_millis(45));
+            } else {
+                let _ = shared.wake.wait_timeout(state, Duration::from_millis(45));
             }
-            let _ = shared.wake.wait_timeout(state, Duration::from_millis(45));
             continue;
         }
         if matches!(state.mode, Mode::Paused | Mode::Hidden)
@@ -102,6 +119,25 @@ fn run_loop(shared: &Arc<Shared>) {
             })
         });
         operation.finish();
+        // Perform icon extraction and HUD PNG re-encoding outside shared.state.lock() so the
+        // AppKit main thread and live RPCs never block on heavy image work.
+        let prepared = capture.map(|mut frame| {
+            if let Some(icon) = crate::native::app_icon::app_icon_for_pid(frame.window.pid) {
+                rwi_pointer::live_hud::register_app_icon(
+                    &frame.window.window,
+                    frame.window.pid,
+                    icon.badge.clone(),
+                );
+                if let Some(obj) = frame.details.as_object_mut() {
+                    obj.insert("app_icon".into(), icon.metadata_json());
+                }
+            }
+            let raw_for_complete = Arc::new(frame.clone());
+            if let Some(decorated) = hud_render::decorate_live_capture(&frame, None) {
+                frame.png = decorated;
+            }
+            (frame, raw_for_complete)
+        });
         let Ok(mut state) = shared.state.lock() else {
             return;
         };
@@ -109,23 +145,8 @@ fn run_loop(shared: &Arc<Shared>) {
         state.expire();
         if state.accepts(generation) {
             state.last_capture_ms = Some(start.elapsed().as_millis());
-            match capture {
-                Ok(mut frame) => {
-                    if let Some(icon) = crate::native::app_icon::app_icon_for_pid(frame.window.pid)
-                    {
-                        rwi_pointer::live_hud::register_app_icon(
-                            &frame.window.window,
-                            frame.window.pid,
-                            icon.badge.clone(),
-                        );
-                        if let Some(obj) = frame.details.as_object_mut() {
-                            obj.insert("app_icon".into(), icon.metadata_json());
-                        }
-                    }
-                    let raw_for_complete = Arc::new(frame.clone());
-                    if let Some(decorated) = hud_render::decorate_live_capture(&frame, None) {
-                        frame.png = decorated;
-                    }
+            match prepared {
+                Ok((frame, raw_for_complete)) => {
                     state.capture_succeeded(frame);
                     state.completing_frame = Some(raw_for_complete);
                 }

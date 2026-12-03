@@ -135,18 +135,21 @@ fn cache() -> &'static Mutex<IconCache> {
 }
 
 fn pid_exec_path(pid: u32) -> Option<String> {
-    if pid == 0 {
+    let Ok(pid_i32) = i32::try_from(pid) else {
+        return None;
+    };
+    if pid_i32 <= 0 {
         return None;
     }
     let mut buf = vec![0u8; PROC_PIDPATHINFO_MAXSIZE];
     let len = unsafe {
         proc_pidpath(
-            pid as libc::c_int,
+            pid_i32 as libc::c_int,
             buf.as_mut_ptr().cast::<c_void>(),
             buf.len() as u32,
         )
     };
-    if len <= 0 {
+    if len <= 0 || (len as usize) > buf.len() {
         return None;
     }
     String::from_utf8(buf[..len as usize].to_vec()).ok()
@@ -331,7 +334,7 @@ fn extract_uncached(pid: u32, exec_path: Option<&str>) -> Option<CachedAppIcon> 
 /// Fetch or extract the cached 48x48 application icon thumbnail for a running macOS PID.
 /// Never activates the target app or captures window contents.
 pub fn app_icon_for_pid(pid: u32) -> Option<Arc<CachedAppIcon>> {
-    if pid == 0 {
+    if pid == 0 || pid > i32::MAX as u32 {
         return None;
     }
     let exec_path = pid_exec_path(pid);

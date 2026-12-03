@@ -31,12 +31,12 @@ use windows::{
     core::{BOOL, Interface, PCWSTR, PWSTR},
 };
 
-struct ComGuard {
+pub(super) struct ComGuard {
     should_uninit: bool,
 }
 
 impl ComGuard {
-    fn init_sta() -> Self {
+    pub(super) fn init_sta() -> Self {
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         // S_OK (0) or S_FALSE (1) require matching CoUninitialize; RPC_E_CHANGED_MODE means
         // this thread already initialized COM in MTA and must not call CoUninitialize.

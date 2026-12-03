@@ -27,6 +27,14 @@ struct AppHint {
 
 impl AppHint {
     fn merge_from(&mut self, newer: &AppHint) {
+        let device_changed = self.device_id.is_some()
+            && newer.device_id.is_some()
+            && self.device_id != newer.device_id;
+        let pid_changed = self.pid.is_some() && newer.pid.is_some() && self.pid != newer.pid;
+        if device_changed || pid_changed {
+            self.display_name = None;
+            self.bundle_id = None;
+        }
         if newer.device_id.is_some() {
             self.device_id = newer.device_id.clone();
         }
@@ -41,9 +49,28 @@ impl AppHint {
         }
     }
 
+    fn fill_missing_from(&mut self, fallback: &AppHint) {
+        if self.device_id.is_none() {
+            self.device_id = fallback.device_id.clone();
+        }
+        if self.pid.is_none() {
+            self.pid = fallback.pid;
+        }
+        if self.display_name.is_none() {
+            self.display_name = fallback.display_name.clone();
+        }
+        if self.bundle_id.is_none() {
+            self.bundle_id = fallback.bundle_id.clone();
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.pid.is_none() && self.display_name.is_none() && self.bundle_id.is_none()
     }
+}
+
+fn scoped_key(device_id: &str, handle: &str) -> String {
+    format!("{device_id}:{handle}")
 }
 
 #[derive(Default)]
@@ -55,11 +82,12 @@ pub(super) struct Registry {
 }
 
 impl Registry {
-    fn upsert_target(&mut self, target: &str, hint: &AppHint) {
-        if target.is_empty() || hint.is_empty() {
+    fn upsert_target(&mut self, device_id: &str, target: &str, hint: &AppHint) {
+        if device_id.is_empty() || target.is_empty() || hint.is_empty() {
             return;
         }
-        let mut merged = if let Some(pos) = self.targets.iter().position(|(k, _)| k == target) {
+        let key = scoped_key(device_id, target);
+        let mut merged = if let Some(pos) = self.targets.iter().position(|(k, _)| k == &key) {
             self.targets.remove(pos).map(|(_, v)| v).unwrap_or_default()
         } else {
             if self.targets.len() >= MAX_TARGETS {
@@ -68,11 +96,16 @@ impl Registry {
             AppHint::default()
         };
         merged.merge_from(hint);
-        self.targets.push_back((target.to_owned(), merged));
+        merged.device_id = Some(device_id.to_owned());
+        self.targets.push_back((key, merged));
     }
 
-    fn get_target(&mut self, target: &str) -> Option<AppHint> {
-        let pos = self.targets.iter().position(|(k, _)| k == target)?;
+    fn get_target(&mut self, device_id: &str, target: &str) -> Option<AppHint> {
+        if device_id.is_empty() || target.is_empty() {
+            return None;
+        }
+        let key = scoped_key(device_id, target);
+        let pos = self.targets.iter().position(|(k, _)| k == &key)?;
         let entry = self.targets.remove(pos)?;
         let out = entry.1.clone();
         self.targets.push_back(entry);
@@ -114,20 +147,25 @@ impl Registry {
         Some(out)
     }
 
-    fn remember_lease(&mut self, lease: &str, target: &str) {
-        if lease.is_empty() || target.is_empty() {
+    fn remember_lease(&mut self, device_id: &str, lease: &str, target: &str) {
+        if device_id.is_empty() || lease.is_empty() || target.is_empty() {
             return;
         }
-        if let Some(pos) = self.leases.iter().position(|(k, _)| k == lease) {
+        let key = scoped_key(device_id, lease);
+        if let Some(pos) = self.leases.iter().position(|(k, _)| k == &key) {
             self.leases.remove(pos);
         } else if self.leases.len() >= MAX_LEASES {
             self.leases.pop_front();
         }
-        self.leases.push_back((lease.to_owned(), target.to_owned()));
+        self.leases.push_back((key, target.to_owned()));
     }
 
-    fn target_for_lease(&mut self, lease: &str) -> Option<String> {
-        let pos = self.leases.iter().position(|(k, _)| k == lease)?;
+    fn target_for_lease(&mut self, device_id: &str, lease: &str) -> Option<String> {
+        if device_id.is_empty() || lease.is_empty() {
+            return None;
+        }
+        let key = scoped_key(device_id, lease);
+        let pos = self.leases.iter().position(|(k, _)| k == &key)?;
         let entry = self.leases.remove(pos)?;
         let target = entry.1.clone();
         self.leases.push_back(entry);
@@ -151,32 +189,27 @@ impl Registry {
             .push_back((key.to_owned(), now + NEGATIVE_ICON_TTL));
     }
 
-    fn observe(
-        &mut self,
-        tool: &str,
-        device_id: Option<&str>,
-        args: &Value,
-        result: &DeviceResult,
-    ) {
-        if tool == "computer.discover"
-            && !result.is_error
-            && let Some(dev) = device_id
-            && let Some(rows) = result.data.get("windows").and_then(Value::as_array)
-        {
-            for row in rows {
-                if let Some(pid) = row
-                    .get("pid")
-                    .and_then(Value::as_u64)
-                    .and_then(|p| u32::try_from(p).ok())
-                    && pid > 0
-                {
-                    let hint = AppHint {
-                        device_id: Some(dev.to_owned()),
-                        pid: Some(pid),
-                        display_name: extract_display_name(row),
-                        bundle_id: extract_bundle_id(row),
-                    };
-                    self.upsert_pid(dev, pid, &hint);
+    fn observe(&mut self, tool: &str, device_id: &str, args: &Value, result: &DeviceResult) {
+        if device_id.is_empty() || result.is_error {
+            return;
+        }
+        if tool == "computer.discover" {
+            if let Some(rows) = result.data.get("windows").and_then(Value::as_array) {
+                for row in rows {
+                    if let Some(pid) = row
+                        .get("pid")
+                        .and_then(Value::as_u64)
+                        .and_then(|p| u32::try_from(p).ok())
+                        && pid > 0
+                    {
+                        let hint = AppHint {
+                            device_id: Some(device_id.to_owned()),
+                            pid: Some(pid),
+                            display_name: extract_display_name(row),
+                            bundle_id: extract_bundle_id(row),
+                        };
+                        self.upsert_pid(device_id, pid, &hint);
+                    }
                 }
             }
             return;
@@ -186,41 +219,44 @@ impl Registry {
         if let (Some(lease), Some(target_id)) =
             (extract_lease(args, &result.data), target.as_deref())
         {
-            self.remember_lease(&lease, target_id);
+            self.remember_lease(device_id, &lease, target_id);
         }
 
         let mut hint = extract_hint(device_id, args, &result.data);
-        if let (Some(dev), Some(pid)) = (hint.device_id.clone(), hint.pid) {
-            if let Some(prior_pid) = self.get_pid(&dev, pid) {
-                let mut combined = prior_pid;
-                combined.merge_from(&hint);
-                hint = combined;
+        if let Some(pid) = hint.pid {
+            if let Some(prior_pid) = self.get_pid(device_id, pid) {
+                hint.fill_missing_from(&prior_pid);
             }
-            self.upsert_pid(&dev, pid, &hint);
+            self.upsert_pid(device_id, pid, &hint);
         }
         if let Some(target_id) = target.as_deref() {
-            self.upsert_target(target_id, &hint);
+            self.upsert_target(device_id, target_id, &hint);
         }
     }
 
-    fn resolve(&mut self, device_id: Option<&str>, args: &Value, result: &DeviceResult) -> AppHint {
-        let mut resolved = AppHint::default();
+    fn resolve(&mut self, device_id: &str, args: &Value, result: &DeviceResult) -> AppHint {
+        if device_id.is_empty() {
+            return AppHint::default();
+        }
+        let mut resolved = AppHint {
+            device_id: Some(device_id.to_owned()),
+            ..Default::default()
+        };
         let target = extract_target(args, &result.data).or_else(|| {
-            extract_lease(args, &result.data).and_then(|lease| self.target_for_lease(&lease))
+            extract_lease(args, &result.data)
+                .and_then(|lease| self.target_for_lease(device_id, &lease))
         });
         if let Some(target_id) = target.as_deref()
-            && let Some(cached) = self.get_target(target_id)
+            && let Some(cached) = self.get_target(device_id, target_id)
         {
             resolved.merge_from(&cached);
         }
         let direct = extract_hint(device_id, args, &result.data);
         resolved.merge_from(&direct);
-        if let (Some(dev), Some(pid)) = (resolved.device_id.clone(), resolved.pid)
-            && let Some(pid_hint) = self.get_pid(&dev, pid)
+        if let Some(pid) = resolved.pid
+            && let Some(pid_hint) = self.get_pid(device_id, pid)
         {
-            let mut combined = pid_hint;
-            combined.merge_from(&resolved);
-            resolved = combined;
+            resolved.fill_missing_from(&pid_hint);
         }
         resolved
     }
@@ -324,7 +360,6 @@ fn extract_display_name(val: &Value) -> Option<String> {
         "/application",
         "/app",
         "/app_name",
-        "/name",
     ] {
         if let Some(s) = val.pointer(ptr).and_then(Value::as_str)
             && let Some(clean) = clean_display_name(s)
@@ -351,13 +386,38 @@ fn extract_bundle_id(val: &Value) -> Option<String> {
     None
 }
 
-fn extract_hint(device_id: Option<&str>, args: &Value, data: &Value) -> AppHint {
+fn extract_hint(device_id: &str, args: &Value, data: &Value) -> AppHint {
     AppHint {
-        device_id: device_id.filter(|s| !s.is_empty()).map(ToOwned::to_owned),
+        device_id: (!device_id.is_empty()).then(|| device_id.to_owned()),
         pid: extract_pid(args, data),
         display_name: extract_display_name(data).or_else(|| extract_display_name(args)),
         bundle_id: extract_bundle_id(data).or_else(|| extract_bundle_id(args)),
     }
+}
+
+fn sanitize_http_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let (scheme, rest) = trimmed
+        .strip_prefix("https://")
+        .map(|r| ("https://", r))
+        .or_else(|| trimmed.strip_prefix("http://").map(|r| ("http://", r)))?;
+    // Strip query string and fragment to avoid leaking tokens/secrets into toolSurface.
+    let without_qf = rest.split(['?', '#']).next()?;
+    let (authority, path) = match without_qf.find('/') {
+        Some(idx) => (&without_qf[..idx], &without_qf[idx..]),
+        None => (without_qf, ""),
+    };
+    // Strip embedded userinfo (`user:pass@`) if present.
+    let host = authority.rsplit('@').next()?;
+    if host.is_empty()
+        || host
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let clean = format!("{scheme}{host}{path}");
+    (clean.len() <= MAX_PAGE_URL_LEN).then_some(clean)
 }
 
 fn extract_http_url(args: &Value, data: &Value) -> Option<String> {
@@ -376,13 +436,10 @@ fn extract_http_url(args: &Value, data: &Value) -> Option<String> {
         (args, ["/url"].as_slice()),
     ] {
         for ptr in ptrs {
-            if let Some(raw) = root.pointer(ptr).and_then(Value::as_str) {
-                let trimmed = raw.trim();
-                if trimmed.len() <= MAX_PAGE_URL_LEN
-                    && (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
-                {
-                    return Some(trimmed.to_owned());
-                }
+            if let Some(raw) = root.pointer(ptr).and_then(Value::as_str)
+                && let Some(clean) = sanitize_http_url(raw)
+            {
+                return Some(clean);
             }
         }
     }
@@ -460,7 +517,9 @@ impl Gateway {
         args: &Value,
         result: &DeviceResult,
     ) -> Option<Value> {
-        if matches!(tool, live_ui::PRESENCE_TOOL | live_ui::IMAGE_TOOL) {
+        // Never emit target-app or page metadata on rejected/error calls (prevents cross-device
+        // handle/icon leakage on foreign_resource, ambiguous_resource, or permission_denied).
+        if result.is_error || matches!(tool, live_ui::PRESENCE_TOOL | live_ui::IMAGE_TOOL) {
             return None;
         }
         if tool.starts_with("browser.") {
@@ -475,51 +534,42 @@ impl Gateway {
         if !tool.starts_with("computer.") {
             return None;
         }
-        let dev = self.route_id(tool, args).ok();
+        let dev = self.route_id(tool, args).ok()?;
         let (hint, should_fetch_icon) = {
             let Ok(mut reg) = self.tool_surface.lock() else {
                 return None;
             };
-            if !result.is_error {
-                reg.observe(tool, dev.as_deref(), args, result);
-            }
+            reg.observe(tool, &dev, args, result);
             if is_host_level_computer_tool(tool) {
                 return None;
             }
-            let hint = reg.resolve(dev.as_deref(), args, result);
-            let neg_key = match (hint.device_id.as_deref(), hint.pid) {
-                (Some(d), Some(p)) if p > 0 => Some(format!("{d}:{p}")),
-                _ => None,
-            };
-            // Never dispatch a network RPC on rejected/error tool results; use in-memory cache only.
-            let fetch = !result.is_error
-                && neg_key
-                    .as_deref()
-                    .is_some_and(|k| !reg.is_negative_cached(k));
+            let hint = reg.resolve(&dev, args, result);
+            let neg_key = hint.pid.filter(|&p| p > 0).map(|p| format!("{dev}:{p}"));
+            let fetch = neg_key
+                .as_deref()
+                .is_some_and(|k| !reg.is_negative_cached(k));
             (hint, fetch)
         };
 
-        let icon = if let (Some(dev_id), Some(pid)) = (hint.device_id.as_deref(), hint.pid)
-            && pid > 0
-        {
-            if let Some(hit) = Self::cached_icon_info(dev_id, pid) {
+        let icon = if let Some(pid) = hint.pid.filter(|&p| p > 0) {
+            if let Some(hit) = self.cached_icon_info(&dev, pid) {
                 Some(hit)
             } else if should_fetch_icon {
-                let fetched = self.fetch_icon_info(dev_id, pid).await;
+                let fetched = self.fetch_icon_info(&dev, pid).await;
                 if let Ok(mut reg) = self.tool_surface.lock() {
                     if let Some(ref ic) = fetched {
                         let enriched = AppHint {
-                            device_id: Some(dev_id.to_owned()),
+                            device_id: Some(dev.clone()),
                             pid: Some(pid),
                             display_name: clean_display_name(&ic.label),
                             bundle_id: ic.bundle_id.clone(),
                         };
-                        reg.upsert_pid(dev_id, pid, &enriched);
+                        reg.upsert_pid(&dev, pid, &enriched);
                         if let Some(target_id) = extract_target(args, &result.data) {
-                            reg.upsert_target(&target_id, &enriched);
+                            reg.upsert_target(&dev, &target_id, &enriched);
                         }
                     } else {
-                        reg.mark_negative(&format!("{dev_id}:{pid}"));
+                        reg.mark_negative(&format!("{dev}:{pid}"));
                     }
                 }
                 fetched

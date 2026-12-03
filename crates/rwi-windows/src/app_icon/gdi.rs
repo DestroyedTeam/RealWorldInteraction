@@ -10,7 +10,7 @@ use windows::{
         Foundation::{HWND, LPARAM, WPARAM},
         Graphics::Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
-            DIB_RGB_COLORS, DeleteDC, DeleteObject, HBRUSH, SelectObject,
+            DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, HBRUSH, SelectObject,
         },
         Storage::FileSystem::FILE_ATTRIBUTE_NORMAL,
         UI::{
@@ -63,6 +63,8 @@ pub(super) fn extract_hicon_for_window(hwnd_raw: isize, exe_path: Option<&str>) 
     if icon.0.is_null()
         && let Some(path) = exe_path
     {
+        // SHGetFileInfoW uses STA COM shell icon handlers when reading real disk icons.
+        let _com = super::shell::ComGuard::init_sta();
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
         let mut shfi = SHFILEINFOW::default();
         // Omit SHGFI_USEFILEATTRIBUTES so Windows reads the real embedded `.exe` icon on disk.
@@ -130,6 +132,7 @@ pub(super) fn extract_hicon_for_window(hwnd_raw: isize, exe_path: Option<&str>) 
                 flags,
             );
             let pixels = if drawn.is_ok() {
+                let _ = GdiFlush();
                 Some(std::slice::from_raw_parts(bits.cast::<u8>(), byte_len).to_vec())
             } else {
                 None

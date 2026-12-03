@@ -224,18 +224,15 @@ pub fn pump_forever() -> ! {
                                 }
                                 Err(error) => {
                                     set_status(|s| s.last_error = Some(error));
-                                    let _ = ack.send(());
                                     return;
                                 }
                             }
                         }
                         let (Some(created), Some(view_layer)) = (window, layer) else {
-                            let _ = ack.send(());
                             return;
                         };
                         let Some(origin) = cocoa_origin(point) else {
                             set_status(|s| s.last_error = Some("primary display unknown".into()));
-                            let _ = ack.send(());
                             return;
                         };
                         // Order onto the target display first, then read its real
@@ -339,12 +336,14 @@ pub fn pump_forever() -> ! {
                     action: Action::Hide,
                     ack,
                 }) => {
-                    if let Some(created) = window {
-                        unsafe {
-                            let _: () =
-                                msg_send![created, orderOut: std::ptr::null_mut::<AnyObject>()];
+                    autoreleasepool(|_| {
+                        if let Some(created) = window {
+                            unsafe {
+                                let _: () =
+                                    msg_send![created, orderOut: std::ptr::null_mut::<AnyObject>()];
+                            }
                         }
-                    }
+                    });
                     visible = false;
                     persistent = false;
                     animating_until = None;
@@ -356,50 +355,55 @@ pub fn pump_forever() -> ! {
             }
         }
         // Animate the highlight while it is active, then settle smoothly into dwell.
-        if let Some(until) = animating_until {
-            if let Some(view_layer) = layer {
-                let now_ms = start.elapsed().as_secs_f64() * 1000.0;
-                let frame = motion.frame(now_ms, true);
-                if Instant::now() >= until && !frame.animating {
-                    animating_until = None;
-                }
-                let _ = unsafe {
-                    present(
-                        view_layer,
-                        &mut material_cache,
-                        dpi,
-                        frame,
-                        current_point,
-                        last_opacity,
-                    )
-                };
-            } else {
-                animating_until = None;
-            }
-        }
-        if visible && !persistent {
-            let elapsed_ms = last_show.elapsed().as_secs_f64() * 1000.0;
-            let op = rwi_pointer::dwell_opacity(elapsed_ms, false);
-            if op <= 0.001 {
-                if let Some(created) = window {
-                    unsafe {
-                        let _: () = msg_send![created, orderOut: std::ptr::null_mut::<AnyObject>()];
+        if animating_until.is_some() || (visible && !persistent) {
+            autoreleasepool(|_| {
+                if let Some(until) = animating_until {
+                    if let Some(view_layer) = layer {
+                        let now_ms = start.elapsed().as_secs_f64() * 1000.0;
+                        let frame = motion.frame(now_ms, true);
+                        if Instant::now() >= until && !frame.animating {
+                            animating_until = None;
+                        }
+                        let _ = unsafe {
+                            present(
+                                view_layer,
+                                &mut material_cache,
+                                dpi,
+                                frame,
+                                current_point,
+                                last_opacity,
+                            )
+                        };
+                    } else {
+                        animating_until = None;
                     }
                 }
-                visible = false;
-                last_opacity = 0.0;
-                set_status(|s| s.visible = false);
-            } else if (op - last_opacity).abs() > 0.01 {
-                last_opacity = op;
-                if let Some(view_layer) = layer {
-                    unsafe {
-                        let _: () = msg_send![view_layer, setOpacity: op as f32];
-                        if let Some(transaction) = AnyClass::get(c"CATransaction") {
-                            let _: () = msg_send![transaction, flush];
+                if visible && !persistent {
+                    let elapsed_ms = last_show.elapsed().as_secs_f64() * 1000.0;
+                    let op = rwi_pointer::dwell_opacity(elapsed_ms, false);
+                    if op <= 0.001 {
+                        if let Some(created) = window {
+                            unsafe {
+                                let _: () =
+                                    msg_send![created, orderOut: std::ptr::null_mut::<AnyObject>()];
+                            }
+                        }
+                        visible = false;
+                        last_opacity = 0.0;
+                        set_status(|s| s.visible = false);
+                    } else if (op - last_opacity).abs() > 0.01 {
+                        last_opacity = op;
+                        if let Some(view_layer) = layer {
+                            unsafe {
+                                let _: () = msg_send![view_layer, setOpacity: op as f32];
+                                if let Some(transaction) = AnyClass::get(c"CATransaction") {
+                                    let _: () = msg_send![transaction, flush];
+                                }
+                            }
                         }
                     }
                 }
-            }
+            });
         }
         // Pump the main run loop so AppKit can service its own sources: a
         // borderless window is only ordered on screen while the loop runs.

@@ -21,6 +21,7 @@ fn valid_hex_id(id: &str) -> bool {
     id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 struct ResolvedIcon {
     id: String,
     label: String,

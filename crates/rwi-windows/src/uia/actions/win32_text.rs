@@ -157,7 +157,7 @@ fn read_hwnd_text_once(edit_hwnd: HWND, pid: u32, expected: &str) -> TextValueRe
             Some(&mut copied),
         )
     };
-    if get_res.0 == 0 && char_len > 0 {
+    if get_res.0 == 0 {
         return TextValueRead {
             native_status: -1,
             cf_string: None,

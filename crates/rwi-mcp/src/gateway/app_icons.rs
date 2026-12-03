@@ -5,17 +5,18 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::collections::VecDeque;
-use std::sync::OnceLock;
 
 pub(super) const URI_PREFIX: &str = "rwi://icon/";
 const MAX_CACHED_ICONS: usize = 64;
+const MAX_PID_INDEX: usize = 256;
 const MAX_ICON_PNG_BYTES: usize = 16 * 1024;
 const MAX_ICON_EDGE: u32 = 64;
 const LOGO_DATA_URL_PREFIX: &str = "data:image/png;base64,";
 pub(super) const MAX_LOGO_DATA_URL_LEN: usize = 4096;
 const MAX_RAW_LOGO_PNG_BYTES: usize =
     ((MAX_LOGO_DATA_URL_LEN - LOGO_DATA_URL_PREFIX.len()) / 4) * 3;
-const ICON_FETCH_TIMEOUT_MS: u64 = 150;
+const ICON_FETCH_TIMEOUT_MS: u64 = 350;
+const ICON_RESOURCE_TIMEOUT_MS: u64 = 500;
 
 #[derive(Clone, Debug)]
 pub(super) struct CachedIconInfo {
@@ -27,7 +28,6 @@ pub(super) struct CachedIconInfo {
 #[derive(Clone, Debug)]
 struct CachedIcon {
     id: String,
-    device_pid_key: Option<String>,
     label: String,
     bundle_id: Option<String>,
     size: [u32; 2],
@@ -45,53 +45,48 @@ impl CachedIcon {
     }
 }
 
-struct Store {
-    entries: VecDeque<CachedIcon>,
+#[derive(Default)]
+pub(super) struct Store {
+    blobs: VecDeque<CachedIcon>,
+    pid_index: VecDeque<(String, String)>,
 }
 
 impl Store {
-    fn new() -> Self {
-        Self {
-            entries: VecDeque::with_capacity(MAX_CACHED_ICONS),
+    fn put_blob(&mut self, item: CachedIcon) {
+        if let Some(pos) = self.blobs.iter().position(|e| e.id == item.id) {
+            self.blobs.remove(pos);
+        } else if self.blobs.len() >= MAX_CACHED_ICONS {
+            self.blobs.pop_front();
         }
+        self.blobs.push_back(item);
     }
 
-    fn put(&mut self, item: CachedIcon) {
-        if let Some(pos) = self.entries.iter().position(|e| {
-            e.id == item.id
-                || (item.device_pid_key.is_some() && e.device_pid_key == item.device_pid_key)
-        }) {
-            self.entries.remove(pos);
-        } else if self.entries.len() >= MAX_CACHED_ICONS {
-            self.entries.pop_front();
+    fn put_for_device_pid(&mut self, key: String, item: CachedIcon) {
+        let icon_id = item.id.clone();
+        self.put_blob(item);
+        if let Some(pos) = self.pid_index.iter().position(|(k, _)| k == &key) {
+            self.pid_index.remove(pos);
+        } else if self.pid_index.len() >= MAX_PID_INDEX {
+            self.pid_index.pop_front();
         }
-        self.entries.push_back(item);
+        self.pid_index.push_back((key, icon_id));
     }
 
     fn by_id(&mut self, id: &str) -> Option<CachedIcon> {
-        let pos = self.entries.iter().position(|e| e.id == id)?;
-        let item = self.entries.remove(pos)?;
+        let pos = self.blobs.iter().position(|e| e.id == id)?;
+        let item = self.blobs.remove(pos)?;
         let out = item.clone();
-        self.entries.push_back(item);
+        self.blobs.push_back(item);
         Some(out)
     }
 
     fn by_device_pid(&mut self, key: &str) -> Option<CachedIcon> {
-        let pos = self
-            .entries
-            .iter()
-            .position(|e| e.device_pid_key.as_deref() == Some(key))?;
-        let item = self.entries.remove(pos)?;
-        let out = item.clone();
-        self.entries.push_back(item);
-        Some(out)
+        let pos = self.pid_index.iter().position(|(k, _)| k == key)?;
+        let entry = self.pid_index.remove(pos)?;
+        let icon_id = entry.1.clone();
+        self.pid_index.push_back(entry);
+        self.by_id(&icon_id)
     }
-}
-
-static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
-
-fn store() -> &'static Mutex<Store> {
-    STORE.get_or_init(|| Mutex::new(Store::new()))
 }
 
 fn valid_hex_id(id: &str) -> bool {
@@ -121,7 +116,7 @@ fn compact_logo_data_url(png: &[u8], b64: &str) -> Option<String> {
     (url.len() <= MAX_LOGO_DATA_URL_LEN).then_some(url)
 }
 
-fn validate_and_parse(icon_val: &Value, device_pid_key: Option<String>) -> Option<CachedIcon> {
+fn validate_and_parse(icon_val: &Value) -> Option<CachedIcon> {
     let id = icon_val.get("id")?.as_str()?;
     if !valid_hex_id(id) {
         return None;
@@ -157,7 +152,6 @@ fn validate_and_parse(icon_val: &Value, device_pid_key: Option<String>) -> Optio
     let logo_data_url = compact_logo_data_url(&png, b64);
     Some(CachedIcon {
         id: id.to_owned(),
-        device_pid_key,
         label,
         bundle_id,
         size: [w, h],
@@ -168,9 +162,9 @@ fn validate_and_parse(icon_val: &Value, device_pid_key: Option<String>) -> Optio
 
 /// Validate and cache an optional `app_icon` object returned by `computer.live_image`,
 /// returning a sanitized component-only `_meta` object for `live_ui.html`.
-pub(super) fn ingest_live_icon(data: &Value) -> Option<Value> {
+pub(super) fn ingest_live_icon(store: Option<&Mutex<Store>>, data: &Value) -> Option<Value> {
     let icon_val = data.get("app_icon")?;
-    let item = validate_and_parse(icon_val, None)?;
+    let item = validate_and_parse(icon_val)?;
     let out = json!({
         "id": item.id,
         "label": item.label,
@@ -179,8 +173,10 @@ pub(super) fn ingest_live_icon(data: &Value) -> Option<Value> {
         "mime": "image/png",
         "base64": item.base64,
     });
-    if let Ok(mut guard) = store().lock() {
-        guard.put(item);
+    if let Some(store) = store
+        && let Ok(mut guard) = store.lock()
+    {
+        guard.put_blob(item);
     }
     Some(out)
 }
@@ -293,12 +289,16 @@ fn parse_icon_uri(uri: &str) -> Option<ParsedIconUri<'_>> {
 }
 
 impl Gateway {
-    pub(super) fn cached_icon_info(device_id: &str, pid: u32) -> Option<CachedIconInfo> {
+    pub(super) fn cached_icon_info(&self, device_id: &str, pid: u32) -> Option<CachedIconInfo> {
         if device_id.is_empty() || pid == 0 {
             return None;
         }
         let key = format!("{device_id}:{pid}");
-        store().lock().ok()?.by_device_pid(&key).map(|c| c.info())
+        self.app_icons
+            .lock()
+            .ok()?
+            .by_device_pid(&key)
+            .map(|c| c.info())
     }
 
     pub(super) async fn fetch_icon_info(
@@ -306,7 +306,7 @@ impl Gateway {
         device_id: &str,
         pid: u32,
     ) -> Option<CachedIconInfo> {
-        if let Some(hit) = Self::cached_icon_info(device_id, pid) {
+        if let Some(hit) = self.cached_icon_info(device_id, pid) {
             return Some(hit);
         }
         if device_id.is_empty() || pid == 0 || !self.routes.contains_key(device_id) {
@@ -330,20 +330,16 @@ impl Gateway {
         if reply.result.is_error {
             return None;
         }
-        let item = validate_and_parse(&reply.result.data["app_icon"], Some(key))?;
+        let item = validate_and_parse(&reply.result.data["app_icon"])?;
         let info = item.info();
-        if let Ok(mut guard) = store().lock() {
-            guard.put(item);
+        if let Ok(mut guard) = self.app_icons.lock() {
+            guard.put_for_device_pid(key, item);
         }
         Some(info)
     }
 
     pub(super) fn annotate_app_icons(&self, tool: &str, args: &Value, result: &mut DeviceResult) {
-        let dev = self.route_id(tool, args).ok().or_else(|| {
-            args.get("device_id")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
+        let dev = self.route_id(tool, args).ok();
         annotate_tool_result(tool, dev.as_deref(), result);
     }
 
@@ -357,9 +353,10 @@ impl Gateway {
                 None,
             ));
         };
+        let timeout = std::time::Duration::from_millis(ICON_RESOURCE_TIMEOUT_MS);
         match parsed {
             ParsedIconUri::ById(id) => {
-                if let Ok(mut guard) = store().lock()
+                if let Ok(mut guard) = self.app_icons.lock()
                     && let Some(hit) = guard.by_id(id)
                 {
                     return Ok(ReadResourceResult::new(vec![
@@ -367,22 +364,24 @@ impl Gateway {
                     ]));
                 }
                 for device_id in self.routes.keys() {
-                    if let Ok(reply) = self
-                        .request(
+                    if let Ok(Ok(reply)) = tokio::time::timeout(
+                        timeout,
+                        self.request(
                             device_id,
                             None,
                             Call::Cached {
                                 tool: "computer.app_icon".into(),
                                 arguments: json!({ "icon_id": id }),
                             },
-                        )
-                        .await
+                        ),
+                    )
+                    .await
                         && !reply.result.is_error
-                        && let Some(item) = validate_and_parse(&reply.result.data["app_icon"], None)
+                        && let Some(item) = validate_and_parse(&reply.result.data["app_icon"])
                     {
                         let b64 = item.base64.clone();
-                        if let Ok(mut guard) = store().lock() {
-                            guard.put(item);
+                        if let Ok(mut guard) = self.app_icons.lock() {
+                            guard.put_blob(item);
                         }
                         return Ok(ReadResourceResult::new(vec![
                             ResourceContents::blob(b64, uri).with_mime_type("image/png"),
@@ -396,39 +395,43 @@ impl Gateway {
             }
             ParsedIconUri::ByDevicePid { device_id, pid } => {
                 let key = format!("{device_id}:{pid}");
-                if let Ok(mut guard) = store().lock()
+                if let Ok(mut guard) = self.app_icons.lock()
                     && let Some(hit) = guard.by_device_pid(&key)
                 {
                     return Ok(ReadResourceResult::new(vec![
                         ResourceContents::blob(hit.base64, uri).with_mime_type("image/png"),
                     ]));
                 }
-                let reply = self
-                    .request(
+                let reply = tokio::time::timeout(
+                    timeout,
+                    self.request(
                         device_id,
                         None,
                         Call::Cached {
                             tool: "computer.app_icon".into(),
                             arguments: json!({ "pid": pid }),
                         },
-                    )
-                    .await
-                    .map_err(|_| {
-                        ErrorData::resource_not_found("Unknown or unreachable RWI device", None)
-                    })?;
+                    ),
+                )
+                .await
+                .map_err(|_| {
+                    ErrorData::resource_not_found("Timed out fetching RWI application icon", None)
+                })?
+                .map_err(|_| {
+                    ErrorData::resource_not_found("Unknown or unreachable RWI device", None)
+                })?;
                 if reply.result.is_error {
                     return Err(ErrorData::resource_not_found(
                         "Static application icon unavailable for target PID",
                         None,
                     ));
                 }
-                let item = validate_and_parse(&reply.result.data["app_icon"], Some(key))
-                    .ok_or_else(|| {
-                        ErrorData::internal_error("Invalid app icon thumbnail envelope", None)
-                    })?;
+                let item = validate_and_parse(&reply.result.data["app_icon"]).ok_or_else(|| {
+                    ErrorData::internal_error("Invalid app icon thumbnail envelope", None)
+                })?;
                 let b64 = item.base64.clone();
-                if let Ok(mut guard) = store().lock() {
-                    guard.put(item);
+                if let Ok(mut guard) = self.app_icons.lock() {
+                    guard.put_for_device_pid(key, item);
                 }
                 Ok(ReadResourceResult::new(vec![
                     ResourceContents::blob(b64, uri).with_mime_type("image/png"),
@@ -468,20 +471,50 @@ mod tests {
     }
 
     #[test]
-    fn ingest_live_icon_validates_png_header_and_caches_by_id() {
-        let data = json!({
-            "app_icon": {
-                "id": "abcdef0123456789",
-                "label": "WorkBuddy",
-                "mime": "image/png",
-                "base64": SAMPLE_1X1_PNG
-            }
-        });
-        let meta = ingest_live_icon(&data).expect("valid icon ingested");
-        assert_eq!(meta["uri"], "rwi://icon/abcdef0123456789");
+    fn ingest_live_icon_and_dual_lru_preserve_pid_mappings_and_handle_reuse() {
+        let store = Mutex::new(Store::default());
+        let icon_a = validate_and_parse(&json!({
+            "id": "aaaaaaaaaaaaaaaa",
+            "label": "AppA",
+            "mime": "image/png",
+            "base64": SAMPLE_1X1_PNG
+        }))
+        .unwrap();
+        let icon_b = validate_and_parse(&json!({
+            "id": "bbbbbbbbbbbbbbbb",
+            "label": "AppB",
+            "mime": "image/png",
+            "base64": SAMPLE_1X1_PNG
+        }))
+        .unwrap();
+        {
+            let mut g = store.lock().unwrap();
+            g.put_blob(icon_a.clone());
+            g.put_for_device_pid("mac:123".into(), icon_b);
+            g.put_for_device_pid("mac:123".into(), icon_a.clone());
+            assert_eq!(g.by_device_pid("mac:123").unwrap().id, "aaaaaaaaaaaaaaaa");
+            g.put_for_device_pid("mac:456".into(), icon_a);
+            assert_eq!(g.by_device_pid("mac:123").unwrap().id, "aaaaaaaaaaaaaaaa");
+            assert_eq!(g.by_device_pid("mac:456").unwrap().id, "aaaaaaaaaaaaaaaa");
+        }
+        let meta = ingest_live_icon(
+            Some(&store),
+            &json!({
+                "app_icon": {
+                    "id": "aaaaaaaaaaaaaaaa",
+                    "label": "WorkBuddy",
+                    "mime": "image/png",
+                    "base64": SAMPLE_1X1_PNG
+                }
+            }),
+        )
+        .expect("valid icon ingested");
+        assert_eq!(meta["uri"], "rwi://icon/aaaaaaaaaaaaaaaa");
         assert_eq!(meta["size"], json!([1, 1]));
-        let hit = store().lock().unwrap().by_id("abcdef0123456789").unwrap();
-        assert_eq!(hit.label, "WorkBuddy");
+        let mut g = store.lock().unwrap();
+        assert_eq!(g.by_id("aaaaaaaaaaaaaaaa").unwrap().label, "WorkBuddy");
+        assert_eq!(g.by_device_pid("mac:123").unwrap().label, "WorkBuddy");
+        assert_eq!(g.by_device_pid("mac:456").unwrap().label, "WorkBuddy");
     }
 
     #[test]
