@@ -1,3 +1,18 @@
+<!-- RWI_BACKLOG_P2_P3_APP_ICON_2026_12_03 -->
+## [待办规划 · P2/P3 UI/UX] 目标应用原生图标极速缩略图提取与跨 Harness 呈现（2026-12-03 用户提出）
+
+- **优先级与定位**：**P2 / P3 UI/UX 体验增强**（非 P0 功能门禁，不阻塞核心交互与稳定性主线），参考 ChatGPT Computer Use / Claude Computer Use 等产品在操作目标应用时的精致视觉识别体验。
+- **核心目标**：当各大 AI Harness 通过 RWI MCP 操作 macOS（如 WorkBuddy、SwiftUI/AppKit/Electron/Qt 等）或 Windows（Win32/WPF/WinForms/UWP/Electron 等）应用时，从系统图标/缩略图缓存极速提取目标 App 的微型图标（`24×24` / `32×32` 或 `@2x 48×48`，约 `1–3 KB`），显著提升 Live View 与客户端卡片的直观观感。
+- **纯 Rust 跨平台实现方案（严守零脚本桥接与零 LLM Token 浪费）**：
+  1. **原生图标提取与内存 LRU 缓存**：
+     - **macOS（`rwi-macos`）**：纯 Rust AppKit FFI 走系统 `IconServices` 缓存——优先 `NSRunningApplication(pid).icon`，回退 `NSWorkspace.sharedWorkspace.iconForFile(bundle_or_exec_path)`，一次性光栅化为小尺寸 premultiplied RGBA，按 `(bundle_id_or_path, mtime)` 有界 LRU 缓存（命中 `<0.02ms`）。
+     - **Windows（`rwi-windows`）**：纯 Rust Win32 FFI——`SendMessageTimeoutW(WM_GETICON, ICON_SMALL2/ICON_SMALL)` → `GetClassLongPtrW(GCLP_HICONSM)` → `SHGetFileInfoW(SHGFI_ICON | SHGFI_SMALLICON)`（命中 Shell 图标缓存）→ UWP `ApplicationFrameHost` 包 Logo 解析，经 `GetDIBits` 转 32bpp RGBA 并按 `(exe_path_or_aumid, mtime)` 缓存。
+  2. **三层展示落点与 Token 隔离契约**：
+     - **Layer 1（开箱即用，0 宿主改造）**：直接叠加到纯 Rust 共享 `crates/rwi-pointer/src/live_hud.rs` 顶栏状态胶囊（`[AppIcon] AppName · LIVE/CLICK/DRAG`）及双端原生 Live PiP 浮窗标题区。
+     - **Layer 2（MCP Apps Live View）**：在 `ui://real-world-interaction/live/v9.html` 后续版本中按 `app_icon_id` 拉取缓存小图标渲染页眉与窗口切换标签。
+     - **Layer 3（AI Harness 原生工具卡片）**：严禁在 `discover`/`snapshot` 默认文本 JSON 内联 Base64 浪费模型上下文 Token；改用短引用 `app_icon_uri: "rwi://icon/<hash>"` + 只读 MCP Resource（`image/webp` / `image/png`）供支持渲染的 Harness（T3 Code / Codex / Claude Desktop / ChatGPT 等）按需拉取并客户端缓存。
+  3. **安全与降级边界**：仅读取静态应用 Bundle/EXE 图标，**绝不以窗口截屏冒充图标**（防止隐私泄露或触发截屏边界）；带超时防无响应窗口阻塞，失败自动降级为首字母胶囊，永不阻断主操作链路。
+
 <!-- RWI_V23_DUAL_OS_FULL_ECOSYSTEM_2026_12_03 -->
 ## 双端统一 RWI v2.3 全谱系应用生态、系统表面与 Live View 全生命周期伴随 HUD 验收（30/30 PASS · 23+ 框架与形态 · 仅排除微信，2026-12-03，`feat/rwi-core-ux-perf-parity`）
 
