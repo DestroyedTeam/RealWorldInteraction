@@ -42,7 +42,7 @@ pub(super) fn classify_chromium_electron_app(app_title: &str) -> Option<Chromium
     ]
     .iter()
     .any(|kw| lower.contains(kw))
-        || lower == "arc"
+        || matches!(lower.as_str(), "chrome" | "edge" | "brave" | "arc")
     {
         return Some(ChromiumAxMode::ChromiumBrowser);
     }
@@ -145,6 +145,14 @@ mod tests {
     fn classifies_chromium_browsers_electron_apps_and_excludes_native_and_wechat() {
         assert_eq!(
             classify_chromium_electron_app("Google Chrome"),
+            Some(ChromiumAxMode::ChromiumBrowser)
+        );
+        assert_eq!(
+            classify_chromium_electron_app("Chrome"),
+            Some(ChromiumAxMode::ChromiumBrowser)
+        );
+        assert_eq!(
+            classify_chromium_electron_app("Edge"),
             Some(ChromiumAxMode::ChromiumBrowser)
         );
         assert_eq!(
