@@ -36,6 +36,11 @@ jobs:
         run: cargo +1.95.0 test --workspace --locked
       - name: All-feature compile lint (not live acceptance)
         run: cargo +1.95.0 clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Windows ARM64 target compile check
+        if: matrix.os == 'windows-latest'
+        run: |
+          rustup target add aarch64-pc-windows-msvc --toolchain 1.95.0
+          cargo +1.95.0 check --target aarch64-pc-windows-msvc -p rwi-core -p rwi-link-trust -p rwi-imaging -p rwi-pointer -p rwi-native-link -p rwi-windows -p rwi-agent --locked
       - name: Architecture boundaries
         run: python tools/check_architecture.py --workspace . --rules architecture/baseline.json
       - name: Architecture checker negative tests

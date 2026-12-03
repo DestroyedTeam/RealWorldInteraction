@@ -31,6 +31,9 @@ pub(crate) struct Presenter {
 struct Panel {
     window: Retained<AnyObject>,
     image: Retained<AnyObject>,
+    app_icon_view: Retained<AnyObject>,
+    app_icon_id: Option<String>,
+    show_app_icon: bool,
     toggle: Retained<AnyObject>,
     placeholder: Retained<AnyObject>,
     source_label: Retained<AnyObject>,
@@ -320,11 +323,32 @@ impl Presenter {
                 if panel.generation != state.generation
                     || matches!(state.mode, Mode::Paused | Mode::Recovering)
                 {
-                    panel.clear();
-                    state.image_present = false;
+                    if state.mode != Mode::Completing {
+                        panel.clear();
+                        state.image_present = false;
+                    }
                     panel.generation = state.generation;
                 }
-                if state.mode == Mode::Running
+                if state.mode == Mode::Completing {
+                    let progress = state.completing_since.and_then(|at| {
+                        rwi_pointer::live_hud::completion_progress(at, Instant::now())
+                    });
+                    if progress.is_some() && state.completing_frame.is_some() {
+                        if let Some(frame) = state.latest.take()
+                            && panel.present(&frame.png).is_ok()
+                        {
+                            state.presented += 1;
+                            state.image_present = true;
+                        }
+                    } else {
+                        state.stop("completed");
+                        self.panels.remove(&id);
+                        state.visible = false;
+                        state.image_present = false;
+                        shared.wake.notify_all();
+                        continue;
+                    }
+                } else if state.mode == Mode::Running
                     && let Some(frame) = state.latest.take()
                 {
                     match panel.present(&frame.png) {
@@ -350,6 +374,11 @@ impl Presenter {
                     .as_u64()
                     .map(|n| n.to_string())
                     .unwrap_or_else(|| "?".into());
+                if let Some(pid) = state.metadata["window"]["pid"].as_u64()
+                    && let Ok(pid_u32) = u32::try_from(pid)
+                {
+                    panel.set_app_icon(pid_u32);
+                }
                 let caption = format!(
                     "屏幕 {} · {}",
                     source_screen,

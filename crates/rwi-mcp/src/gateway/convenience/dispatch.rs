@@ -46,7 +46,10 @@ impl Gateway {
             } else if compactable_receipt(&result)
                 && !matches!(
                     name,
-                    "computer.snapshot" | "computer.controls" | "computer.wait_for"
+                    "computer.snapshot"
+                        | "computer.controls"
+                        | "computer.wait_for"
+                        | "computer.batch"
                 )
             {
                 result.data = compact_action_reply(&result.data, reference);
@@ -282,11 +285,17 @@ impl Gateway {
                 let omitted = total.saturating_sub(elements.len());
                 let (view_id, input_reference_available) =
                     snapshot_input_view(&d["scene"], &image.data);
+                if let Some(vid) = view_id.as_str()
+                    && let Ok(mut cache) = self.presentation.lock()
+                {
+                    cache.remember_view(&a.target, vid, &image.data["mapping"]);
+                }
                 let mut result = DeviceResult {
                     is_error: false,
                     data: json!({"target":a.target,"window":snapshot_window(d),"consistency":d["adapter_status"]["observation_consistency"],"frame":d["frame"],"view_id":view_id,"mapping":image.data["mapping"],"visual_available":!d["artifact_id"].is_null(),"visual_only":d["scene"]["binding"].is_null() && !d["artifact_id"].is_null(),"assurance":d["scene"]["assurance"],"input_reference_available":input_reference_available,"elements":elements,"available_controls":total,"omitted_controls":omitted,"control_projection":"preferred controls; unnamed unavailable containers may be collapsed; computer.controls keeps full original pages","coverage":d["adapter_status"]["observation_consistency"]["ax_coverage_after"],"native_complete":snapshot_native_complete(d),"reference_max_age_ms":d["adapter_status"]["input_proposal_max_age_ms"],"observation_ref":details,"blocked":d["scene"]["blocked"],"mutation_ready":snapshot_mutation_ready(d),"input_domain_fenced":d["input_domain_fenced"]}),
                     images: image.images,
                 };
+                promote_snapshot_occlusion(&mut result.data, d);
                 if let Some(reference) = snapshot_native_details_ref(d, details.as_deref()) {
                     result.data["native_details"] = reference;
                 }
@@ -355,39 +364,41 @@ impl Gateway {
                     Ok(a) => a,
                     Err(e) => return invalid(&e.to_string()),
                 };
-                if !(16..=5000).contains(&a.duration_ms)
-                    || !a.from.iter().chain(a.to.iter()).all(|n| n.is_finite())
-                {
-                    return invalid("Use finite view coordinates and duration_ms 16..5000.");
-                }
-                let mut points = Vec::new();
-                let mut reference = Value::Null;
-                for point in [a.from, a.to] {
-                    let r = call(
-                        "computer.resolve_view",
-                        json!({"target":a.target,"view_id":a.view_id,"x":point[0],"y":point[1]}),
-                        false,
-                    )
-                    .await;
-                    if r.is_error {
-                        return r;
-                    }
-                    let p = match serde_json::from_value::<[f64; 2]>(r.data["point"].clone()) {
-                        Ok(p) if p.iter().all(|n| n.is_finite()) => p,
-                        _ => {
-                            return DeviceResult::error(
-                                "invalid_mapping_reply",
-                                "No input dispatched.",
-                            );
+                let geometry = self
+                    .presentation
+                    .lock()
+                    .ok()
+                    .and_then(|mut cache| cache.view_geometry(&a.target, &a.view_id));
+                drag(a, geometry, call).await
+            }
+            "computer.batch" => {
+                let a = match serde_json::from_value::<BatchArgs>(args) {
+                    Ok(a) => a,
+                    Err(e) => return invalid(&e.to_string()),
+                };
+                let geometry = a.view_id.as_deref().and_then(|vid| {
+                    self.presentation
+                        .lock()
+                        .ok()
+                        .and_then(|mut cache| cache.view_geometry(&a.target, vid))
+                });
+                let cancel = context.ct.clone();
+                let sleep = move |delay: std::time::Duration| {
+                    let cancel = cancel.clone();
+                    async move {
+                        tokio::select! {
+                            _ = cancel.cancelled() => false,
+                            _ = tokio::time::sleep(delay) => true,
                         }
-                    };
-                    if points.is_empty() {
-                        reference = r.data["reference"].clone();
                     }
-                    points.push(p);
-                }
-                let offset = [points[1][0] - points[0][0], points[1][1] - points[0][1]];
-                leased(&a.target,&a.request_id,"computer.act",json!({"reference":reference,"intent":{"drag":{"waypoints":[{"at_ms":0,"offset":[0,0]},{"at_ms":a.duration_ms,"offset":offset}]}}}),call).await
+                };
+                let presentation = self.presentation.clone();
+                execute(a, geometry, call, sleep, move |target, vid, mapping| {
+                    if let Ok(mut cache) = presentation.lock() {
+                        cache.remember_view(target, vid, mapping);
+                    }
+                })
+                .await
             }
             "computer.drag_between" => {
                 let a: DragBetweenArgs = match serde_json::from_value(args) {

@@ -62,6 +62,7 @@ fn production_catalog_is_not_a_diagnostic_fallback_or_business_session() {
         "computer.hover",
         "computer.reveal",
         "computer.drag",
+        "computer.batch",
         "computer.drag_between",
         "computer.scroll",
         "computer.controls",
@@ -74,6 +75,14 @@ fn production_catalog_is_not_a_diagnostic_fallback_or_business_session() {
         "computer.show_native_live",
     ]);
     assert_eq!(names, expected);
+    for tool in list["result"]["tools"].as_array().unwrap() {
+        assert_eq!(
+            tool["inputSchema"]["type"],
+            json!("object"),
+            "stdio tools/list {} must expose type=object",
+            tool["name"]
+        );
+    }
     assert!(names.contains("computer.act_checked"));
     assert!(names.contains("computer.recover_input"));
     let move_tool = list["result"]["tools"]
@@ -95,6 +104,7 @@ fn production_catalog_is_not_a_diagnostic_fallback_or_business_session() {
         "computer.hover",
         "computer.reveal",
         "computer.drag",
+        "computer.batch",
         "computer.drag_between",
         "computer.scroll",
         "computer.controls",
@@ -407,4 +417,74 @@ fn live_ui_resource_negotiation_is_optional_and_does_not_grant_a_window() {
             }
         );
     }
+}
+
+#[test]
+fn pre_initialize_probe_returns_method_not_found_and_allows_initialize() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rwi-mcp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut rpc = |v: Value, reply: bool| -> Value {
+        writeln!(input, "{v}").unwrap();
+        input.flush().unwrap();
+        if !reply {
+            return Value::Null;
+        }
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+
+    // Simulate Antigravity sending `server/discover` before `initialize`.
+    let discover = rpc(
+        json!({"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}),
+        true,
+    );
+    assert_eq!(discover["id"], json!(1));
+    assert_eq!(discover["error"]["code"], json!(-32601));
+
+    let init = rpc(
+        json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"antigravity-test","version":"1"}}}),
+        true,
+    );
+    assert_eq!(init["id"], json!(2));
+    assert!(init["result"]["serverInfo"]["name"].is_string());
+
+    rpc(
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        false,
+    );
+    let list = rpc(
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
+        true,
+    );
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 53);
+    assert!(tools.iter().all(|t| {
+        let name = t["name"].as_str().unwrap();
+        !name.contains('.')
+            && !name.is_empty()
+            && name.len() <= 64
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    }));
+    assert!(tools.iter().any(|t| t["name"] == json!("computer_targets")));
+    assert!(tools.iter().any(|t| t["name"] == json!("computer_batch")));
+
+    // Simulate hosts (such as Antigravity) sanitizing dotted names to underscores in tools/call.
+    let alias = rpc(
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"computer_targets","arguments":{}}}),
+        true,
+    );
+    assert_eq!(alias["result"]["isError"], json!(false));
+    assert_eq!(alias["result"]["structuredContent"]["devices"], json!([]));
+
+    drop(input);
+    let _ = child.wait();
 }

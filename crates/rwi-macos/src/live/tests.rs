@@ -32,6 +32,8 @@ fn state() -> State {
             "feedback":{"requested":"exclude","suspension_ticket":null,"exclusion":"fixture","before_copy":null,"after_copy":null,"after_release":null},
             "details":{}
         })).unwrap())),
+        completing_frame: None,
+        completing_since: None,
         export_latest: None,
         metadata: json!({"window":"old"}),
         captured: 0,
@@ -108,6 +110,22 @@ fn hidden_session_clears_frames_stays_hidden_on_rebind_and_needs_explicit_resume
     assert_eq!(s.mode, Mode::Running);
     assert!(s.accepts(s.generation));
     assert!(!s.accepts(old_generation));
+}
+
+#[test]
+fn complete_enters_completing_with_frozen_frame_and_stops_completed() {
+    let mut s = state();
+    s.completing_frame = s.latest.clone();
+    s.control(LiveAction::Complete);
+    assert_eq!(s.mode, Mode::Completing);
+    assert!(s.completing_since.is_some());
+    assert!(s.latest.is_none());
+    s.completing_since = Some(
+        Instant::now() - Duration::from_millis(rwi_pointer::live_hud::COMPLETION_DURATION_MS + 10),
+    );
+    s.expire();
+    assert_eq!(s.mode, Mode::Stopped);
+    assert_eq!(s.stop_reason.as_deref(), Some("completed"));
 }
 #[test]
 fn stop_cancels_waiter_but_retains_native_callback_ownership() {

@@ -88,6 +88,12 @@ impl<K: PartialEq> Objects<K> {
                 serial: e.serial,
             })
     }
+    pub(in crate::native) fn attributes_for(&self, id: &str) -> Option<String> {
+        self.entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.attributes.clone())
+    }
     pub(super) fn get(&self, root: &K, id: &str) -> Result<&K> {
         if self.root.as_ref() != Some(root) {
             return Err(fault(

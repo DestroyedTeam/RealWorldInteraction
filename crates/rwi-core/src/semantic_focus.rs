@@ -154,10 +154,13 @@ pub fn assess_focus_element(
     custody: FocusCustody,
 ) -> Result<FocusWritePlan> {
     c.request.validate()?;
-    if native.platform != FocusPlatform::Macos {
+    if !matches!(
+        native.platform,
+        FocusPlatform::Macos | FocusPlatform::Windows
+    ) {
         return Err(fault(
             "capability_unavailable",
-            "Semantic AX element focus is macOS-specific; Windows/Linux/other backends have no fallback.",
+            "Semantic element focus is implemented on macOS AX and Windows UIA only; Linux/other backends have no fallback.",
         ));
     }
     if native.application_focus_custody != ApplicationFocusCustody::NoActiveForeignSibling {

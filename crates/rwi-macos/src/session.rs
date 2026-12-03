@@ -143,13 +143,72 @@ pub(crate) fn identity_for_uid(uid: u32) -> Result<Identity> {
     current_facts()?.identity(uid)
 }
 
+pub(crate) fn macos_product_version() -> Option<String> {
+    let mut buf = [0u8; 64];
+    let mut len = buf.len();
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"kern.osproductversion".as_ptr(),
+            buf.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 || len == 0 {
+        return None;
+    }
+    let trimmed = buf[..len.min(buf.len())]
+        .split(|&b| b == 0)
+        .next()
+        .unwrap_or_default();
+    let version = std::str::from_utf8(trimmed).ok()?.trim();
+    (!version.is_empty()).then(|| version.to_owned())
+}
+
+pub(crate) fn permission_model_for_version(version: Option<&str>) -> Value {
+    let mut parts = version.unwrap_or("").split('.');
+    let major = parts
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let minor = parts
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let split_tcc = major > 27 || (major == 27 && minor >= 3);
+    if split_tcc {
+        json!({
+            "schema": "macos_27_3_split_tcc",
+            "macos_product_version": version,
+            "categories": ["Accessibility", "System & App Protection Override"],
+            "supports_per_app_targeted_scope": true,
+            "supports_ask_every_time": true,
+            "menu_bar_control_indicator": true,
+            "note": "Global TCC preflight may succeed while a specific target app is scoped, denied, or set to Ask Every Time under System & App Protection Override; per-target native AX and event readbacks remain authoritative."
+        })
+    } else {
+        json!({
+            "schema": "macos_legacy_global_tcc",
+            "macos_product_version": version,
+            "categories": ["Accessibility", "Screen Recording", "Input Monitoring"],
+            "supports_per_app_targeted_scope": false,
+            "supports_ask_every_time": false,
+            "menu_bar_control_indicator": false
+        })
+    }
+}
+
 pub(crate) fn permissions() -> Value {
+    let version = macos_product_version();
     json!({
         "accessibility":unsafe { ffi::AXIsProcessTrusted() != 0 },
         "screen_capture":unsafe { ffi::CGPreflightScreenCaptureAccess() },
         "post_event":unsafe { ffi::CGPreflightPostEventAccess() },
         "listen_event":unsafe { ffi::CGPreflightListenEventAccess() },
         "screenshot_api":crate::capture::api_available(),
+        "macos_product_version": version,
+        "permission_model": permission_model_for_version(version.as_deref()),
         "requests_permission":false
     })
 }
@@ -287,5 +346,15 @@ mod tests {
             assert!(f.identity(501).is_err());
         }
         assert!(facts().identity(502).is_err());
+    }
+    #[test]
+    fn macos_27_3_reports_split_tcc_permission_model() {
+        let m273 = permission_model_for_version(Some("27.3"));
+        assert_eq!(m273["schema"], "macos_27_3_split_tcc");
+        assert_eq!(m273["supports_per_app_targeted_scope"], true);
+        assert_eq!(m273["supports_ask_every_time"], true);
+        let legacy = permission_model_for_version(Some("26.1"));
+        assert_eq!(legacy["schema"], "macos_legacy_global_tcc");
+        assert_eq!(legacy["supports_per_app_targeted_scope"], false);
     }
 }

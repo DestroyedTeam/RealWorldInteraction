@@ -39,14 +39,18 @@ impl NativeWindows {
             Some(r) => crate::scoped_region(rectangle, r)?,
             None => rectangle,
         };
-        let epoch = before.native_epoch.as_deref().unwrap();
+        let epoch = before.native_epoch.as_deref().ok_or_else(|| {
+            fault(
+                "window_epoch_unknown",
+                "Selected window native epoch is unavailable; discover and bind again.",
+            )
+        })?;
+        let target_hwnd = hwnd(&before.window)?;
         let semantic_read = match semantic_scope {
-            crate::revalidation::Scope::FullTree => {
-                uia::walk(hwnd(&before.window)?, before.pid, epoch)
-            }
-            crate::revalidation::Scope::RootIdentity => uia::root_identity(hwnd(&before.window)?),
+            crate::revalidation::Scope::FullTree => uia::walk(target_hwnd, before.pid, epoch),
+            crate::revalidation::Scope::RootIdentity => uia::root_identity(target_hwnd),
             crate::revalidation::Scope::TargetElement => uia::revalidate_target(
-                hwnd(&before.window)?,
+                target_hwnd,
                 before.pid,
                 epoch,
                 target.ok_or_else(|| {
@@ -87,11 +91,14 @@ impl NativeWindows {
                 && e.point[0] < f64::from(rectangle.x) + f64::from(rectangle.width)
                 && e.point[1] < f64::from(rectangle.y) + f64::from(rectangle.height)
         });
-        let (png, timing) = if with_capture {
-            let (p, t) = capture::capture(rectangle)?;
-            (p, Some(t))
+        let occluding_windows = capture::occluding_windows(target_hwnd, rectangle);
+        let window_occluded = !occluding_windows.is_empty();
+        let (png, timing, capture_backend, print_window_fallback) = if with_capture {
+            let (p, t, backend, fallback) =
+                capture::capture_window(target_hwnd, before.rectangle, rectangle, window_occluded)?;
+            (p, Some(t), backend, fallback)
         } else {
-            (vec![], None)
+            (vec![], None, "not_requested", None)
         };
         checkpoint("windows_post_capture_validation")?;
         self.check_identity()?;
@@ -149,7 +156,12 @@ impl NativeWindows {
                     &foreground,
                     before.enabled,
                 ))
-                .unwrap()
+                .map_err(|_| {
+                    fault(
+                        "native_epoch_encoding_failed",
+                        "Native binding epoch serialization failed.",
+                    )
+                })?
                 .as_bytes(),
             ),
         };
@@ -164,11 +176,40 @@ impl NativeWindows {
             })
             .unwrap_or_default();
         self.foreground_anchor = foreground.anchor.clone();
+        let target_security = desktop::integrity::inspect_target_process(before.pid);
+        let target_affinity = capture::window_display_affinity(target_hwnd);
+        let target_capture_protected = crate::popup_policy::is_capture_protected(target_affinity);
+        let target_display_affinity = crate::popup_policy::display_affinity_label(target_affinity);
+        let window_hierarchy = desktop::activity::window_hierarchy_facts(target_hwnd, &before);
+        let uia_blocked_by_modal = uia_details["walk"]["blocked_by_modal"].as_bool() == Some(true);
+        let foreground_ok_or_desktop_policy =
+            self.desktop_policy.is_some() || foreground.anchor.is_some();
         let mutation_ready = self.input_grant.as_ref().is_some_and(|g| g.allows(&before))
-            && foreground.anchor.is_some()
+            && foreground_ok_or_desktop_policy
             && before.enabled
+            && !uia_blocked_by_modal
+            && target_security.uipi_blocked != Some(true)
             && uia_details["status"] == "available";
-        self.diagnostics = json!({"window":before,"input_foreground":foreground,"displays":displays,"focused_element_ids":focused_element_ids,"uia":uia_details,"capture_timing":timing,"capture_backend":"GetDC desktop / CreateDIBSection / BitBlt SRCCOPY|CAPTUREBLT / GdiFlush","capture_scope":"visible desktop pixels; other occlusion remains visible; RWI feedback is quiesced during grounding capture", "capture_bounds_source":if before.dwm_visible_frame.is_some(){"DWM_EXTENDED_FRAME_BOUNDS in global physical pixels; NOT a PrintWindow buffer"}else{"GetWindowRect in PMv2 physical pixels"},"content_fidelity":"8-bit SDR; HDR/protected-content/cursor fidelity unavailable","native_window_epoch_assurance":"HWND + PID + process creation + class; UIA root runtime when available. No WinEvent generation tracking","physical_host_guest_mapping":"not attested inside Windows; external input grant records configured VM route separately","input_grant":self.input_grant});
-        Ok(Scene{identity:self.identity.clone(),assurance:"native-attested".into(),binding:Some(binding),mutation_ready,blocked:Some(!before.enabled || foreground.anchor.is_none()),image_size:[rectangle.width,rectangle.height],pixel_to_desktop:Some([1.,0.,0.,1.,f64::from(rectangle.x),f64::from(rectangle.y)]),elements,captured_unix_ms:SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,atomicity:"bounded UIA walk/GDI pre-post checks; input rechecks native focus/identity per balanced gesture; no atomic window-scoped SendInput or compositor transaction".into(),image_normalization:format!("top-down BGRA BI_RGB to RGB PNG; alpha discarded; physical pixels, no scaling; modal={modal:?}"),png})
+        let blocked = !before.enabled
+            || uia_blocked_by_modal
+            || (self.desktop_policy.is_none() && foreground.anchor.is_none());
+        let capture_scope = match capture_backend {
+            "win32_print_window_render_full_content" => {
+                "background window surface via PrintWindow(PW_RENDERFULLCONTENT) cropped to DWM/ROI bounds"
+            }
+            "windows_graphics_capture_d3d11" | "windows_graphics_capture_warp" => {
+                "background window surface via Windows.Graphics.Capture D3D11 frame pool cropped to DWM/ROI bounds"
+            }
+            _ => {
+                "visible desktop pixels; other occlusion remains visible; RWI feedback is quiesced during grounding capture"
+            }
+        };
+        let content_fidelity = if target_capture_protected {
+            "window sets WDA_EXCLUDEFROMCAPTURE/WDA_MONITOR; Windows DWM excludes or blanks its pixels from OS screen capture"
+        } else {
+            "8-bit SDR; HDR/protected-content/cursor fidelity unavailable"
+        };
+        self.diagnostics = json!({"window":before,"target_security":target_security,"display_affinity":target_display_affinity,"capture_protected":target_capture_protected,"window_hierarchy":window_hierarchy,"occluding_windows":occluding_windows,"input_foreground":foreground,"displays":displays,"focused_element_ids":focused_element_ids,"uia":uia_details,"capture_timing":timing,"window_occluded":window_occluded,"capture_backend":capture_backend,"print_window_fallback_reason":print_window_fallback,"capture_scope":capture_scope,"capture_bounds_source":if before.dwm_visible_frame.is_some(){"DWM_EXTENDED_FRAME_BOUNDS in global physical pixels"}else{"GetWindowRect in PMv2 physical pixels"},"control_channels":{"native_semantic":{"channel":"windows_uia_and_win32_wm_settext","available":uia_details["status"]=="available","foreground_required":false,"capabilities":["uia_invoke","uia_toggle","uia_select","uia_value","win32_wm_settext"]},"synthetic_input":{"channel":"windows_sendinput_foreground_gated","available":self.input_grant.as_ref().is_some_and(|g| g.allows(&before)),"background_window_scoped":false,"foreground_system_available":true}},"content_fidelity":content_fidelity,"native_window_epoch_assurance":"HWND + PID + process creation + class; UIA root runtime when available. No WinEvent generation tracking","physical_host_guest_mapping":"not attested inside Windows; external input grant records configured VM route separately","input_grant":self.input_grant});
+        Ok(Scene{identity:self.identity.clone(),assurance:"native-attested".into(),binding:Some(binding),mutation_ready,blocked:Some(blocked),image_size:[rectangle.width,rectangle.height],pixel_to_desktop:Some([1.,0.,0.,1.,f64::from(rectangle.x),f64::from(rectangle.y)]),elements,captured_unix_ms:SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,atomicity:"bounded UIA walk/GDI pre-post checks; input rechecks native focus/identity per balanced gesture; no atomic window-scoped SendInput or compositor transaction".into(),image_normalization:format!("top-down BGRA BI_RGB to RGB PNG; alpha discarded; physical pixels, no scaling; modal={modal:?}"),png})
     }
 }

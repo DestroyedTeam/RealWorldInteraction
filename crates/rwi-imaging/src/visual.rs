@@ -1,6 +1,6 @@
 //! Scale bounded raw RGB before its only PNG encoding; never decode an original.
 use super::*;
-pub fn encode_visual_rgb(size: [u32; 2], rgb: &[u8], max_edge: u32) -> Result<(Vec<u8>, [u32; 2])> {
+pub fn resize_visual_rgb(size: [u32; 2], rgb: &[u8], max_edge: u32) -> Result<(Vec<u8>, [u32; 2])> {
     rwi_core::VisualOptions {
         max_edge,
         ..Default::default()
@@ -26,10 +26,7 @@ pub fn encode_visual_rgb(size: [u32; 2], rgb: &[u8], max_edge: u32) -> Result<(V
         size.map(|v| ((u64::from(v) * u64::from(max_edge)) / u64::from(edge)).max(1) as u32)
     };
     if output == size {
-        return Ok((
-            encode_rgb_limited(size, rgb, rwi_core::MAX_VISUAL_PNG_BYTES)?,
-            size,
-        ));
+        return Ok((rgb.to_vec(), size));
     }
     let sampled = sampling::area_rgb(
         size,
@@ -42,6 +39,11 @@ pub fn encode_visual_rgb(size: [u32; 2], rgb: &[u8], max_edge: u32) -> Result<(V
         },
         output,
     )?;
+    Ok((sampled, output))
+}
+
+pub fn encode_visual_rgb(size: [u32; 2], rgb: &[u8], max_edge: u32) -> Result<(Vec<u8>, [u32; 2])> {
+    let (sampled, output) = resize_visual_rgb(size, rgb, max_edge)?;
     Ok((
         encode_rgb_limited(output, &sampled, rwi_core::MAX_VISUAL_PNG_BYTES)?,
         output,

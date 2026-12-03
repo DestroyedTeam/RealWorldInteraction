@@ -114,10 +114,31 @@ impl Backend for NativeMacDesktop {
                 json!({"scope":"last_metadata_read", "limit":8,"mismatches":*rows});
         }
         caps["pointer_feedback"] = crate::overlay::status_json();
-        caps["current_foreground"] = crate::native::activation::foreground_state()
-            .ok()
-            .and_then(|f| serde_json::to_value(f).ok())
-            .unwrap_or(Value::Null);
+        let semantic_only = self.selected.as_ref().is_some_and(|s| s.semantic_only);
+        caps["control_channels"] = json!({
+            "native_semantic": {
+                "channel": "macos_accessibility_ax",
+                "available": self.allow_input && unsafe { crate::ffi::AXIsProcessTrusted() } != 0,
+                "foreground_required": false,
+                "capabilities": ["ax_press", "ax_set_value", "ax_menu_pick", "ax_focus"]
+            },
+            "synthetic_input": {
+                "channel": "macos_cgevent_post_to_pid_and_hid",
+                "available": self.allow_input && !semantic_only && unsafe { crate::ffi::CGPreflightPostEventAccess() },
+                "background_window_scoped": true,
+                "foreground_system_available": true
+            }
+        });
+        match crate::native::activation::foreground_state() {
+            Ok(f) => {
+                caps["current_foreground"] = serde_json::to_value(f).unwrap_or(Value::Null);
+            }
+            Err(error) => {
+                caps["current_foreground"] = Value::Null;
+                caps["foreground_diagnostics"] =
+                    crate::native::occlusion::foreground_failure_diagnostics(&error);
+            }
+        }
         caps["user_input_recent_seconds"] = match crate::activity::seconds_since_user_input() {
             Some(seconds) => json!(seconds),
             None => Value::Null,
@@ -243,6 +264,7 @@ impl Backend for NativeMacDesktop {
             "displays":display_records,"display_catalog_complete":display_list.is_some(),
             "display_uuid_complete":display_uuid_complete,
             "semantic_dialog_probe":semantic_probe,
+            "menu_bar_extras":query.pid.map(crate::native::menubar_extras_probe).unwrap_or(Value::Null),
             "unknown_or_invalid_rows":unknown,"unavailable_native_titles":missing_titles,
             "enumeration_complete":unknown==0 && (query.title_contains.is_none() || missing_titles==0),
             "coverage":"bounded on-screen CG rows with independently known same-UID process identity; hidden/minimized windows are outside scope; missing titles may omit title-filter matches",
@@ -389,7 +411,7 @@ impl Backend for NativeMacDesktop {
         text: &str,
     ) -> Result<rwi_core::set_text::SetTextReadback> {
         self.check_identity()?;
-        self.selected()?.dispatch_set_text(expected, r, text)
+        self.selected()?.set_text(expected, r, text)
     }
     fn focus_element_preflight(
         &mut self,
@@ -442,13 +464,18 @@ impl Backend for NativeMacDesktop {
                 "System keyboard input requires an input-authorized original desktop, not a fixed window attachment.",
             ));
         }
-        crate::native::hotkey::post(
-            &self.identity,
-            self.uid,
-            &self.dispatches,
+        crate::live::hud_render::tap_hotkey(
+            &f.window,
+            f.pid,
             key,
-            f,
-            &mut self.keyboard_dispatch,
+            crate::native::hotkey::post(
+                &self.identity,
+                self.uid,
+                &self.dispatches,
+                key,
+                f,
+                &mut self.keyboard_dispatch,
+            ),
         )
     }
     fn move_window(

@@ -298,7 +298,7 @@ pub(crate) fn native_capabilities(
         "permissions":permissions,"permission_prompts":false,
         "evidence":"native_api_observed","hardware_attestation":false,
         "seat_kind":"logical_on_console_domain","native_console_set_id":console_set,"native_hardware_seat_observed":console_set.is_some(),
-        "window_discovery":{"implemented":true,"scope":"on_screen_same_native_user; exact-PID queries may additionally expose one independently grounded focused semantic-only AX dialog","max_native_rows":2048,"max_page_rows":8,"max_page_bytes":12288,"catalog_ttl_ms":10000},
+        "window_discovery":{"implemented":true,"scope":"on_screen_same_native_user; exact-PID queries may additionally expose one independently grounded focused semantic-only AX dialog","max_native_rows":2048,"max_page_rows":8,"max_page_bytes":12288,"catalog_ttl_ms":30000},
         "binding_identity":"fresh exact CGWindowID (including a logical AX dialog's own ID) + PID + process start + context + observed bounds/title fingerprint; no window creation-time or continuous lifetime attestation",
         "semantic_dialog_discovery":{"implemented":true,"exact_pid_required":true,"visual_available":false,"input":"advertised native AX actions only"},
         "visual_only_snapshot":{"implemented":true,"trigger":"exact AXWindows read CannotComplete after bounded settle, explicitly unsupported/no-value, or complete unambiguous AX search with no match","ax_error_preserved":true,"capture":"exact bound CGWindowID/PID via ScreenCaptureKit","controls":false,"input_reference":false,"native_tile":true,"live_source_unchanged":true},
@@ -400,7 +400,7 @@ fn feedback_overlay(visible: bool, point: Option<[f64; 2]>) -> Result<Value> {
         if point.iter().any(|v| !v.is_finite()) {
             return Err(fault("invalid_arguments", "Point must be finite."));
         }
-        crate::overlay::show_at(point);
+        crate::overlay::show_persistent(point);
     } else {
         crate::overlay::hide();
     }

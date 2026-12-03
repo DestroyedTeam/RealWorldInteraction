@@ -1,4 +1,6 @@
 //! Native execution identity and physical-pixel geometry. Never switches desktops.
+pub(crate) mod activity;
+pub(crate) mod integrity;
 use crate::{NativeWindowKey, WindowRecord};
 use rwi_core::{
     Identity, Result, digest, fault,
@@ -355,11 +357,14 @@ pub fn windows() -> Result<(Vec<WindowRecord>, bool)> {
         // All allocation/panic is contained before crossing the ABI boundary.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let l = unsafe { &mut *(p.0 as *mut List) };
-            if l.handles.len() == 256 {
+            if l.handles.len() == 1024 {
                 l.complete = false;
                 return BOOL(0);
             }
-            l.handles.push(w.0 as usize);
+            let raw = w.0 as usize;
+            if !l.handles.contains(&raw) {
+                l.handles.push(raw);
+            }
             BOOL(1)
         }))
         .unwrap_or(BOOL(0))
@@ -369,6 +374,30 @@ pub fn windows() -> Result<(Vec<WindowRecord>, bool)> {
         complete: true,
     };
     let _call = native_call("EnumWindows")?;
+    // Walk FindWindowExW front-to-back FIRST so Windows 10/11 Immersive Z-order
+    // bands (e.g. `Shell_SystemDialog` / `Shell_SystemDim` Firewall/permission
+    // modals, `ShellExperienceHost` Toasts, and XAML Tray Overflow flyouts)
+    // keep their true top Z-order on Page 0 instead of trailing EnumWindows.
+    let mut band_cur = HWND::default();
+    for _ in 0..1024 {
+        if list.handles.len() >= 1024 {
+            break;
+        }
+        let Ok(next) =
+            (unsafe { FindWindowExW(None, Some(band_cur), PCWSTR::null(), PCWSTR::null()) })
+        else {
+            break;
+        };
+        if next.0.is_null() {
+            break;
+        }
+        let raw = next.0 as usize;
+        if list.handles.contains(&raw) {
+            break;
+        }
+        list.handles.push(raw);
+        band_cur = next;
+    }
     let result = unsafe { EnumWindows(Some(cb), LPARAM((&mut list as *mut List) as isize)) };
     drop(_call);
     if list.complete {

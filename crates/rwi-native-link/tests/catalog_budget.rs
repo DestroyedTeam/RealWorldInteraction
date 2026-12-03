@@ -56,7 +56,7 @@ fn pages(count: usize, foreground: usize) -> Vec<Value> {
         })
         .collect::<Vec<_>>();
     let header = json!({"identity":identity(),"enumeration_complete":true,"native_windows_enumerated":count,
-        "catalog_ttl_ms":10000,"displays":[],"selected":null,"filter":{"cursor":null,"pid":null,"title_contains":null},
+        "catalog_ttl_ms":30000,"displays":[],"selected":null,"filter":{"cursor":null,"pid":null,"title_contains":null},
         "input_grant_scoped":false,"native_api":"test-original-production-page-formatter","coverage_note":"not native enumeration"});
     (0..count)
         .step_by(8)

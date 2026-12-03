@@ -157,9 +157,13 @@ where
             }
             let Some(fg) = extract_fresh_foreground(&catalog, device_id.as_deref(), &args.target)
             else {
-                return DeviceResult::error(
-                    "foreground_identity_unavailable",
+                let diag = catalog.data["targets"]
+                    .as_array()
+                    .and_then(|rows| rows.iter().find(|entry| entry["target"] == args.target))
+                    .and_then(|entry| entry["capabilities"].get("foreground_diagnostics"));
+                return foreground_unavailable_error(
                     "Fresh complete native foreground identity is required; no hotkey sent.",
+                    diag,
                 );
             };
             fg

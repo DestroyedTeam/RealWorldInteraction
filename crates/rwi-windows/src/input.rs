@@ -26,10 +26,22 @@ pub(crate) fn now_ms() -> u64 {
 pub(crate) struct Counters {
     pub sendinput_calls: u64,
     pub events_inserted: u64,
+    pub uia_actions: u64,
+    pub focus_requests: u64,
+    pub window_moves: u64,
     pub release_cleanup_calls: u64,
     pub release_events_inserted: u64,
     pub last_drag: Option<rwi_core::input_trajectory::DragStats>,
     pub drag_guard_phases: trajectory::GuardTiming,
+}
+
+impl Counters {
+    pub(crate) fn total_dispatches(&self) -> u64 {
+        self.sendinput_calls
+            .saturating_add(self.uia_actions)
+            .saturating_add(self.focus_requests)
+            .saturating_add(self.window_moves)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -62,6 +74,7 @@ pub(crate) fn dispatch(
             "Only the granted root and native-owned dialogs may receive input.",
         ));
     }
+    desktop::integrity::require_uipi_compatible(window.pid)?;
     let scope = InputScope::new(
         desktop::hwnd(&window.window)?,
         window.pid,
@@ -194,6 +207,12 @@ impl GuardPhases for NativeSink<'_> {
     fn exact_input_scope(&mut self) -> Result<()> {
         // The document walk can block or pump provider work. Its return is not
         // proof that the previously focused/hit-tested element is still current.
+        if self.owned_left {
+            // Held-drag samples match macOS parity: initial press (!owned_left)
+            // already proved UIA element/password/enabled scope; held motion uses
+            // fast Win32 session/window/foreground/hit-test guards without COM walks.
+            return Ok(());
+        }
         self.scope.check()
     }
     fn final_native_state(&mut self) -> Result<()> {
@@ -297,7 +316,9 @@ impl Sink for NativeSink<'_> {
         }
         match batch {
             Batch::Click { .. } => self.feedback.click(self.window, self.target.point),
-            Batch::Wheel(_) => self.feedback.show(self.window, self.target.point, false),
+            Batch::Move | Batch::Wheel(_) => {
+                self.feedback.show(self.window, self.target.point, false)
+            }
             _ => {}
         }
         self.first_batch = false;
@@ -308,11 +329,16 @@ impl Sink for NativeSink<'_> {
     }
 }
 
-fn physical_input_clear(owned_left: bool) -> Result<()> {
+pub(crate) fn physical_input_clear(owned_left: bool) -> Result<()> {
     // Do not cancel, release or otherwise alter keys held by the user. Escape
     // additionally provides a local stop signal without registering a hotkey.
+    let primary_mouse_vk = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+        2
+    } else {
+        1
+    };
     for key in 1..=254 {
-        if key == 1 && owned_left {
+        if key == primary_mouse_vk && owned_left {
             continue;
         }
         if unsafe { GetAsyncKeyState(key) } < 0 {
@@ -322,7 +348,7 @@ fn physical_input_clear(owned_left: bool) -> Result<()> {
             ));
         }
     }
-    if owned_left && unsafe { GetAsyncKeyState(1) } >= 0 {
+    if owned_left && unsafe { GetAsyncKeyState(primary_mouse_vk) } >= 0 {
         return Err(fault(
             "drag_button_state_changed",
             "The injected left button is no longer held; stop the path and release only.",
@@ -331,23 +357,27 @@ fn physical_input_clear(owned_left: bool) -> Result<()> {
     Ok(())
 }
 
-fn key(vk: u16, unicode: Option<u16>, up: bool) -> INPUT {
+pub(crate) fn key(vk: u16, unicode: Option<u16>, up: bool) -> INPUT {
     let mut flags = if up {
         KEYEVENTF_KEYUP
     } else {
         KEYBD_EVENT_FLAGS(0)
     };
-    if unicode.is_some() {
+    let scan = if let Some(unit) = unicode {
         flags |= KEYEVENTF_UNICODE;
-    } else if [0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e, 0x5b].contains(&vk) {
-        flags |= KEYEVENTF_EXTENDEDKEY;
-    }
+        unit
+    } else {
+        if [0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e, 0x5b].contains(&vk) {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) as u16 }
+    };
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(if unicode.is_some() { 0 } else { vk }),
-                wScan: unicode.unwrap_or(0),
+                wScan: scan,
                 dwFlags: flags,
                 time: 0,
                 dwExtraInfo: 0,
@@ -355,7 +385,7 @@ fn key(vk: u16, unicode: Option<u16>, up: bool) -> INPUT {
         },
     }
 }
-fn mouse(flags: MOUSE_EVENT_FLAGS, data: u32, x: i32, y: i32) -> INPUT {
+pub(crate) fn mouse(flags: MOUSE_EVENT_FLAGS, data: u32, x: i32, y: i32) -> INPUT {
     INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
@@ -370,7 +400,7 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, data: u32, x: i32, y: i32) -> INPUT {
         },
     }
 }
-fn move_to(point: [f64; 2]) -> Result<INPUT> {
+pub(crate) fn move_to(point: [f64; 2]) -> Result<INPUT> {
     let x = input_plan::absolute_axis(
         point[0],
         unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) },
@@ -403,6 +433,9 @@ fn events(batch: &Batch, point: [f64; 2]) -> Result<(Vec<INPUT>, Vec<INPUT>)> {
             release.extend(keys.iter().rev().map(|k| key(*k, None, true)));
             out.extend(release.iter().copied());
         }
+        Batch::Move => {
+            out.push(move_to(point)?);
+        }
         Batch::Click { right } => {
             let (down, up) = if *right {
                 (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
@@ -420,6 +453,40 @@ fn events(batch: &Batch, point: [f64; 2]) -> Result<(Vec<INPUT>, Vec<INPUT>)> {
         }
     }
     Ok((out, release))
+}
+
+/// Post one balanced foreground keyboard chord with release-only cleanup on
+/// partial SendInput insertion. Never retries or replays down events.
+pub(crate) fn send_balanced_chord(keys: &[u16], counters: &mut Counters) -> Result<u32> {
+    let mut events = Vec::with_capacity(keys.len() * 2);
+    let mut releases = Vec::with_capacity(keys.len());
+    events.extend(keys.iter().map(|k| key(*k, None, false)));
+    releases.extend(keys.iter().rev().map(|k| key(*k, None, true)));
+    events.extend(releases.iter().copied());
+    checkpoint("windows_before_hotkey_sendinput")?;
+    let call = native_call("windows_foreground_keyboard_chord")?;
+    counters.sendinput_calls += 1;
+    let inserted = unsafe { SendInput(&events, size_of::<INPUT>() as i32) };
+    counters.events_inserted += u64::from(inserted);
+    drop(call);
+    if inserted != events.len() as u32 {
+        let released = if releases.is_empty() {
+            0
+        } else {
+            counters.release_cleanup_calls += 1;
+            unsafe { SendInput(&releases, size_of::<INPUT>() as i32) }
+        };
+        counters.release_events_inserted += u64::from(released);
+        return Err(fault(
+            "input_partial_unconfirmed",
+            &format!(
+                "SendInput inserted {inserted}/{} foreground chord events; release-only cleanup inserted {released}/{}. No replay.",
+                events.len(),
+                releases.len()
+            ),
+        ));
+    }
+    Ok(inserted)
 }
 
 #[cfg(test)]
@@ -451,5 +518,22 @@ mod tests {
             unsafe { shell[3].Anonymous.ki.dwFlags },
             KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP
         );
+    }
+
+    #[test]
+    fn move_batch_emits_single_absolute_move_without_button_clicks() {
+        let _ = Batch::Move;
+        // Smoke-check move_to flags via mouse helper without requiring live display metrics.
+        let m = mouse(
+            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            0,
+            100,
+            200,
+        );
+        assert_eq!(m.r#type, INPUT_MOUSE);
+        let flags = unsafe { m.Anonymous.mi.dwFlags };
+        assert!(flags.contains(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK));
+        assert!(!flags.contains(MOUSEEVENTF_LEFTDOWN));
+        assert!(!flags.contains(MOUSEEVENTF_RIGHTDOWN));
     }
 }

@@ -56,6 +56,13 @@ file export and file reopening as separate acceptance nodes.
   it does not guarantee that the current backend avoids capture internally.
   Obtain images/tiles through `computer.image`; view coordinates need
   `computer.resolve_view`, not original-image pixel interpretation.
+- **Accompany GUI tasks with Live View:** When operating a bound window
+  (especially background windows or multi-step flows), start `computer.show_native_live`
+  (or `computer.show_live`) so the user has continuous real-time visual feedback
+  (virtual cursor, click ripples, drag trails, and redacted virtual keyboard HUD).
+  Call `computer.live(action="hide")` or `"stop"` if pausing for extended reasoning
+  without GUI work, and finish completed workflows with `computer.live(action="complete")`
+  so the Live panel plays its completion animation and closes cleanly.
 - In compact-v1 responses, inspect `presentation.elements.next_offset` and
   native coverage separately. Use `computer.result` with the returned result_ref
   and `/scene/elements` array offset to read omitted elements without recapture.

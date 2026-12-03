@@ -60,10 +60,16 @@ impl Backend for NativeMac {
                 .ok()
                 .and_then(|f| f.console_seat),
         );
-        caps["current_foreground"] = activation::foreground_state()
-            .ok()
-            .and_then(|f| serde_json::to_value(f).ok())
-            .unwrap_or(serde_json::Value::Null);
+        match activation::foreground_state() {
+            Ok(f) => {
+                caps["current_foreground"] =
+                    serde_json::to_value(f).unwrap_or(serde_json::Value::Null);
+            }
+            Err(error) => {
+                caps["current_foreground"] = serde_json::Value::Null;
+                caps["foreground_diagnostics"] = occlusion::foreground_failure_diagnostics(&error);
+            }
+        }
         caps["observation_consistency"] = self
             .last_observation
             .lock()
@@ -88,6 +94,20 @@ impl Backend for NativeMac {
         // The legacy pinned constructor does not gain dynamic catalog operations.
         caps["window_discovery"]["implemented"] = serde_json::json!(false);
         caps["pointer_feedback"] = crate::overlay::status_json();
+        caps["control_channels"] = serde_json::json!({
+            "native_semantic": {
+                "channel": "macos_accessibility_ax",
+                "available": self.allow_input && !self.semantic_only && unsafe { ffi::AXIsProcessTrusted() } != 0,
+                "foreground_required": false,
+                "capabilities": ["ax_press", "ax_set_value", "ax_menu_pick", "ax_focus"]
+            },
+            "synthetic_input": {
+                "channel": "macos_cgevent_post_to_pid_and_hid",
+                "available": self.allow_input && !self.semantic_only && unsafe { ffi::CGPreflightPostEventAccess() },
+                "background_window_scoped": true,
+                "foreground_system_available": true
+            }
+        });
         caps["user_input_recent_seconds"] = match crate::activity::seconds_since_user_input() {
             Some(seconds) => serde_json::json!(seconds),
             None => serde_json::Value::Null,
@@ -162,14 +182,19 @@ impl Backend for NativeMac {
                 ) {
                     return Err(error);
                 }
+                let occlusion = occlusion::inspect_window(self.window, self.pid, after.rect);
                 if let Ok(mut saved) = self.last_observation.lock() {
-                    *saved = serde_json::json!({"scope":"last_observe","window_context_stable":true,
+                    let mut consistency = serde_json::json!({"scope":"last_observe","window_context_stable":true,
                         "pixel_semantic_atomic":false,"semantic_content_changed":semantic_content_changed,
                         "controls_source":"post_capture_native_metadata","input_revalidation_required":true,
                         "attempts":attempt+1,"before_elements":null,"after_elements":after.elements.len(),"control_tree_walks":1,
                         "metadata_before_ms":before_ms,"capture_ms":capture_ms,"metadata_after_ms":after_ms,
                         "capture_phases":capture.timings.brief(),
                         "ax_coverage_before":before.coverage,"ax_coverage_after":after.coverage});
+                    if let Some(summary) = &occlusion {
+                        summary.apply_to(&mut consistency);
+                    }
+                    *saved = consistency;
                 }
                 let mut scene = self.metadata_scene(
                     after,
@@ -230,7 +255,7 @@ impl Backend for NativeMac {
             if point.iter().any(|v| !v.is_finite()) {
                 return Err(fault("invalid_arguments", "Point must be finite."));
             }
-            crate::overlay::show_at(point);
+            crate::overlay::show_persistent(point);
         } else {
             crate::overlay::hide();
         }
@@ -251,7 +276,28 @@ impl Backend for NativeMac {
         r: &Resolved,
         text: &str,
     ) -> Result<rwi_core::set_text::SetTextReadback> {
-        self.dispatch_set_text(expected, r, text)
+        let result = self.dispatch_set_text(expected, r, text);
+        if result.is_ok() {
+            rwi_pointer::live_hud::record_pointer(
+                &self.window_name(),
+                self.pid,
+                rwi_pointer::live_hud::PointerKind::Semantic,
+                r.point,
+            );
+            let hint = r
+                .scope
+                .element
+                .as_deref()
+                .and_then(|id| self.objects.lock().ok().and_then(|o| o.attributes_for(id)));
+            rwi_pointer::live_hud::record_keyboard(
+                &self.window_name(),
+                self.pid,
+                vec!["SET".into()],
+                Some(text),
+                hint.as_deref().or(r.scope.element.as_deref()),
+            );
+        }
+        result
     }
     fn focus_element_preflight(
         &mut self,
@@ -336,6 +382,19 @@ impl Backend for NativeMac {
             // Purely visual feedback for the user; never input and never the
             // real cursor. Failure to draw is not an input failure.
             crate::overlay::show_at(target.point);
+            let hint = target
+                .scope
+                .element
+                .as_deref()
+                .and_then(|id| self.objects.lock().ok().and_then(|o| o.attributes_for(id)));
+            crate::live::hud_render::record_intent(
+                &self.window_name(),
+                self.pid,
+                target,
+                intent,
+                value,
+                hint.as_deref(),
+            );
         }
         result
     }

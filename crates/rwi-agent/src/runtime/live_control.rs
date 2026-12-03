@@ -137,7 +137,7 @@ mod tests {
                 LiveAction::Start => {
                     return Err(rwi_core::fault("invalid_start", "Not a constructor."));
                 }
-                LiveAction::Stop => {
+                LiveAction::Stop | LiveAction::Complete => {
                     s.stopped = true;
                     s.visible = false;
                 }

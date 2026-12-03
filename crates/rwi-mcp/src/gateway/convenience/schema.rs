@@ -48,7 +48,7 @@ pub(super) fn expose_timings(name: &str, result: &DeviceResult, requested: bool)
         || result.is_error
         || !(matches!(
             name,
-            "computer.snapshot" | "computer.controls" | "computer.wait_for"
+            "computer.snapshot" | "computer.controls" | "computer.wait_for" | "computer.batch"
         ) || compactable_receipt(result)
             || (name == "computer.bring_to_front" && bring_to_front_returned(result))
             || (name == "computer.press_hotkey" && press_hotkey_returned(result)))
@@ -278,8 +278,15 @@ pub(super) struct DragArgs {
     pub(super) target: String,
     pub(super) request_id: String,
     pub(super) view_id: String,
-    pub(super) from: [f64; 2],
-    pub(super) to: [f64; 2],
+    /// Start point in delivered view pixels (use with `to`; omit when using `points`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) from: Option<[f64; 2]>,
+    /// End point in delivered view pixels (use with `from`; omit when using `points`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) to: Option<[f64; 2]>,
+    /// Ordered polyline/curve of 2..=128 points in delivered view pixels (mutually exclusive with `from`/`to`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) points: Option<Vec<[f64; 2]>>,
     #[serde(default = "duration")]
     pub(super) duration_ms: u64,
 }
@@ -489,6 +496,7 @@ pub(super) fn tool<T: JsonSchema>(name: &'static str, description: &'static str)
         "computer.type_text" => tool.with_title("Type in focused field"),
         "computer.press_key" => tool.with_title("Press key in focused control"),
         "computer.drag" => tool.with_title("Drag within selected window"),
+        "computer.batch" => tool.with_title("Run bounded action batch"),
         "computer.drag_between" => tool.with_title("Drag between selected windows"),
         "computer.scroll" => tool.with_title("Scroll selected surface"),
         "computer.place_window" => tool.with_title("Place selected window"),

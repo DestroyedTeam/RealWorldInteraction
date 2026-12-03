@@ -529,6 +529,9 @@ fn main_and_key_goals_are_distinct_no_typing_authority() {
         );
         assert_eq!(r["counts"]["generic_click_key_text_calls"], 0);
     }
+    let win = result(json!({"platform":"windows","kind":"key"}));
+    assert_eq!(win["result"]["value"]["window_readback"]["kind"], "key");
+    assert_eq!(win["counts"]["mock_setter_calls"], 1);
 }
 #[test]
 fn provider_unsupported_and_raw_probe_error_refuse_before_write() {

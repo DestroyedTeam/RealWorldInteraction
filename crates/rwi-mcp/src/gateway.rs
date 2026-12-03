@@ -1,4 +1,5 @@
 //! Standard MCP adapter over the task-independent device API. No OS FFI.
+mod app_icons;
 mod browser_input;
 mod browser_snapshot;
 mod cancellation;
@@ -7,6 +8,7 @@ mod cancellation_tests;
 #[cfg(all(test, unix))]
 mod control_lane_tests;
 mod convenience;
+mod handshake;
 mod hotkey_result;
 mod invocation;
 mod native_live;
@@ -20,6 +22,8 @@ mod progress;
 mod repl;
 mod routing;
 mod shutdown;
+mod tool_surface;
+mod tools;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, model::*, service::RequestContext};
 use rwi_core::device::{self, Call, DeviceResult, Request};
 use rwi_native_link::device::{AdapterProfile, Client};
@@ -51,6 +55,9 @@ struct Gateway {
     presentation: Arc<Mutex<presentation::Presentation>>,
     repl: Arc<repl::Repl>,
     presence: Arc<presence::Views>,
+    app_icons: Arc<Mutex<app_icons::Store>>,
+    tool_surface: Arc<Mutex<tool_surface::Registry>>,
+    saw_pre_init_probe: Arc<std::sync::atomic::AtomicBool>,
     instance: String,
 }
 impl Gateway {
@@ -90,6 +97,9 @@ impl Gateway {
             presentation: Arc::new(Mutex::new(presentation::Presentation::default())),
             repl: Arc::new(repl::Repl::default()),
             presence: Arc::new(presence::Views::default()),
+            app_icons: Arc::new(Mutex::new(app_icons::Store::default())),
+            tool_surface: Arc::new(Mutex::new(tool_surface::Registry::default())),
+            saw_pre_init_probe: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             instance: uuid::Uuid::new_v4().simple().to_string(),
         }
     }
@@ -363,53 +373,17 @@ impl ServerHandler for Gateway {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let ui_supported = live_ui::negotiated(&context);
-        let mut tools: Vec<_> = device::catalog::definitions()
-            .into_iter()
-            // The model route owns a four-field schema and internal lease.
-            .filter(|d| {
-                !matches!(
-                    d.name,
-                    "computer.focus_element" | "computer.select_window_local" | "computer.set_text"
-                )
-            })
-            .map(|mut d| {
-                schema_numbers(&mut d.input_schema);
-                if d.name == "computer.targets" {
-                    presentation::targets_text_schema(&mut d.input_schema);
-                }
-                if d.name == "computer.attach_window" {
-                    d.description = "Attach a NEW independent window target from the original desktop and exact discover selection (window/PID/native_epoch, relation initial). An expired catalog may be refreshed once after proven clean pre-dispatch rejection; only the identical selection in a complete bounded PID catalog is eligible. No activation, input, context/epoch substitution or uncertain retry. Other bindings remain unchanged; input leases remain shared. Inspect selection_preparation/details_ref if present.";
-                }
-                let tool = Tool::new(
-                    d.name,
-                    d.description,
-                    Arc::new(d.input_schema.as_object().unwrap().clone()),
-                );
-                match d.name {
-                    "computer.live" => tool.with_title("Control Live preview"),
-                    "computer.hotkey" => tool.with_title("Send foreground/system shortcut"),
-                    "computer.attach_window" => tool.with_title("Attach independent window"),
-                    "computer.detach_window" => tool.with_title("Detach window binding"),
-                    "browser.session" => tool.with_title("Owned browser session"),
-                    "browser.snapshot" => tool.with_title("Observe owned browser content"),
-                    "computer.targets" => tool.with_title("Inspect paired devices"),
-                    "computer.discover" => tool.with_title("Find native windows"),
-                    "computer.bind_window" => tool.with_title("Select exact native window"),
-                    "computer.observe" => tool.with_title("Observe selected window"),
-                    "computer.capture_visual" => tool.with_title("Capture read-only window visual"),
-                    "computer.act_checked" => tool.with_title("Act on exact observed control"),
-                    "computer.operation" => tool.with_title("Query original operation"),
-                    "computer.cancel" => tool.with_title("Cancel pending operation"),
-                    "computer.verify" => tool.with_title("Verify native state"),
-                    _ => tool,
-                }
-            })
-            .collect();
-        tools.push(Tool::new("computer.result", "Read retained original metadata from this adapter's result_ref. No device RPC, capture or input. Use a JSON pointer and array pages; byte_offset=0 exports any large value as bounded UTF-8 JSON chunks. References expire independently of native execution; never replay input to recreate them.", Arc::new(serde_json::to_value(schemars::schema_for!(presentation::ResultArgs)).unwrap().as_object().unwrap().clone())));
-        tools.extend(repl::tools());
-        tools.extend(convenience::tools());
-        tools.extend(native_live::tools(ui_supported));
-        presentation::snapshot_summary::advertise(&mut tools);
+        let mut tools = Self::advertised_tools(ui_supported);
+        let client_name = context
+            .peer
+            .peer_info()
+            .map(|info| info.client_info.name.as_str());
+        let underscore = handshake::advertise_underscore_names(
+            client_name,
+            self.saw_pre_init_probe
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
+        handshake::apply_tool_name_style(&mut tools, underscore);
         Ok(ListToolsResult {
             tools,
             ..Default::default()
@@ -425,18 +399,34 @@ impl ServerHandler for Gateway {
             ..Default::default()
         })
     }
+    async fn list_resource_templates(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListResourceTemplatesResult, ErrorData> {
+        Ok(ListResourceTemplatesResult {
+            resource_templates: app_icons::resource_templates(),
+            ..Default::default()
+        })
+    }
     async fn read_resource(
         &self,
         p: ReadResourceRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResult, ErrorData> {
+        if p.uri.starts_with(app_icons::URI_PREFIX) {
+            return self.read_app_icon_resource(&p.uri).await;
+        }
         live_ui::read(&p.uri)
     }
     async fn call_tool(
         &self,
-        p: CallToolRequestParams,
+        mut p: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
+        if let Some(canonical) = handshake::canonical_tool_name(p.name.as_ref()) {
+            p.name = canonical.into();
+        }
         if matches!(
             p.name.as_ref(),
             live_ui::PRESENCE_TOOL | live_ui::IMAGE_TOOL
@@ -465,6 +455,9 @@ impl ServerHandler for Gateway {
     }
 }
 impl Gateway {
+    pub(super) fn advertised_tools(ui_supported: bool) -> Vec<Tool> {
+        tools::advertised_tools(ui_supported)
+    }
     /// Shared admission and presentation for direct MCP and adapter callers.
     async fn call_native(
         &self,
@@ -515,26 +508,28 @@ impl Gateway {
             }
         };
         if convenience::handles(&p.name) {
-            let mut result = self
-                .convenience(
-                    &p.name,
-                    Value::Object(p.arguments.unwrap_or_default()),
-                    context,
-                )
-                .await;
+            let args = Value::Object(p.arguments.unwrap_or_default());
+            let mut result = self.convenience(&p.name, args.clone(), context).await;
             portable_numbers(&mut result.data);
+            self.annotate_app_icons(&p.name, &args, &mut result);
             let text = presentation::snapshot_summary::project(snapshot_summary, &result);
-            return Ok(mcp_result_with_text_projection(result, text));
+            return Ok(self.finish_tool_reply(&p.name, &args, result, text).await);
         }
-        let mut result = self
-            .invoke(
-                &p.name,
-                Value::Object(p.arguments.unwrap_or_default()),
-                Some(context),
-            )
-            .await;
+        let args = Value::Object(p.arguments.unwrap_or_default());
+        let mut result = self.invoke(&p.name, args.clone(), Some(context)).await;
         portable_numbers(&mut result.data);
+        self.annotate_app_icons(&p.name, &args, &mut result);
         let mut text_projection = None;
+        if p.name == "computer.image"
+            && !result.is_error
+            && let (Some(target), Some(view_id)) = (
+                result.data["target"].as_str(),
+                result.data["view_id"].as_str(),
+            )
+            && let Ok(mut cache) = self.presentation.lock()
+        {
+            cache.remember_view(target, view_id, &result.data["mapping"]);
+        }
         if matches!(p.name.as_ref(), "computer.observe" | "computer.targets")
             && let Ok(mut cache) = self.presentation.lock()
         {
@@ -543,7 +538,9 @@ impl Gateway {
                 text_projection = cache.targets_text_for(&result, mode);
             }
         }
-        Ok(mcp_result_with_text_projection(result, text_projection))
+        Ok(self
+            .finish_tool_reply(&p.name, &args, result, text_projection)
+            .await)
     }
 }
 pub fn run(path: Option<&Path>) -> io::Result<()> {
@@ -582,7 +579,10 @@ pub fn run(path: Option<&Path>) -> io::Result<()> {
         let _abort = Abort(feed.abort_handle());
         let service = gateway
             .clone()
-            .serve((bounded_read, tokio::io::stdout()))
+            .serve(handshake::transport(
+                (bounded_read, tokio::io::stdout()),
+                gateway.saw_pre_init_probe.clone(),
+            ))
             .await
             .map_err(io::Error::other)?;
         let result = service.waiting().await.map_err(io::Error::other);

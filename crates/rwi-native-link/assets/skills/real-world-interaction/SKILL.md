@@ -28,11 +28,17 @@ grant cannot be reused to clean processes in Task Manager.
 2. Observe the bound window. Read `observation_view`, window binding, coverage,
    exact element IDs and role/focus candidates. Request an image when it helps;
    use `inline_image: false` for a semantic-only check instead of needless images.
-3. Decide the next single action **before claiming a lease**. Then claim just
+3. **Live View full-lifecycle companion:** When starting GUI interaction on a bound
+   window (especially background/multi-step work), enable `computer.show_native_live`
+   (or `computer.show_live`) so the user sees live virtual mouse/keyboard telemetry.
+   Explicitly `hide` or `stop` if entering a long thinking phase with no further GUI
+   actions, and call `computer.live(action="complete")` upon task completion to play
+   the completion animation and close cleanly.
+4. Decide the next single action **before claiming a lease**. Then claim just
    before `computer.act_checked`, dispatch once, and release promptly. Independent
    verification uses `computer.verify`; an input acknowledgement is not success.
    Only attach `request_id` to verification when that exact action was dispatched.
-4. Never batch dependent destructive actions blindly. Re-observe after a real
+5. Never batch dependent destructive actions blindly. Re-observe after a real
    state transition. Parallel read-only analysis is possible, but one Windows
    desktop still has one input/focus stream; multiple Task Managers do not make
    concurrent input safe or independent.

@@ -69,6 +69,13 @@ pub struct ClaimArgs {
     pub target: String,
     #[serde(default = "ttl")]
     pub ttl_ms: u64,
+    /// Optional cooperative FIFO turn-negotiation wait in milliseconds (0..=30000)
+    /// when another cooperating RWI session currently holds this desktop lease.
+    #[serde(default)]
+    pub wait_ms: Option<u64>,
+    /// Optional human-readable label identifying the claiming AI session/handler.
+    #[serde(default)]
+    pub holder: Option<String>,
 }
 fn ttl() -> u64 {
     30000

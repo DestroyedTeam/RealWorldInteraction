@@ -46,7 +46,7 @@ fn shared_admission_enforces_accounted_byte_budget_and_expiry() {
         cache.read(args(&first, "", 0)).data["code"],
         "result_ref_expired"
     );
-    cache.entries[0].at -= TTL;
+    cache.entries[0].expires_at = Instant::now();
     cache.project(
         "computer.targets",
         DeviceResult::value(json!({"targets":[]})),
@@ -109,7 +109,7 @@ fn expired_or_other_adapter_result_never_resolves_or_dispatches() {
         Presentation::default().read(args(id, "", 0)).data["code"],
         "result_ref_expired"
     );
-    cache.entries[0].at -= TTL;
+    cache.entries[0].expires_at = Instant::now();
     assert_eq!(
         cache.read(args(id, "", 0)).data["code"],
         "result_ref_expired"
@@ -251,10 +251,10 @@ fn retained_control_reads_do_not_renew_cache_lifetime() {
         .unwrap();
     assert_eq!(id.len(), 32);
     assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    let at = cache.entries[0].at;
+    let expires_at = cache.entries[0].expires_at;
     assert!(cache.observation_rows(&id, "f").is_ok());
-    assert_eq!(cache.entries[0].at, at);
-    cache.entries[0].at = Instant::now() - TTL - Duration::from_secs(1);
+    assert_eq!(cache.entries[0].expires_at, expires_at);
+    cache.entries[0].expires_at = Instant::now();
     assert_eq!(
         cache.observation_rows(&id, "f").unwrap_err().data["code"],
         "observation_expired"
@@ -331,7 +331,7 @@ fn f16_uncached_expired_errors_and_images_are_not_compacted() {
             .targets_text_projection(&result)
             .is_none()
     );
-    cache.entries[0].at -= TTL;
+    cache.entries[0].expires_at = Instant::now();
     assert!(cache.targets_text_projection(&result).is_none());
     let mut error = result.clone();
     error.is_error = true;
@@ -482,11 +482,11 @@ fn native_plain_display_candidate_context_preserves_cache_and_exact_ref_frame_tt
             "elements":[{"element":"plain","native_status":-25204,"settable":null}]}}}}});
     let mut cache = Presentation::default();
     let id = cache.retain("computer.observe", raw.clone()).unwrap();
-    let original_at = cache.entries[0].at;
+    let original_expires_at = cache.entries[0].expires_at;
     let original_sha = cache.entries[0].sha.clone();
     assert_eq!(cache.observation_data(&id, "plain-frame").unwrap(), &raw);
     assert_eq!(cache.entries[0].sha, original_sha);
-    assert_eq!(cache.entries[0].at, original_at);
+    assert_eq!(cache.entries[0].expires_at, original_expires_at);
     assert_eq!(cache.entries[0].data, raw);
     assert_eq!(
         original_sha,
@@ -504,7 +504,7 @@ fn native_plain_display_candidate_context_preserves_cache_and_exact_ref_frame_tt
             .data["code"],
         "observation_frame_mismatch"
     );
-    cache.entries[0].at -= TTL;
+    cache.entries[0].expires_at = Instant::now();
     assert_eq!(
         cache.observation_data(&id, "plain-frame").unwrap_err().data["code"],
         "observation_expired"

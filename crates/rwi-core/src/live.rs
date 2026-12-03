@@ -3,6 +3,8 @@ use crate::{DisplayTarget, Engine, Result, WindowRelation, WindowSelection, faul
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// Actions for controlling an already-owned Live preview session.
+/// `complete` plays a brief emerald task-completion animation on the Live panel and closes cleanly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveAction {
@@ -10,6 +12,7 @@ pub enum LiveAction {
     Pause,
     Hide,
     Resume,
+    Complete,
     Stop,
     Status,
 }
@@ -356,5 +359,17 @@ mod host_image_mode_tests {
                 .contains(&json!("display"))
         );
         assert_eq!(s["additionalProperties"], false);
+    }
+    #[test]
+    fn live_action_schema_is_flat_string_enum_including_complete() {
+        let s = serde_json::to_value(schemars::schema_for!(LiveAction)).unwrap();
+        assert!(s.get("oneOf").is_none(), "schema must be flat enum: {s}");
+        assert_eq!(s["type"], "string");
+        let values = s["enum"].as_array().expect("flat enum values");
+        for expected in [
+            "start", "pause", "hide", "resume", "complete", "stop", "status",
+        ] {
+            assert!(values.contains(&json!(expected)), "missing {expected}");
+        }
     }
 }

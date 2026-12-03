@@ -54,3 +54,33 @@ async fn adapter_runtime_identity_is_compact_and_separate_from_device_identity()
         assert!(identity.get(claim).is_none());
     }
 }
+
+#[test]
+fn all_advertised_mcp_tools_declare_flat_object_input_schema() {
+    for ui_supported in [false, true] {
+        let tools = Gateway::advertised_tools(ui_supported);
+        assert!(tools.len() >= 45);
+        for tool in tools {
+            assert_eq!(
+                tool.input_schema.get("type").and_then(Value::as_str),
+                Some("object"),
+                "MCP tool {} (ui_supported={ui_supported}) must declare root type=object",
+                tool.name
+            );
+            assert!(
+                tool.input_schema
+                    .get("properties")
+                    .is_some_and(Value::is_object),
+                "MCP tool {} (ui_supported={ui_supported}) must declare root properties object",
+                tool.name
+            );
+            for forbidden in ["oneOf", "anyOf", "allOf"] {
+                assert!(
+                    !tool.input_schema.contains_key(forbidden),
+                    "MCP tool {} (ui_supported={ui_supported}) must not expose top-level {forbidden}",
+                    tool.name
+                );
+            }
+        }
+    }
+}

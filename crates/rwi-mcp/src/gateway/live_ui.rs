@@ -339,9 +339,16 @@ impl Gateway {
         if matches!(args.presentation, HostPresentation::Fullscreen) && metadata.is_some() {
             result.data["viewer"]["resource_uri"] = json!(FULLSCREEN_URI);
         }
+        let surface = self
+            .resolve_tool_surface(
+                request.name.as_ref(),
+                &json!({"target": &args.target}),
+                &result,
+            )
+            .await;
         let mut reply = mcp_result(result);
         reply.meta = metadata;
-        reply
+        tool_surface::attach(reply, surface)
     }
     pub(super) async fn prepare_live_app(
         &self,

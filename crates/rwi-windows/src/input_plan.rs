@@ -8,10 +8,16 @@ use rwi_core::{Intent, Result, fault, operation::checkpoint};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Batch {
+    Move,
     Click { right: bool },
     Unicode(Vec<u16>),
     Chord(Vec<u16>),
     Wheel(i32),
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn chord_for_hotkey(value: &str, desktop_keys: bool) -> Result<Vec<u16>> {
+    chord_with_policy(value, desktop_keys)
 }
 #[derive(Debug)]
 pub(crate) struct Plan {
@@ -43,10 +49,13 @@ pub(crate) fn plan_with_policy(
             ));
         }
         Intent::MovePointer => {
-            return Err(fault(
-                "capability_unavailable",
-                "Checked pointer movement is not implemented on Windows; no click or global input fallback.",
-            ));
+            if value.is_some() {
+                return Err(fault(
+                    "capability_unavailable",
+                    "Checked pointer movement on Windows accepts no platform-specific delivery options.",
+                ));
+            }
+            vec![Batch::Move]
         }
         Intent::Drag(path) => {
             return Ok(Plan {
@@ -561,11 +570,20 @@ mod tests {
     }
 
     #[test]
-    fn hover_contract_windows_refuses_without_click_or_sendinput_fallback() {
+    fn hover_contract_windows_plans_move_without_click_and_refuses_macos_delivery_options() {
         let intent: Intent =
             serde_json::from_str("\"move_pointer\"").expect("shared move_pointer intent");
+        let planned = plan(&intent, None).expect("plain move_pointer on Windows");
+        assert_eq!(planned.batches, vec![Batch::Move]);
+        assert!(!planned.keyboard);
+        assert!(!planned.text);
+        assert!(planned.drag.is_none());
+        let valid_macos_opt = format!(
+            "{{\"delivery\":\"visible_desktop_system\",\"expected_foreground\":{{\"pid\":42,\"window\":\"cgwindow:7\",\"process_start\":\"42:1:2\",\"native_epoch\":\"{}\"}}}}",
+            "a".repeat(64)
+        );
         assert_eq!(
-            plan(&intent, None).unwrap_err().code,
+            plan(&intent, Some(&valid_macos_opt)).unwrap_err().code,
             "capability_unavailable"
         );
     }

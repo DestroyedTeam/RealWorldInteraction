@@ -2,9 +2,11 @@
 use rwi_core::{Result, fault, operation::checkpoint};
 use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Write};
+mod icon;
 mod sampling;
 mod visual;
-pub use visual::encode_visual_rgb;
+pub use icon::{compact_icon_png, encode_rgba_icon};
+pub use visual::{encode_visual_rgb, resize_visual_rgb};
 
 pub const MAX_PIXELS: usize = 16_000_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +85,7 @@ fn encode_rgb_limited(size: [u32; 2], rgb: &[u8], limit: usize) -> Result<Vec<u8
         let mut enc = png::Encoder::new(&mut out, size[0], size[1]);
         enc.set_color(png::ColorType::Rgb);
         enc.set_depth(png::BitDepth::Eight);
+        enc.set_compression(png::Compression::Fast);
         let mut writer = enc.write_header().map_err(|_| {
             fault(
                 "png_encoding_failed",

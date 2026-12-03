@@ -39,7 +39,15 @@ fn failure(code: &str) -> CallToolResult {
         "No pixels returned. Only the current visible component can read its cache; no capture, presence or input was started.",
     ))
 }
+#[cfg(test)]
 fn component_reply(result: DeviceResult, sequence: u64) -> CallToolResult {
+    component_reply_with_icons(result, sequence, None)
+}
+fn component_reply_with_icons(
+    result: DeviceResult,
+    sequence: u64,
+    icons: Option<&Mutex<crate::gateway::app_icons::Store>>,
+) -> CallToolResult {
     if result.is_error {
         let code = result.data["code"]
             .as_str()
@@ -105,6 +113,9 @@ fn component_reply(result: DeviceResult, sequence: u64) -> CallToolResult {
                 .filter(|v| *v <= 9_007_199_254_740_991)
             {
                 image["captured_unix_ms"] = json!(ms);
+            }
+            if let Some(icon) = crate::gateway::app_icons::ingest_live_icon(icons, &result.data) {
+                image["app_icon"] = icon;
             }
         }
         _ => return failure("live_image_invalid_reply"),
@@ -172,7 +183,8 @@ impl Gateway {
         {
             return failure("live_image_response_revoked");
         }
-        let response = component_reply(reply.result, args.sequence);
+        let response =
+            component_reply_with_icons(reply.result, args.sequence, Some(&self.app_icons));
         if !ticket.current()
             || *shutdown.borrow()
             || context.ct.is_cancelled()

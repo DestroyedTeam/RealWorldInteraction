@@ -1,9 +1,14 @@
 //! Native AX metadata, focus and hit-testing. No implicit application activation.
 use super::*;
+mod ax_window;
+mod chromium_ax;
 mod exact_relay;
+mod menubar_extras;
 mod placement;
 mod settled_hit;
 mod windows;
+pub(in crate::native) use ax_window::{owning_window, same_owning_window};
+pub(crate) use menubar_extras::menubar_extras_probe;
 use placement::panel_placement_position;
 
 impl NativeMac {
@@ -144,6 +149,7 @@ impl NativeMac {
         unsafe {
             ffi::AXUIElementSetMessagingTimeout(application.0, 0.05);
         }
+        chromium_ax::ensure_enabled_once(self.pid, &self.process, &application);
         let mut window_recovery = None;
         let focused =
             self.resolve_window_element_traced(&application, window.rect, &mut window_recovery)?;
@@ -239,10 +245,11 @@ impl NativeMac {
         // changes whenever the user or activation chrome moves focus, including
         // while the user works in other applications. Keyboard/text paths verify
         // the exact focused target separately before dispatch.
+        let stable_title = crate::catalog::normalize_volatile_title(&title);
         let native_epoch = digest(
             format!(
                 "{}|{:?}|{}|{:?}|semantic:{}",
-                self.process, window.rect, title, modal, self.semantic_only
+                self.process, window.rect, stable_title, modal, self.semantic_only
             )
             .as_bytes(),
         );

@@ -18,7 +18,7 @@ where
     }
     let claim = call(
         "computer.claim",
-        json!({"target":target,"ttl_ms":10000}),
+        json!({"target":target,"ttl_ms":10000,"wait_ms":8000}),
         false,
     )
     .await;
@@ -34,7 +34,19 @@ where
     args["target"] = json!(target);
     args["request_id"] = json!(request);
     args["lease"] = json!(lease);
-    let action = call(tool, args, false).await;
+    let mut action = call(tool, args, false).await;
+    if claim.data["contended"] == true
+        && let Some(obj) = action.data.as_object_mut()
+    {
+        obj.insert(
+            "lease_coordination".into(),
+            json!({
+                "contended": true,
+                "waited_ms": claim.data["waited_ms"],
+                "previous_holder": claim.data["previous_holder"],
+            }),
+        );
+    }
     let release = call("computer.release", json!({"lease":lease}), true).await;
     if release.is_error {
         return DeviceResult {
@@ -232,32 +244,33 @@ where
     if catalog.is_error {
         return catalog;
     }
-    let advertised = catalog.data["targets"].as_array().is_some_and(|targets| {
-        targets.iter().any(|entry| {
-            entry["target"] == args.target
-                && entry["capabilities"]["native_semantic_actions"]
-                    .as_array()
-                    .is_some_and(|actions| {
-                        actions.iter().any(|action| action == "AXScrollToVisible")
-                    })
+    let advertised = catalog.data["targets"].as_array().and_then(|targets| {
+        targets.iter().find_map(|entry| {
+            if entry["target"] != args.target {
+                return None;
+            }
+            let actions = entry["capabilities"]["native_semantic_actions"].as_array()?;
+            ["AXScrollToVisible", "UIAScrollIntoView"]
+                .into_iter()
+                .find(|&candidate| actions.iter().any(|action| action == candidate))
         })
     });
-    if !advertised {
+    let Some(native_action) = advertised else {
         return DeviceResult::error(
             "capability_unavailable",
-            "The exact target does not advertise AXScrollToVisible; no lease or input was issued.",
+            "The exact target does not advertise AXScrollToVisible or UIAScrollIntoView; no lease or input was issued.",
         );
-    }
+    };
     let mut result = leased(
         &args.target,
         &args.request_id,
         "computer.act_checked",
-        json!({"frame":args.frame,"element":args.element,"intent":"click","value":"AXScrollToVisible"}),
+        json!({"frame":args.frame,"element":args.element,"intent":"click","value":native_action}),
         call,
     )
     .await;
     result.data["operation"] = json!("reveal_to_visible");
-    result.data["native_action"] = json!("AXScrollToVisible");
+    result.data["native_action"] = json!(native_action);
     result
 }
 

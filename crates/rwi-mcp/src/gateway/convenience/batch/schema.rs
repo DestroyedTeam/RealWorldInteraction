@@ -1,0 +1,174 @@
+//! Typed arguments and pre-lease validation for `computer.batch`.
+use super::*;
+
+pub(super) const MAX_BATCH_ACTIONS: usize = 24;
+const MAX_BATCH_WAIT_MS: u64 = 2_000;
+const MAX_BATCH_TIME_BUDGET_MS: u64 = 25_000;
+
+fn default_true() -> bool {
+    true
+}
+fn batch_snapshot_edge() -> u32 {
+    1280
+}
+fn batch_single_click() -> u8 {
+    1
+}
+fn batch_drag_duration() -> u64 {
+    500
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(in crate::gateway::convenience) enum BatchAction {
+    /// Click or double-click at delivered-view coordinates.
+    Click {
+        x: f64,
+        y: f64,
+        #[serde(default = "batch_single_click")]
+        click_count: u8,
+    },
+    /// Drag along 2 points (`from`/`to`) or a 2..=128 point curve (`points`) in delivered-view coordinates.
+    Drag {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<[f64; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<[f64; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        points: Option<Vec<[f64; 2]>>,
+        #[serde(default = "batch_drag_duration")]
+        duration_ms: u64,
+    },
+    /// Move pointer without button press to delivered-view coordinates.
+    Hover { x: f64, y: f64 },
+    /// Vertical scroll at delivered-view coordinates (nonzero native units, +/-2000).
+    Scroll { x: f64, y: f64, delta_y: i32 },
+    /// Bounded cancellation-aware pause between steps (1..=2000 ms).
+    Wait { ms: u64 },
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(in crate::gateway::convenience) struct BatchArgs {
+    /// Exact bound window target handle.
+    pub(in crate::gateway::convenience) target: String,
+    /// Stable caller request ID (1..=120 safe ASCII chars). Step i uses "{request_id}:s{i}".
+    pub(in crate::gateway::convenience) request_id: String,
+    /// Delivered view_id from computer.snapshot (required whenever any step uses view coordinates).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::gateway::convenience) view_id: Option<String>,
+    /// Ordered bounded sequence of 1..=24 actions on this exact window.
+    pub(in crate::gateway::convenience) actions: Vec<BatchAction>,
+    /// Abort remaining steps after the first step failure (default true).
+    #[serde(default = "default_true")]
+    pub(in crate::gateway::convenience) stop_on_error: bool,
+    /// Capture one fresh read-only snapshot after releasing the lease (default true).
+    #[serde(default = "default_true")]
+    pub(in crate::gateway::convenience) snapshot_after: bool,
+    /// Preview max_edge (64..=2048, default 1280) when snapshot_after=true.
+    #[serde(default = "batch_snapshot_edge")]
+    pub(in crate::gateway::convenience) max_edge: u32,
+    /// Optional inter-step settle pause (0..=2000 ms, default 0) before subsequent
+    /// coordinate steps on delayed-paint canvases (e.g. Qt/Krita).
+    #[serde(default)]
+    pub(in crate::gateway::convenience) step_settle_ms: u64,
+}
+
+impl BatchAction {
+    pub(super) fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Click { .. } => "click",
+            Self::Drag { .. } => "drag",
+            Self::Hover { .. } => "hover",
+            Self::Scroll { .. } => "scroll",
+            Self::Wait { .. } => "wait",
+        }
+    }
+    pub(super) fn needs_view(&self) -> bool {
+        !matches!(self, Self::Wait { .. })
+    }
+}
+
+pub(super) fn validate_batch(args: &BatchArgs) -> Result<bool, DeviceResult> {
+    if args.target.is_empty() || !device::valid_id(&args.request_id) || args.request_id.len() > 120
+    {
+        return Err(invalid(
+            "Supply exact target and stable request_id (1..=120 safe ASCII characters).",
+        ));
+    }
+    if !(1..=MAX_BATCH_ACTIONS).contains(&args.actions.len()) {
+        return Err(invalid("actions must contain 1..=24 steps."));
+    }
+    if !(64..=2048).contains(&args.max_edge) {
+        return Err(invalid("max_edge must be 64..=2048."));
+    }
+    if args.step_settle_ms > MAX_BATCH_WAIT_MS {
+        return Err(invalid("step_settle_ms must be 0..=2000."));
+    }
+    let mut needs_view = false;
+    let mut total_time_ms: u64 = 0;
+    let mut coord_count: u64 = 0;
+    for action in &args.actions {
+        if action.needs_view() {
+            if coord_count > 0 && args.step_settle_ms > 0 {
+                total_time_ms = total_time_ms.saturating_add(args.step_settle_ms);
+            }
+            coord_count += 1;
+        }
+        match action {
+            BatchAction::Click { x, y, click_count } => {
+                needs_view = true;
+                if !x.is_finite() || !y.is_finite() || !matches!(click_count, 1 | 2) {
+                    return Err(invalid(
+                        "Batch click requires finite view x/y and click_count 1 or 2.",
+                    ));
+                }
+            }
+            BatchAction::Drag {
+                from,
+                to,
+                points,
+                duration_ms,
+            } => {
+                needs_view = true;
+                extract_drag_points(*from, *to, points.clone(), *duration_ms)?;
+                total_time_ms = total_time_ms.saturating_add(*duration_ms);
+            }
+            BatchAction::Hover { x, y } => {
+                needs_view = true;
+                if !x.is_finite() || !y.is_finite() {
+                    return Err(invalid("Batch hover requires finite view x/y."));
+                }
+            }
+            BatchAction::Scroll { x, y, delta_y } => {
+                needs_view = true;
+                if !x.is_finite()
+                    || !y.is_finite()
+                    || *delta_y == 0
+                    || delta_y.unsigned_abs() > 2000
+                {
+                    return Err(invalid(
+                        "Batch scroll requires finite view x/y and nonzero delta_y within +/-2000.",
+                    ));
+                }
+            }
+            BatchAction::Wait { ms } => {
+                if !(1..=MAX_BATCH_WAIT_MS).contains(ms) {
+                    return Err(invalid("Batch wait ms must be 1..=2000."));
+                }
+                total_time_ms = total_time_ms.saturating_add(*ms);
+            }
+        }
+    }
+    if total_time_ms > MAX_BATCH_TIME_BUDGET_MS {
+        return Err(invalid(
+            "Total batch drag + wait duration must not exceed 25000 ms.",
+        ));
+    }
+    if needs_view && args.view_id.as_deref().is_none_or(str::is_empty) {
+        return Err(invalid(
+            "view_id is required when any batch action uses view coordinates.",
+        ));
+    }
+    Ok(needs_view)
+}

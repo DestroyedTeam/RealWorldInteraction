@@ -85,7 +85,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "computer.live",
-            description: "Control a bounded macOS Live overlay: start, hide, resume, pause, stop or status. Start needs options.display and a bound visual window. Open returned viewer.url via open_in_codex in this task; the overlay is hidden until that panel is visible. Switching tasks or covering/closing the panel hides and clears it. Follows explicit visual bindings; semantic-only dialogs do not change its source. Hide clears and removes the native panel until resume; pause clears but keeps a placeholder; stop/context close/expiry ends capture. No focus, input, screen-recording protection or native Host task-ID attestation. Inspect presenter status.",
+            description: "Control a bounded macOS/Windows Live companion overlay (with live virtual cursor, click ripple, drag trail, and redacted virtual keyboard HUD): start, hide, resume, pause, complete, stop or status. Start needs options.display and a bound visual window. Use action=\"complete\" when finishing a GUI task to play the emerald completion animation and close cleanly; use \"hide\" or \"stop\" during long thinking or immediate termination. Hide clears and removes the native panel until resume; pause clears with placeholder; stop/context close/expiry ends capture immediately.",
             input_schema: serde_json::to_value(schemars::schema_for!(LiveArgs)).unwrap(),
             writes: false,
         },
@@ -97,7 +97,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "computer.claim",
-            description: "Acquire a cross-process cooperative input lease for this exact desktop identity. TTL 100..60000 ms. Does not grant OS permissions or focus windows.",
+            description: "Acquire a cross-process cooperative input lease for this exact desktop identity. TTL 100..60000 ms; optional wait_ms (0..30000) queues politely in FIFO turn order behind another cooperating RWI session without preempting physical human input; optional holder tags the claiming session. Does not grant OS permissions or focus windows.",
             input_schema: serde_json::to_value(schemars::schema_for!(ClaimArgs)).unwrap(),
             writes: false,
         },

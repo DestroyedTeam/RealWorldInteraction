@@ -4,10 +4,12 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use std::{future::Future, time::Instant};
 
+mod batch;
 mod bring_to_front;
 mod click;
 mod controls;
 mod dispatch;
+mod drag;
 mod drag_between;
 mod focus_element;
 mod inputs;
@@ -17,11 +19,13 @@ mod set_text;
 mod snapshots;
 mod wait_for;
 mod window_local;
+use batch::*;
 use bring_to_front::*;
 use click::*;
 use controls::*;
 #[cfg(test)]
 use dispatch::CallTimings;
+use drag::*;
 use drag_between::*;
 use focus_element::*;
 use inputs::*;
@@ -71,7 +75,11 @@ pub(super) fn tools() -> Vec<Tool> {
         ),
         tool::<DragArgs>(
             "computer.drag",
-            "Drag from/to pixels in one delivered view_id; native mapping and short lease handled internally. No JS or desktop-coordinate arithmetic. duration_ms 16..5000, default 500. Stable request_id required. No replay or activation; inspect computer.snapshot afterward.",
+            "Drag along from/to OR a 2..=128 point curve (points) in one delivered view_id; native mapping, smooth arc-length pacing and short lease handled internally. No JS or desktop-coordinate arithmetic. duration_ms 16..5000, default 500. Stable request_id required. No replay or activation; inspect computer.snapshot afterward.",
+        ),
+        tool::<BatchArgs>(
+            "computer.batch",
+            "Execute a bounded sequential batch (1..=24 actions: click, drag with from/to or multi-point curve, hover, scroll, wait) on ONE bound window target within a single cooperative lease. Every step uses a deterministic durable no-replay request_id ({request_id}:s{i}), re-observes native window identity/bounds/modality before each subsequent coordinate step, aborts immediately if the window moves, resizes, becomes blocked or yields to user_active, releases the lease before an optional single fresh snapshot_after (default true, max_edge default 1280). No replay, activation or goal proof; inspect returned steps and snapshot.",
         ),
         tool::<DragBetweenArgs>(
             "computer.drag_between",
@@ -100,6 +108,7 @@ pub(super) fn handles(name: &str) -> bool {
             | "computer.hover"
             | "computer.reveal"
             | "computer.drag"
+            | "computer.batch"
             | "computer.drag_between"
             | "computer.scroll"
             | "computer.controls"

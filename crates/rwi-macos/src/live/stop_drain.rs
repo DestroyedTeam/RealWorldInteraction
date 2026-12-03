@@ -1,11 +1,37 @@
 //! Soft bounded Stop drain observation only; never a join or native preemption.
 use super::*;
+pub(super) fn expire_completing(state: &mut State) {
+    if state.mode == Mode::Completing
+        && state.completing_since.is_none_or(|at| {
+            rwi_pointer::live_hud::completion_progress(at, Instant::now()).is_none()
+        })
+    {
+        state.stop("completed");
+    }
+}
+pub(super) fn begin_complete(state: &mut State) {
+    if state.mode == Mode::Hidden
+        || !state.presentation_allowed()
+        || state.completing_frame.is_none()
+    {
+        state.stop("completed");
+    } else if state.mode != Mode::Completing {
+        state.mode = Mode::Completing;
+        state.completing_since = Some(Instant::now());
+        state.source_retry_at = None;
+        state.clear();
+    }
+}
 pub(super) fn budget(action: LiveAction) -> Duration {
-    Duration::from_millis(if action == LiveAction::Stop { 500 } else { 250 })
+    Duration::from_millis(match action {
+        LiveAction::Stop => 500,
+        LiveAction::Complete => rwi_pointer::live_hud::COMPLETION_DURATION_MS + 350,
+        _ => 250,
+    })
 }
 pub(super) fn deadline(action: LiveAction, started: Instant) -> Instant {
     // Preserve the old post-lock/setter 250ms budget for every other action.
-    let base = if action == LiveAction::Stop {
+    let base = if matches!(action, LiveAction::Stop | LiveAction::Complete) {
         started
     } else {
         Instant::now()
@@ -16,7 +42,7 @@ pub(super) fn settled(state: &State, action: LiveAction) -> bool {
     match action {
         LiveAction::Pause => !state.image_present,
         LiveAction::Hide => !state.visible && !state.image_present,
-        LiveAction::Stop => {
+        LiveAction::Stop | LiveAction::Complete => {
             state.mode == Mode::Stopped
                 && state.worker_done
                 && !state.capture_pending
@@ -39,7 +65,7 @@ pub(super) fn wait_slice(until: Instant) -> Duration {
         .min(Duration::from_millis(10))
 }
 pub(super) fn annotate(action: LiveAction, started: Instant, mut status: Value) -> Value {
-    if action == LiveAction::Stop {
+    if matches!(action, LiveAction::Stop | LiveAction::Complete) {
         let known = status["status"] == "stopped"
             && [
                 "worker_done",

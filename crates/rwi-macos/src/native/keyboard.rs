@@ -89,25 +89,62 @@ pub(super) fn parse_chord(value: &str) -> Result<(u16, CGEventFlags)> {
             "r" => 15,
             "y" => 16,
             "t" => 17,
+            "1" => 18,
+            "2" => 19,
+            "3" => 20,
+            "4" => 21,
+            "6" => 22,
+            "5" => 23,
+            "equal" | "=" => 24,
+            "9" => 25,
+            "7" => 26,
+            "minus" | "-" => 27,
+            "8" => 28,
+            "0" => 29,
+            "rightbracket" | "]" => 30,
             "o" => 31,
             "u" => 32,
+            "leftbracket" | "[" => 33,
             "i" => 34,
             "p" => 35,
+            "enter" | "return" => 36,
             "l" => 37,
             "j" => 38,
+            "quote" | "'" => 39,
             "k" => 40,
+            "semicolon" | ";" => 41,
+            "backslash" | "\\" => 42,
+            "comma" | "," => 43,
+            "slash" | "/" => 44,
             "n" => 45,
             "m" => 46,
-            "enter" | "return" => 36,
+            "period" | "." => 47,
             "tab" => 48,
             "space" => 49,
+            "grave" | "`" => 50,
             "backspace" => 51,
             "escape" | "esc" => 53,
+            "f5" => 96,
+            "f6" => 97,
+            "f7" => 98,
+            "f3" => 99,
+            "f8" => 100,
+            "f9" => 101,
+            "f11" => 103,
+            "f10" => 109,
+            "f12" => 111,
+            "home" => 115,
+            "pageup" => 116,
+            "delete" | "forwarddelete" => 117,
+            "f4" => 118,
+            "end" => 119,
+            "f2" => 120,
+            "pagedown" => 121,
+            "f1" => 122,
             "left" => 123,
             "right" => 124,
             "down" => 125,
             "up" => 126,
-            "minus" | "-" => 27,
             _ => {
                 return Err(fault(
                     "unsupported_key",
@@ -131,6 +168,42 @@ pub(super) fn parse_chord(value: &str) -> Result<(u16, CGEventFlags)> {
 #[cfg(test)]
 mod scalar_text_partition_tests {
     use super::*;
+
+    #[test]
+    fn parse_chord_supports_digits_brackets_punctuation_navigation_and_function_keys() {
+        for (input, code, flags) in [
+            ("0", 29, CGEventFlags::empty()),
+            ("1", 18, CGEventFlags::empty()),
+            ("9", 25, CGEventFlags::empty()),
+            ("[", 33, CGEventFlags::empty()),
+            ("]", 30, CGEventFlags::empty()),
+            ("leftbracket", 33, CGEventFlags::empty()),
+            ("rightbracket", 30, CGEventFlags::empty()),
+            ("=", 24, CGEventFlags::empty()),
+            (",", 43, CGEventFlags::empty()),
+            (".", 47, CGEventFlags::empty()),
+            ("/", 44, CGEventFlags::empty()),
+            ("delete", 117, CGEventFlags::empty()),
+            ("home", 115, CGEventFlags::empty()),
+            ("end", 119, CGEventFlags::empty()),
+            ("pageup", 116, CGEventFlags::empty()),
+            ("pagedown", 121, CGEventFlags::empty()),
+            ("f1", 122, CGEventFlags::empty()),
+            ("f5", 96, CGEventFlags::empty()),
+            ("f12", 111, CGEventFlags::empty()),
+            ("cmd+0", 29, CGEventFlags::CGEventFlagCommand),
+            (
+                "cmd+shift+]",
+                30,
+                CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagShift,
+            ),
+        ] {
+            assert_eq!(parse_chord(input).unwrap(), (code, flags), "{input}");
+        }
+        assert!(parse_chord("f13").is_err());
+        assert!(parse_chord("a+b").is_err());
+        assert!(parse_chord("cmd").is_err());
+    }
 
     #[test]
     fn scalar_text_partition_preserves_exact_utf16_and_bounded_scalar_payloads() {

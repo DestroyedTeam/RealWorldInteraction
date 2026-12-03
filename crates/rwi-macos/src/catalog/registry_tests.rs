@@ -40,7 +40,7 @@ fn independent_pid_and_filtered_queries_preserve_exact_selections_and_cursors() 
             "mode":"multi_snapshot",
             "max_snapshots":8,
             "max_total_rows":2048,
-            "per_snapshot_ttl_ms":10000,
+            "per_snapshot_ttl_ms":30000,
         })
     );
 }

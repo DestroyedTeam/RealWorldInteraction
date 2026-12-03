@@ -10,6 +10,8 @@ use std::{
 pub(super) mod snapshot_summary;
 mod targets;
 mod targets_summary;
+mod view_geometry;
+pub(in crate::gateway) use view_geometry::ViewGeometry;
 
 const COMPACT_BYTES: usize = 16 * 1024;
 const PAGE_BYTES: usize = 8 * 1024;
@@ -38,15 +40,23 @@ fn default_limit() -> usize {
 }
 struct Entry {
     id: String,
-    at: Instant,
+    expires_at: Instant,
     tool: String,
     data: Value,
     bytes: usize,
     sha: String,
 }
+struct ViewEntry {
+    expires_at: Instant,
+    target: String,
+    view_id: String,
+    geometry: ViewGeometry,
+}
+
 #[derive(Default)]
 pub(super) struct Presentation {
     entries: VecDeque<Entry>,
+    views: VecDeque<ViewEntry>,
 }
 fn bytes(v: &Value) -> usize {
     serde_json::to_vec(v).expect("JSON value").len()
@@ -143,7 +153,7 @@ impl Presentation {
         let id = uuid::Uuid::new_v4().simple().to_string();
         self.entries.push_back(Entry {
             id: id.clone(),
-            at: Instant::now(),
+            expires_at: Instant::now() + TTL,
             tool: tool.into(),
             data,
             bytes: size,
@@ -152,7 +162,47 @@ impl Presentation {
         Some(id)
     }
     fn prune(&mut self) {
-        self.entries.retain(|e| e.at.elapsed() < TTL);
+        let now = Instant::now();
+        self.entries.retain(|e| now < e.expires_at);
+        self.views.retain(|v| now < v.expires_at);
+    }
+
+    /// Remember the read-only affine mapping of a delivered view_id for
+    /// multi-waypoint drag/batch geometry checks. Never grants input authority.
+    pub(in crate::gateway) fn remember_view(
+        &mut self,
+        target: &str,
+        view_id: &str,
+        mapping: &Value,
+    ) {
+        self.prune();
+        let Some(geometry) = ViewGeometry::from_mapping(mapping) else {
+            return;
+        };
+        self.views
+            .retain(|v| !(v.target == target && v.view_id == view_id));
+        while self.views.len() >= CACHE_ENTRIES {
+            self.views.pop_front();
+        }
+        self.views.push_back(ViewEntry {
+            expires_at: Instant::now() + TTL,
+            target: target.to_owned(),
+            view_id: view_id.to_owned(),
+            geometry,
+        });
+    }
+
+    pub(in crate::gateway) fn view_geometry(
+        &mut self,
+        target: &str,
+        view_id: &str,
+    ) -> Option<ViewGeometry> {
+        self.prune();
+        self.views
+            .iter()
+            .rev()
+            .find(|v| v.target == target && v.view_id == view_id)
+            .map(|v| v.geometry.clone())
     }
     fn make_room(&mut self, incoming_bytes: usize) {
         debug_assert!(incoming_bytes <= CACHE_BYTES);
@@ -321,7 +371,7 @@ impl Presentation {
         }
         self.entries.push_back(Entry {
             id,
-            at: Instant::now(),
+            expires_at: Instant::now() + TTL,
             tool: tool.into(),
             data: raw,
             bytes: original_bytes,
@@ -350,11 +400,9 @@ impl Presentation {
         let id = presentation.get("result_ref")?.as_str()?;
         let fingerprint = presentation.get("metadata_sha256")?.as_str()?;
         // A native/future presentation-shaped value cannot forge cache admission.
+        let now = Instant::now();
         let entry = self.entries.iter().find(|e| {
-            e.id == id
-                && e.tool == "computer.targets"
-                && e.sha == fingerprint
-                && e.at.elapsed() < TTL
+            e.id == id && e.tool == "computer.targets" && e.sha == fingerprint && now < e.expires_at
         })?;
         let known = [
             "version",

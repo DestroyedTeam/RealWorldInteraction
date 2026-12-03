@@ -9,7 +9,10 @@
     body { margin: 0; color: var(--color-text-primary, light-dark(#182b24, #e7eeea)); }
     main { box-sizing: border-box; width: min(100%, 320px); padding: 8px; border: 1px solid light-dark(#d6e1da, #3b5145); border-radius: 10px; background: var(--color-background-primary, light-dark(#fff, #1b2821)); }
     header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .identity { min-width: 0; }
+    .identity { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .identity-text { min-width: 0; }
+    .app-icon { flex: none; width: 22px; height: 22px; border-radius: 5px; object-fit: contain; box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+    .app-icon[hidden] { display: none; }
     header strong { display: block; font-size: 11px; letter-spacing: .07em; color: var(--color-text-secondary, light-dark(#4c6358, #a9bcb1)); }
     h1 { font-size: 12px; line-height: 1.5; margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
     p { font-size: 11px; line-height: 1.5; margin: 6px 0 0; color: var(--color-text-secondary, light-dark(#4c6358, #a9bcb1)); }
@@ -34,8 +37,11 @@
   <main id="panel" aria-describedby="location">
     <header>
       <div class="identity">
-        <strong>RWI · LIVE</strong>
-        <h1 id="state" role="status" aria-live="polite" tabindex="-1">等待会话内视图连接</h1>
+        <img id="app-icon" class="app-icon" alt="" hidden>
+        <div class="identity-text">
+          <strong id="app-badge">RWI · LIVE</strong>
+          <h1 id="state" role="status" aria-live="polite" tabindex="-1">等待会话内视图连接</h1>
+        </div>
       </div>
       <nav aria-label="Live 预览控制">
         <button id="toggle" type="button" aria-label="隐藏预览" title="隐藏预览（可在本轮恢复）" aria-pressed="false" disabled>
@@ -66,6 +72,25 @@
       const location = document.getElementById('location');
       const preview = document.getElementById('preview');
       const imageStatus = document.getElementById('image-state');
+      const appIcon = document.getElementById('app-icon');
+      const appBadge = document.getElementById('app-badge');
+      let lastAppIconId = null;
+      function applyAppIcon(icon) {
+        if (!icon || typeof icon !== 'object') return;
+        if (typeof icon.id !== 'string' || !/^[0-9a-f]{16}$/.test(icon.id)) return;
+        if (icon.mime !== 'image/png' || typeof icon.base64 !== 'string' || icon.base64.length > 24576) return;
+        if (icon.id === lastAppIconId) return;
+        lastAppIconId = icon.id;
+        if (appIcon) {
+          appIcon.src = `data:image/png;base64,${icon.base64}`;
+          appIcon.alt = typeof icon.label === 'string' && icon.label ? `${icon.label} 应用图标` : '应用图标';
+          appIcon.hidden = false;
+        }
+        if (appBadge) {
+          const clean = typeof icon.label === 'string' ? icon.label.trim().slice(0, 24) : '';
+          appBadge.textContent = clean ? `RWI · ${clean}` : 'RWI · LIVE';
+        }
+      }
       const pending = new Map();
       let id = 0, ready = false, capability = null, sequence = 0;
       let enabled = true, intersecting = false, ended = false, closing = false;
@@ -279,6 +304,7 @@
           if (task.decoder.naturalWidth !== value.image_size[0] || task.decoder.naturalHeight !== value.image_size[1]) throw new Error('decoded bounds differ');
           imageSource = task.source; task.source = null;
           preview.src = imageSource; preview.hidden = false;
+          if (value.app_icon) applyAppIcon(value.app_icon);
           state.after = { generation: value.cursor.generation, sequence: value.cursor.sequence };
           imageStatus.removeAttribute('data-error-stage'); imageStatus.removeAttribute('data-error-code');
           imageStatus.textContent = `只读 Live · ${value.image_size[0]} × ${value.image_size[1]} px`;

@@ -45,189 +45,10 @@ fn native_fault_diagnostic_survives_dispatch_transport() {
             .is_none()
     );
 }
-// The semantic focus route returns its durable receipt as a nested object.
-// Normalize only this exact tool for fence policy, never for model presentation.
-fn needs_execution_input_fence(
-    tool: &str,
-    writes: bool,
-    entered: bool,
-    resources_released: bool,
-    native_call_pending: bool,
-    result: &DeviceResult,
-) -> bool {
-    if !matches!(
-        tool,
-        "computer.focus_element" | "computer.select_window_local" | "computer.set_text"
-    ) {
-        return needs_input_fence(writes, entered, resources_released, result);
-    }
-    if !writes {
-        return false;
-    }
-    if !resources_released
-        || native_call_pending
-        || result.data["resource_release_uncertain"] == true
-        || result
-            .data
-            .get("cleanup")
-            .is_some_and(|v| v["resources_released"] != true)
-    {
-        return true;
-    }
-    let mut normalized = result.clone();
-    if let Some(receipt) = result.data.get("receipt").and_then(Value::as_object) {
-        for key in ["dispatch", "dispatch_error"] {
-            if let Some(value) = receipt.get(key) {
-                normalized.data[key] = value.clone();
-            }
-        }
-    }
-    // A missing counter/protocol receipt cannot turn entered native work into a
-    // clean predispatch refusal. The precise no-HID exception requires positive
-    // backend output, exact one-write counters and the durable no-replay receipt.
-    let returned = normalized.data["dispatch"] == "returned";
-    let uncertain = entered && !returned;
-    let ordinary = needs_input_fence(writes, entered, resources_released, &normalized);
-    let no_held_input = match tool {
-        "computer.set_text" => set_text_no_held_input_proof(&normalized),
-        "computer.focus_element" => semantic_focus_no_held_input_proof(&normalized),
-        "computer.select_window_local" => window_local_no_held_input_proof(&normalized),
-        _ => false,
-    };
-    (uncertain || ordinary) && !no_held_input
-}
-
-fn semantic_focus_no_held_input_proof(result: &DeviceResult) -> bool {
-    let error = &result.data["dispatch_error"];
-    let proof = &error["diagnostic"];
-    let before = proof["native_dispatch_count_before"].as_u64();
-    let after = proof["native_dispatch_count_after"].as_u64();
-    error["code"] == "semantic_focus_unconfirmed"
-        && proof["version"] == 1
-        && proof["operation_kind"] == "semantic_focus"
-        && proof["native_setter_attempts"] == 1
-        && proof["native_dispatch_counter_known"] == true
-        && proof["native_call_pending"] == false
-        && proof["native_resources_released"] == true
-        && proof["api"] == "AXUIElementSetAttributeValue"
-        && proof["attribute"] == "AXFocused"
-        && proof["native_setter_attempted"] == true
-        && proof["native_status"]
-            .as_i64()
-            .is_some_and(|status| i32::try_from(status).is_ok())
-        && proof["held_input_resources"] == false
-        && proof["replay_allowed"] == false
-        && before
-            .zip(after)
-            .is_some_and(|(n, next)| n.checked_add(1) == Some(next))
-        && result.data["receipt"]["replay"] == "forbidden"
-        && result.data["resource_release_uncertain"] != true
-}
-
-// Actual operation resources_released/native_call_pending are mandatory
-// in needs_execution_input_fence BEFORE this AX-only no-held-input proof.
-fn set_text_no_held_input_proof(result: &DeviceResult) -> bool {
-    let error = &result.data["dispatch_error"];
-    let proof = &error["diagnostic"];
-    let before = proof["native_dispatch_count_before"].as_u64();
-    let after = proof["native_dispatch_count_after"].as_u64();
-    error["code"] == "set_text_unconfirmed"
-        && proof["version"] == 1
-        && proof["operation_kind"] == "set_text"
-        && proof["native_setter_attempts"] == 1
-        && proof["native_dispatch_counter_known"] == true
-        && proof["api"] == "AXUIElementSetAttributeValue"
-        && proof["attribute"] == "AXValue"
-        && proof["native_setter_attempted"] == true
-        && proof["native_status"]
-            .as_i64()
-            .is_some_and(|status| i32::try_from(status).is_ok())
-        && proof["held_input_resources"] == false
-        && proof["replay_allowed"] == false
-        && before
-            .zip(after)
-            .is_some_and(|(n, next)| n.checked_add(1) == Some(next))
-        && result.data["receipt"]["replay"] == "forbidden"
-        && result.data["resource_release_uncertain"] != true
-}
-
-fn window_local_no_held_input_proof(result: &DeviceResult) -> bool {
-    let error = &result.data["dispatch_error"];
-    let proof = &error["diagnostic"];
-    let before = proof["native_dispatch_count_before"].as_u64();
-    let after = proof["native_dispatch_count_after"].as_u64();
-    let exact_kind = matches!(
-        (proof["kind"].as_str(), proof["attribute"].as_str()),
-        (Some("main"), Some("AXMain")) | (Some("key"), Some("AXFocused"))
-    );
-    error["code"] == "window_local_selection_unconfirmed"
-        && proof["version"] == 1
-        && proof["operation_kind"] == "window_local_selection"
-        && exact_kind
-        && proof["native_window_role"] == "AXWindow"
-        && proof["native_setter_attempts"] == 1
-        && proof["native_dispatch_counter_known"] == true
-        && proof["native_call_pending"] == false
-        && proof["native_resources_released"] == true
-        && proof["api"] == "AXUIElementSetAttributeValue"
-        && proof["native_setter_attempted"] == true
-        && proof["native_status"]
-            .as_i64()
-            .is_some_and(|s| i32::try_from(s).is_ok())
-        && proof["held_input_resources"] == false
-        && proof["replay_allowed"] == false
-        && before
-            .zip(after)
-            .is_some_and(|(n, next)| n.checked_add(1) == Some(next))
-        && result.data["receipt"]["replay"] == "forbidden"
-        && result.data["resource_release_uncertain"] != true
-}
-
-fn needs_input_fence(
-    writes: bool,
-    entered: bool,
-    resources_released: bool,
-    result: &DeviceResult,
-) -> bool {
-    // Positive backend-issued evidence can distinguish uncertain application
-    // effects from a possibly held key/button. Cleanup uncertainty still fences
-    // and durable receipts still forbid replay, including preparation-only calls.
-    let ax_without_held_input = result.data["dispatch_error"]["code"]
-        == "native_action_unconfirmed"
-        && result.data["dispatch_error"]["diagnostic"]["api"] == "AXUIElementPerformAction"
-        && result.data["dispatch_error"]["diagnostic"]["held_input_resources"] == false
-        && result.data["dispatch_error"]["diagnostic"]["replay_allowed"] == false;
-    let preparation = &result.data["dispatch_error"]["diagnostic"]["dispatch_evidence"];
-    let preparation_without_requested_input = preparation["version"] == 1
-        && preparation["kind"] == "macos_background_preparation_only"
-        && preparation["api"] == "CGEventPostToPid"
-        && preparation["preparation_event"] == "NSApplicationActivatedEventType"
-        && preparation["preparation_events"] == 1
-        && preparation["requested_input_events"] == 0
-        && preparation["held_input_resources"] == false
-        && preparation["replay_allowed"] == false;
-    let balanced_sequence_stopped = preparation["version"] == 1
-        && preparation["kind"] == "macos_balanced_sequence_stopped"
-        && preparation["api"] == "CGEventPostToPid"
-        && preparation["completed_pairs"]
-            .as_u64()
-            .is_some_and(|pairs| {
-                pairs >= 1 && pairs.checked_mul(2) == preparation["posted_events"].as_u64()
-            })
-        && preparation["unpaired_downs"] == 0
-        && preparation["held_input_resources"] == false
-        && preparation["replay_allowed"] == false;
-    writes
-        && (!resources_released
-            || result.data["resource_release_uncertain"] == true
-            || (entered
-                && !(ax_without_held_input
-                    || preparation_without_requested_input
-                    || balanced_sequence_stopped)
-                && (result.is_error
-                    || result.data["dispatch"] == "uncertain"
-                    || result.data["state"] == "uncertain")))
-}
+mod fence;
+use fence::needs_execution_input_fence;
+#[cfg(test)]
+use fence::needs_input_fence;
 impl Drop for Finish {
     fn drop(&mut self) {
         self.0.finish();
@@ -428,6 +249,9 @@ impl Runtime {
     ) -> DeviceResult {
         if tool == live_image::METHOD {
             return self.cached_live_image(peer, policy, token, arguments).await;
+        }
+        if tool == app_icon::METHOD {
+            return self.cached_app_icon(peer, policy, arguments).await;
         }
         if !catalog::cached_read(&tool) {
             return DeviceResult::error(

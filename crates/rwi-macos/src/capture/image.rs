@@ -108,6 +108,7 @@ pub(super) fn encode_rgba(w: usize, h: usize, pixels: &[u8]) -> Result<Vec<u8>> 
         let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder
             .write_header()
             .map_err(|_| fault("png_encode_failed", "PNG header failed."))?;
