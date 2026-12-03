@@ -1,0 +1,134 @@
+{
+  "suite": "RWI v2.2 Windows 11 ARM64 Multi-App Real-World Manipulation Acceptance (A1-A6)",
+  "date": "2026-12-03",
+  "branch": "feat/rwi-windows-arm64-parity",
+  "device": "win11-vm (Windows 11 Pro ARM64, Session 1, Medium IL 8192)",
+  "rust_fix_commit": "8587ab4",
+  "deployed_agent_sha256": "2e58eacd67d60617e1d7156c72219f1a5505ce988a241c9193342382ef04d56c",
+  "deployed_agent_pid": 17808,
+  "safety_compliance": {
+    "wechat_touched": false,
+    "personal_profiles_touched": false,
+    "mac_host_touched": false,
+    "isolated_sandbox_cleaned": true,
+    "sandbox_leftover_exists": false
+  },
+  "offline_gates": {
+    "cargo_fmt_check": "pass",
+    "check_architecture_violations": 0,
+    "host_clippy_deny_warnings": "pass",
+    "windows_arm64_xwin_clippy_deny_warnings": "pass",
+    "cargo_test_passed": 1623,
+    "cargo_test_failed": 0,
+    "cargo_test_ignored": 11,
+    "cargo_test_suites": 49
+  },
+  "defects_found_and_fixed_in_rust": [
+    {
+      "id": "WIN-MULTIAPP-01",
+      "commit": "8587ab4",
+      "area": "crates/rwi-windows/src/{uia_semantics.rs, desktop/activity.rs, uia/observation.rs}",
+      "symptom": "WinUI 3 hybrid apps (Windows 11 Notepad Ctrl+H Find & Replace bar) flagged Find/Replace/Replace all controls as occluded=true, rejecting computer.set_text with visibility_unknown even while foreground and focused.",
+      "root_cause": "WinUI 3 composites XAML Island popups inside a non-visible InputSiteWindowClass child HWND above classic Win32 RichEditD2DPT; legacy WindowFromPoint/ElementFromPoint falls through to RichEditD2DPT under the same top-level root HWND.",
+      "fix": "Added same_window_xaml_island_fallthrough + resolve_same_window_occlusion requiring same top-level GA_ROOT, visible root, !window_blocked, offscreen==false, inside_window, and proven XAML Island host class (InputSiteWindowClass/DesktopChildSiteBridge/Xaml_WindowedPopupClass); preserves strict fail-closed occlusion for same-HWND modals and foreign windows.",
+      "live_verification": "Notepad Ctrl+H Find/Replace/Replace all all reported occluded=false; computer.set_text replaced 2/2 DRAFT_TOKEN -> VERIFIED_2026 on disk."
+    },
+    {
+      "id": "WIN-MULTIAPP-02",
+      "commit": "8587ab4",
+      "area": "crates/rwi-windows/src/native.rs",
+      "symptom": "Pixel-grounded computer.scroll (Windows Settings) and computer.click (LibreOffice Writer) failed with stale_reference (content_changed=true, local_anchor_creation_reason=backend_not_opted_in) when a blinking caret or distant animation changed pixels elsewhere in the window.",
+      "root_cause": "NativeWindows did not override Backend::local_pixel_anchor(), defaulting to full_frame_equality instead of macOS-parity local patch anchors.",
+      "fix": "Implemented fn local_pixel_anchor(&self) -> bool { true } on NativeWindows, enabling Engine local PixelAnchor creation and revalidation while preserving full_frame_equality on uniform/low-texture surfaces.",
+      "live_verification": "Windows Settings wheel scroll passed with scroll_error=false; LibreOffice Writer Bold toolbar click passed across a 550ms caret-blink boundary with error=false."
+    }
+  ],
+  "screenshots_integrity": {
+    "total_png": 22,
+    "pil_bad": 0
+  },
+  "results": {
+    "total_cases": 8,
+    "passed_cases": 8,
+    "pass_rate": 1.0,
+    "cases": {
+      "A1_notepad": {
+        "framework": "WinUI 3 + Win32 RichEditD2DPT",
+        "pass": true,
+        "bg_zero_focus_steal": true,
+        "find_replace_occluded_after_fix": false,
+        "disk_verified_count": 2,
+        "disk_draft_left": 0,
+        "disk_bytes": 1403
+      },
+      "A2_calculator": {
+        "framework": "UWP / WinUI NavigationView",
+        "pass": true,
+        "bg_zero_focus_steal": true,
+        "mode_switched": "Standard -> Scientific -> Standard",
+        "expression": "Expression is square (12) + 8 × 7=",
+        "display": "Display is 200",
+        "capture_backend": "win32_print_window_render_full_content"
+      },
+      "A3_file_explorer": {
+        "framework": "Windows 11 File Explorer (DirectUI + WinUI 3)",
+        "pass": true,
+        "initial_items_seen": ["alpha", "beta.csv"],
+        "inline_rename_route": "set_text(ok)",
+        "entered_folder_title": "RWI-Verified-Folder - File Explorer",
+        "returned_to_parent": true,
+        "disk_folder_exists": true
+      },
+      "A4_edge_chromium_form": {
+        "framework": "Microsoft Edge Chromium (isolated profile + UIA)",
+        "pass": true,
+        "controls_tested": ["UIAEdit (CN+EN)", "UIAComboBox (UIAExpandCollapse+UIASelect)", "UIACheckBox (UIAToggle)", "UIASlider (computer.drag 50->75)", "UIAButton (UIAInvoke)", "window.confirm() OK"],
+        "receipt_id": "RWI-RCPT-1001",
+        "server_verified": true
+      },
+      "A5a_windows_settings": {
+        "framework": "WinUI 3 NavigationView (Settings)",
+        "pass": true,
+        "uia_nodes_count": 103,
+        "nav_switched": "System -> Personalization",
+        "scroll_error": false,
+        "os_settings_mutated": false
+      },
+      "A5b_snipping_tool": {
+        "framework": "WinUI 3 System App (Snipping Tool)",
+        "pass": true,
+        "class": "XamlWindow",
+        "uia_nodes_count": 20,
+        "mode_toggled": "Capture mode set to snipping -> Capture mode set to screen recording -> restored"
+      },
+      "A5c_libreoffice_writer": {
+        "framework": "Native Win32 / VCL (LibreOffice Writer, MSAA/IA2)",
+        "pass": true,
+        "class": "SALFRAME",
+        "uia_nodes_count": 7,
+        "local_pixel_anchor_toolbar_click_error": false,
+        "grounded_hotkey_typing_ok": true,
+        "save_dialog_class": "#32770",
+        "odt_bytes": 8892,
+        "odt_content_xml_verified": true
+      },
+      "A6_cross_app_real_agent_e2e": {
+        "framework": "Cross-App Autonomous AI Agent (Notepad + Calculator + ShowNativeLive + Isolated Edge)",
+        "pass": true,
+        "provider": "antigravity",
+        "model": "gemini-4-neon",
+        "options": [{"id": "thought_level", "value": "medium"}],
+        "rwi_mcp_tool_calls": 70,
+        "pure_rwi_mcp_only": true,
+        "live_panel_frames_captured": 35,
+        "live_panel_frames_presented": 35,
+        "live_panel_zero_focus_steal": true,
+        "calculator_display": "Display is 6,120",
+        "server_receipt_id": "RWI-RCPT-1001",
+        "server_receipt_verified": true,
+        "notepad_disk_verified": true,
+        "child_thread_link": "[V2.2-A6: Win11 跨应用真实 Agent 端到端闭环 (Notepad+Calculator+Live+Edge)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3A5b140b47-4265-4d14-98f5-0ce46d74761a%3Adelegate-task%3Awin-rwi-v2-v22-a6-cross-app-e2e)"
+      }
+    }
+  }
+}

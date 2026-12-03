@@ -1,0 +1,447 @@
+{
+  "timestamp_utc": "2026-12-03T10:25:11Z",
+  "A1_notepad": {
+    "bg_zero_focus_steal": true,
+    "attach_activated": false,
+    "bg_set_text_error": false,
+    "bg_capture_backend": "win32_print_window_render_full_content",
+    "find_replace_debug": {
+      "find_box": "Find",
+      "find_occluded": false,
+      "repl_box": "Replace",
+      "repl_occluded": false,
+      "replace_all_btn": "Replace all",
+      "replace_all_occluded": false,
+      "find_set_error": false,
+      "find_set_code": null,
+      "repl_set_error": false,
+      "repl_set_code": null,
+      "replace_all_error": false
+    },
+    "scroll_error": false,
+    "disk_verified_count": 2,
+    "disk_draft_left": 0,
+    "disk_bytes": 1403,
+    "disk_first_two_lines": [
+      "RWI v2.2 Win11 Notepad 实测报告 — VERIFIED_2026 2026",
+      "批次编号: MULTI-APP-001 | 状态: VERIFIED_2026"
+    ],
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a1-1-notepad-bg-write-zero-steal.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a1-2-notepad-find-replace-open.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a1-3-notepad-replaced-scrolled-saved.png"
+    ],
+    "pass": true
+  },
+  "A2_calculator": {
+    "bg_zero_focus_steal": true,
+    "attach_activated": false,
+    "nav_opened": true,
+    "scientific_selected": true,
+    "has_square_button": true,
+    "capture_backend": "win32_print_window_render_full_content",
+    "step_log": [
+      {
+        "clr": true
+      },
+      {
+        "d1": true
+      },
+      {
+        "d2": true
+      },
+      {
+        "sq": true
+      },
+      {
+        "plus": true
+      },
+      {
+        "d8": true
+      },
+      {
+        "mul": true
+      },
+      {
+        "d7": true
+      },
+      {
+        "eq": true
+      }
+    ],
+    "expression_readback": "Expression is square (12) + 8 × 7=",
+    "display_readback": "Display is 200",
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a2-1-calc-bg-scientific-mode.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a2-2-calc-bg-scientific-result-200.png"
+    ],
+    "pass": true
+  },
+  "A3_file_explorer": {
+    "items_before_seen": [
+      "alpha",
+      "beta.csv"
+    ],
+    "rename_debug": {
+      "focused_ids": [
+        "ebaeb0dcd2d410c325bce9ce4323563e823b8f7d68d907415876d9c90feabe99"
+      ],
+      "rn_edit": {
+        "role": "UIAEdit",
+        "name": "New folder",
+        "value": "New folder",
+        "actions": null
+      },
+      "edits_seen": [
+        {
+          "role": "UIAEdit",
+          "name": "New folder",
+          "value": "New folder"
+        },
+        {
+          "role": "UIAEdit",
+          "name": "Address Bar",
+          "value": null
+        },
+        {
+          "role": "UIAEdit",
+          "name": " Search explorer-test",
+          "value": null
+        },
+        {
+          "role": "UIAEdit",
+          "name": "Date modified",
+          "value": "‎12/‎3/‎2026 ‏‎6:26 PM"
+        },
+        {
+          "role": "UIAEdit",
+          "name": "Type",
+          "value": "File folder"
+        },
+        {
+          "role": "UIAEdit",
+          "name": "Size",
+          "value": null
+        },
+        {
+          "role": "UIAEdit",
+          "name": "Name",
+          "value": "alpha"
+        },
+        {
+          "role": "UIAEdit",
+          "name": "Date modified",
+          "value": "‎12/‎3/‎2026 ‏‎6:25 PM"
+        }
+      ]
+    },
+    "rename_route": "set_text(ok)",
+    "entered_folder_title": "RWI-Verified-Folder - File Explorer",
+    "returned_to_parent": true,
+    "disk_folder_exists": true,
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a3-1-explorer-initial-list.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a3-2-explorer-folder-created.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a3-3-explorer-inside-new-folder.png"
+    ],
+    "pass": true
+  },
+  "A4_edge_chromium_form": {
+    "form_controls_discovered": [
+      {
+        "role": "UIAEdit",
+        "name": "Applicant Name",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "point": [
+          960.0,
+          475.0
+        ],
+        "rect": null
+      },
+      {
+        "role": "UIAComboBox",
+        "name": "Target Region",
+        "actions": [
+          "UIAExpandCollapse",
+          "UIAScrollIntoView"
+        ],
+        "point": [
+          960.0,
+          635.5
+        ],
+        "rect": null
+      },
+      {
+        "role": "UIACheckBox",
+        "name": "Confirm Isolation Policy",
+        "actions": [
+          "UIAToggle",
+          "UIAScrollIntoView"
+        ],
+        "point": [
+          201.0,
+          727.0
+        ],
+        "rect": null
+      },
+      {
+        "role": "UIASlider",
+        "name": "Priority Slider",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "point": [
+          960.0,
+          847.0
+        ],
+        "rect": null
+      },
+      {
+        "role": "UIAButton",
+        "name": "提交验收表单 (Submit Form)",
+        "actions": [
+          "UIAInvoke",
+          "UIAScrollIntoView"
+        ],
+        "point": [
+          421.0,
+          941.0
+        ],
+        "rect": null
+      }
+    ],
+    "set_text_error": false,
+    "select_route": "UIAExpandCollapse+UIASelect(err=False)",
+    "checkbox_error": false,
+    "slider_drag_error": false,
+    "slider_drag_debug": {
+      "from": [
+        595.8,
+        508.7
+      ],
+      "to": [
+        801.0,
+        508.7
+      ],
+      "error": null
+    },
+    "submit_click_error": false,
+    "confirm_dialog_route": "UIAInvoke(err=False)",
+    "dom_receipt": "RECEIPT_OK RWI-RCPT-1001 | {\"applicant\":\"RWI-Win11-测试工程师\",\"region\":\"us-west\",\"agree\":true,\"priority\":75,\"mode\":\"A4-form\"}",
+    "server_receipt": {
+      "timestamp_utc": "2026-12-03T10:27:11.4783031Z",
+      "receipt_id": "RWI-RCPT-1001",
+      "echo": {
+        "applicant": "RWI-Win11-测试工程师",
+        "region": "us-west",
+        "agree": true,
+        "priority": 75,
+        "mode": "A4-form"
+      }
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a4-1-edge-form-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a4-2-edge-form-filled-before-submit.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a4-3-edge-confirm-dialog.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a4-4-edge-submit-receipt.png"
+    ],
+    "pass": true
+  },
+  "A5_system_tools_and_office": {
+    "a5a_windows_settings": {
+      "window_found": true,
+      "uia_nodes_count": 103,
+      "nav_switched": {
+        "target": "Personalization",
+        "is_error": false
+      },
+      "scroll_error": false,
+      "scroll_code": null,
+      "screenshots": [
+        "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a5a-1-settings-system.png",
+        "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a5a-2-settings-navigated-scrolled.png"
+      ],
+      "pass": true
+    },
+    "a5b_snipping_tool": {
+      "window_found": true,
+      "class": "XamlWindow",
+      "uia_nodes_count": 20,
+      "controls_sample": [
+        {
+          "role": "UIAButton",
+          "name": "New screenshot",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "role": "UIAWindow",
+          "name": "Snipping Tool",
+          "actions": null
+        },
+        {
+          "role": "UIAButton",
+          "name": "Capture mode set to snipping",
+          "actions": [
+            "UIAToggle",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "role": "UIAComboBox",
+          "name": "Snipping Area Dropdown Menu",
+          "actions": [
+            "UIAExpandCollapse",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "role": "UIAComboBox",
+          "name": "Snip Delay Dropdown Menu",
+          "actions": [
+            "UIAExpandCollapse",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "role": "UIAButton",
+          "name": "Text extractor",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "role": "UIAButton",
+          "name": "More app bar",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "role": "UIAText",
+          "name": "Press  + Shift + S to start a snip",
+          "actions": [
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "role": "UIAText",
+          "name": "Press  + Shift + R to start a recording",
+          "actions": [
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "role": "UIAMenuBar",
+          "name": "System",
+          "actions": null
+        },
+        {
+          "role": "UIAButton",
+          "name": "Minimize",
+          "actions": [
+            "UIAInvoke"
+          ]
+        },
+        {
+          "role": "UIAButton",
+          "name": "Maximize",
+          "actions": [
+            "UIAInvoke"
+          ]
+        }
+      ],
+      "mode_switched": {
+        "before": "Capture mode set to snipping",
+        "after": "Capture mode set to screen recording",
+        "action": "UIAToggle",
+        "is_error": false
+      },
+      "screenshots": [
+        "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a5b-1-snipping-tool-initial.png",
+        "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a5b-2-snipping-tool-mode-switched.png"
+      ],
+      "pass": true
+    },
+    "a5c_libreoffice_writer": {
+      "window_found": true,
+      "class": "SALFRAME",
+      "uia_nodes_count": 7,
+      "uia_note": "LibreOffice Windows uses legacy MSAA/IAccessible2 rather than native UIA; RWI keeps fail-closed UIA typing while local_pixel_anchor click + grounded press_hotkey + #32770 Save As operate cleanly.",
+      "uia_sample": [
+        {
+          "role": "UIAWindow",
+          "name": "Untitled 1 — LibreOffice Writer",
+          "focused": false,
+          "actions": null
+        },
+        {
+          "role": "UIATitleBar",
+          "name": "",
+          "focused": false,
+          "actions": null
+        },
+        {
+          "role": "UIAMenuBar",
+          "name": "System",
+          "focused": false,
+          "actions": null
+        },
+        {
+          "role": "UIAButton",
+          "name": "Minimize",
+          "focused": false,
+          "actions": [
+            "UIAInvoke"
+          ]
+        },
+        {
+          "role": "UIAButton",
+          "name": "Restore",
+          "focused": false,
+          "actions": [
+            "UIAInvoke"
+          ]
+        },
+        {
+          "role": "UIAButton",
+          "name": "Close",
+          "focused": false,
+          "actions": [
+            "UIAInvoke"
+          ]
+        },
+        {
+          "role": "UIAMenuItem",
+          "name": "System",
+          "focused": false,
+          "actions": [
+            "UIAInvoke",
+            "UIAExpandCollapse"
+          ]
+        }
+      ],
+      "local_pixel_anchor_toolbar_click_error": false,
+      "local_pixel_anchor_toolbar_click_code": null,
+      "grounded_hotkey_typing_ok": true,
+      "save_dialog_found": true,
+      "odt_saved_on_disk": true,
+      "odt_bytes": 8892,
+      "odt_content_xml_has_rwi_2026": true,
+      "screenshots": [
+        "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a5c-1-libreoffice-writer-open.png",
+        "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a5c-2-libreoffice-writer-typed.png"
+      ],
+      "pass": true,
+      "odt_content_xml_body": "<office:body><office:text><text:sequence-decls><text:sequence-decl text:display-outline-level=\"0\" text:name=\"Illustration\"/><text:sequence-decl text:display-outline-level=\"0\" text:name=\"Table\"/><text:sequence-decl text:display-outline-level=\"0\" text:name=\"Text\"/><text:sequence-decl text:display-outline-level=\"0\" text:name=\"Drawing\"/><text:sequence-decl text:display-outline-level=\"0\" text:name=\"Figure\"/></text:sequence-decls><text:p text:style-name=\"P1\">Rwi 2026</text:p></office:text></office:body></office:document-content>"
+    }
+  },
+  "deployed_agent_sha256": "2e58eacd67d60617e1d7156c72219f1a5505ce988a241c9193342382ef04d56c",
+  "rust_fix_commit": "8587ab4"
+}

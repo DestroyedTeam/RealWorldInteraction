@@ -1,3 +1,19 @@
+<!-- RWI_V22_WIN11_MULTIAPP_ACCEPTANCE_2026_12_03 -->
+## Windows 11 ARM64 RWI v2.2 多应用真实操作深度验收与底层缺陷修复（A1–A6，2026-12-03，`feat/rwi-windows-arm64-parity`）
+
+- **实测暴露并当场修复两项 `rwi-windows` 底层缺陷（`8587ab4`）**：
+  1. **WinUI 3 XAML Island 误判遮挡修复（`uia_semantics.rs`、`desktop/activity.rs`、`uia/observation.rs`）**：Windows 11 Notepad `Ctrl+H` 查找替换浮层托管在非可见 `InputSiteWindowClass` 子句柄，导致 `WindowFromPoint` 穿透至同窗体底层 `RichEditD2DPT` 并将 `Find`/`Replace`/`Replace all` 误标 `occluded: true`（触发 `visibility_unknown`）。新增同顶层 `GA_ROOT` XAML Island 穿透判定（要求顶层窗口可见、无模态阻塞、`offscreen == false`、`inside_window` 且属已知 XAML Island 宿主类），保持同 HWND 模态与跨窗口遮挡严格 fail-closed。
+  2. **Windows 端启用 `local_pixel_anchor` 对齐 macOS（`native.rs`）**：实现 `Backend::local_pixel_anchor() -> true`，消除 Windows Settings、LibreOffice Writer 等带闪烁光标窗口在像素 `click`/`scroll` 时因 `full_frame_equality` 触发误报 `stale_reference`。
+- **离线门禁与部署（`8587ab4`）**：`cargo fmt --all -- --check` PASS、`tools/check_architecture.py` `0` 违规、macOS 与 `aarch64-pc-windows-msvc` 双目标 `clippy -D warnings` `0` 警告、`cargo test --workspace --locked --offline` **`1,623 passed, 0 failed, 11 ignored`**（49 suites）；已部署新版 ARM64 `rwi-agent.exe`（SHA-256 `2e58eacd67d60617e1d7156c72219f1a5505ce988a241c9193342382ef04d56c`，Session 1，PID `17808`）。
+- **多应用实机验收全绿（8/8 PASS，22 张 PIL 校验截图 `BAD=0`，零触碰微信/个人配置并已清空沙盒）**：
+  - **A1 Notepad（WinUI 3 + `RichEditD2DPT`）**：后台零抢焦写入 27 行中英数字 → 前台 `Ctrl+H` 替换 `DRAFT_TOKEN → VERIFIED_2026`（修复后 3 控件 `occluded: false`）→ 滚动 → `Ctrl+S`（磁盘 `VERIFIED_2026` ×2、`DRAFT_TOKEN` ×0、`1403 B`）。
+  - **A2 Calculator（UWP/WinUI）**：严格后台零抢焦切换 `Standard → Scientific` → 逐键实算 `12² + 8 × 7 = 200` → 恢复 `Standard`。
+  - **A3 File Explorer（DirectUI + WinUI 3）**：枚举隔离目录 `alpha.txt`/`beta.csv` → `Ctrl+Shift+N` → 行内 `UIAEdit` `set_text` 改名 `RWI-Verified-Folder` → `Enter` 进入 → `Alt+Left` 返回并落盘确认。
+  - **A4 隔离 Edge（Chromium + UIA）**：本地 `/form` 全控件交互（中英输入、`<select>` `UIAExpandCollapse+UIASelect`、复选框 `UIAToggle`、滑块拖拽 `50→75`、`window.confirm()` `OK`），DOM 与服务端 `http-receipts.jsonl` 双核验 `RWI-RCPT-1001`。
+  - **A5 系统工具 + 免登录办公**：`A5a Windows Settings`（只读 `System → Personalization` + 滚轮 `scroll_error: false`）、`A5b Snipping Tool`（`UIAToggle` 双向切换 `snipping ↔ screen recording`）、`A5c LibreOffice Writer`（`SALFRAME` 诚实保留非 UIA 文本输入 fail-closed 边界，跨 `550ms` 光标闪烁周期 `local_pixel_anchor` 点击加粗 `B` + 键入 `Rwi 2026` + `#32770` 保存 `a5c-writer.odt` `8,892 B` 并解压校验 `content.xml`）。
+  - **A6 跨应用真实 AI Agent 端到端闭环（`antigravity · gemini-4-neon · medium`，70 次纯 RWI MCP 调用）**：后台零抢焦读 Notepad 发票 → 后台 `show_native_live`（`35/35` 帧，0 抢焦）+ Calculator `UIAInvoke` 实算 `375×16+120=6,120` → 隔离 Edge 填表 + `window.confirm()` 拿服务端回执 `RWI-RCPT-1001` → 回写 Notepad 并 `Ctrl+S` 落盘，服务端日志与磁盘文件 100% 匹配。
+- **报告与数据**：[RWI v2.2 Win11 多应用验收报告](../../outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/REPORT.zh-CN.md) · [metrics.json](../../outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/metrics.json) · [a1_a5_evidence.json](../../outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/a1_a5_evidence.json) · [a6_e2e_evidence.json](../../outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/a6_e2e_evidence.json)。
+
 <!-- RWI_V21_WINDOWS_BENCHMARK_2026_12_03 -->
 ## Windows 11 ARM64 RWI v2.1 全量验收、全类别弹窗/广告/提权 UIPI 实证、17 模型基准与 5 大竞品实机横评（2026-12-03，`feat/rwi-windows-arm64-parity`）
 

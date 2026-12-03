@@ -1,0 +1,49 @@
+{
+  "timestamp_utc": "2026-12-03T10:46:03Z",
+  "deployed_agent_sha256": "2e58eacd67d60617e1d7156c72219f1a5505ce988a241c9193342382ef04d56c",
+  "rust_fix_commit": "8587ab4",
+  "agent_provider": "antigravity",
+  "agent_model": "gemini-4-neon",
+  "agent_options": [
+    {
+      "id": "thought_level",
+      "value": "medium"
+    }
+  ],
+  "child_thread_link": "[V2.2-A6: Win11 跨应用真实 Agent 端到端闭环 (Notepad+Calculator+Live+Edge)](t3-thread://v2/be37f243-2038-4b5d-9cd8-c711d24ce44a/thread:delegated-task:command%3Amcp%3A5b140b47-4265-4d14-98f5-0ce46d74761a%3Adelegate-task%3Awin-rwi-v2-v22-a6-cross-app-e2e)",
+  "rwi_mcp_tool_calls_reported": 70,
+  "live_panel": {
+    "session_id": "live:1",
+    "presentation": "RWI_Agent_native_nonactivating_panel",
+    "presenter_visible": true,
+    "frames_captured": 35,
+    "frames_presented": 35,
+    "zero_focus_steal": true
+  },
+  "calculator_final_display": "Display is 6,120",
+  "calculator_final_expression": "Expression is 6000 + 120=",
+  "edge_dom_receipt": "E2E_CONFIRMED RWI-RCPT-1001 | total=6120",
+  "server_receipt_record": {
+    "timestamp_utc": "2026-12-03T10:42:30.9580561Z",
+    "receipt_id": "RWI-RCPT-1001",
+    "echo": {
+      "order_code": "RWI-MULTI-2026",
+      "calc_total": "6120",
+      "category": "hardware_lab",
+      "verified": true,
+      "mode": "A6-e2e"
+    }
+  },
+  "server_receipt_verified": true,
+  "notepad_final_title": "a6-invoice-2026.txt - Notepad",
+  "notepad_disk_contents": "RWI v2.2 Cross-App E2E Order Invoice (Isolated Sandbox)\nOrder Code: RWI-MULTI-2026\nUnit Price: 375\nQuantity: 16\nShipping: 120\nCategory: Hardware Lab\nReceipt ID: RWI-RCPT-1001\nCalculated Total: 6120 (Verified via Calculator UIA)",
+  "notepad_disk_verified": true,
+  "sandbox_cleanup_leftover_exists": false,
+  "screenshots": [
+    "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a6-1-edge-initial.png",
+    "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a6-2-calc-result-6120.png",
+    "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a6-3-edge-e2e-receipt.png",
+    "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.2-win11-multiapp-2026-12-03/screenshots/a6-4-notepad-receipt-saved.png"
+  ],
+  "pass": true
+}
