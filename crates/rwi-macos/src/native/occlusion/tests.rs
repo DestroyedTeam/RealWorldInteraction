@@ -322,3 +322,75 @@ fn classifies_apple_id_keychain_and_surfaces_non_overlapping_owned_popups() {
     summary.apply_to(&mut payload);
     assert_eq!(payload["owned_popups"][0]["window"], "cgwindow:13907");
 }
+
+#[test]
+fn classifies_powerbox_save_panel_same_pid_sheets_and_osascript_alerts() {
+    let rect = Rect {
+        x: 400.0,
+        y: 200.0,
+        w: 420.0,
+        h: 240.0,
+    };
+    let same_pid_save = row(16790, 500, Some("TextEdit"), Some("Save"), 0, rect);
+    assert_eq!(
+        classify_interruption(&same_pid_save, Some(500), None),
+        InterruptionClass::DismissibleOsDialog
+    );
+    let same_pid_unsaved = row(
+        16791,
+        500,
+        Some("krita"),
+        Some("Save changes to document?"),
+        0,
+        rect,
+    );
+    assert_eq!(
+        classify_interruption(&same_pid_unsaved, Some(500), None),
+        InterruptionClass::DismissibleOsDialog
+    );
+    // Normal document title containing "save" must NOT be misclassified as an OS dialog.
+    let normal_doc = row(
+        16792,
+        500,
+        Some("TextEdit"),
+        Some("my_save_notes.txt"),
+        0,
+        rect,
+    );
+    assert_eq!(
+        classify_interruption(&normal_doc, Some(500), None),
+        InterruptionClass::OrdinaryAppInterruption
+    );
+    // Sandboxed Powerbox per-app Open and Save Panel Service variant.
+    let xpc_panel = row(
+        16793,
+        610,
+        Some("Open and Save Panel Service (TextEdit)"),
+        Some("Save"),
+        0,
+        rect,
+    );
+    assert_eq!(
+        classify_interruption(&xpc_panel, Some(500), None),
+        InterruptionClass::DismissibleOsDialog
+    );
+    // Cross-process osascript OS alert window.
+    let osascript_alert = row(16797, 700, Some("osascript"), Some(""), 0, rect);
+    assert_eq!(
+        classify_interruption(&osascript_alert, Some(500), None),
+        InterruptionClass::DismissibleOsDialog
+    );
+    // Security auth title on same-PID or XPC panel still escalates to ProtectedSecurityModal.
+    let auth_panel = row(
+        16798,
+        500,
+        Some("TextEdit"),
+        Some("Keychain Password Required"),
+        0,
+        rect,
+    );
+    assert_eq!(
+        classify_interruption(&auth_panel, Some(500), None),
+        InterruptionClass::ProtectedSecurityModal
+    );
+}

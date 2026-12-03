@@ -215,6 +215,75 @@ fn title_indicates_security_auth(title: Option<&str>) -> bool {
     .any(|kw| lower.contains(kw))
 }
 
+fn title_indicates_dismissible_sheet(title: Option<&str>) -> bool {
+    let Some(raw) = title else {
+        return false;
+    };
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if matches!(
+        trimmed.as_str(),
+        "save"
+            | "save as"
+            | "open"
+            | "export"
+            | "print"
+            | "page setup"
+            | "png image"
+            | "jpeg image"
+            | "tiff image"
+            | "warning"
+            | "alert"
+            | "confirm"
+            | "replace"
+            | "overwrite"
+            | "存储"
+            | "保存"
+            | "打开"
+            | "导出"
+            | "打印"
+            | "替换"
+            | "警告"
+            | "确认"
+    ) {
+        return true;
+    }
+    [
+        "save changes",
+        "do you want to save",
+        "already exists",
+        "unsaved changes",
+        "replace existing",
+        "是否保存",
+        "是否要存储",
+        "已存在",
+        "替换现有",
+        "未保存",
+    ]
+    .iter()
+    .any(|kw| trimmed.contains(kw))
+}
+
+fn owner_indicates_dismissible_os_dialog(owner: Option<&str>) -> bool {
+    let Some(raw) = owner else {
+        return false;
+    };
+    if matches!(
+        raw,
+        "CoreServicesUIAgent"
+            | "NotificationCenter"
+            | "Notification Centre"
+            | "FollowUpUI"
+            | "Problem Reporter"
+            | "Open and Save Panel Service"
+            | "SystemUIServer"
+            | "osascript"
+    ) {
+        return true;
+    }
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("open and save panel") || lower.contains("openandsavepanel")
+}
+
 pub(crate) fn classify_interruption(
     row: &OnScreenWindow,
     target_pid: Option<u32>,
@@ -240,22 +309,20 @@ pub(crate) fn classify_interruption(
     ) {
         return InterruptionClass::ProtectedSecurityModal;
     }
-    if matches!(
-        row.owner_name.as_deref(),
-        Some(
-            "CoreServicesUIAgent"
-                | "NotificationCenter"
-                | "Notification Centre"
-                | "FollowUpUI"
-                | "Problem Reporter"
-                | "Open and Save Panel Service"
-                | "SystemUIServer"
-        )
-    ) {
+    if owner_indicates_dismissible_os_dialog(row.owner_name.as_deref()) {
         if title_indicates_security_auth(row.title.as_deref()) {
             return InterruptionClass::ProtectedSecurityModal;
         }
         return InterruptionClass::DismissibleOsDialog;
+    }
+    let same_pid = target_pid.is_some_and(|pid| row.pid == pid);
+    if same_pid {
+        if title_indicates_security_auth(row.title.as_deref()) {
+            return InterruptionClass::ProtectedSecurityModal;
+        }
+        if title_indicates_dismissible_sheet(row.title.as_deref()) {
+            return InterruptionClass::DismissibleOsDialog;
+        }
     }
     let foreign = target_pid.is_none_or(|pid| row.pid != pid);
     let [w, h] = overlap_size.unwrap_or([row.rect.w, row.rect.h]);
