@@ -1,0 +1,99 @@
+{
+  "suite": "rwi-v2.3-win11-frameworks",
+  "date": "2026-12-03",
+  "branch": "feat/rwi-windows-arm64-parity",
+  "commits": {
+    "live_hud_and_complete": "2fc1f4c",
+    "skills_sync": "8e0c7a7",
+    "windows_framework_and_firewall_fixes": "3062472"
+  },
+  "agent_deployment": {
+    "target": "win11-vm",
+    "os": "Windows 11 Pro 25H2 ARM64 (Build 26200.9445)",
+    "session": 1,
+    "integrity": "medium (0x2000 / 8192)",
+    "rwi_agent_sha256": "5507ffe0f4af0ea4b62884dc7f29749a5a02b46c616f872a886b8730dc97d103"
+  },
+  "offline_gates": {
+    "cargo_fmt_check": "pass",
+    "check_architecture": "pass (0 violations)",
+    "clippy_host_d_warnings": "pass (0 warnings)",
+    "clippy_win11_arm64_xwin_d_warnings": "pass (0 warnings)",
+    "cargo_test_workspace_locked_offline": {
+      "passed": 1630,
+      "failed": 0,
+      "ignored": 11
+    }
+  },
+  "summary": {
+    "frameworks_tested": 14,
+    "frameworks_passed": 14,
+    "special_surfaces_tested": 4,
+    "special_surfaces_passed": 4,
+    "live_view_hud_passed": true,
+    "total_cases": 17,
+    "total_passed": 17,
+    "screenshots_total": 60,
+    "screenshots_pil_bad": 0,
+    "win11_lab_cleaned": true,
+    "remaining_temp_tasks": 0,
+    "forbidden_apps_touched": 0
+  },
+  "rust_fixes_verified_live": [
+    {
+      "id": "FIX-1",
+      "area": "DPI-virtualized occluded background capture",
+      "files": [
+        "crates/rwi-windows/src/capture_policy.rs",
+        "crates/rwi-windows/src/capture_wgc.rs",
+        "crates/rwi-windows/src/capture.rs"
+      ],
+      "effect": "Routes DPI-virtualized occluded windows (WinForms, Classic Win32, Tkinter, wxPython) to DWM Windows.Graphics.Capture (windows_graphics_capture_d3d11) with full-bleed scaling, eliminating the 75%-black quarter-screen PrintWindow artifact."
+    },
+    {
+      "id": "FIX-2",
+      "area": "Framework container-level ElementFromPoint hit-test",
+      "files": [
+        "crates/rwi-windows/src/uia_semantics.rs",
+        "crates/rwi-windows/src/uia.rs",
+        "crates/rwi-windows/src/uia/observation.rs"
+      ],
+      "effect": "Distinguishes HitMatch::AncestorContainer (JavaFX 21 GlassWndClass / Avalonia) from sibling overlays so unblocked on-screen child controls clear false occluded=true while preserving fail-closed occlusion for modals and overlays."
+    },
+    {
+      "id": "FIX-3",
+      "area": "Win11 Immersive Z-order band ordering",
+      "files": [
+        "crates/rwi-windows/src/desktop.rs"
+      ],
+      "effect": "Walks FindWindowExW front-to-back before EnumWindows so Shell_SystemDialog, Shell_SystemDim, Win11 Toasts, and XAML Tray Overflow retain true top Z-order."
+    },
+    {
+      "id": "FIX-4",
+      "area": "Win11 24H2/25H2 Firewall Shell_SystemDialog classification",
+      "files": [
+        "crates/rwi-windows/src/popup_policy.rs"
+      ],
+      "effect": "Accurately classifies PickerHost.exe Shell_SystemDialog ('Windows Security') as firewall_network_alert and Shell_SystemDim as system_modal_dim_backdrop."
+    }
+  ],
+  "cases": {
+    "FW01_Win32_ComCtl32_HMENU_Ctx": { "pass": true, "uia_nodes": 26, "bg_backend": "windows_graphics_capture_d3d11", "sp02_hmenu": true, "sp02_context_menu": true, "sp02_modal_32770_closed": true, "slider": 80 },
+    "FW02_NET_WinForms_Tray": { "pass": true, "uia_nodes": 18, "bg_backend": "windows_graphics_capture_d3d11", "sp01_taskbar_and_tray_invoke": true },
+    "FW03_NET_WPF_DirectX": { "pass": true, "uia_nodes": 27, "bg_backend": "win32_print_window_render_full_content" },
+    "FW04a_Electron_React_NodeIPC": { "pass": true, "uia_nodes": 32, "bg_backend": "win32_print_window_render_full_content", "electron": "45.6.0", "react": "19.3.1", "node": "24.23.0", "confirm_modal": true },
+    "FW04b_VSCode_Electron": { "pass": true, "uia_nodes": 142 },
+    "FW05_EdgeWebView2_React_NodeJS": { "pass": true, "uia_nodes": 32, "bg_backend": "win32_print_window_render_full_content", "react": "19.3.1" },
+    "FW06_PyQt6_Qt6_Widgets": { "pass": true, "uia_nodes": 23, "bg_backend": "win32_print_window_render_full_content" },
+    "FW07_PyQt6_Qt6_Quick_QML_D3D11": { "pass": true, "uia_nodes": 19, "bg_backend": "win32_print_window_render_full_content" },
+    "FW08_Flutter_Desktop_Skia": { "pass": true, "uia_nodes": 8, "bg_backend": "win32_print_window_render_full_content", "slider": 80 },
+    "FW09a_Java21_Swing": { "pass": true, "uia_nodes": 7, "bg_backend": "win32_print_window_render_full_content", "slider": 70 },
+    "FW09b_JavaFX21_Prism": { "pass": true, "uia_nodes": 27, "bg_backend": "win32_print_window_render_full_content", "fixed_by": "HitMatch::AncestorContainer" },
+    "FW10a_Python_Tkinter": { "pass": true, "uia_nodes": 19, "bg_backend": "windows_graphics_capture_d3d11", "slider": 71 },
+    "FW10b_wxPython_Win32": { "pass": true, "uia_nodes": 22, "bg_backend": "windows_graphics_capture_d3d11" },
+    "FW11_Avalonia11_Skia": { "pass": true, "uia_nodes": 21, "bg_backend": "win32_print_window_render_full_content" },
+    "SP03_CLI_CMD_WT_TUI": { "pass": true, "cmd_conhost_uia": 13, "windows_terminal_uia": 20, "cli_gui_parallel_handoff": true },
+    "SP04_Real_Win11_Firewall_Shell_SystemDialog": { "pass": true, "process": "PickerHost.exe", "class": "Shell_SystemDialog", "integrity": "medium", "uipi_blocked": false, "popup_subtype": "firewall_network_alert", "uia_invoke_allow_dismissed": true },
+    "LV01_Win11_Live_View_HUD_Complete": { "pass": true, "complete_elapsed_ms": 945.0, "stop_reason": "completed", "frames_captured": 17, "frames_presented": 17, "grounding_clean": true }
+  }
+}

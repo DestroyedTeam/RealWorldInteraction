@@ -1,0 +1,85 @@
+{
+  "suite": "rwi-v2.4-win11-complex-hybrid",
+  "date": "2026-12-03",
+  "branch": "feat/rwi-windows-arm64-parity",
+  "rwi_agent_sha256": "5507ffe0f4af0ea4b62884dc7f29749a5a02b46c616f872a886b8730dc97d103",
+  "summary": {
+    "cases_total": 8,
+    "cases_passed": 8,
+    "screenshots_total": 21,
+    "screenshots_pil_bad": 0,
+    "win11_lab_cleaned": true,
+    "remaining_temp_tasks": 0,
+    "forbidden_apps_touched": 0
+  },
+  "cases": {
+    "CX01_VSCode_Complex_IDE_Workflow": {
+      "pass": true,
+      "stack": "Electron + Chromium + Monaco + Node.js (Shipped VS Code 1.149.0)",
+      "uia_nodes_search": 210,
+      "uia_nodes_settings": 191,
+      "disk_verified": "export const TAX_RATE = 0.13;"
+    },
+    "CX02_LibreOffice_Calc_Formula_Modal": {
+      "pass": true,
+      "stack": "C++ VCL SALFRAME + Multi-tab SALSUBFRAME Modal (Shipped LibreOffice Calc)",
+      "uia_nodes_calc": 7,
+      "format_modal_found": true,
+      "format_modal_uia_nodes": 5,
+      "ods_formula_verified_300": true
+    },
+    "CX03_Win11_Explorer_WinUI3_DirectUI_Win32_Hybrid": {
+      "pass": true,
+      "stack": "WinUI 3 XAML Island + DirectUIHWND + Win32 SysTreeView32 + #32770 Properties Modal",
+      "uia_nodes_explorer": 110,
+      "properties_32770_uia_nodes": 31,
+      "new_folder_verified_on_disk": true
+    },
+    "CX04_Win11_TaskManager_WinUI3_D2D_VirtualizedGrid": {
+      "pass": true,
+      "stack": "Elevated High-IL WinUI 3 + Direct2D Real-Time Graphs (Shipped Taskmgr.exe)",
+      "target_elevated": true,
+      "target_integrity": "high (12288)",
+      "uipi_blocked": true,
+      "bring_to_front_blocked_as_expected": true
+    },
+    "CX05_NotepadPP_ARM64_Scintilla_Replace_Modal": {
+      "pass": true,
+      "stack": "Native ARM64 Win32 + Scintilla Custom Editor + #32770 Replace Modal (Shipped Notepad++ 8.9.9.1)",
+      "uia_nodes_npp": 57,
+      "replace_modal_found": true,
+      "disk_verified": "RWI_NPP_ARM64_OK"
+    },
+    "CX06_KeePassXC_Qt6_Cpp_Complex_Settings": {
+      "pass": true,
+      "stack": "Shipped Native ARM64 Qt 6 C++ Security App (KeePassXC 2.8.0) — Dual Phase",
+      "default_wda_capture_protected": true,
+      "default_display_affinity": "exclude_from_capture",
+      "default_interruption_subtype": "capture_protected_modal",
+      "allow_screencapture_modal_dismissed": true,
+      "security_nav_ok": true
+    },
+    "CX07_TripleEngine_Hybrid_PyQt6_QML_ChromiumReact": {
+      "pass": true,
+      "stack": "Python + PyQt6 Qt6 Widgets (3 Docks + Tree + 60-Row Table + QMenu + QDialog) + Embedded QQuickWidget QML D3D11 + Embedded Chromium QWebEngineView React 19.3.1 + HTTP/JSON Bridge",
+      "uia_nodes_grid_tab": 153,
+      "uia_nodes_qml_tab": 56,
+      "uia_nodes_web_tab": 66,
+      "tree_selected": "BillingEngine",
+      "table_selected_row": "REC-042",
+      "qmenu_context_action": true,
+      "qml_committed": "QML-Hybrid-测试",
+      "webengine_react19_committed": "Chromium-React-测试",
+      "webengine_set_text_honest_unverified_then_type_text": true,
+      "modal_settings_committed": "TRIPLE-ENGINE-OK"
+    },
+    "CX08_Win11_Settings_CrossProcess_UWP_WinUI3": {
+      "pass": true,
+      "stack": "Cross-Process ApplicationFrameWindow + SystemSettings.exe (WinUI 3 / UWP Hybrid)",
+      "uia_nodes_about": 118,
+      "uia_nodes_system": 103,
+      "search_ok": true,
+      "nav_ok": true
+    }
+  }
+}

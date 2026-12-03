@@ -1,0 +1,4884 @@
+{
+  "timestamp_utc": "2026-12-03T13:42:29Z",
+  "FW01_Win32_ComCtl32_HMENU_Ctx": {
+    "window_found": true,
+    "title": "RWI FW01 Classic Win32 ComCtl32 App",
+    "class": "RwiWin32ComCtlLabClass",
+    "pid": 19116,
+    "uia_nodes_count": 26,
+    "uia_sample": [
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW01 Classic Win32 ComCtl32 App",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1100.0,
+          800.0
+        ]
+      },
+      {
+        "role": "UIATab",
+        "name": "Win32 Tabs",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1064.0,
+          418.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Win32 ComCtl32 Name (Right-Click Empty Area for Context Menu):",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          904.0,
+          518.0
+        ]
+      },
+      {
+        "role": "UIAEdit",
+        "name": "Win32 ComCtl32 Name (Right-Click Empty Area for Context Menu):",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          844.0,
+          582.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Region:",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          584.0,
+          670.0
+        ]
+      },
+      {
+        "role": "UIAComboBox",
+        "name": "Region:",
+        "actions": [
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          704.0,
+          726.0
+        ]
+      },
+      {
+        "role": "UIACheckBox",
+        "name": "Confirm Win32 Isolation",
+        "actions": [
+          "UIAInvoke",
+          "UIAToggle"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          724.0,
+          834.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Priority TrackBar:",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          584.0,
+          918.0
+        ]
+      },
+      {
+        "role": "UIASlider",
+        "name": "Priority TrackBar:",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          844.0,
+          992.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Submit Win32 Form",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          604.0,
+          1118.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "WIN32_READY",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1064.0,
+          1242.0
+        ]
+      },
+      {
+        "role": "UIAMenuBar",
+        "name": "Application",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1100.0,
+          321.0
+        ]
+      },
+      {
+        "role": "UIATabItem",
+        "name": "General",
+        "actions": [
+          "UIASelect"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          451.0,
+          399.0
+        ]
+      },
+      {
+        "role": "UIATabItem",
+        "name": "Advanced",
+        "actions": [
+          "UIASelect"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          589.0,
+          399.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Open",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1003.0,
+          726.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Page left",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          573.0,
+          974.0
+        ]
+      },
+      {
+        "role": "UIAThumb",
+        "name": "Position",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          757.0,
+          976.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Page right",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1028.0,
+          974.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Minimize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1633.0,
+          272.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Maximize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1726.0,
+          272.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Close",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1819.0,
+          272.0
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "File",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          368.0,
+          321.0
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "Tools",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          442.0,
+          321.0
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "System",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          358.0,
+          278.0
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1532,
+      "height": 1106,
+      "bytes": 67394,
+      "mean_luma": 243.89,
+      "stddev": 33.47,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1532,
+      "height": 1106,
+      "bytes": 81291,
+      "mean_luma": 241.19,
+      "stddev": 42.05,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "windows_graphics_capture_d3d11",
+      "bg_png_stats": {
+        "width": 1532,
+        "height": 1106,
+        "bytes": 50978,
+        "mean_luma": 244.0,
+        "stddev": 33.77,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": "Win32 ComCtl32 Name (Right-Click Empty Area for Context Menu):",
+        "found_role": "UIAEdit",
+        "occluded": false,
+        "route": "set_text",
+        "is_error": false,
+        "code": null
+      },
+      "combo": {
+        "route": "UIAExpandCollapse+UIASelect",
+        "is_error": true,
+        "code": "checked_precondition_changed"
+      },
+      "checkbox": {
+        "route": "UIAToggle",
+        "is_error": false,
+        "code": null
+      },
+      "slider": {
+        "route": "drag",
+        "from": [
+          426.1,
+          628.3
+        ],
+        "to": [
+          576.5,
+          628.3
+        ],
+        "is_error": false,
+        "code": null
+      },
+      "submit": {
+        "route": "UIAInvoke",
+        "is_error": false,
+        "code": null
+      }
+    },
+    "disk_receipt": {
+      "framework": "Win32-ComCtl32",
+      "name": "RWI-Win32-测试",
+      "region": "US-East",
+      "checked": true,
+      "slider": 80,
+      "tab": 0,
+      "menu_triggered": false,
+      "context_menu_triggered": false
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw01-win32-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw01-win32-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw01-win32-0-bg-capture.png"
+    ],
+    "pass": true,
+    "sp02_hmenu_and_context_menu": {
+      "tools_menu_item": {
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "enabled": true,
+        "id": "59cb2bc925311758348976d36ba9fd5f39aed101e39318859039f2f1d36aae72",
+        "name": "Tools",
+        "occluded": false,
+        "point": [
+          442.0,
+          321.0
+        ],
+        "role": "UIAMenuItem",
+        "state_revision": "2308d0f923f1917e4b2ba74dc20fdfb97688ba5313472c4a6cde6bd0da9287b6",
+        "value": "collapsed",
+        "visible": true
+      },
+      "menu_route": "UIAExpandCollapse+UIAInvoke(err=False)",
+      "right_click_err": false,
+      "right_click_code": null,
+      "modal_32770_found": true,
+      "modal_32770_ok_err": false,
+      "modal_32770_closed": true,
+      "final_receipt": {
+        "framework": "Win32-ComCtl32",
+        "name": "RWI-Win32-测试",
+        "region": "US-East",
+        "checked": true,
+        "slider": 80,
+        "tab": 0,
+        "menu_triggered": true,
+        "context_menu_triggered": true
+      }
+    }
+  },
+  "FW02_NET_WinForms_Tray": {
+    "window_found": true,
+    "title": "RWI FW02 .NET WinForms App",
+    "class": "WindowsForms10.Window.8.app.0.34f5582_r6_ad1",
+    "pid": 11116,
+    "uia_nodes_count": 18,
+    "uia_sample": [
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW02 .NET WinForms App",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1066.0
+        ]
+      },
+      {
+        "role": "UIATab",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2044.0,
+          1060.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "Form Controls",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2044.0,
+          1084.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Minimize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2561.0,
+          538.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Maximize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2654.0,
+          538.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Close",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2747.0,
+          538.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "WinForms Name (CN+EN):",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1564.0,
+          715.0
+        ]
+      },
+      {
+        "role": "UIAEdit",
+        "name": "WinForms Name",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1832.0,
+          778.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Target Region:",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1487.0,
+          867.0
+        ]
+      },
+      {
+        "role": "UIAComboBox",
+        "name": "WinForms Region",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1692.0,
+          931.0
+        ]
+      },
+      {
+        "role": "UIACheckBox",
+        "name": "Confirm WinForms Isolation",
+        "actions": [
+          "UIAInvoke",
+          "UIAToggle"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1591.0,
+          1027.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Priority TrackBar: 40",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1523.0,
+          1111.0
+        ]
+      },
+      {
+        "role": "UIASlider",
+        "name": "WinForms Slider",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1832.0,
+          1193.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Submit WinForms Form",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1612.0,
+          1306.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "WinForms Status",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2032.0,
+          1420.0
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "System",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1326.0,
+          544.0
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1492,
+      "height": 1106,
+      "bytes": 69959,
+      "mean_luma": 236.41,
+      "stddev": 25.49,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1492,
+      "height": 1106,
+      "bytes": 83932,
+      "mean_luma": 235.48,
+      "stddev": 28.07,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "windows_graphics_capture_d3d11",
+      "bg_png_stats": {
+        "width": 1492,
+        "height": 1106,
+        "bytes": 56486,
+        "mean_luma": 236.57,
+        "stddev": 25.79,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": "WinForms Name",
+        "found_role": "UIAEdit",
+        "occluded": false,
+        "route": "set_text",
+        "is_error": false,
+        "code": null
+      },
+      "combo": {
+        "route": "view_click+Down+Return",
+        "is_error": false,
+        "code": null
+      },
+      "checkbox": {
+        "route": "UIAToggle",
+        "is_error": false,
+        "code": null
+      },
+      "slider": {
+        "route": "drag",
+        "from": [
+          454.7,
+          447.2
+        ],
+        "to": [
+          609.1,
+          447.2
+        ],
+        "is_error": false,
+        "code": null
+      },
+      "submit": {
+        "route": "UIAInvoke",
+        "is_error": false,
+        "code": null
+      }
+    },
+    "disk_receipt": {
+      "framework": "NET-WinForms",
+      "name": "RWI-WinForms-测试",
+      "region": "US-East",
+      "checked": true,
+      "slider": 40
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw02-winforms-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw02-winforms-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw02-winforms-0-bg-capture.png"
+    ],
+    "pass": true,
+    "sp01_taskbar_and_tray": {
+      "shell_tray_discovered": true,
+      "shell_tray_record": {
+        "window": "hwnd:100d6",
+        "title": "",
+        "class": "Shell_TrayWnd",
+        "rect": {
+          "height": 96,
+          "width": 4096,
+          "x": 0,
+          "y": 2132
+        }
+      },
+      "shell_tray_attach_err": false,
+      "shell_tray_attach_code": null,
+      "taskbar_png_stats": {
+        "width": 4096,
+        "height": 96,
+        "bytes": 468564,
+        "mean_luma": 225.55,
+        "stddev": 31.92,
+        "non_blank": true
+      },
+      "taskbar_uia_nodes": 32,
+      "taskbar_tray_items": [
+        {
+          "role": "UIAButton",
+          "name": "Show Hidden Icons",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "role": "UIAButton",
+          "name": "Clock 8:39 PM\n‎12/‎3/‎2026",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "role": "UIAButton",
+          "name": "Show Desktop",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        }
+      ],
+      "direct_rwi_icon_found": false,
+      "chevron_found": true,
+      "chevron_invoke_err": false,
+      "overflow_window_found": true,
+      "overflow_record": {
+        "window": "hwnd:203fc",
+        "class": "TopLevelWindowForOverflowXamlIsland",
+        "title": "System tray overflow window."
+      },
+      "overflow_items": [
+        {
+          "role": "UIAPane",
+          "name": "System tray overflow window.",
+          "actions": null
+        },
+        {
+          "role": "UIAButton",
+          "name": "RWI WinForms Tray Lab",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "role": "UIAButton",
+          "name": " NemessixPaste",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        },
+        {
+          "role": "UIAButton",
+          "name": "Windows Security - No actions needed. Windows Security - Actions recommended.",
+          "actions": [
+            "UIAInvoke",
+            "UIAScrollIntoView"
+          ]
+        }
+      ],
+      "overflow_rwi_icon_found": true,
+      "overflow_icon_invoke_err": false,
+      "tray_disk_receipt": {
+        "source": "WinForms-NotifyIcon-LeftClick",
+        "action": "TrayLeftClick",
+        "ok": true
+      }
+    }
+  },
+  "FW03_NET_WPF_DirectX": {
+    "window_found": true,
+    "title": "RWI FW03 .NET WPF DirectX App",
+    "class": "HwndWrapper[fw03_wpf.exe;;e3ac66e0-9233-4b22-8ac2-7b9c570e03f5]",
+    "pid": 7360,
+    "uia_nodes_count": 27,
+    "uia_sample": [
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW03 .NET WPF DirectX App",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1066.0
+        ]
+      },
+      {
+        "role": "UIATab",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1088.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Minimize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2583.0,
+          515.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Maximize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2676.0,
+          515.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Close",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2769.0,
+          515.5
+        ]
+      },
+      {
+        "role": "UIATabItem",
+        "name": "WPF Controls",
+        "actions": [
+          "UIASelect"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1412.5,
+          602.5
+        ]
+      },
+      {
+        "role": "UIATabItem",
+        "name": "Data Grid",
+        "actions": [
+          "UIASelect"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1579.0,
+          602.5
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "System",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1303.0,
+          521.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "WPF Controls",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1412.5,
+          602.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "RWI FW03 .NET WPF (Milcore DirectX) Verification",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          689.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "WPF Name (CN+EN):",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          755.5
+        ]
+      },
+      {
+        "role": "UIAEdit",
+        "name": "WPF Name",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1793.0,
+          815.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Target Region:",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          890.5
+        ]
+      },
+      {
+        "role": "UIAComboBox",
+        "name": "WPF Region",
+        "actions": [
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1653.0,
+          941.5
+        ]
+      },
+      {
+        "role": "UIACheckBox",
+        "name": "Confirm WPF DirectX Isolation",
+        "actions": [
+          "UIAToggle"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1015.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Priority Slider: 40",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1076.0
+        ]
+      },
+      {
+        "role": "UIASlider",
+        "name": "WPF Slider",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1793.0,
+          1121.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Submit WPF Form",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1563.0,
+          1209.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "WPF Status",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1293.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Data Grid",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1579.0,
+          602.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Confirm WPF DirectX Isolation",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1577.5,
+          1014.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1524.5,
+          1121.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1975.5,
+          1121.0
+        ]
+      },
+      {
+        "role": "UIAThumb",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1707.0,
+          1121.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Submit WPF Form",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1563.0,
+          1208.5
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1538,
+      "height": 1149,
+      "bytes": 112811,
+      "mean_luma": 247.13,
+      "stddev": 32.86,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1538,
+      "height": 1149,
+      "bytes": 146577,
+      "mean_luma": 246.23,
+      "stddev": 35.27,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "win32_print_window_render_full_content",
+      "bg_png_stats": {
+        "width": 1538,
+        "height": 1149,
+        "bytes": 98087,
+        "mean_luma": 247.43,
+        "stddev": 33.28,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": "WPF Name",
+        "occluded": false,
+        "route": "set_text",
+        "is_error": false,
+        "code": null
+      },
+      "combo": {
+        "route": "UIAExpandCollapse+UIASelect",
+        "is_error": false,
+        "code": null
+      },
+      "checkbox": {
+        "route": "UIAToggle",
+        "is_error": false,
+        "code": null
+      },
+      "slider": {
+        "route": "drag",
+        "from": [
+          427.8,
+          397.9
+        ],
+        "to": [
+          577.6,
+          397.9
+        ],
+        "is_error": false,
+        "code": null
+      },
+      "submit": {
+        "route": "UIAInvoke",
+        "is_error": false,
+        "code": null
+      }
+    },
+    "disk_receipt": {
+      "framework": "NET-WPF-DirectX",
+      "name": "RWI-WPF-测试",
+      "region": "US-West",
+      "checked": true,
+      "slider": 40
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw03-wpf-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw03-wpf-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw03-wpf-0-bg-capture.png"
+    ],
+    "pass": true
+  },
+  "FW04a_Electron_React_NodeIPC": {
+    "window_found": true,
+    "title": "RWI FW04 Electron + React + Node IPC App",
+    "class": "Chrome_WidgetWin_1",
+    "pid": 14652,
+    "uia_nodes_count": 32,
+    "uia_sample": [
+      {
+        "role": "UIADocument",
+        "name": "RWI FW04 Electron + React + Node IPC App",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2049.0,
+          1115.0
+        ]
+      },
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW04 Electron + React + Node IPC App",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": null,
+        "visible": true,
+        "point": [
+          2048.0,
+          1066.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": null,
+        "visible": false,
+        "point": [
+          2048.0,
+          1088.5
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "RWI FW04 Electron + React + Node IPC App",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": null,
+        "visible": true,
+        "point": [
+          2049.0,
+          1089.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2049.0,
+          1089.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2049.0,
+          1089.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2049.0,
+          1089.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2049.0,
+          1089.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2049.0,
+          1115.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "File",
+        "actions": [
+          "UIAExpandCollapse",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1232.0,
+          470.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Edit",
+        "actions": [
+          "UIAExpandCollapse",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1295.0,
+          470.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "View",
+        "actions": [
+          "UIAExpandCollapse",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1366.0,
+          470.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Window",
+        "actions": [
+          "UIAExpandCollapse",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1460.0,
+          470.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2049.0,
+          1115.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": null,
+        "visible": true,
+        "point": [
+          2049.0,
+          1115.0
+        ]
+      },
+      {
+        "role": "UIAGroup",
+        "name": "",
+        "actions": [
+          "UIAInvoke",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2049.0,
+          1041.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "RWI FW04 Electron + React 19.3.1 + Node IPC",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2049.0,
+          620.5
+        ]
+      },
+      {
+        "role": "UIATab",
+        "name": "React Tabs",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2049.0,
+          710.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "React Controlled Name (CN+EN)",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1555.0,
+          801.0
+        ]
+      },
+      {
+        "role": "UIAEdit",
+        "name": "React Name",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2049.0,
+          873.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Target Region",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1421.5,
+          962.0
+        ]
+      },
+      {
+        "role": "UIAComboBox",
+        "name": "React Region",
+        "actions": [
+          "UIAExpandCollapse",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2049.0,
+          1036.0
+        ]
+      },
+      {
+        "role": "UIACheckBox",
+        "name": "Confirm React Isolation",
+        "actions": [
+          "UIAToggle",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1345.0,
+          1126.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Confirm React Isolation",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1548.0,
+          1126.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Priority Slider: 40",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1443.5,
+          1197.0
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1698,
+      "height": 1349,
+      "bytes": 143453,
+      "mean_luma": 243.28,
+      "stddev": 35.98,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1698,
+      "height": 1349,
+      "bytes": 183709,
+      "mean_luma": 242.22,
+      "stddev": 38.91,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "win32_print_window_render_full_content",
+      "bg_png_stats": {
+        "width": 1698,
+        "height": 1349,
+        "bytes": 131903,
+        "mean_luma": 244.0,
+        "stddev": 34.36,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": "React Name",
+        "found_role": "UIAEdit",
+        "occluded": false,
+        "route": "set_text",
+        "is_error": false,
+        "code": null
+      },
+      "combo": {
+        "route": "UIAExpandCollapse+UIASelect",
+        "is_error": false,
+        "code": null
+      },
+      "checkbox": {
+        "route": "UIAToggle",
+        "is_error": false,
+        "code": null
+      },
+      "slider": {
+        "route": "drag",
+        "from": [
+          640.8,
+          461.4
+        ],
+        "to": [
+          776.4,
+          461.4
+        ],
+        "is_error": false,
+        "code": null
+      },
+      "submit": {
+        "route": "UIAInvoke",
+        "is_error": false,
+        "code": null
+      },
+      "confirm": {
+        "route": "#32770+UIAInvoke(OK)",
+        "is_error": false
+      }
+    },
+    "disk_receipt": {
+      "framework": "Electron-React-NodeIPC",
+      "electronVersion": "45.6.0",
+      "chromeVersion": "156.0.8078.114",
+      "nodeVersion": "24.23.0",
+      "reactVersion": "19.3.1",
+      "mode": "electron",
+      "tab": "form",
+      "name": "RWI-Electron-React-测试",
+      "region": "US-West",
+      "checked": true,
+      "slider": 40
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw04a-electron-react-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw04a-electron-react-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw04a-electron-react-0-bg-capture.png"
+    ],
+    "pass": true
+  },
+  "FW04b_VSCode_Electron": {
+    "window_found": true,
+    "title": "fw04b_vscode_note.txt - Visual Studio Code",
+    "class": "Chrome_WidgetWin_1",
+    "uia_nodes_count": 142,
+    "png1_stats": {
+      "width": 2402,
+      "height": 1601,
+      "bytes": 163848,
+      "mean_luma": 22.44,
+      "stddev": 15.03,
+      "non_blank": true
+    },
+    "png2_stats": {
+      "width": 2402,
+      "height": 1601,
+      "bytes": 292384,
+      "mean_luma": 26.93,
+      "stddev": 23.24,
+      "non_blank": true
+    },
+    "command_palette_hotkey_err": false,
+    "command_palette_edit_found": true,
+    "command_palette_edit_name": "Type the name of a command to run.",
+    "command_palette_set_text_err": false,
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw04b-1-vscode-open.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw04b-2-vscode-command-palette.png"
+    ],
+    "pass": true
+  },
+  "FW05_EdgeWebView2_React_NodeJS": {
+    "window_found": true,
+    "title": "RWI FW05 EdgeWebView2 + React + Node.js Desktop App",
+    "class": "WindowsForms10.Window.8.app.0.aec740_r21_ad1",
+    "pid": 17428,
+    "uia_nodes_count": 32,
+    "uia_sample": [
+      {
+        "role": "UIADocument",
+        "name": "RWI FW05 WebView2 + React + Node.js App",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          753.0
+        ]
+      },
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW05 EdgeWebView2 + React + Node.js Desktop App",
+        "actions": null,
+        "occluded": null,
+        "visible": true,
+        "point": [
+          909.0,
+          729.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": null,
+        "visible": true,
+        "point": [
+          909.0,
+          751.5
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "RWI FW05 WebView2 + React + Node.js App",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          751.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Minimize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1524.0,
+          78.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Maximize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1617.0,
+          78.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Close",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1710.0,
+          78.5
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": null,
+        "visible": false,
+        "point": [
+          909.0,
+          751.5
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "RWI FW05 WebView2 + React + Node.js App - Web content",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          753.0
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "System",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          84.0,
+          84.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          753.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          753.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          753.0
+        ]
+      },
+      {
+        "role": "UIAGroup",
+        "name": "",
+        "actions": [
+          "UIAInvoke",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          653.0
+        ]
+      },
+      {
+        "role": "UIAGroup",
+        "name": "",
+        "actions": [
+          "UIAInvoke",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          653.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "RWI FW05 WebView2 + React 19.3.1 + Node.js",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          232.5
+        ]
+      },
+      {
+        "role": "UIATab",
+        "name": "React Tabs",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          322.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "React Controlled Name (CN+EN)",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          415.0,
+          413.0
+        ]
+      },
+      {
+        "role": "UIAEdit",
+        "name": "React Name",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          485.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Target Region",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          281.5,
+          574.0
+        ]
+      },
+      {
+        "role": "UIAComboBox",
+        "name": "React Region",
+        "actions": [
+          "UIAExpandCollapse",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          648.0
+        ]
+      },
+      {
+        "role": "UIACheckBox",
+        "name": "Confirm React Isolation",
+        "actions": [
+          "UIAToggle",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          205.0,
+          738.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Confirm React Isolation",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          408.0,
+          738.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Priority Slider: 40",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          303.5,
+          809.0
+        ]
+      },
+      {
+        "role": "UIASlider",
+        "name": "React Slider",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          909.0,
+          862.5
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1698,
+      "height": 1349,
+      "bytes": 134402,
+      "mean_luma": 237.68,
+      "stddev": 45.57,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1698,
+      "height": 1349,
+      "bytes": 180929,
+      "mean_luma": 236.53,
+      "stddev": 47.98,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "win32_print_window_render_full_content",
+      "bg_png_stats": {
+        "width": 1698,
+        "height": 1349,
+        "bytes": 127688,
+        "mean_luma": 237.88,
+        "stddev": 44.41,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": "React Name",
+        "found_role": "UIAEdit",
+        "occluded": false,
+        "route": "set_text",
+        "is_error": false,
+        "code": null
+      },
+      "combo": {
+        "route": "UIAExpandCollapse+UIASelect",
+        "is_error": false,
+        "code": null
+      },
+      "checkbox": {
+        "route": "UIAToggle",
+        "is_error": false,
+        "code": null
+      },
+      "slider": {
+        "route": "drag",
+        "from": [
+          640.0,
+          434.2
+        ],
+        "to": [
+          775.7,
+          434.2
+        ],
+        "is_error": false,
+        "code": null
+      },
+      "submit": {
+        "route": "UIAInvoke",
+        "is_error": false,
+        "code": null
+      },
+      "confirm": {
+        "route": "UIAInvoke(OK)",
+        "is_error": false
+      }
+    },
+    "disk_receipt": {
+      "framework": "EdgeWebView2-React-NativeBridge",
+      "reactVersion": "19.3.1",
+      "mode": "webview2",
+      "tab": "form",
+      "name": "RWI-WebView2-React-测试",
+      "region": "US-West",
+      "checked": true,
+      "slider": 40
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw05-webview2-react-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw05-webview2-react-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw05-webview2-react-0-bg-capture.png"
+    ],
+    "pass": true
+  },
+  "FW06_PyQt6_Qt6_Widgets": {
+    "window_found": true,
+    "title": "RWI FW06 PyQt6 Qt6 Widgets App",
+    "class": "Qt6121QWindowIcon",
+    "pid": 17664,
+    "uia_nodes_count": 23,
+    "uia_sample": [
+      {
+        "role": "UIATabItem",
+        "name": "Form Controls",
+        "actions": [
+          "UIAInvoke",
+          "UIASelect"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1368.0,
+          510.0
+        ]
+      },
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW06 PyQt6 Qt6 Widgets App",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1066.0
+        ]
+      },
+      {
+        "role": "UIAGroup",
+        "name": "",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1066.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Minimize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2596.0,
+          457.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Maximize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2689.0,
+          457.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Close",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2782.0,
+          457.5
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2046.0,
+          1088.0
+        ]
+      },
+      {
+        "role": "UIATab",
+        "name": "Form Controls",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1448.0,
+          510.0
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "System",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1290.0,
+          463.0
+        ]
+      },
+      {
+        "role": "UIAGroup",
+        "name": "",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2046.0,
+          1088.0
+        ]
+      },
+      {
+        "role": "UIATabItem",
+        "name": "Table View",
+        "actions": [
+          "UIAInvoke",
+          "UIASelect"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1548.0,
+          510.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "RWI FW06 PyQt6 (Qt 6 Widgets) Verification",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2046.0,
+          602.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "PyQt6 Name (CN+EN):",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2046.0,
+          666.0
+        ]
+      },
+      {
+        "role": "UIAEdit",
+        "name": "PyQt6 Name",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2046.0,
+          732.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Target Region:",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2046.0,
+          798.0
+        ]
+      },
+      {
+        "role": "UIAComboBox",
+        "name": "PyQt6 Region",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2046.0,
+          864.0
+        ]
+      },
+      {
+        "role": "UIACheckBox",
+        "name": "Confirm PyQt6 Widgets Isolation",
+        "actions": [
+          "UIAInvoke",
+          "UIAToggle"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2046.0,
+          938.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Priority Slider: 40",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2046.0,
+          1002.0
+        ]
+      },
+      {
+        "role": "UIASlider",
+        "name": "PyQt6 Slider",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2046.0,
+          1058.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Submit PyQt6 Form",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2046.0,
+          1124.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "PyQt6 Status",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2046.0,
+          1189.0
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1564,
+      "height": 1220,
+      "bytes": 108835,
+      "mean_luma": 249.17,
+      "stddev": 29.14,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1810,
+      "height": 1220,
+      "bytes": 138844,
+      "mean_luma": 248.88,
+      "stddev": 29.55,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "win32_print_window_render_full_content",
+      "bg_png_stats": {
+        "width": 1564,
+        "height": 1220,
+        "bytes": 96965,
+        "mean_luma": 249.64,
+        "stddev": 28.57,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": "PyQt6 Name",
+        "found_role": "UIAEdit",
+        "occluded": false,
+        "route": "set_text",
+        "is_error": false,
+        "code": null
+      },
+      "combo": {
+        "route": "UIAExpandCollapse+UIASelect",
+        "is_error": false,
+        "code": null
+      },
+      "checkbox": {
+        "route": "UIAToggle",
+        "is_error": false,
+        "code": null
+      },
+      "slider": {
+        "route": "drag",
+        "from": [
+          638.4,
+          371.8
+        ],
+        "to": [
+          785.7,
+          371.8
+        ],
+        "is_error": false,
+        "code": null
+      },
+      "submit": {
+        "route": "UIAInvoke",
+        "is_error": false,
+        "code": null
+      }
+    },
+    "disk_receipt": {
+      "framework": "PyQt6-Qt6-Widgets",
+      "name": "RWI-PyQt6-Widgets-测试",
+      "region": "US-East",
+      "checked": true,
+      "slider": 40
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw06-pyqt6-widgets-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw06-pyqt6-widgets-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw06-pyqt6-widgets-0-bg-capture.png"
+    ],
+    "pass": true
+  },
+  "FW07_PyQt6_Qt6_Quick_QML_D3D11": {
+    "window_found": true,
+    "title": "RWI FW07 PyQt6 Qt Quick QML D3D11 App",
+    "class": "Qt6121QWindowIcon",
+    "pid": 17920,
+    "uia_nodes_count": 19,
+    "uia_sample": [
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW07 PyQt6 Qt Quick QML D3D11 App",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1066.0
+        ]
+      },
+      {
+        "role": "UIAGroup",
+        "name": "",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1066.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Minimize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2596.0,
+          457.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Maximize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2689.0,
+          457.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Close",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2782.0,
+          457.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "RWI FW07 Qt 6 Quick / QML (D3D11 RHI) Verification",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1830.0,
+          569.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "QML Name (CN+EN):",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1438.0,
+          640.0
+        ]
+      },
+      {
+        "role": "UIAEdit",
+        "name": "QML Name",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          704.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Target Region:",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1400.0,
+          768.0
+        ]
+      },
+      {
+        "role": "UIAComboBox",
+        "name": "QML Region",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1624.0,
+          832.0
+        ]
+      },
+      {
+        "role": "UIACheckBox",
+        "name": "Confirm Qt Quick QML Isolation",
+        "actions": [
+          "UIAInvoke",
+          "UIAToggle"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1510.0,
+          896.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Priority Slider: 40",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1414.0,
+          956.0
+        ]
+      },
+      {
+        "role": "UIASlider",
+        "name": "QML Slider",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1002.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Submit QML Form",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1429.0,
+          1056.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "QML Status",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1124.0
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "System",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1290.0,
+          463.0
+        ]
+      },
+      {
+        "role": "UIAEdit",
+        "name": "",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": false,
+        "point": [
+          1609.0,
+          832.0
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1564,
+      "height": 1220,
+      "bytes": 120279,
+      "mean_luma": 244.97,
+      "stddev": 30.54,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1564,
+      "height": 1220,
+      "bytes": 154038,
+      "mean_luma": 244.39,
+      "stddev": 32.01,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "win32_print_window_render_full_content",
+      "bg_png_stats": {
+        "width": 1564,
+        "height": 1220,
+        "bytes": 107198,
+        "mean_luma": 245.44,
+        "stddev": 30.1,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": "QML Name",
+        "found_role": "UIAEdit",
+        "occluded": false,
+        "route": "set_text",
+        "is_error": false,
+        "code": null
+      },
+      "combo": {
+        "route": "UIAExpandCollapse+Down+Return",
+        "exp_err": false,
+        "is_error": false
+      },
+      "checkbox": {
+        "route": "UIAToggle",
+        "is_error": false,
+        "code": null
+      },
+      "slider": {
+        "route": "drag",
+        "from": [
+          640.0,
+          338.8
+        ],
+        "to": [
+          787.3,
+          338.8
+        ],
+        "is_error": false,
+        "code": null
+      },
+      "submit": {
+        "route": "UIAInvoke",
+        "is_error": false,
+        "code": null
+      }
+    },
+    "disk_receipt": {
+      "framework": "PyQt6-Qt6-Quick-QML-D3D11",
+      "name": "RWI-Qt6-QML-测试",
+      "region": "US-East",
+      "checked": true,
+      "slider": 40
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw07-pyqt6-qml-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw07-pyqt6-qml-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw07-pyqt6-qml-0-bg-capture.png"
+    ],
+    "pass": true
+  },
+  "FW08_Flutter_Desktop_Skia": {
+    "window_found": true,
+    "title": "RWI FW08 Flutter Desktop Windows App",
+    "class": "FLUTTER_RUNNER_WIN32_WINDOW",
+    "pid": 18556,
+    "uia_nodes_count": 8,
+    "uia_sample": [
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW08 Flutter Desktop Windows App",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          840.0,
+          660.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          840.0,
+          682.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Minimize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1415.0,
+          49.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Maximize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1508.0,
+          49.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Close",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1601.0,
+          49.5
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "System",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          55.0,
+          55.0
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1618,
+      "height": 1269,
+      "bytes": 108326,
+      "mean_luma": 245.19,
+      "stddev": 27.89,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1618,
+      "height": 1269,
+      "bytes": 108326,
+      "mean_luma": 245.19,
+      "stddev": 27.89,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "win32_print_window_render_full_content",
+      "bg_png_stats": {
+        "width": 1618,
+        "height": 1269,
+        "bytes": 98513,
+        "mean_luma": 245.56,
+        "stddev": 27.69,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": null,
+        "is_error": true,
+        "code": "no_uia_edit_discovered"
+      },
+      "combo": {
+        "route": "no_uia_combobox_discovered",
+        "is_error": true
+      },
+      "checkbox": {
+        "route": "no_uia_checkbox_discovered",
+        "is_error": true
+      },
+      "slider": {
+        "route": "no_uia_slider_discovered",
+        "is_error": true
+      },
+      "submit": {
+        "route": "no_uia_submit_button_discovered",
+        "is_error": true
+      }
+    },
+    "disk_receipt": {
+      "framework": "Flutter-Desktop-Windows-Skia",
+      "name": "rwiflutter",
+      "region": "US-East",
+      "checked": true,
+      "slider": 80
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw08-flutter-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw08-flutter-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw08-flutter-0-bg-capture.png"
+    ],
+    "pass": true,
+    "visual_grounding_fallback": {
+      "field_click_err": false,
+      "key_errs": [],
+      "checkbox_click_err": false,
+      "slider_drag_err": false,
+      "submit_click_err": false,
+      "disk_receipt": {
+        "framework": "Flutter-Desktop-Windows-Skia",
+        "name": "rwiflutter",
+        "region": "US-East",
+        "checked": true,
+        "slider": 80
+      }
+    }
+  },
+  "FW09a_Java21_Swing": {
+    "window_found": true,
+    "title": "RWI FW09a Java Swing SunAwtFrame App",
+    "class": "SunAwtFrame",
+    "pid": 16924,
+    "uia_nodes_count": 7,
+    "uia_sample": [
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW09a Java Swing SunAwtFrame App",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1066.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Minimize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2563.0,
+          555.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Maximize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2656.0,
+          555.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Close",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2749.0,
+          555.5
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "System",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1323.0,
+          561.0
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1498,
+      "height": 1069,
+      "bytes": 96257,
+      "mean_luma": 234.09,
+      "stddev": 27.64,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1498,
+      "height": 1069,
+      "bytes": 96257,
+      "mean_luma": 234.09,
+      "stddev": 27.64,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "win32_print_window_render_full_content",
+      "bg_png_stats": {
+        "width": 1498,
+        "height": 1069,
+        "bytes": 85416,
+        "mean_luma": 234.72,
+        "stddev": 26.82,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": null,
+        "is_error": true,
+        "code": "no_uia_edit_discovered"
+      },
+      "combo": {
+        "route": "no_uia_combobox_discovered",
+        "is_error": true
+      },
+      "checkbox": {
+        "route": "no_uia_checkbox_discovered",
+        "is_error": true
+      },
+      "slider": {
+        "route": "no_uia_slider_discovered",
+        "is_error": true
+      },
+      "submit": {
+        "route": "no_uia_submit_button_discovered",
+        "is_error": true
+      }
+    },
+    "disk_receipt": {
+      "framework": "Java-21-Swing",
+      "name": "rwiswing",
+      "region": "US-East",
+      "checked": true,
+      "slider": 70
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw09a-java-swing-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw09a-java-swing-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw09a-java-swing-0-bg-capture.png"
+    ],
+    "pass": true,
+    "visual_grounding_fallback": {
+      "field_click_err": false,
+      "key_errs": [],
+      "checkbox_click_err": false,
+      "slider_drag_err": false,
+      "submit_click_err": false,
+      "disk_receipt": {
+        "framework": "Java-21-Swing",
+        "name": "rwiswing",
+        "region": "US-East",
+        "checked": true,
+        "slider": 70
+      }
+    }
+  },
+  "FW09b_JavaFX21_Prism": {
+    "window_found": true,
+    "title": "RWI FW09b JavaFX 21 GlassWndClass App",
+    "class": "GlassWndClass-GlassWindowClass-2",
+    "pid": 18732,
+    "uia_nodes_count": 27,
+    "uia_sample": [
+      {
+        "role": "UIAEdit",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1816.0,
+          581.0
+        ]
+      },
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW09b JavaFX 21 GlassWndClass App",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          909.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "RWI FW09b JavaFX 21 (Prism + Native UIA) Verification",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1809.0,
+          447.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "JavaFX Name (CN+EN):",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1459.0,
+          515.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Target Region:",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1413.5,
+          647.0
+        ]
+      },
+      {
+        "role": "UIAComboBox",
+        "name": "",
+        "actions": [
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1433.5,
+          714.0
+        ]
+      },
+      {
+        "role": "UIACheckBox",
+        "name": "Confirm JavaFX Isolation",
+        "actions": [
+          "UIAToggle"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1486.5,
+          779.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Priority Slider: 40",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1426.0,
+          837.0
+        ]
+      },
+      {
+        "role": "UIASlider",
+        "name": "JavaFX Slider",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1816.0,
+          896.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Submit JavaFX Form",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1459.0,
+          956.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "JAVAFX_READY",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1417.5,
+          1021.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Minimize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2576.0,
+          343.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Maximize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2669.0,
+          343.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Close",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2762.0,
+          343.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "RWI FW09b JavaFX 21 (Prism + Native UIA) Verification",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1809.0,
+          447.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "JavaFX Name (CN+EN):",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1459.0,
+          515.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Target Region:",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1413.5,
+          647.0
+        ]
+      },
+      {
+        "role": "UIAList",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1337.0,
+          689.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "US-East",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1393.0,
+          713.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Confirm JavaFX Isolation",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1507.5,
+          779.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Priority Slider: 40",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1426.0,
+          837.0
+        ]
+      },
+      {
+        "role": "UIAThumb",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1723.0,
+          896.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Submit JavaFX Form",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1459.0,
+          955.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "JAVAFX_READY",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1417.5,
+          1021.0
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "System",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1310.0,
+          349.0
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1524,
+      "height": 1180,
+      "bytes": 101377,
+      "mean_luma": 240.04,
+      "stddev": 25.6,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1524,
+      "height": 1180,
+      "bytes": 127524,
+      "mean_luma": 239.5,
+      "stddev": 27.11,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "win32_print_window_render_full_content",
+      "bg_png_stats": {
+        "width": 1524,
+        "height": 1180,
+        "bytes": 92031,
+        "mean_luma": 240.8,
+        "stddev": 24.11,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": "",
+        "found_role": "UIAEdit",
+        "occluded": false,
+        "route": "set_text",
+        "is_error": false,
+        "code": null
+      },
+      "combo": {
+        "route": "UIAExpandCollapse+UIASelect",
+        "is_error": false,
+        "code": null
+      },
+      "checkbox": {
+        "route": "UIAToggle",
+        "is_error": false,
+        "code": null
+      },
+      "slider": {
+        "route": "drag",
+        "from": [
+          445.1,
+          355.1
+        ],
+        "to": [
+          596.3,
+          355.1
+        ],
+        "is_error": false,
+        "code": null
+      },
+      "submit": {
+        "route": "UIAInvoke",
+        "is_error": false,
+        "code": null
+      }
+    },
+    "disk_receipt": {
+      "framework": "JavaFX-21-Prism",
+      "name": "RWI-JavaFX-测试",
+      "region": "US-West",
+      "checked": true,
+      "slider": 40
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw09b-javafx-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw09b-javafx-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw09b-javafx-0-bg-capture.png"
+    ],
+    "pass": true
+  },
+  "FW10a_Python_Tkinter": {
+    "window_found": true,
+    "title": "RWI FW10a Python Tkinter Tcl/Tk App",
+    "class": "TkTopLevel",
+    "pid": 13108,
+    "uia_nodes_count": 19,
+    "uia_sample": [
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          828.0,
+          654.0
+        ]
+      },
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW10a Python Tkinter Tcl/Tk App",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          828.0,
+          631.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          828.0,
+          654.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Minimize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1357.0,
+          84.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Maximize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1450.0,
+          84.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Close",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1543.0,
+          84.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          207.0,
+          787.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          235.0,
+          715.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          536.0,
+          624.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          208.0,
+          571.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          271.0,
+          507.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          319.0,
+          433.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          197.0,
+          385.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          410.0,
+          321.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          195.0,
+          273.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          514.0,
+          196.0
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "System",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          90.0,
+          90.0
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1524,
+      "height": 1144,
+      "bytes": 67959,
+      "mean_luma": 236.04,
+      "stddev": 27.75,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1524,
+      "height": 1144,
+      "bytes": 67959,
+      "mean_luma": 236.04,
+      "stddev": 27.75,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "windows_graphics_capture_d3d11",
+      "bg_png_stats": {
+        "width": 1524,
+        "height": 1144,
+        "bytes": 57972,
+        "mean_luma": 236.29,
+        "stddev": 27.29,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": null,
+        "is_error": true,
+        "code": "no_uia_edit_discovered"
+      },
+      "combo": {
+        "route": "no_uia_combobox_discovered",
+        "is_error": true
+      },
+      "checkbox": {
+        "route": "no_uia_checkbox_discovered",
+        "is_error": true
+      },
+      "slider": {
+        "route": "no_uia_slider_discovered",
+        "is_error": true
+      },
+      "submit": {
+        "route": "no_uia_submit_button_discovered",
+        "is_error": true
+      }
+    },
+    "disk_receipt": {
+      "framework": "Python-Tkinter-TclTk",
+      "name": "rwitk",
+      "region": "US-East",
+      "checked": true,
+      "slider": 71
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw10a-tkinter-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw10a-tkinter-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw10a-tkinter-0-bg-capture.png"
+    ],
+    "pass": true,
+    "visual_grounding_fallback": {
+      "field_click_err": false,
+      "key_errs": [],
+      "checkbox_click_err": false,
+      "slider_drag_err": false,
+      "submit_click_err": false,
+      "disk_receipt": {
+        "framework": "Python-Tkinter-TclTk",
+        "name": "rwitk",
+        "region": "US-East",
+        "checked": true,
+        "slider": 71
+      }
+    }
+  },
+  "FW10b_wxPython_Win32": {
+    "window_found": true,
+    "title": "RWI FW10b wxPython wxWidgets Native App",
+    "class": "wxWindowNR",
+    "pid": 13908,
+    "uia_nodes_count": 22,
+    "uia_sample": [
+      {
+        "role": "UIAEdit",
+        "name": "wxPython Name (CN+EN):",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1776.0,
+          746.0
+        ]
+      },
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW10b wxPython wxWidgets Native App",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1066.0
+        ]
+      },
+      {
+        "role": "UIAPane",
+        "name": "panel",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2048.0,
+          1089.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "RWI FW10b wxPython (Native Win32 wxWidgets) Verification",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1868.0,
+          626.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "wxPython Name (CN+EN):",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1458.0,
+          700.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Target Region:",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1394.0,
+          824.0
+        ]
+      },
+      {
+        "role": "UIAComboBox",
+        "name": "Target Region:",
+        "actions": [
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1616.0,
+          863.0
+        ]
+      },
+      {
+        "role": "UIACheckBox",
+        "name": "Confirm wxPython Isolation",
+        "actions": [
+          "UIAInvoke",
+          "UIAToggle"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1485.0,
+          947.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Priority Slider: 40",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1405.0,
+          1010.0
+        ]
+      },
+      {
+        "role": "UIASlider",
+        "name": "Priority Slider: 40",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1776.0,
+          1062.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Submit wxPython Form",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1536.0,
+          1168.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "WXPYTHON_READY",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1424.0,
+          1254.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Minimize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2581.0,
+          538.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Maximize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2674.0,
+          538.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Close",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          2767.0,
+          538.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Open",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1899.0,
+          863.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Page left",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1506.0,
+          1060.0
+        ]
+      },
+      {
+        "role": "UIAThumb",
+        "name": "Position",
+        "actions": null,
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1691.0,
+          1062.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Page right",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1961.0,
+          1060.0
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "System",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1306.0,
+          544.0
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1532,
+      "height": 1106,
+      "bytes": 74325,
+      "mean_luma": 235.0,
+      "stddev": 31.54,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1532,
+      "height": 1106,
+      "bytes": 88559,
+      "mean_luma": 234.32,
+      "stddev": 32.72,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "windows_graphics_capture_d3d11",
+      "bg_png_stats": {
+        "width": 1532,
+        "height": 1106,
+        "bytes": 68583,
+        "mean_luma": 235.53,
+        "stddev": 30.03,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": "wxPython Name (CN+EN):",
+        "found_role": "UIAEdit",
+        "occluded": false,
+        "route": "set_text",
+        "is_error": false,
+        "code": null
+      },
+      "combo": {
+        "route": "UIAExpandCollapse+UIASelect",
+        "is_error": false,
+        "code": null
+      },
+      "checkbox": {
+        "route": "UIAToggle",
+        "is_error": false,
+        "code": null
+      },
+      "slider": {
+        "route": "drag",
+        "from": [
+          412.7,
+          362.0
+        ],
+        "to": [
+          563.1,
+          362.0
+        ],
+        "is_error": false,
+        "code": null
+      },
+      "submit": {
+        "route": "UIAInvoke",
+        "is_error": false,
+        "code": null
+      }
+    },
+    "disk_receipt": {
+      "framework": "wxPython-wxWidgets-Win32",
+      "name": "RWI-wxPython-测试",
+      "region": "US-West",
+      "checked": true,
+      "slider": 40
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw10b-wxpython-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw10b-wxpython-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw10b-wxpython-0-bg-capture.png"
+    ],
+    "pass": true
+  },
+  "FW11_Avalonia11_Skia": {
+    "window_found": true,
+    "title": "RWI FW11 Avalonia UI Skia App",
+    "class": "Avalonia-b1cccf59-f68b-4ec0-a2ea-3d4ee970e4bf",
+    "pid": 18900,
+    "uia_nodes_count": 21,
+    "uia_sample": [
+      {
+        "role": "UIAWindow",
+        "name": "RWI FW11 Avalonia UI Skia App",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          920.0,
+          785.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "RWI FW11 Avalonia UI (Skia) Verification",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          920.0,
+          280.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Name (CN+EN):",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          920.0,
+          354.0
+        ]
+      },
+      {
+        "role": "UIAEdit",
+        "name": "Avalonia Name",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          920.0,
+          433.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Region:",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          920.0,
+          512.0
+        ]
+      },
+      {
+        "role": "UIAComboBox",
+        "name": "Avalonia Region",
+        "actions": [
+          "UIAExpandCollapse",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          508.0,
+          591.0
+        ]
+      },
+      {
+        "role": "UIACheckBox",
+        "name": "Confirm Avalonia Skia Isolation",
+        "actions": [
+          "UIAToggle",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          428.0,
+          683.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "Priority Slider:",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          920.0,
+          762.0
+        ]
+      },
+      {
+        "role": "UIASlider",
+        "name": "Avalonia Slider",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          920.0,
+          859.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Submit Avalonia Form",
+        "actions": [
+          "UIAInvoke",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          379.0,
+          974.0
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "STATUS: READY",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          920.0,
+          1056.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Minimize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1448.0,
+          176.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Maximize",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1541.0,
+          176.5
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "Close",
+        "actions": [
+          "UIAInvoke"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1634.0,
+          176.5
+        ]
+      },
+      {
+        "role": "UIAText",
+        "name": "US-East",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          488.0,
+          589.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "",
+        "actions": [
+          "UIAInvoke",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          660.0,
+          859.0
+        ]
+      },
+      {
+        "role": "UIAButton",
+        "name": "",
+        "actions": [
+          "UIAInvoke",
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          1100.0,
+          859.0
+        ]
+      },
+      {
+        "role": "UIAThumb",
+        "name": "",
+        "actions": [
+          "UIAScrollIntoView"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          840.0,
+          859.0
+        ]
+      },
+      {
+        "role": "UIAMenuItem",
+        "name": "System",
+        "actions": [
+          "UIAInvoke",
+          "UIAExpandCollapse"
+        ],
+        "occluded": false,
+        "visible": true,
+        "point": [
+          182.0,
+          182.0
+        ]
+      }
+    ],
+    "fg_capture_backend": "gdi_desktop_bitblt",
+    "fg_png_stats": {
+      "width": 1524,
+      "height": 1220,
+      "bytes": 107467,
+      "mean_luma": 249.35,
+      "stddev": 29.75,
+      "non_blank": true
+    },
+    "after_png_stats": {
+      "width": 1524,
+      "height": 1220,
+      "bytes": 133003,
+      "mean_luma": 248.52,
+      "stddev": 32.36,
+      "non_blank": true
+    },
+    "bg_capture": {
+      "attach_activated": false,
+      "zero_focus_steal": true,
+      "window_occluded": true,
+      "capture_backend": "win32_print_window_render_full_content",
+      "bg_png_stats": {
+        "width": 1524,
+        "height": 1220,
+        "bytes": 87317,
+        "mean_luma": 249.62,
+        "stddev": 30.22,
+        "non_blank": true
+      }
+    },
+    "ops": {
+      "edit": {
+        "found_name": "Avalonia Name",
+        "found_role": "UIAEdit",
+        "occluded": false,
+        "route": "set_text",
+        "is_error": false,
+        "code": null
+      },
+      "combo": {
+        "route": "UIAExpandCollapse+UIASelect",
+        "is_error": false,
+        "code": null
+      },
+      "checkbox": {
+        "route": "UIAToggle",
+        "is_error": false,
+        "code": null
+      },
+      "slider": {
+        "route": "drag",
+        "from": [
+          640.0,
+          420.2
+        ],
+        "to": [
+          791.2,
+          420.2
+        ],
+        "is_error": false,
+        "code": null
+      },
+      "submit": {
+        "route": "UIAInvoke",
+        "is_error": false,
+        "code": null
+      }
+    },
+    "disk_receipt": {
+      "framework": "Avalonia-11-Skia",
+      "name": "RWI-Avalonia-测试",
+      "region": "US-West",
+      "checked_box": true,
+      "slider": 40
+    },
+    "screenshots": [
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw11-avalonia-1-initial.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw11-avalonia-2-after.png",
+      "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/feat-rwi-windows-arm64--2b2951836972d234/outputs/validation/rwi-v2.3-win11-frameworks-2026-12-03/screenshots/fw11-avalonia-0-bg-capture.png"
+    ],
+    "pass": true
+  },
+  "SP03_CLI_CMD_WT_TUI": {
+    "classic_cmd_conhost": {
+      "window_found": true,
+      "class": "ConsoleWindowClass",
+      "uia_nodes": 13,
+      "uia_sample": [
+        {
+          "role": "UIADocument",
+          "name": "Text Area"
+        },
+        {
+          "role": "UIAWindow",
+          "name": "RWI_SP03_CLASSIC_CMD"
+        },
+        {
+          "role": "UIAScrollBar",
+          "name": "Vertical"
+        },
+        {
+          "role": "UIATitleBar",
+          "name": ""
+        },
+        {
+          "role": "UIAButton",
+          "name": "Line up"
+        },
+        {
+          "role": "UIAThumb",
+          "name": "Position"
+        },
+        {
+          "role": "UIAButton",
+          "name": "Page down"
+        },
+        {
+          "role": "UIAButton",
+          "name": "Line down"
+        },
+        {
+          "role": "UIAMenuBar",
+          "name": "System"
+        },
+        {
+          "role": "UIAButton",
+          "name": "Minimize"
+        }
+      ],
+      "type_text_attempted": true,
+      "type_text_err": false,
+      "type_text_code": null,
+      "cmd_out_disk": "RWI_CMD_OK",
+      "png_stats": {
+        "width": 1838,
+        "height": 1020,
+        "bytes": 65023,
+        "mean_luma": 28.93,
+        "stddev": 59.51,
+        "non_blank": true
+      }
+    },
+    "windows_terminal_tui": {
+      "window_found": true,
+      "class": "CASCADIA_HOSTING_WINDOW_CLASS",
+      "uia_nodes": 20,
+      "uia_sample": [
+        {
+          "role": "UIAText",
+          "name": "RWI_SP03_WT_TUI"
+        },
+        {
+          "role": "UIAWindow",
+          "name": "RWI_SP03_WT_TUI"
+        },
+        {
+          "role": "UIAPane",
+          "name": ""
+        },
+        {
+          "role": "UIAPane",
+          "name": ""
+        },
+        {
+          "role": "UIATab",
+          "name": ""
+        },
+        {
+          "role": "UIACustom",
+          "name": ""
+        },
+        {
+          "role": "UIAMenuBar",
+          "name": "System"
+        },
+        {
+          "role": "UIAButton",
+          "name": "Minimize"
+        },
+        {
+          "role": "UIAButton",
+          "name": "Maximize"
+        },
+        {
+          "role": "UIAButton",
+          "name": "Close"
+        }
+      ],
+      "keys_sent": [
+        {
+          "key": "Down",
+          "is_error": false
+        },
+        {
+          "key": "space",
+          "is_error": false
+        },
+        {
+          "key": "Return",
+          "is_error": false
+        }
+      ],
+      "tui_receipt": {
+        "framework": "Python-Console-TUI",
+        "selected_index": 1,
+        "selected_option": "Option B: Hardware Lab (Target)",
+        "isolation_confirmed": true
+      },
+      "png1_stats": {
+        "width": 2350,
+        "height": 1225,
+        "bytes": 144467,
+        "mean_luma": 17.44,
+        "stddev": 25.57,
+        "non_blank": true
+      },
+      "png2_stats": null,
+      "pass": true
+    },
+    "cli_gui_parallel_handoff": {
+      "cli_order": {
+        "order_id": "CLI2GUI-5350",
+        "region": "EU-Central"
+      },
+      "gui_receipt": {
+        "framework": "NET-WPF-DirectX",
+        "name": "CLI2GUI-5350",
+        "region": "US-West",
+        "checked": true,
+        "slider": 41
+      },
+      "cli_verification_output": "CLI_VERIFIED_OK:CLI2GUI-5350",
+      "pass": true
+    },
+    "pass": true
+  },
+  "LV01_Win11_Live_View_HUD_Complete": {
+    "start_err": false,
+    "view_key_present": true,
+    "page_present": true,
+    "start_status": {
+      "capture_pending": false,
+      "capture_protection": "WDA_EXCLUDEFROMCAPTURE applied on native panel; pause clears the preview",
+      "correlation_id": null,
+      "device_call_wall": {
+        "cpu_measured": false,
+        "elapsed_us": 2758,
+        "scope": "executor_call"
+      },
+      "expires_in_ms": 119999,
+      "follow": "successful_explicit_bind_window_only; RWI Agent windows excluded",
+      "frame_created": false,
+      "frames_captured": 0,
+      "frames_presented": 0,
+      "host_view_binding": "2fdf3ff9d69642d28f604eb07293109d",
+      "host_view_lease_ms": 1500,
+      "input_authority": false,
+      "input_domain_fenced": false,
+      "input_sent": false,
+      "last_capture_ms": null,
+      "last_error": null,
+      "last_error_detail": null,
+      "native_call_pending": false,
+      "native_dispatch_entered": false,
+      "operation": {
+        "cancel_requested": false,
+        "finish_requested": true,
+        "native_call_depth": 0,
+        "native_call_pending": false,
+        "phase": "finished",
+        "resource_release_uncertain": false,
+        "resources_released": true,
+        "stage": "finished",
+        "strong_native_preemption": false,
+        "terminal": true
+      },
+      "operation_ref": {
+        "agent_instance": "06fab164-b857-455b-87b1-72939d390ec3",
+        "context_generation": "19c81339-8653-40ae-a7cb-015d263a1b06",
+        "device_id": "win11-vm",
+        "execution_nonce": "8:d932d639-ce54-4262-bfc3-ced9791f5f5a",
+        "ref_version": 1
+      },
+      "ownership": "this_MCP_device_context",
+      "presentation": "RWI_Agent_native_nonactivating_panel",
+      "presentation_suspended": true,
+      "presenter_failure": null,
+      "presenter_image_present": false,
+      "presenter_visible": false,
+      "presenter_window": null,
+      "requested_preview_display": {
+        "bounds": [
+          0.0,
+          0.0,
+          4096.0,
+          2228.0
+        ],
+        "built_in": true,
+        "device": "\\\\.\\DISPLAY1",
+        "id": 1,
+        "primary": true,
+        "uuid": null
+      },
+      "retention": "shared volatile latest PNG cache; optional native displayed image; no disk recording",
+      "session_id": "live:1",
+      "source": null,
+      "source_recovery": {
+        "attempts": 0,
+        "exhausted": false,
+        "input_replay": false,
+        "max_attempts": 8,
+        "pending": false,
+        "read_only": true,
+        "retry_after_ms": null,
+        "source_reselected": false
+      },
+      "status": "running",
+      "stop_reason": null,
+      "user_hidden": false,
+      "viewer": {
+        "binding": "rendered component visibility, not MCP connection or SessionEnd; actual task-switch behavior requires Host acceptance",
+        "open_with": "MCP Apps-capable Host conversation component",
+        "resource_uri": "ui://real-world-interaction/live/v9.html",
+        "unavailable_signal": "hide and clear when the component presence lease expires"
+      },
+      "worker_done": false
+    },
+    "initial_presence": {
+      "accepted": true,
+      "correlation_id": null,
+      "device_call_wall": {
+        "cpu_measured": false,
+        "elapsed_us": 25,
+        "scope": "live_controller_call"
+      },
+      "input_domain_fenced": false,
+      "native_dispatch_entered": false,
+      "operation": {
+        "cancel_requested": false,
+        "finish_requested": true,
+        "native_call_depth": 0,
+        "native_call_pending": false,
+        "phase": "finished",
+        "resource_release_uncertain": false,
+        "resources_released": true,
+        "stage": "finished",
+        "strong_native_preemption": false,
+        "terminal": true
+      },
+      "operation_ref": {
+        "agent_instance": "06fab164-b857-455b-87b1-72939d390ec3",
+        "context_generation": "19c81339-8653-40ae-a7cb-015d263a1b06",
+        "device_id": "win11-vm",
+        "execution_nonce": "a:ffb78bff-da6e-4595-bc15-c147ebc6c4df",
+        "ref_version": 1
+      },
+      "presentation_allowed": true,
+      "result_kind": "live_control",
+      "sequence": 2
+    },
+    "shot_initial_live": {
+      "width": 1280,
+      "height": 956,
+      "bytes": 111547,
+      "mean_luma": 246.68,
+      "stddev": 32.12,
+      "non_blank": true,
+      "cursor": {
+        "generation": 2,
+        "sequence": 1
+      }
+    },
+    "shot_cursor_ripple": {
+      "width": 1280,
+      "height": 956,
+      "bytes": 119780,
+      "mean_luma": 246.07,
+      "stddev": 33.45,
+      "non_blank": true,
+      "cursor": {
+        "generation": 4,
+        "sequence": 6
+      }
+    },
+    "shot_drag_trail": {
+      "width": 1280,
+      "height": 956,
+      "bytes": 116540,
+      "mean_luma": 246.29,
+      "stddev": 33.07,
+      "non_blank": true,
+      "cursor": {
+        "generation": 6,
+        "sequence": 10
+      }
+    },
+    "shot_set_text_hud": {
+      "width": 1280,
+      "height": 956,
+      "bytes": 129601,
+      "mean_luma": 237.26,
+      "stddev": 52.13,
+      "non_blank": true,
+      "cursor": {
+        "generation": 8,
+        "sequence": 14
+      }
+    },
+    "shot_keyboard_hud": {
+      "width": 1280,
+      "height": 956,
+      "bytes": 127370,
+      "mean_luma": 237.15,
+      "stddev": 52.35,
+      "non_blank": true,
+      "cursor": {
+        "generation": 8,
+        "sequence": 15
+      }
+    },
+    "shot_grounding_clean": {
+      "width": 1538,
+      "height": 1149,
+      "bytes": 118222,
+      "mean_luma": 246.96,
+      "stddev": 33.39,
+      "non_blank": true
+    },
+    "pre_complete_status": {
+      "status": "running",
+      "frames_captured": 17,
+      "frames_presented": 17,
+      "presenter_visible": true,
+      "presenter_window": "hwnd:c80378"
+    },
+    "complete_err": false,
+    "complete_elapsed_ms": 945.0,
+    "complete_status": {
+      "capture_pending": false,
+      "capture_protection": "WDA_EXCLUDEFROMCAPTURE applied on native panel; pause clears the preview",
+      "correlation_id": null,
+      "device_call_wall": {
+        "cpu_measured": false,
+        "elapsed_us": 939900,
+        "scope": "live_controller_call"
+      },
+      "expires_in_ms": 107558,
+      "follow": "successful_explicit_bind_window_only; RWI Agent windows excluded",
+      "frame_created": false,
+      "frames_captured": 17,
+      "frames_presented": 17,
+      "host_view_binding": "2fdf3ff9d69642d28f604eb07293109d",
+      "host_view_lease_ms": 1500,
+      "input_authority": false,
+      "input_domain_fenced": false,
+      "input_sent": false,
+      "last_capture_ms": 20,
+      "last_error": null,
+      "last_error_detail": null,
+      "native_call_pending": false,
+      "native_dispatch_entered": false,
+      "operation": {
+        "cancel_requested": false,
+        "finish_requested": true,
+        "native_call_depth": 0,
+        "native_call_pending": false,
+        "phase": "finished",
+        "resource_release_uncertain": false,
+        "resources_released": true,
+        "stage": "finished",
+        "strong_native_preemption": false,
+        "terminal": true
+      },
+      "operation_ref": {
+        "agent_instance": "06fab164-b857-455b-87b1-72939d390ec3",
+        "context_generation": "19c81339-8653-40ae-a7cb-015d263a1b06",
+        "device_id": "win11-vm",
+        "execution_nonce": "2b:7387c7fa-4487-4dda-9ea6-666f8e803990",
+        "ref_version": 1
+      },
+      "ownership": "this_MCP_device_context",
+      "presentation": "RWI_Agent_native_nonactivating_panel",
+      "presentation_suspended": false,
+      "presenter_failure": null,
+      "presenter_image_present": false,
+      "presenter_visible": false,
+      "presenter_window": null,
+      "requested_preview_display": {
+        "bounds": [
+          0.0,
+          0.0,
+          4096.0,
+          2228.0
+        ],
+        "built_in": true,
+        "device": "\\\\.\\DISPLAY1",
+        "id": 1,
+        "primary": true,
+        "uuid": null
+      },
+      "result_kind": "live_control",
+      "retention": "shared volatile latest PNG cache; optional native displayed image; no disk recording",
+      "session_id": "live:1",
+      "source": {
+        "additional_sources": [],
+        "capture_backend": "gdi_desktop_bitblt",
+        "captured_unix_ms": 1796305472638,
+        "image_size": [
+          1280,
+          956
+        ],
+        "title": "RWI FW03 .NET WPF DirectX App",
+        "window": {
+          "native_epoch": "8cb3fb18369a8a2cc36005f9d51fb2cea3c450baa52395ab8339aa725899648a",
+          "pid": 7896,
+          "process_created": "134407790588817723",
+          "window": "hwnd:11b03d6"
+        }
+      },
+      "source_recovery": {
+        "attempts": 0,
+        "exhausted": false,
+        "input_replay": false,
+        "max_attempts": 8,
+        "pending": false,
+        "read_only": true,
+        "retry_after_ms": null,
+        "source_reselected": false
+      },
+      "status": "stopped",
+      "stop_completion": {
+        "soft_wait_budget_ms": 1250,
+        "state": "drained",
+        "wait_elapsed_ms": 939
+      },
+      "stop_reason": "completed",
+      "user_hidden": false,
+      "worker_done": true
+    },
+    "pass": true
+  }
+}

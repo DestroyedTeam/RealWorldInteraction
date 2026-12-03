@@ -1,0 +1,126 @@
+{
+  "shell_system_dialog_on_page0": false,
+  "shell_system_dialog_z_index": null,
+  "shell_system_dim_on_page0": false,
+  "shell_system_dim_z_index": null,
+  "page0_classes": [
+    [
+      0,
+      "Worker Window",
+      "",
+      false
+    ],
+    [
+      1,
+      "ThumbnailDeviceHelperWnd",
+      "",
+      true
+    ],
+    [
+      2,
+      "ForegroundStaging",
+      "",
+      false
+    ],
+    [
+      3,
+      "IME",
+      "Default IME",
+      false
+    ],
+    [
+      4,
+      "ForegroundStaging",
+      "",
+      false
+    ],
+    [
+      5,
+      "EdgeUiInputWndClass",
+      "",
+      false
+    ],
+    [
+      6,
+      "EdgeUiInputWndClass",
+      "",
+      true
+    ],
+    [
+      7,
+      "EdgeUiInputWndClass",
+      "",
+      false
+    ]
+  ],
+  "occluding_windows": [
+    {
+      "bounds": [
+        1591,
+        651,
+        913,
+        830
+      ],
+      "capture_protected": false,
+      "class": "Shell_SystemDialog",
+      "display_affinity": "none",
+      "integrity_level": "medium",
+      "interruption_class": "protected_security_modal",
+      "overlap_bounds": [
+        1591,
+        651,
+        913,
+        830
+      ],
+      "overlap_ratio": 0.083,
+      "owned_by_target": false,
+      "pid": 17784,
+      "popup_style": true,
+      "popup_subtype": "firewall_network_alert",
+      "process_name": "PickerHost.exe",
+      "recommended_action": "escalate_to_human_and_wait",
+      "requires_human_action": true,
+      "system_modal_likely": true,
+      "target_elevated": false,
+      "title": "Windows Security",
+      "tool_window": false,
+      "topmost": true,
+      "uipi_blocked": false,
+      "window": "hwnd:f2044e"
+    },
+    {
+      "bounds": [
+        0,
+        0,
+        4096,
+        2228
+      ],
+      "capture_protected": false,
+      "class": "Shell_SystemDim",
+      "display_affinity": "none",
+      "integrity_level": "medium",
+      "interruption_class": "dismissible_os_dialog",
+      "overlap_bounds": [
+        0,
+        0,
+        4096,
+        2228
+      ],
+      "overlap_ratio": 1.0,
+      "owned_by_target": false,
+      "pid": 17784,
+      "popup_style": true,
+      "popup_subtype": "system_modal_dim_backdrop",
+      "process_name": "PickerHost.exe",
+      "recommended_action": "inspect_or_dismiss_dialog",
+      "requires_human_action": false,
+      "system_modal_likely": true,
+      "target_elevated": false,
+      "title": "",
+      "tool_window": false,
+      "topmost": true,
+      "uipi_blocked": false,
+      "window": "hwnd:1180382"
+    }
+  ]
+}

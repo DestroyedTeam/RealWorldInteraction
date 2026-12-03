@@ -1,0 +1,52 @@
+{
+  "dialog_found": true,
+  "allow_button": {
+    "actions": [
+      "UIAInvoke",
+      "UIAScrollIntoView"
+    ],
+    "enabled": true,
+    "id": "3d1e5edf00873d8507f16f860d13936e605cee90a3dbfa48397505ac5da4c431",
+    "name": "Allow",
+    "occluded": false,
+    "point": [
+      1838.0,
+      1400.0
+    ],
+    "role": "UIAButton",
+    "state_revision": "7f50a2c7de77c51628591456f74a4262fb275a5053507d3221d7f282b7a9cbe0",
+    "visible": true
+  },
+  "allow_invoke_err": false,
+  "allow_invoke_data": {
+    "deduplicated": false,
+    "details_ref": "45532084f0f043d0b0458c86ac9de311",
+    "dispatch": "returned",
+    "frame": "fe646998-7e8a-4e81-affd-9ad63560cd64",
+    "goal_verified": false,
+    "input_domain_fenced": false,
+    "operation_ref": {
+      "agent_instance": "06fab164-b857-455b-87b1-72939d390ec3",
+      "context_generation": "0a0623bf-9618-4320-9c03-c14deb45de7f",
+      "device_id": "win11-vm",
+      "execution_nonce": "5:772708b4-efdc-440e-b5d9-658c917a147e",
+      "ref_version": 1
+    },
+    "replay": "forbidden",
+    "request_id": "sp04-allow-1796305301",
+    "scope": {
+      "element": "3d1e5edf00873d8507f16f860d13936e605cee90a3dbfa48397505ac5da4c431",
+      "pid": 17784,
+      "window": "hwnd:f2044e"
+    },
+    "system_accepted": true
+  },
+  "dismissed_after_allow": true,
+  "post_identity": {
+    "desktop": "Default",
+    "guest": null,
+    "host": "windows-machine:171517b05558a370b65c0a3a8821311b43bed9ce260f5be10f324e1c3e91345a",
+    "seat": "WinSta0",
+    "session": "wts:1:logon:134344280025021165:luid:0:28262"
+  }
+}

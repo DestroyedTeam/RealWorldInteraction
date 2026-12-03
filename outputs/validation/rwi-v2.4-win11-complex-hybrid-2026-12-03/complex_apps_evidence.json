@@ -1,0 +1,315 @@
+{
+  "timestamp_utc": "2026-12-03T14:42:54Z",
+  "CX01_VSCode_Complex_IDE_Workflow": {
+    "window_found": true,
+    "onboarding_modal_dismissed": false,
+    "uia_nodes_search": 210,
+    "uia_nodes_settings": 191,
+    "search_ok": true,
+    "settings_search_found": false,
+    "find_ok": true,
+    "replace_ok": true,
+    "replace_all_ok": true,
+    "saved_disk_content": "export const TAX_RATE = 0.13;\nexport function total(n: number) { return n * (1 + TAX_RATE); }",
+    "shots": [
+      {
+        "width": 2882,
+        "height": 1801,
+        "bytes": 284672,
+        "mean_luma": 25.24,
+        "stddev": 16.21,
+        "non_blank": true
+      },
+      {
+        "width": 2882,
+        "height": 1801,
+        "bytes": 426434,
+        "mean_luma": 20.7,
+        "stddev": 20.64,
+        "non_blank": true
+      },
+      {
+        "width": 2882,
+        "height": 1801,
+        "bytes": 305244,
+        "mean_luma": 25.45,
+        "stddev": 16.66,
+        "non_blank": true
+      }
+    ],
+    "pass": true
+  },
+  "CX02_LibreOffice_Calc_Formula_Modal": {
+    "window_found": true,
+    "uia_nodes_calc": 7,
+    "name_box_found": true,
+    "formula_bar_found": true,
+    "formula_set_ok": true,
+    "format_modal_found": true,
+    "format_modal_uia_nodes": 5,
+    "ods_formula_verified_300": true,
+    "shots": [
+      {
+        "width": 4096,
+        "height": 2132,
+        "bytes": 298255,
+        "mean_luma": 249.1,
+        "stddev": 20.38,
+        "non_blank": true
+      },
+      {
+        "width": 1339,
+        "height": 916,
+        "bytes": 170299,
+        "mean_luma": 235.42,
+        "stddev": 39.15,
+        "non_blank": true
+      },
+      {
+        "width": 4096,
+        "height": 2132,
+        "bytes": 298213,
+        "mean_luma": 249.07,
+        "stddev": 20.54,
+        "non_blank": true
+      }
+    ],
+    "pass": true
+  },
+  "CX03_Win11_Explorer_WinUI3_DirectUI_Win32_Hybrid": {
+    "window_found": true,
+    "class": "CabinetWClass",
+    "uia_nodes_explorer": 110,
+    "new_folder_verified_on_disk": true,
+    "properties_32770_found": true,
+    "properties_32770_uia_nodes": 31,
+    "shots": [
+      {
+        "width": 2256,
+        "height": 1271,
+        "bytes": 196658,
+        "mean_luma": 248.8,
+        "stddev": 24.14,
+        "non_blank": true
+      },
+      {
+        "width": 725,
+        "height": 924,
+        "bytes": 94849,
+        "mean_luma": 241.56,
+        "stddev": 41.84,
+        "non_blank": true
+      }
+    ],
+    "pass": true
+  },
+  "CX04_Win11_TaskManager_WinUI3_D2D_VirtualizedGrid": {
+    "window_found": true,
+    "class": "TaskManagerWindow",
+    "target_security": {
+      "agent_integrity": "medium",
+      "agent_integrity_rid": 8192,
+      "agent_ui_access": false,
+      "process_arch": "arm64",
+      "process_name": "Taskmgr.exe",
+      "target_elevated": true,
+      "target_integrity": "high",
+      "target_integrity_rid": 12288,
+      "target_pid": 7312,
+      "uipi_blocked": true
+    },
+    "uia_nodes_from_medium_il": 1,
+    "bring_to_front_blocked_as_expected": true,
+    "bring_to_front_block_code": "stale_reference",
+    "shot": {
+      "width": 1538,
+      "height": 1169,
+      "bytes": 265109,
+      "mean_luma": 239.78,
+      "stddev": 38.21,
+      "non_blank": true
+    },
+    "pass": true
+  },
+  "CX07_TripleEngine_Hybrid_PyQt6_QML_ChromiumReact": {
+    "window_found": true,
+    "ops": {
+      "uia_nodes_grid_tab": 153,
+      "tree_click_err": false,
+      "filter_err": false,
+      "row42_click_err": false,
+      "context_menu_err": false,
+      "qmenu_found": true,
+      "uia_nodes_qml_tab": 56,
+      "qml_edit_found": true,
+      "qml_edit_err": false,
+      "uia_nodes_web_tab": 68,
+      "web_edit_found": true,
+      "web_edit_occluded": false,
+      "web_edit_set_text_err": false,
+      "web_edit_set_text_verified": false,
+      "web_edit_type_text_err": false,
+      "web_edit_type_text_code": null,
+      "modal_found": true
+    },
+    "disk_receipt": {
+      "framework": "Hybrid-TripleEngine-PyQt6+QML-D3D11+Chromium-React19",
+      "tree_selected": "BillingEngine",
+      "table_filter": "REC-042",
+      "table_selected_row": "REC-042",
+      "qml_panel": {
+        "qml_text": "QML-Hybrid-测试",
+        "qml_checked": true,
+        "qml_slider": 45
+      },
+      "webengine_panel": {
+        "note": "Chromium-React-测试",
+        "tier": "Standard",
+        "agree": true,
+        "reactVersion": "19.3.1"
+      },
+      "modal_settings": {
+        "audit_tag": "TRIPLE-ENGINE-OK",
+        "strict_audit": true
+      },
+      "context_action": true
+    },
+    "shots": [
+      {
+        "width": 2484,
+        "height": 1700,
+        "bytes": 374576,
+        "mean_luma": 245.75,
+        "stddev": 30.0,
+        "non_blank": true
+      },
+      {
+        "width": 2484,
+        "height": 1700,
+        "bytes": 277604,
+        "mean_luma": 242.63,
+        "stddev": 26.89,
+        "non_blank": true
+      },
+      {
+        "width": 2484,
+        "height": 1700,
+        "bytes": 302100,
+        "mean_luma": 244.29,
+        "stddev": 30.93,
+        "non_blank": true
+      },
+      {
+        "width": 884,
+        "height": 500,
+        "bytes": 33535,
+        "mean_luma": 238.37,
+        "stddev": 29.87,
+        "non_blank": true
+      }
+    ],
+    "pass": true
+  },
+  "CX05_NotepadPP_ARM64_Scintilla_Replace_Modal": {
+    "window_found": true,
+    "uia_nodes_npp": 57,
+    "replace_modal_found": true,
+    "replace_all_ok": true,
+    "disk_updated": true,
+    "disk_f1": "Version=2.4\nToken=LEGACY_TOKEN\nTarget=Win11-ARM64",
+    "disk_f2": "{\"app\":\"npp-arm64\",\"token\":\"RWI_NPP_ARM64_OK\"}",
+    "shots": [
+      {
+        "width": 1002,
+        "height": 689,
+        "bytes": 137440,
+        "mean_luma": 237.43,
+        "stddev": 40.21,
+        "non_blank": true
+      },
+      {
+        "width": 1237,
+        "height": 674,
+        "bytes": 91860,
+        "mean_luma": 242.37,
+        "stddev": 39.25,
+        "non_blank": true
+      },
+      {
+        "width": 1002,
+        "height": 689,
+        "bytes": 139086,
+        "mean_luma": 237.3,
+        "stddev": 40.51,
+        "non_blank": true
+      }
+    ],
+    "pass": true
+  },
+  "CX06_KeePassXC_Qt6_Cpp_Complex_Settings": {
+    "window_found": true,
+    "class": "Qt6112QWindowIcon",
+    "default_wda_capture_protected": true,
+    "default_display_affinity": "exclude_from_capture",
+    "default_interruption_subtype": "capture_protected_modal",
+    "startup_modal_dismissed": true,
+    "uia_nodes_main": 43,
+    "uia_nodes_settings": 84,
+    "uia_nodes_security": 73,
+    "security_nav_ok": true,
+    "shots": [
+      {
+        "width": 1604,
+        "height": 1260,
+        "bytes": 132727,
+        "mean_luma": 235.84,
+        "stddev": 24.41,
+        "non_blank": true
+      },
+      {
+        "width": 1604,
+        "height": 1260,
+        "bytes": 223394,
+        "mean_luma": 235.94,
+        "stddev": 36.8,
+        "non_blank": true
+      },
+      {
+        "width": 1604,
+        "height": 1260,
+        "bytes": 196939,
+        "mean_luma": 235.34,
+        "stddev": 39.44,
+        "non_blank": true
+      }
+    ],
+    "pass": true
+  },
+  "CX08_Win11_Settings_CrossProcess_UWP_WinUI3": {
+    "window_found": true,
+    "class": "ApplicationFrameWindow",
+    "uia_nodes_about": 118,
+    "uia_nodes_system": 103,
+    "search_ok": true,
+    "nav_ok": true,
+    "shots": [
+      {
+        "width": 4096,
+        "height": 2132,
+        "bytes": 835508,
+        "mean_luma": 243.11,
+        "stddev": 20.1,
+        "non_blank": true
+      },
+      {
+        "width": 4096,
+        "height": 2132,
+        "bytes": 851477,
+        "mean_luma": 243.08,
+        "stddev": 20.17,
+        "non_blank": true
+      }
+    ],
+    "pass": true
+  }
+}
