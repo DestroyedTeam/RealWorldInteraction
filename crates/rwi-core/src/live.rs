@@ -49,6 +49,20 @@ pub trait LiveController: Send + Sync {
 /// without recreating the panel or crossing device/session boundaries.
 pub struct LiveSourceHandle(pub Box<dyn std::any::Any + Send>);
 
+/// Verified PNG frame pushed by the platform-neutral MCP adapter from a headless
+/// remote/VM device producer onto the operator host's native Companion Live panel.
+#[derive(Clone, Debug)]
+pub struct RemoteCompanionFrame {
+    pub source_device: String,
+    pub title: String,
+    pub image_size: [u32; 2],
+    pub png: Vec<u8>,
+    pub app_icon_id: Option<String>,
+    pub app_icon_label: Option<String>,
+    pub app_icon_png: Option<Vec<u8>>,
+    pub options: LiveOptions,
+}
+
 pub type LiveControllers =
     std::collections::BTreeMap<String, Result<std::sync::Arc<dyn LiveController>>>;
 
@@ -127,12 +141,6 @@ fn duration() -> u64 {
 }
 impl LiveOptions {
     pub fn validate(&self) -> Result<()> {
-        if self.companion && self.host_image_only {
-            return Err(fault(
-                "invalid_live_presentation",
-                "Companion Live uses the native presenter, not Host image-only mode.",
-            ));
-        }
         if self.host_image_only {
             if self.host_view_id.is_none() || self.display.is_some() {
                 return Err(fault(
@@ -238,10 +246,10 @@ impl Engine {
         mut options: LiveOptions,
     ) -> Result<serde_json::Value> {
         operation::checkpoint("companion_live_sync")?;
-        if options.host_image_only || options.host_view_id.is_some() {
+        if !options.host_image_only && options.host_view_id.is_some() {
             return Err(fault(
                 "invalid_live_presentation",
-                "Companion Live cannot use Host image-only or Host view bindings.",
+                "Companion Live native presentation cannot carry a Host view binding.",
             ));
         }
         options.companion = true;
@@ -268,6 +276,32 @@ impl Engine {
         let source = self.backend(source_target)?.export_live_source()?;
         self.backend(owner_target)?
             .companion_live_sync(source, options)
+    }
+
+    /// Present a headless remote device's verified PNG frame on the operator host's
+    /// single context-owned Companion Live panel.
+    pub fn companion_live_present_remote(
+        &mut self,
+        owner_target: &str,
+        mut frame: RemoteCompanionFrame,
+    ) -> Result<serde_json::Value> {
+        operation::checkpoint("companion_live_present_remote")?;
+        if self
+            .targets
+            .get(owner_target)
+            .is_some_and(|t| t.parent.is_some())
+        {
+            return Err(fault(
+                "companion_owner_root_required",
+                "Companion Live must be owned by the context root target.",
+            ));
+        }
+        frame.options.companion = true;
+        frame.options.host_image_only = false;
+        frame.options.host_view_id = None;
+        frame.options.validate()?;
+        self.backend(owner_target)?
+            .companion_live_present_remote(frame)
     }
 }
 
@@ -423,15 +457,26 @@ mod host_image_mode_tests {
         assert_eq!(s["additionalProperties"], false);
     }
     #[test]
-    fn companion_live_options_allow_default_display_and_reject_host_image_mode() {
+    fn companion_live_options_allow_default_display_and_headless_remote_producer() {
         let ok: LiveOptions = serde_json::from_value(json!({"companion":true})).unwrap();
         ok.validate().unwrap();
         assert!(ok.display.is_none());
-        let bad: LiveOptions = serde_json::from_value(
+        let headless: LiveOptions = serde_json::from_value(
             json!({"companion":true,"host_image_only":true,"host_view_id":"a".repeat(32)}),
         )
         .unwrap();
-        assert!(bad.validate().is_err());
+        headless.validate().unwrap();
+        let bad_no_view: LiveOptions =
+            serde_json::from_value(json!({"companion":true,"host_image_only":true})).unwrap();
+        assert!(bad_no_view.validate().is_err());
+        let bad_with_display: LiveOptions = serde_json::from_value(json!({
+            "companion": true,
+            "host_image_only": true,
+            "host_view_id": "a".repeat(32),
+            "display": {"id": 1}
+        }))
+        .unwrap();
+        assert!(bad_with_display.validate().is_err());
         let normal: LiveOptions = serde_json::from_value(json!({"display":{"id":1}})).unwrap();
         assert!(
             serde_json::to_value(normal)

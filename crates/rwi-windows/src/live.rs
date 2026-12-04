@@ -478,7 +478,9 @@ impl Session {
                 "At most four active or draining preview sessions; stop an existing preview.",
             ));
         }
-        if options.companion && companion::slot_occupied(&registry, display.as_ref().map(|d| d.id))
+        if options.companion
+            && !options.host_image_only
+            && companion::slot_occupied(&registry, display.as_ref().map(|d| d.id))
         {
             return Err(fault(
                 "companion_live_slot_occupied",

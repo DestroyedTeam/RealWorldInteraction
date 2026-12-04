@@ -12,7 +12,8 @@ pub(super) fn slot_occupied(
                 .lock()
                 .map(|mut state| {
                     state.expire();
-                    state.options.companion
+                    !state.options.host_image_only
+                        && state.options.companion
                         && state.mode != Mode::Stopped
                         && state.display.as_ref().map(|d| d.id) == display_id
                 })
@@ -57,7 +58,10 @@ impl Session {
                 ));
             }
             s.deadline = Instant::now() + Duration::from_millis(duration_ms);
-            let same_window = s.source.pid == source.pid && s.source.window == source.window;
+            let same_window = !s.remote_feed
+                && s.source
+                    .as_ref()
+                    .is_some_and(|cur| cur.pid == source.pid && cur.window == source.window);
             if same_window {
                 if s.mode == Mode::Completing {
                     s.mode = Mode::Running;
@@ -66,7 +70,9 @@ impl Session {
                     switched = true;
                 }
             } else {
-                s.source = Arc::new(source);
+                s.source = Some(Arc::new(source));
+                s.remote_feed = false;
+                s.remote_app_icon = None;
                 s.additional_sources.clear();
                 s.options.additional_windows.clear();
                 s.metadata = Value::Null;
@@ -120,7 +126,7 @@ mod tests {
             let mut src = NativeMac::fixture_for_live();
             src.pid = pid;
             src.window = window;
-            s.source = Arc::new(src);
+            s.source = Some(Arc::new(src));
         }
         session
     }
@@ -188,8 +194,8 @@ mod tests {
         {
             let s = session.shared.state.lock().unwrap();
             assert!(s.generation > before_gen);
-            assert_eq!(s.source.pid, 200);
-            assert_eq!(s.source.window, 20);
+            assert_eq!(s.source.as_ref().unwrap().pid, 200);
+            assert_eq!(s.source.as_ref().unwrap().window, 20);
             assert!(s.latest.is_none());
             assert!(s.completing_frame.is_none());
             assert_eq!(s.mode, Mode::Running);

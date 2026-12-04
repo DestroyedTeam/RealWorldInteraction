@@ -44,6 +44,10 @@ pub struct CompanionLiveConfig {
     pub max_edge: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interval_ms: Option<u64>,
+    /// Optional explicit operator-host device_id that presents Companion Live panels
+    /// for remote/VM devices. When omitted, defaults to the local loopback paired device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presenter_device_id: Option<String>,
 }
 impl Default for CompanionLiveConfig {
     fn default() -> Self {
@@ -53,6 +57,7 @@ impl Default for CompanionLiveConfig {
             display_id: None,
             max_edge: None,
             interval_ms: None,
+            presenter_device_id: None,
         }
     }
 }
@@ -77,6 +82,11 @@ impl CompanionLiveConfig {
             .is_some_and(|interval| !(250..=2000).contains(&interval))
         {
             return Err(invalid("invalid_companion_live_interval_ms"));
+        }
+        if let Some(id) = &self.presenter_device_id
+            && !valid_id(id)
+        {
+            return Err(invalid("invalid_companion_live_presenter_device_id"));
         }
         Ok(())
     }

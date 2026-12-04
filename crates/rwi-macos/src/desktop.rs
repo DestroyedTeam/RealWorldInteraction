@@ -261,6 +261,21 @@ impl NativeMacDesktop {
         self.live = Some(session);
         Ok(status)
     }
+    fn companion_live_present_remote_impl(
+        &mut self,
+        frame: rwi_core::RemoteCompanionFrame,
+    ) -> Result<Value> {
+        self.check_identity()?;
+        if let Some(live) = &self.live
+            && let Ok(status) = live.present_remote_companion(&self.identity, &frame)?
+        {
+            return Ok(status);
+        }
+        let session = crate::live::Session::start_remote_companion(self.identity.clone(), frame)?;
+        let status = session.status();
+        self.live = Some(session);
+        Ok(status)
+    }
     /// Read-only bounded settle after exactly one AXPosition mutation. A
     /// timeout reports unconfirmed placement rather than replaying the move.
     fn settle_window_placement(

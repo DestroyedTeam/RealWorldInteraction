@@ -43,6 +43,7 @@ struct Connection {
     targets: Value,
 }
 struct Route {
+    is_local: bool,
     client: Result<Client, String>,
     context: tokio::sync::Mutex<Option<Connection>>,
 }
@@ -76,6 +77,7 @@ impl Gateway {
                 companion_cfg = profile.companion_live;
                 for d in profile.devices {
                     let id = d.device_id.clone();
+                    let is_local = d.endpoint.ip().is_loopback();
                     let client = d
                         .identity
                         .load()
@@ -84,6 +86,7 @@ impl Gateway {
                     routes.insert(
                         id,
                         Arc::new(Route {
+                            is_local,
                             client,
                             context: tokio::sync::Mutex::new(None),
                         }),

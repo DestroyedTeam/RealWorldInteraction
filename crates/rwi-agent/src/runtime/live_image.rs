@@ -49,6 +49,13 @@ fn image_result(reply: LiveImageReply, query: &LiveImageQuery) -> rwi_core::Resu
     result.data["state"] = json!("ready");
     result.data["image_size"] = json!(image.image_size);
     result.data["captured_unix_ms"] = json!(image.captured_unix_ms);
+    if let Some(title) = image
+        .details
+        .get("title")
+        .and_then(serde_json::Value::as_str)
+    {
+        result.data["title"] = json!(title);
+    }
     result.data["png_sha256"] = json!(rwi_core::digest(png));
     result.data["png_bytes"] = json!(png.len());
     if let Some(icon_meta) = image.details.get("app_icon")

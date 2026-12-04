@@ -12,7 +12,8 @@ pub(super) fn slot_occupied(
                 .lock()
                 .map(|mut state| {
                     state.expire();
-                    state.options.companion
+                    !state.options.host_image_only
+                        && state.options.companion
                         && state.mode != Mode::Stopped
                         && state.display.as_ref().map(|d| d.id) == display_id
                 })
@@ -26,7 +27,7 @@ impl Session {
     pub(crate) fn follow_companion(
         &self,
         source: Arc<dyn SourceCapture>,
-        duration_ms: u64,
+        options: &LiveOptions,
     ) -> Result<std::result::Result<Value, Arc<dyn SourceCapture>>> {
         if source.pid() == std::process::id() {
             return Err(fault(
@@ -57,7 +58,13 @@ impl Session {
                     "A manual Live preview is already active on this target.",
                 ));
             }
-            s.deadline = Instant::now() + Duration::from_millis(duration_ms);
+            if s.options.host_image_only != options.host_image_only
+                || s.options.host_view_id != options.host_view_id
+            {
+                s.stop("mode_switched");
+                return Ok(Err(source));
+            }
+            s.deadline = Instant::now() + Duration::from_millis(options.duration_ms);
             let same_window = s.source.pid() == source.pid()
                 && !source.window_id().is_empty()
                 && s.source.window_id() == source.window_id();
@@ -115,6 +122,7 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rwi_core::LiveController;
 
     struct MockSource {
         pid: u32,
@@ -180,7 +188,14 @@ mod tests {
             pid: 4001,
             wid: "hwnd:100".into(),
         });
-        first.follow_companion(same, 240_000).unwrap().ok().unwrap();
+        let mut follow_opts: LiveOptions =
+            serde_json::from_value(json!({"display":{"id":91},"duration_ms":240_000})).unwrap();
+        follow_opts.companion = true;
+        first
+            .follow_companion(same, &follow_opts)
+            .unwrap()
+            .ok()
+            .unwrap();
         assert_eq!(first.shared.state.lock().unwrap().generation, before_gen);
 
         let other = Arc::new(MockSource {
@@ -188,7 +203,7 @@ mod tests {
             wid: "hwnd:200".into(),
         });
         first
-            .follow_companion(other, 240_000)
+            .follow_companion(other, &follow_opts)
             .unwrap()
             .ok()
             .unwrap();
@@ -198,7 +213,63 @@ mod tests {
         // Stopping companion via control_companion works and frees the slot.
         let stopped = first.control_companion_value(LiveAction::Stop);
         assert_eq!(stopped["status"], "stopped");
+        let _ = manual.control_value(LiveAction::Stop);
         drop(first);
         drop(manual);
+
+        // Headless remote companion mode creates no native panel and does not occupy display slots.
+        let view_id = "b".repeat(32);
+        let opts: LiveOptions = serde_json::from_value(json!({
+            "companion": true,
+            "host_image_only": true,
+            "host_view_id": view_id,
+            "duration_ms": 60_000
+        }))
+        .unwrap();
+        opts.validate().unwrap();
+        let headless = Session::start_with(
+            Arc::new(MockSource {
+                pid: 5001,
+                wid: "hwnd:501".into(),
+            }),
+            opts.clone(),
+            None,
+            Box::new(NoopPresenter),
+        )
+        .unwrap();
+        let st = headless.status();
+        assert_eq!(st["presenter_visible"], false);
+        assert!(st["presenter_window"].is_null());
+        assert_eq!(st["presentation"], HOST_DESCRIPTION);
+
+        // Headless companion does not block another display-bound companion.
+        let second_native = start_test(true, 92, 5002, "hwnd:502").unwrap();
+        let view_res = headless
+            .view_update(rwi_core::LiveViewUpdate {
+                view_id: "b".repeat(32),
+                sequence: 1,
+                visible: true,
+            })
+            .unwrap();
+        assert_eq!(view_res["presentation_allowed"], true);
+
+        // Hot-swapping source in headless mode keeps the same session and host_view gate.
+        let other = Arc::new(MockSource {
+            pid: 5003,
+            wid: "hwnd:503".into(),
+        });
+        headless
+            .follow_companion(other, &opts)
+            .unwrap()
+            .ok()
+            .unwrap();
+        assert_eq!(headless.shared.state.lock().unwrap().source.pid(), 5003);
+        assert!(headless.shared.state.lock().unwrap().presentation_allowed());
+
+        let stopped = headless.control_companion_value(LiveAction::Stop);
+        assert_eq!(stopped["status"], "stopped");
+        let _ = second_native.control_companion_value(LiveAction::Stop);
+        drop(headless);
+        drop(second_native);
     }
 }

@@ -238,6 +238,17 @@ pub trait Backend: Send {
             "Companion Live sync is not implemented on this backend.",
         ))
     }
+    /// Present a remote device's verified PNG frame on the operator host's native
+    /// Companion Live panel without creating a panel on the remote device.
+    fn companion_live_present_remote(
+        &mut self,
+        _frame: crate::RemoteCompanionFrame,
+    ) -> Result<serde_json::Value> {
+        Err(fault(
+            "capability_unavailable",
+            "Remote companion Live presentation is not implemented on this backend.",
+        ))
+    }
     fn observe_region(&mut self, _region: [u32; 4]) -> Result<Scene> {
         Err(fault(
             "capability_unavailable",

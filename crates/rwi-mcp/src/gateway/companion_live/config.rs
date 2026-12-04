@@ -13,6 +13,7 @@ pub(super) struct EffectiveConfig {
     pub(super) display_id: Option<u32>,
     pub(super) max_edge: Option<u32>,
     pub(super) interval_ms: Option<u64>,
+    pub(super) presenter_device_id: Option<String>,
 }
 
 impl Default for EffectiveConfig {
@@ -24,6 +25,7 @@ impl Default for EffectiveConfig {
             display_id: None,
             max_edge: None,
             interval_ms: None,
+            presenter_device_id: None,
         }
     }
 }
@@ -45,6 +47,19 @@ impl EffectiveConfig {
             opts.insert("interval_ms".into(), json!(interval_ms));
         }
         Value::Object(opts)
+    }
+
+    pub(super) fn build_headless_options(&self, host_view_id: &str) -> Value {
+        let idle_ms = u64::try_from(self.idle_complete.as_millis()).unwrap_or(120_000);
+        let duration_ms = idle_ms.saturating_mul(2).clamp(60_000, 600_000);
+        json!({
+            "companion": true,
+            "host_image_only": true,
+            "host_view_id": host_view_id,
+            "max_edge": self.max_edge.unwrap_or(720).clamp(64, 1280),
+            "interval_ms": self.interval_ms.unwrap_or(400).clamp(250, 2000),
+            "duration_ms": duration_ms,
+        })
     }
 }
 
@@ -96,6 +111,7 @@ pub(super) fn resolve_config_with(
         cfg.display_id = p.display_id;
         cfg.max_edge = p.max_edge;
         cfg.interval_ms = p.interval_ms;
+        cfg.presenter_device_id = p.presenter_device_id.clone();
     }
     if let Some(override_val) = get("RWI_COMPANION_LIVE") {
         if env_falsy(&override_val) {

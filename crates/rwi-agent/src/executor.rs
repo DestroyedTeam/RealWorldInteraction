@@ -56,6 +56,17 @@ impl Executor {
         self.publish_live_controls();
         value(result?)
     }
+    pub fn companion_live_present_remote(
+        &mut self,
+        owner_target: &str,
+        frame: rwi_core::RemoteCompanionFrame,
+    ) -> Result<DeviceResult> {
+        let result = self
+            .engine
+            .companion_live_present_remote(owner_target, frame);
+        self.publish_live_controls();
+        value(result?)
+    }
     pub fn invoke(&mut self, tool: &str, args: Value) -> Result<DeviceResult> {
         macro_rules! args {
             ($t:ty) => {

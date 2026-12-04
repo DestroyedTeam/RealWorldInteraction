@@ -1,6 +1,7 @@
 //! Session-scoped automatic Companion Live ("如影随形") controller inside the
 //! platform-neutral MCP gateway. Zero OS FFI; never advertised in tools/list.
 mod config;
+mod relay;
 use super::*;
 use config::{
     EffectiveConfig, counts_as_activity, extract_op_target, is_window_op, push_mru,
@@ -34,6 +35,7 @@ struct Inner {
     closed: bool,
     in_flight: usize,
     devices: BTreeMap<String, DeviceState>,
+    relay: Option<relay::ActiveRelay>,
 }
 
 pub(super) struct Controller {
@@ -59,6 +61,7 @@ impl Controller {
                 display_id: None,
                 max_edge: None,
                 interval_ms: None,
+                presenter_device_id: None,
             },
             inner: Mutex::new(Inner::default()),
         }
@@ -92,6 +95,9 @@ impl Controller {
     pub(super) fn shutdown(&self) {
         if let Ok(mut inner) = self.inner.lock() {
             inner.closed = true;
+            if let Some(relay) = inner.relay.take() {
+                relay.task.abort();
+            }
             for dev in inner.devices.values_mut() {
                 dev.idle_epoch = dev.idle_epoch.wrapping_add(1);
                 if let Some(handle) = dev.idle_task.take() {
@@ -164,36 +170,8 @@ impl Gateway {
         arguments: Value,
         timeout: Duration,
     ) -> DeviceResult {
-        if *self.shutdown.borrow() {
-            return DeviceResult::error("host_disconnected", "Host disconnected.");
-        }
-        let Some(route) = self.routes.get(device_id) else {
-            return DeviceResult::error("device_unknown", "Device not paired.");
-        };
-        let token = match tokio::time::timeout(timeout, route.context.lock()).await {
-            Ok(guard) => guard.as_ref().map(|c| c.token.clone()),
-            Err(_) => return DeviceResult::error("context_busy", "Context lock timeout."),
-        };
-        let Some(token) = token else {
-            return DeviceResult::error("context_unknown", "No open context.");
-        };
-        match tokio::time::timeout(
-            timeout,
-            self.request(
-                device_id,
-                Some(token),
-                Call::Cached {
-                    tool: AGENT_METHOD.into(),
-                    arguments,
-                },
-            ),
-        )
-        .await
-        {
-            Ok(Ok(reply)) => reply.result,
-            Ok(Err(e)) => e,
-            Err(_) => DeviceResult::error("companion_live_timeout", "Companion Live timed out."),
-        }
+        self.send_cached_rpc(device_id, AGENT_METHOD, arguments, timeout)
+            .await
     }
 
     async fn companion_idle_fire(&self, device_id: &str, epoch: u64) {
@@ -219,13 +197,24 @@ impl Gateway {
             dev.idle_task = None;
             owner
         };
-        let _ = self
-            .send_companion_live(
-                device_id,
-                json!({"action": "complete", "owner_target": owner_target}),
-                CONTROL_TIMEOUT,
-            )
-            .await;
+        let is_relayed = self
+            .companion_live
+            .inner
+            .lock()
+            .ok()
+            .and_then(|i| i.relay.as_ref().map(|r| r.source_device == device_id))
+            .unwrap_or(false);
+        if is_relayed {
+            self.stop_active_remote_relay(true, true).await;
+        } else {
+            let _ = self
+                .send_companion_live(
+                    device_id,
+                    json!({"action": "complete", "owner_target": owner_target}),
+                    CONTROL_TIMEOUT,
+                )
+                .await;
+        }
     }
 
     pub(super) async fn yield_companion_for_manual_live(&self, target: &str) {
@@ -255,6 +244,20 @@ impl Gateway {
             dev.last_sync_at = None;
             owner
         };
+        let is_relayed = self
+            .companion_live
+            .inner
+            .lock()
+            .ok()
+            .and_then(|i| {
+                i.relay
+                    .as_ref()
+                    .map(|r| r.source_device == device_id || r.presenter_device == device_id)
+            })
+            .unwrap_or(false);
+        if is_relayed {
+            self.stop_active_remote_relay(true, false).await;
+        }
         if let Some(owner_target) = stop_owner {
             let _ = self
                 .send_companion_live(
@@ -340,6 +343,12 @@ impl Gateway {
             rwi_core::LiveAction::Status => "status",
             rwi_core::LiveAction::Start => return None,
         };
+        if let Some(relayed) = self
+            .intercept_relayed_control(&device_id, action, action_name)
+            .await
+        {
+            return Some(relayed);
+        }
         let reply = self
             .send_companion_live(
                 &device_id,
@@ -518,14 +527,25 @@ impl Gateway {
             Action::Complete { owner } => {
                 let gw = self.clone();
                 let dev_id = device_id.to_owned();
+                let is_relayed = self
+                    .companion_live
+                    .inner
+                    .lock()
+                    .ok()
+                    .and_then(|i| i.relay.as_ref().map(|r| r.source_device == dev_id))
+                    .unwrap_or(false);
                 tokio::spawn(async move {
-                    let _ = gw
-                        .send_companion_live(
-                            &dev_id,
-                            json!({"action": "complete", "owner_target": owner}),
-                            CONTROL_TIMEOUT,
-                        )
-                        .await;
+                    if is_relayed {
+                        gw.stop_active_remote_relay(true, true).await;
+                    } else {
+                        let _ = gw
+                            .send_companion_live(
+                                &dev_id,
+                                json!({"action": "complete", "owner_target": owner}),
+                                CONTROL_TIMEOUT,
+                            )
+                            .await;
+                    }
                 });
             }
             Action::Follow { owner, next } => {
@@ -535,6 +555,16 @@ impl Gateway {
     }
 
     async fn companion_sync_now(&self, device_id: &str, owner_target: &str, source_target: &str) {
+        let Some(presenter_id) = self.companion_presenter_device() else {
+            return;
+        };
+        if presenter_id != device_id {
+            self.companion_sync_remote(device_id, owner_target, source_target, &presenter_id)
+                .await;
+            return;
+        }
+        // Switching back to the Operator Host device itself stops any remote relay first.
+        self.stop_active_remote_relay(true, false).await;
         let options = self.companion_live.config.build_options();
         let reply = self
             .send_companion_live(
@@ -548,44 +578,17 @@ impl Gateway {
                 SYNC_TIMEOUT,
             )
             .await;
-        let Ok(mut inner) = self.companion_live.inner.lock() else {
-            return;
-        };
-        let dev = inner.devices.entry(device_id.to_owned()).or_default();
         if !reply.is_error {
-            dev.live_active = true;
-            dev.current_source = Some(source_target.to_owned());
-            dev.last_sync_at = Some(Instant::now());
-            dev.suppressed_until = None;
+            if let Ok(mut inner) = self.companion_live.inner.lock() {
+                let dev = inner.devices.entry(device_id.to_owned()).or_default();
+                dev.live_active = true;
+                dev.current_source = Some(source_target.to_owned());
+                dev.last_sync_at = Some(Instant::now());
+                dev.suppressed_until = None;
+            }
             return;
         }
-        match reply.data["code"].as_str() {
-            Some("companion_live_slot_occupied") => {
-                dev.live_active = false;
-                dev.current_source = None;
-                dev.suppressed_until = Some(Instant::now() + SLOT_BACKOFF);
-            }
-            Some("companion_live_user_dismissed") => {
-                dev.user_dismissed = true;
-                dev.live_active = false;
-                dev.current_source = None;
-            }
-            Some("manual_live_active") => {
-                dev.manual_live = true;
-                dev.live_active = false;
-                dev.current_source = None;
-            }
-            Some(
-                "capability_unavailable"
-                | "cached_read_not_supported"
-                | "screen_capture_permission_missing"
-                | "live_presenter_unavailable",
-            ) => {
-                dev.live_active = false;
-                dev.suppressed_until = Some(Instant::now() + UNSUPPORTED_BACKOFF);
-            }
-            _ => {}
-        }
+        self.record_companion_sync_error(device_id, &reply);
     }
 }
 

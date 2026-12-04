@@ -557,6 +557,12 @@ impl Backend for NativeMacDesktop {
     ) -> Result<Value> {
         self.companion_live_sync_impl(source, options)
     }
+    fn companion_live_present_remote(
+        &mut self,
+        frame: rwi_core::RemoteCompanionFrame,
+    ) -> Result<Value> {
+        self.companion_live_present_remote_impl(frame)
+    }
     fn revalidate(&mut self, r: &Resolved) -> Result<Scene> {
         self.selected()?.revalidate(r)
     }

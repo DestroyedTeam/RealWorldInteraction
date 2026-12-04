@@ -4,6 +4,7 @@ pub(crate) mod hud_render;
 mod image;
 mod presentation_mode;
 mod presenter;
+mod remote_companion;
 mod stop_drain;
 mod view_gate;
 mod worker;
@@ -50,7 +51,9 @@ enum Mode {
     Stopped,
 }
 struct State {
-    source: Arc<NativeMac>,
+    source: Option<Arc<NativeMac>>,
+    remote_feed: bool,
+    remote_app_icon: Option<(String, String, Vec<u8>)>,
     additional_sources: Vec<Arc<NativeMac>>,
     generation: u64,
     mode: Mode,
@@ -272,7 +275,9 @@ impl Session {
                 "At most four active or draining preview sessions; stop an existing preview.",
             ));
         }
-        if options.companion && companion::slot_occupied(&registry, display.as_ref().map(|d| d.id))
+        if options.companion
+            && !options.host_image_only
+            && companion::slot_occupied(&registry, display.as_ref().map(|d| d.id))
         {
             return Err(fault(
                 "companion_live_slot_occupied",
@@ -283,7 +288,9 @@ impl Session {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 host_view: options.host_view_id.clone().map(ViewGate::new),
-                source: Arc::new(source),
+                source: Some(Arc::new(source)),
+                remote_feed: false,
+                remote_app_icon: None,
                 additional_sources,
                 generation: 1,
                 mode: Mode::Running,
@@ -349,7 +356,9 @@ impl Session {
         if let Ok(mut s) = self.shared.state.lock() {
             s.expire();
             if s.mode != Mode::Stopped {
-                s.source = Arc::new(source);
+                s.source = Some(Arc::new(source));
+                s.remote_feed = false;
+                s.remote_app_icon = None;
                 // Additional sources belong to the explicitly started root,
                 // not a process name. A later root rebind must not keep them.
                 s.additional_sources.clear();

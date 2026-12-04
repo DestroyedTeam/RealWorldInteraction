@@ -89,6 +89,12 @@ impl Backend for Observed {
     ) -> Result<serde_json::Value> {
         self.inner.companion_live_sync(source, options)
     }
+    fn companion_live_present_remote(
+        &mut self,
+        frame: rwi_core::RemoteCompanionFrame,
+    ) -> Result<serde_json::Value> {
+        self.inner.companion_live_present_remote(frame)
+    }
     fn observe_region(&mut self, r: [u32; 4]) -> Result<Scene> {
         self.inner.observe_region(r)
     }

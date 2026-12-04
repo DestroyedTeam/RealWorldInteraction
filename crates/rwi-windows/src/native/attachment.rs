@@ -245,8 +245,7 @@ impl NativeWindows {
             )
         })?;
         if let Some(existing) = &self.live
-            && let Ok(status) =
-                existing.follow_companion(Arc::new(source.clone()), options.duration_ms)?
+            && let Ok(status) = existing.follow_companion(Arc::new(source.clone()), &options)?
         {
             return Ok(status);
         }
