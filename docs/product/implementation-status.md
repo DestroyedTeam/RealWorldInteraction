@@ -1,3 +1,18 @@
+<!-- RWI_SESSION_COMPANION_LIVE_2026_12_04 -->
+## [macOS 已部署并实机全通 · Win11 已完成跨目标编译待真机验收] 跨 Harness 会话级自动随行 Live View（Companion Live，2026-12-04，branch `feat/rwi-session-companion-live`，commit `da7d260`）
+
+- **用户核准设计与架构遵守**：100% 纯 Rust 双端实现（严守 ADR 0002：`rwi-mcp` 保持平台无关零 OS FFI，设备端 `rwi-agent` 持有原生 Live 调度与反堆叠槽位守卫；`computer.companion_live` 为私有内部 RPC，不进入 `tools/list`，零 LLM Token 开销；离线单测默认关闭确保既有测试确定性）。
+- **核心能力与防堆叠/防打扰护栏**：
+  1. **主会话 1 面板自动随行（零模型提示词依赖）**：在 `AdapterProfile.companion_live`（生产默认 `enabled: true, idle_complete_ms: 120000`）开启后，普通对话在首次 `attach_window`/`bind_window` 或目标窗口操作时自动在主屏拉起浮动 Live 面板；`computer.targets`/`discover` 绝不误弹。单会话锚定不可拆卸的 Context Root Target，跨多个 `attach_window` 窗口（如 Calculator → Podman Desktop）在**同一 `session_id` 上原位热切换**，同窗口连续点击/快照 30s 内零额外 RPC 且不闪烁清帧。
+  2. **自动 `✓ RWI DONE` 收位与唤醒**：① 最后一个活动窗口 `detach_window` 立即异步播放 900ms 翠绿 `✓ RWI DONE` 完成态收位（非最后窗口则自动切回剩余窗口）；② 无 RWI 工具调用空闲 **120 秒（2 分钟）**自动收位（任意工具在途期间严格暂停倒计时）；③ 同会话后续再次操作窗口自动无缝唤醒；④ 若用户手动点击面板 `✕` 关闭或调用 `computer.live(hide/stop)`，当前会话不再反复弹回；若显式调用 `show_native_live`/`show_live`，自动礼让退出绝不叠出双面板。
+  3. **子会话双层强隔离（绝不绑定父会话、绝不叠窗）**：第一层 `rwi-mcp` 识别 `T3CODE_THREAD_ID`（含 `delegated-task`/`subagent`）、`CODEX_SUBAGENT`/`CLAUDE_CODE_SUBAGENT`/`ANTIGRAVITY_SUBAGENT`/`RWI_SUBAGENT` 或 `RWI_COMPANION_LIVE=off` 直接抑制；第二层双端设备代理全局 `SESSIONS` 强制**每块屏幕同时最多 1 个 `companion` 面板**，即使未知 Harness 启动无标识子会话亦返回 `companion_live_slot_occupied` 静默退避（零报错、零叠窗），不影响手动 `show_native_live` 4 槽位上限。
+- **6/6 双端离线门禁（`da7d260`）**：`cargo fmt --all -- --check` PASS、`tools/check_architecture.py` `0` 违规、macOS 与 Windows ARM64（`cargo xwin clippy --target aarch64-pc-windows-msvc`）`clippy -D warnings` 均 `0` 告警、`cargo test --workspace --locked --offline` **`1,667 passed, 0 failed, 11 ignored`**（49 suites）、`node --test crates/rwi-mcp/tests/live_ui.test.mjs` **`68/68 passed`**。
+- **macOS 生产部署与真机验收（PASS · 仅排除微信）**：
+  - 已部署 `rwi-mcp`（SHA-256 `aee979c2...`）、launchd 托管签名 `RWI Agent.app`（SHA-256 `bc09d5cb...`，证书 `24B346A9...`，**4/4 macOS 27.3 TCC 完整**），并在 `~/Library/Application Support/RealWorldInteraction/client-v1/profile.json` 启用 `companion_live: { enabled: true, idle_complete_ms: 120000 }`。
+  - **8/8 确定性真机实测 PASS**：Layer-1 `delegated-task` 抑制（0 面板）→ `targets/discover`（4/4 TCC + 0 面板）→ 零 Live 调用 `attach_window(Calculator)` 自动拉起 `session_id: live:4`（`on_screen: true`、`frames_captured: 3`）→ Layer-2 无标识并发子会话 0 报错且 `panels=1` 零叠窗 → 切换 `Podman Desktop` 保持同一 `live:4` 单面板自适应比例 → `detach(Calculator)` 保持 Podman 在播 → `detach(Podman)` 250ms 播 `✓ RWI DONE`、1.5s 后 `stop_reason: completed` 彻底清零（`panels=0`）→ 同会话再次 `attach(Calculator)` 自动唤醒 `live:5`。
+  - **真实空闲自动收位与唤醒实测 PASS**：使用 5s 临时配置零 `detach_window` 实测 `T+1.5s (panels=1)` → `T+7.3s 空闲收位完成 (panels=0)` → 后续 `computer.snapshot` 自动唤醒 `(panels=1)`。
+- **Win11 协同同步**：代码已完整实现并过 Windows ARM64 交叉 Clippy 与单元测试，已开 PR 并派发至 Win11 线程执行 `win11-vm` ARM64 生产构建部署与实机闭环验收。
+
 <!-- RWI_BACKLOG_P2_P3_APP_ICON_2026_12_03 -->
 ## [双端已落地并实机全通 · Codex 对话流每步图标已实拍验收] 目标应用原生图标极速缩略图提取与跨 Harness 呈现（P2/P3 UI/UX，2026-12-03/04，commits `5033d67` / `1e83d7f` / `codex/toolSurface`）
 
