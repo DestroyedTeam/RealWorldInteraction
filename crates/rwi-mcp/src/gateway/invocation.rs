@@ -344,6 +344,7 @@ mod tests {
                 identity: IdentityPaths::in_profile(&root.join("trust/model")),
                 agent_pin: pairing.agent.certificate_sha256,
             }],
+            companion_live: None,
         }));
         let opened = g
             .request("device", None, Call::OpenContext)
@@ -475,6 +476,7 @@ mod tests {
                 identity: IdentityPaths::in_profile(&root.join("trust/model")),
                 agent_pin: pairing.agent.certificate_sha256,
             }],
+            companion_live: None,
         }));
         let opened = g
             .request("device", None, Call::OpenContext)
@@ -569,6 +571,7 @@ mod browser_session_tests {
                 identity: IdentityPaths::in_profile(&root.join("trust/model")),
                 agent_pin: pairing.agent.certificate_sha256,
             }],
+            companion_live: None,
         }));
         let result=gateway.invoke("browser.session",json!({"action":"create","device_id":"device","request_id":"f14-lifecycle-one","url":"about:blank"}),None).await;
         assert!(!result.is_error, "{result:?}");

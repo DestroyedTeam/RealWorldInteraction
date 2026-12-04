@@ -79,7 +79,8 @@ fn run_loop(shared: &Arc<Shared>) {
             }
             continue;
         }
-        if matches!(state.mode, Mode::Paused | Mode::Hidden)
+        if state.remote_feed
+            || matches!(state.mode, Mode::Paused | Mode::Hidden)
             || !state.presentation_allowed()
             || state.native_pending()
             || !state.source_retry_ready(Instant::now())
@@ -87,8 +88,11 @@ fn run_loop(shared: &Arc<Shared>) {
             let _ = shared.wake.wait_timeout(state, Duration::from_millis(50));
             continue;
         }
-        let (source, additional_sources, generation, options, display) = (
-            state.source.clone(),
+        let Some(source) = state.source.clone() else {
+            let _ = shared.wake.wait_timeout(state, Duration::from_millis(50));
+            continue;
+        };
+        let (additional_sources, generation, options, display) = (
             state.additional_sources.clone(),
             state.generation,
             state.options.clone(),

@@ -221,19 +221,22 @@ impl Panel {
         self.placement_confirmed = true;
         Ok(true)
     }
-    pub(super) fn set_app_icon(&mut self, pid: u32) {
+    pub(super) fn set_icon_png(
+        &mut self,
+        icon_id: Option<&str>,
+        display_name: &str,
+        png: Option<&[u8]>,
+    ) {
         if !self.show_app_icon {
             return;
         }
-        let icon = crate::native::app_icon::app_icon_for_pid(pid);
-        let next_id = icon.as_ref().map(|ic| ic.badge.icon_id.clone());
+        let next_id = icon_id.map(str::to_owned);
         if self.app_icon_id == next_id {
             return;
         }
         unsafe {
-            match icon {
-                Some(ic) => {
-                    let png = &ic.png;
+            match png {
+                Some(png) => {
                     if let Ok(ns_data) = class(c"NSData")
                         && let Ok(ns_image) = class(c"NSImage")
                     {
@@ -244,8 +247,8 @@ impl Panel {
                         if let Some(img) = img {
                             let _: () = msg_send![&*self.app_icon_view, setImage: &*img];
                             let _: () = msg_send![&*self.app_icon_view, setHidden: false];
-                            if !ic.display_name.is_empty() {
-                                let tip = NSString::from_str(&ic.display_name);
+                            if !display_name.is_empty() {
+                                let tip = NSString::from_str(display_name);
                                 let _: () = msg_send![&*self.app_icon_view, setToolTip: &*tip];
                             }
                         }
@@ -258,6 +261,16 @@ impl Panel {
             }
         }
         self.app_icon_id = next_id;
+    }
+    pub(super) fn set_app_icon(&mut self, pid: u32) {
+        if !self.show_app_icon {
+            return;
+        }
+        let icon = crate::native::app_icon::app_icon_for_pid(pid);
+        match icon {
+            Some(ic) => self.set_icon_png(Some(&ic.badge.icon_id), &ic.display_name, Some(&ic.png)),
+            None => self.set_icon_png(None, "", None),
+        }
     }
     pub(super) fn clear(&self) {
         unsafe {

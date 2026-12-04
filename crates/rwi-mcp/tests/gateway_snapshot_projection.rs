@@ -329,6 +329,7 @@ async fn r94_actual_mcp_format_cache_and_bytes_are_fixture_only() {
     f.write_all(
         &serde_json::to_vec(&AdapterProfile {
             devices: vec![paired],
+            companion_live: None,
         })
         .unwrap(),
     )

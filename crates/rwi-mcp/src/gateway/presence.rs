@@ -202,6 +202,12 @@ impl Gateway {
             Err(e) => return err("invalid_arguments", &e.to_string()),
         };
         if a.action != rwi_core::LiveAction::Start {
+            if let Some(companion_reply) = self
+                .intercept_companion_live_control(&a.target, a.action)
+                .await
+            {
+                return companion_reply;
+            }
             if a.action == rwi_core::LiveAction::Stop {
                 self.presence.remove_target(&a.target);
             } else if a.action == rwi_core::LiveAction::Complete {
@@ -235,6 +241,7 @@ impl Gateway {
         if let Err(e) = options.validate() {
             return err(&e.code, &e.next_step);
         }
+        self.yield_companion_for_manual_live(&a.target).await;
         let address = match self.presence_server().await {
             Ok(a) => a,
             Err(e) => return err("live_view_server_unavailable", &e.to_string()),

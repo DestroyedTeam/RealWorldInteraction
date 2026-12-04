@@ -1,3 +1,28 @@
+<!-- RWI_SESSION_COMPANION_LIVE_2026_12_04 -->
+## [操控方跨设备无头推流架构已落地 · 双端生产已部署 · Mac ↔ Win11 跨端 6/6 实机终验全通] 跨 Harness 会话级自动随行 Live View（Companion Live，2026-12-04，PR #6 `feat/rwi-session-companion-live`，commits `da7d260` / `d87c08b` / `951c94a` / `41e2a07`）
+
+- **用户核准设计与架构遵守**：100% 纯 Rust 双端实现（严守 ADR 0002：`rwi-mcp` 保持平台无关零 OS FFI，设备端 `rwi-agent` 持有原生 Live 调度与反堆叠槽位守卫；`computer.companion_live` 为私有内部 RPC，不进入 `tools/list`，零 LLM Token 开销；离线单测默认关闭确保既有测试确定性）。
+- **核心能力与防堆叠/防打扰护栏**：
+  1. **主会话 1 面板自动随行（零模型提示词依赖）**：在 `AdapterProfile.companion_live`（生产默认 `enabled: true, idle_complete_ms: 120000`）开启后，普通对话在首次 `attach_window`/`bind_window` 或目标窗口操作时自动在主屏拉起浮动 Live 面板；`computer.targets`/`discover` 绝不误弹。单会话锚定不可拆卸的 Context Root Target，跨多个 `attach_window` 窗口（如 Calculator → Podman Desktop）在**同一 `session_id` 上原位热切换**，同窗口连续点击/快照 30s 内零额外 RPC 且不闪烁清帧。
+  2. **自动 `✓ RWI DONE` 收位与唤醒**：① 最后一个活动窗口 `detach_window` 立即异步播放 900ms 翠绿 `✓ RWI DONE` 完成态收位（非最后窗口则自动切回剩余窗口）；② 无 RWI 工具调用空闲 **120 秒（2 分钟）**自动收位（任意工具在途期间严格暂停倒计时）；③ 同会话后续再次操作窗口自动无缝唤醒；④ 若用户手动点击面板 `✕` 关闭或调用 `computer.live(hide/stop)`，当前会话不再反复弹回；若显式调用 `show_native_live`/`show_live`，自动礼让退出绝不叠出双面板。
+  3. **子会话双层强隔离（绝不绑定父会话、绝不叠窗）**：第一层 `rwi-mcp` 识别 `T3CODE_THREAD_ID`（含 `delegated-task`/`subagent`）、`CODEX_SUBAGENT`/`CLAUDE_CODE_SUBAGENT`/`ANTIGRAVITY_SUBAGENT`/`RWI_SUBAGENT` 或 `RWI_COMPANION_LIVE=off` 直接抑制；第二层双端设备代理全局 `SESSIONS` 强制**每块屏幕同时最多 1 个 `companion` 面板**，即使未知 Harness 启动无标识子会话亦返回 `companion_live_slot_occupied` 静默退避（零报错、零叠窗），不影响手动 `show_native_live` 4 槽位上限。
+- **2026-12-04 架构纠偏（操控方宿主机跨设备随行 Live，`951c94a`）与实机驱动加固（`41e2a07`）**：
+  - **角色分离**：按用户明确澄清，Live View 永远属于**操控方（当前为 Mac 宿主机及各类 AI Harness）**而非被控端桌面。操作远端/虚拟机（如 `win11-vm`）时，被控端以无头模式（`companion: true, host_image_only: true, host_view_id`，`NoopPresenter`）抓帧推流，**不在 Win11 桌面自动弹出本地 Win32 浮窗**；平台无关 `rwi-mcp`（`companion_live/relay.rs`，默认自动解析本机回环设备为操控方）将有界 PNG 帧、窗口标题与原生应用图标经 `present_remote` 推送至 `mac-host`（`rwi-macos/src/live/remote_companion.rs`），在 Mac 单个 Liquid Glass `NSPanel` 内无缝跨设备热切换（Mac ↔ Win11）并在最后窗口摘除或空闲时并发停止远端抓帧 + 在 Mac 侧播放 900ms 翠绿 `✓ RWI DONE` 完成动画。
+  - **跨端真机复测暴露并当场落地修复（`41e2a07`）**：① 跨设备切回清除对端源状态缓存并补齐 `yield_remote_relay_for_manual`，确保 `<30s` 折返 `Win11 → Mac → Win11` 立即原位热切换；② 双端 `follow_companion` 排除无头远端源（`!host_image_only`）且 `retire_headless_remote` 先隐藏 `ViewGate` 再发 `complete`（终止态 `stop_reason="completed"`），根治跨端折返误报 `companion_live_user_dismissed`；③ `RELAY_VIEW_RENEW_INTERVAL` 由 `4s` 调至 `800ms`（匹配 `1500ms` `VIEW_LEASE`）并仅在 `present_remote` 成功后推进 `last_cursor`，根治周期性 `presentation_suspended` 停流；④ 修复 `rwi-windows` `windows_companion_slot_blocks_second_companion_but_allows_manual` 后台抓帧竞态（10/10 确定性通过）并补齐双端无头停止回归断言。
+  - **多端路线图**：**Windows 作为操控方**及**远端 Windows/Linux/macOS 主机互联**归档至 [roadmap-multi-os-operator-remote.md](roadmap-multi-os-operator-remote.md)（`d87c08b` 已完成 `Win32PanelPresenter` 面积加权缩放与竖屏等比适配，留作后续复用）。
+- **6/6 双端离线门禁（`41e2a07`）**：`cargo fmt --all -- --check` PASS、`tools/check_architecture.py` `0` 违规、macOS 与 Windows ARM64（`cargo xwin clippy --target aarch64-pc-windows-msvc`）`clippy -D warnings` 均 `0` 告警、`cargo test --workspace --locked --offline` **`1,670 passed, 0 failed, 11 ignored`**（49 suites）、`node --test crates/rwi-mcp/tests/live_ui.test.mjs` **`68/68 passed`**。
+- **双端生产部署与全链路真机终验（PASS · 严守仅排除微信红线）**：
+  - **macOS 生产部署**：已部署新版 `rwi-mcp`（SHA-256 `8c185957...`）、launchd 托管签名 `RWI Agent.app`（SHA-256 `c45926d2...`，证书 `24B346A9...`，PID `66904`，**4/4 macOS 27.3 TCC 完整**；已清理历史 `.app` 回滚目录并刷新 LaunchServices 消除系统设置中 `RWI Agent.before-*` 别名），`profile.json` 启用 `companion_live: { enabled: true, idle_complete_ms: 120000 }`。
+  - **Mac 本机随行 8/8 + 真实空闲自动收位与唤醒 PASS**：Layer-1 `delegated-task` 抑制（0 面板）→ `targets/discover`（0 面板）→ 零 Live 调用 `attach_window(Calculator)` 自动拉起 → Layer-2 并发无标识子会话 0 报错零叠窗 → 切换 `Podman Desktop` 原位热切换 → 摘除最后窗口 `✓ RWI DONE` 清零 → 同会话再操作自动唤醒；5s 临时空闲配置实测 `T+1.5s (panels=1)` → `T+7.3s (panels=0)` → 后续 `snapshot` 自动唤醒 `(panels=1)`。
+  - **Win11 ARM64 生产部署与 7/7 验收 PASS**：ARM64 `rwi-agent.exe`（SHA-256 `3b8a979c...`，PID `7860`，Session 1），无头推流全程 `0` 个 `RWI.LivePanel.v1` 本地浮窗，16 张 PIL 校验截图 `BAD=0`，环境清零（见 [REPORT.zh-CN.md](../../outputs/validation/rwi-v2.6-win11-companion-live-2026-12-04/REPORT.zh-CN.md)）。
+  - **Mac Operator ↔ `win11-vm` 跨端 6/6 真机终验 PASS（5/5 PIL 校验 `NSPanel` 实拍 `BAD=0`）**：
+    1. 4/4 Mac TCC 完整、`mac-host` & `win11-vm` 在线、初始双端 `0` 面板；
+    2. 零 Live 调用 `attach_window(win11-vm, Notepad)` → Mac 自动弹出 Liquid Glass 面板（`session_id: live:12`，`win11-vm · a6...` + Fluent Notepad 图标，`200×153 pt`，`win11_local=0`）；
+    3. `attach_window(win11-vm, Calculator)` → **同一 `live:12`** 原位切为 Win11 Calculator（`200×191 pt` + Fluent Calculator 图标），静置 **`2.2s`（超过 `1500ms` ViewGate 租约）持续推流 `2 → 5` 帧且 `presentation_suspended=false`**，`win11_local=0`；
+    4. `attach_window(mac-host, Calculator)` → **同一 `live:12`** 原位切为 Mac 本地竖屏 Calculator（`160×200 pt`，`pid=96030`，`remote_device=null`），Win11 无头源即刻归零（`win11_active=0`）；
+    5. `<30s` 内 `computer.snapshot(win11_calc)` → **同一 `live:12`** 在 **`1.31s`** 内无缝折返 `win11-vm` Calculator（`win11_local=0`）；
+    6. 部分 `detach_window` 保持在播，摘除最后窗口后 Mac 侧实拍捕获 900ms 翠绿 `✓ RWI DONE` 完成态动画并以 `stop_reason="completed"` 干净收位（双端面板归零）。实拍证据与 JSON 归档于 [results.json](../../outputs/validation/rwi-v2.6-mac-win11-companion-live-2026-12-04/results.json)。
+
 <!-- RWI_BACKLOG_P2_P3_APP_ICON_2026_12_03 -->
 ## [双端已落地并实机全通 · Codex 对话流每步图标已实拍验收] 目标应用原生图标极速缩略图提取与跨 Harness 呈现（P2/P3 UI/UX，2026-12-03/04，commits `5033d67` / `1e83d7f` / `codex/toolSurface`）
 

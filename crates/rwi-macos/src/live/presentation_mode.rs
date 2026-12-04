@@ -16,23 +16,38 @@ pub(super) fn preview_display(
     if options.host_image_only {
         return Ok(None);
     }
-    let wanted = options.display.as_ref().ok_or_else(|| {
-        fault(
+    let display = if let Some(wanted) = options.display.as_ref() {
+        let mut matches = enumerate()?
+            .into_iter()
+            .filter(|d| wanted.matches(d.built_in, d.id, d.uuid.as_deref()))
+            .collect::<Vec<_>>();
+        if matches.len() != 1 {
+            return Err(fault(
+                "live_display_ambiguous",
+                "Select one current preview display by UUID or native id.",
+            ));
+        }
+        matches.remove(0)
+    } else if options.companion {
+        let all = enumerate()?;
+        let usable = |d: &&Display| d.rect.w >= 300. && d.rect.h >= 300.;
+        all.iter()
+            .find(|d| usable(d) && d.rect.x == 0.0 && d.rect.y == 0.0)
+            .or_else(|| all.iter().find(|d| usable(d) && d.built_in))
+            .or_else(|| all.iter().find(usable))
+            .cloned()
+            .ok_or_else(|| {
+                fault(
+                    "live_display_missing",
+                    "No usable active display (>=300pt) is available for companion Live.",
+                )
+            })?
+    } else {
+        return Err(fault(
             "live_display_missing",
             "Native previews need one explicit display.",
-        )
-    })?;
-    let mut matches = enumerate()?
-        .into_iter()
-        .filter(|d| wanted.matches(d.built_in, d.id, d.uuid.as_deref()))
-        .collect::<Vec<_>>();
-    if matches.len() != 1 {
-        return Err(fault(
-            "live_display_ambiguous",
-            "Select one current preview display by UUID or native id.",
         ));
-    }
-    let display = matches.remove(0);
+    };
     if display.rect.w < 300. || display.rect.h < 300. {
         return Err(fault(
             "live_display_too_small",
@@ -40,6 +55,25 @@ pub(super) fn preview_display(
         ));
     }
     Ok(Some(display))
+}
+pub(super) fn requested_display_contains(status: &Value, bounds: crate::geometry::Rect) -> bool {
+    let Some(values) = status["requested_preview_display"]["bounds"].as_array() else {
+        return false;
+    };
+    let [x, y, w, h] = values.as_slice() else {
+        return false;
+    };
+    let Some((x, y, w, h)) = x
+        .as_f64()
+        .zip(y.as_f64())
+        .zip(w.as_f64())
+        .zip(h.as_f64())
+        .map(|(((x, y), w), h)| (x, y, w, h))
+    else {
+        return false;
+    };
+    let display = crate::geometry::Rect { x, y, w, h };
+    display.valid() && display.contains_rect(bounds)
 }
 pub(super) fn check_topology(
     display: Option<&Display>,

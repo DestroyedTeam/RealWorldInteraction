@@ -120,6 +120,7 @@ async fn running_native_scope_remains_queryable_after_cancel_timeout_and_disconn
             identity: IdentityPaths::in_profile(&root.join("trust/model")),
             agent_pin: pairing.agent.certificate_sha256,
         }],
+        companion_live: None,
     };
     let g = Gateway::new(Ok(profile.clone()));
     g.remember("device", &json!({"target":"synthetic-target"}));

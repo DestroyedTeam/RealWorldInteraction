@@ -220,6 +220,7 @@ async fn run() -> Value {
                 identity: IdentityPaths::in_profile(&root.join("trust/model")),
                 agent_pin: pairing.agent.certificate_sha256,
             }],
+            companion_live: None,
         })
         .unwrap(),
     )

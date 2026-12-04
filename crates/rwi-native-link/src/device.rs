@@ -23,6 +23,75 @@ const KEEPALIVE_ALPN: &[u8] = b"rcu-device-v2-keepalive-v1";
 const SERVER_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 
+pub const DEFAULT_COMPANION_IDLE_COMPLETE_MS: u64 = 120_000;
+pub const MIN_COMPANION_IDLE_COMPLETE_MS: u64 = 5_000;
+pub const MAX_COMPANION_IDLE_COMPLETE_MS: u64 = 600_000;
+
+fn default_companion_idle_complete_ms() -> u64 {
+    DEFAULT_COMPANION_IDLE_COMPLETE_MS
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompanionLiveConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_companion_idle_complete_ms")]
+    pub idle_complete_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_edge: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interval_ms: Option<u64>,
+    /// Optional explicit operator-host device_id that presents Companion Live panels
+    /// for remote/VM devices. When omitted, defaults to the local loopback paired device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presenter_device_id: Option<String>,
+}
+impl Default for CompanionLiveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            idle_complete_ms: DEFAULT_COMPANION_IDLE_COMPLETE_MS,
+            display_id: None,
+            max_edge: None,
+            interval_ms: None,
+            presenter_device_id: None,
+        }
+    }
+}
+impl CompanionLiveConfig {
+    pub fn validate(&self) -> io::Result<()> {
+        if !(MIN_COMPANION_IDLE_COMPLETE_MS..=MAX_COMPANION_IDLE_COMPLETE_MS)
+            .contains(&self.idle_complete_ms)
+        {
+            return Err(invalid("invalid_companion_live_idle_complete_ms"));
+        }
+        if self.display_id == Some(0) {
+            return Err(invalid("invalid_companion_live_display_id"));
+        }
+        if self
+            .max_edge
+            .is_some_and(|edge| !(64..=2048).contains(&edge))
+        {
+            return Err(invalid("invalid_companion_live_max_edge"));
+        }
+        if self
+            .interval_ms
+            .is_some_and(|interval| !(250..=2000).contains(&interval))
+        {
+            return Err(invalid("invalid_companion_live_interval_ms"));
+        }
+        if let Some(id) = &self.presenter_device_id
+            && !valid_id(id)
+        {
+            return Err(invalid("invalid_companion_live_presenter_device_id"));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PairedDevice {
@@ -35,6 +104,8 @@ pub struct PairedDevice {
 #[serde(deny_unknown_fields)]
 pub struct AdapterProfile {
     pub devices: Vec<PairedDevice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion_live: Option<CompanionLiveConfig>,
 }
 impl AdapterProfile {
     pub fn validate(&self) -> io::Result<()> {
@@ -51,6 +122,9 @@ impl AdapterProfile {
             {
                 return Err(invalid("invalid_or_duplicate_device"));
             }
+        }
+        if let Some(companion) = &self.companion_live {
+            companion.validate()?;
         }
         Ok(())
     }

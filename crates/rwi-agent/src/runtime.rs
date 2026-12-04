@@ -1,5 +1,6 @@
 mod app_icon;
 mod capabilities;
+mod companion_live;
 mod dispatch;
 #[cfg(all(test, feature = "fixture"))]
 mod dispatch_tests;
