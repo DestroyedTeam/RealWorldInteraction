@@ -204,6 +204,54 @@ async fn remote_device_streams_headlessly_to_operator_host_without_remote_popup(
         assert_eq!(pushed.1["remote"]["app_icon"]["id"], "win-calc");
     }
 
+    // Switching to a local Mac window stops win11 relay and syncs mac-host locally;
+    // then switching BACK to the already-attached win_calc via snapshot (<30s) immediately restarts relay!
+    let mac_calc = "mac-host:m1:c1:window:calc";
+    gw.remember("mac-host", &json!({"target": mac_calc}));
+    gw.companion_live_after_tool(
+        "computer.attach_window",
+        &json!({"target": "mac-host:m1:c1"}),
+        &DeviceResult::value(json!({
+            "attached": true,
+            "target": mac_calc,
+            "parent_target": "mac-host:m1:c1",
+        })),
+    )
+    .await;
+    assert!(
+        mac_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(t, a)| t == AGENT_METHOD
+                && a["action"] == "sync"
+                && a["source_target"] == mac_calc),
+        "expected local mac-host sync on cross-device switch"
+    );
+    let win_syncs_before = win_calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(t, a)| t == AGENT_METHOD && a["action"] == "sync")
+        .count();
+    gw.companion_live_after_tool(
+        "computer.snapshot",
+        &json!({"target": win_calc}),
+        &DeviceResult::value(json!({"ok": true})),
+    )
+    .await;
+    let win_syncs_after = win_calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(t, a)| t == AGENT_METHOD && a["action"] == "sync")
+        .count();
+    assert_eq!(
+        win_syncs_after,
+        win_syncs_before + 1,
+        "snapshot on win_calc after local Mac switch must immediately restart win11 relay"
+    );
+
     // Detaching last window on win11-vm stops headless win11 producer AND sends complete to mac-host!
     gw.companion_live_after_tool(
         "computer.detach_window",
@@ -212,13 +260,9 @@ async fn remote_device_streams_headlessly_to_operator_host_without_remote_popup(
     )
     .await;
     tokio::time::sleep(Duration::from_millis(120)).await;
-    assert!(
-        win_calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(t, a)| t == AGENT_METHOD && a["action"] == "stop")
-    );
+    assert!(win_calls.lock().unwrap().iter().any(
+        |(t, a)| t == AGENT_METHOD && matches!(a["action"].as_str(), Some("complete" | "stop"))
+    ));
     assert!(
         mac_calls
             .lock()

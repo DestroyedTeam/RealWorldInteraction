@@ -4,7 +4,8 @@ use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const RELAY_POLL_INTERVAL: Duration = Duration::from_millis(350);
-const RELAY_VIEW_RENEW_INTERVAL: Duration = Duration::from_secs(4);
+// Device ViewGate lease is 1500ms; renew every 800ms so headless streams never suspend.
+const RELAY_VIEW_RENEW_INTERVAL: Duration = Duration::from_millis(800);
 const RELAY_RPC_TIMEOUT: Duration = Duration::from_millis(1200);
 const LIVE_IMAGE_METHOD: &str = "computer.live_image";
 
@@ -66,6 +67,46 @@ impl Gateway {
         Some(root)
     }
 
+    async fn retire_headless_remote_source(&self, relay: &ActiveRelay) {
+        self.retire_headless_remote(
+            &relay.source_device,
+            &relay.source_owner,
+            &relay.view_id,
+            &relay.view_seq,
+        )
+        .await;
+    }
+
+    async fn retire_headless_remote(
+        &self,
+        source_device: &str,
+        source_owner: &str,
+        view_id: &str,
+        view_seq: &AtomicU64,
+    ) {
+        // Hide the headless ViewGate first so `complete` terminates immediately with
+        // stop_reason="completed" (never "requested" / user-dismissed) even on older agents.
+        let seq = view_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let _ = self
+            .send_companion_live(
+                source_device,
+                json!({
+                    "action": "view_update",
+                    "owner_target": source_owner,
+                    "view": {"view_id": view_id, "sequence": seq, "visible": false},
+                }),
+                RELAY_RPC_TIMEOUT,
+            )
+            .await;
+        let _ = self
+            .send_companion_live(
+                source_device,
+                json!({"action": "complete", "owner_target": source_owner}),
+                CONTROL_TIMEOUT,
+            )
+            .await;
+    }
+
     pub(super) async fn stop_active_remote_relay(
         &self,
         stop_source: bool,
@@ -75,7 +116,15 @@ impl Gateway {
             let Ok(mut inner) = self.companion_live.inner.lock() else {
                 return;
             };
-            inner.relay.take()
+            let relay = inner.relay.take();
+            if let Some(ref r) = relay
+                && let Some(src) = inner.devices.get_mut(&r.source_device)
+            {
+                src.live_active = false;
+                src.current_source = None;
+                src.last_sync_at = None;
+            }
+            relay
         };
         let Some(relay) = taken else {
             return;
@@ -83,13 +132,7 @@ impl Gateway {
         relay.task.abort();
         let stop_fut = async {
             if stop_source {
-                let _ = self
-                    .send_companion_live(
-                        &relay.source_device,
-                        json!({"action": "stop", "owner_target": relay.source_owner}),
-                        CONTROL_TIMEOUT,
-                    )
-                    .await;
+                self.retire_headless_remote_source(&relay).await;
             }
         };
         let complete_fut = async {
@@ -199,6 +242,13 @@ impl Gateway {
         };
         if inner.closed {
             return;
+        }
+        if let Some(pres) = inner.devices.get_mut(presenter_device) {
+            // Presenter panel now displays the remote device; clear local source cache so
+            // switching back via snapshot/click within keepalive_refresh triggers instant hot-swap.
+            pres.live_active = false;
+            pres.current_source = None;
+            pres.last_sync_at = None;
         }
         let dev = inner.devices.entry(source_device.to_owned()).or_default();
         dev.live_active = true;
@@ -310,7 +360,7 @@ impl Gateway {
             if size_arr.len() != 2 {
                 continue;
             }
-            last_cursor = img.data.get("cursor").cloned();
+            let next_cursor = img.data.get("cursor").cloned();
             let title = img.data["title"].as_str().unwrap_or_default();
             let mut remote_payload = json!({
                 "source_device": source_device,
@@ -355,15 +405,12 @@ impl Gateway {
                 ) {
                     self.record_companion_sync_error(&presenter_device, &pushed);
                     self.record_companion_sync_error(&source_device, &pushed);
-                    let _ = self
-                        .send_companion_live(
-                            &source_device,
-                            json!({"action": "stop", "owner_target": source_owner}),
-                            CONTROL_TIMEOUT,
-                        )
+                    self.retire_headless_remote(&source_device, &source_owner, &view_id, &view_seq)
                         .await;
                     break;
                 }
+            } else {
+                last_cursor = next_cursor;
             }
         }
     }
@@ -439,6 +486,47 @@ impl Gateway {
             }
             _ => {}
         }
+    }
+
+    pub(super) async fn yield_remote_relay_for_manual(&self, device_id: &str) {
+        let taken = {
+            let Ok(mut inner) = self.companion_live.inner.lock() else {
+                return;
+            };
+            let matches = inner
+                .relay
+                .as_ref()
+                .is_some_and(|r| r.source_device == device_id || r.presenter_device == device_id);
+            if !matches {
+                return;
+            }
+            let relay = inner.relay.take();
+            if let Some(ref r) = relay
+                && let Some(src) = inner.devices.get_mut(&r.source_device)
+            {
+                src.live_active = false;
+                src.current_source = None;
+                src.last_sync_at = None;
+            }
+            relay
+        };
+        let Some(relay) = taken else {
+            return;
+        };
+        relay.task.abort();
+        let stop_src = self.retire_headless_remote_source(&relay);
+        let stop_pres = async {
+            if relay.presenter_device == device_id {
+                let _ = self
+                    .send_companion_live(
+                        &relay.presenter_device,
+                        json!({"action": "stop", "owner_target": relay.presenter_owner}),
+                        CONTROL_TIMEOUT,
+                    )
+                    .await;
+            }
+        };
+        tokio::join!(stop_src, stop_pres);
     }
 
     pub(super) async fn intercept_relayed_control(

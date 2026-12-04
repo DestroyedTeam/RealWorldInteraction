@@ -244,20 +244,7 @@ impl Gateway {
             dev.last_sync_at = None;
             owner
         };
-        let is_relayed = self
-            .companion_live
-            .inner
-            .lock()
-            .ok()
-            .and_then(|i| {
-                i.relay
-                    .as_ref()
-                    .map(|r| r.source_device == device_id || r.presenter_device == device_id)
-            })
-            .unwrap_or(false);
-        if is_relayed {
-            self.stop_active_remote_relay(true, false).await;
-        }
+        self.yield_remote_relay_for_manual(&device_id).await;
         if let Some(owner_target) = stop_owner {
             let _ = self
                 .send_companion_live(

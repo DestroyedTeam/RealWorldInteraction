@@ -44,7 +44,10 @@ impl Session {
                 .map_err(|_| fault("live_state_unavailable", "Preview state unavailable."))?;
             s.expire();
             if s.mode == Mode::Stopped {
-                if s.options.companion && s.stop_reason.as_deref() == Some("requested") {
+                if s.options.companion
+                    && !s.options.host_image_only
+                    && s.stop_reason.as_deref() == Some("requested")
+                {
                     return Err(fault(
                         "companion_live_user_dismissed",
                         "User closed the companion Live panel for this session.",
@@ -122,7 +125,10 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rwi_core::LiveController;
+    use rwi_core::{
+        Identity, LiveController, VisualFeedback, VisualFeedbackMode, VisualRect,
+        lifecycle::WindowIdentity,
+    };
 
     struct MockSource {
         pid: u32,
@@ -136,7 +142,52 @@ mod tests {
             &self.wid
         }
         fn capture(&self, _max_edge: u32) -> Result<CapturedPreview> {
-            Err(fault("window_missing", "mock"))
+            let rgb = vec![12, 34, 56];
+            let png = rwi_imaging::encode_rgb([1, 1], &rgb)?;
+            let visual = VisualCapture {
+                identity: Identity {
+                    host: "win-test".into(),
+                    guest: None,
+                    session: "s1".into(),
+                    seat: "WinSta0".into(),
+                    desktop: "Default".into(),
+                },
+                window: WindowIdentity {
+                    window: self.wid.clone(),
+                    pid: self.pid,
+                    process_created: 1,
+                    native_epoch: "ep1".into(),
+                },
+                source_rect: VisualRect {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                },
+                source_pixel_size: [1, 1],
+                image_size: [1, 1],
+                visual_to_desktop: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                captured_unix_ms: 1,
+                assurance: "test".into(),
+                atomicity: "test".into(),
+                normalization: "test".into(),
+                feedback: VisualFeedback {
+                    requested: VisualFeedbackMode::Exclude,
+                    suspension_ticket: None,
+                    exclusion: "test".into(),
+                    before_copy: json!({}),
+                    after_copy: json!({}),
+                    after_release: json!({}),
+                },
+                details: json!({"title": "Mock", "capture_backend": "test"}),
+                png,
+            };
+            Ok(CapturedPreview {
+                visual,
+                panel_rgb: rgb.clone(),
+                panel_size: [1, 1],
+                clean_visual_rgb: Some(rgb),
+            })
         }
         fn check_display(&self, _display: Option<&PreviewDisplay>) -> Result<()> {
             Ok(())
@@ -210,9 +261,21 @@ mod tests {
         assert!(first.shared.state.lock().unwrap().generation > before_gen);
         assert_eq!(first.shared.state.lock().unwrap().source.pid(), 4002);
 
-        // Stopping companion via control_companion works and frees the slot.
+        // Stopping a native companion via control_companion ("requested") frees the slot
+        // and blocks auto-reopen as user dismissal.
         let stopped = first.control_companion_value(LiveAction::Stop);
         assert_eq!(stopped["status"], "stopped");
+        let dismissed = first
+            .follow_companion(
+                Arc::new(MockSource {
+                    pid: 4002,
+                    wid: "hwnd:200".into(),
+                }),
+                &follow_opts,
+            )
+            .err()
+            .expect("native companion requested stop must block auto-reopen");
+        assert_eq!(dismissed.code, "companion_live_user_dismissed");
         let _ = manual.control_value(LiveAction::Stop);
         drop(first);
         drop(manual);
@@ -268,6 +331,20 @@ mod tests {
 
         let stopped = headless.control_companion_value(LiveAction::Stop);
         assert_eq!(stopped["status"], "stopped");
+        // Stopping a headless remote source ("requested") must NOT trigger user dismissal.
+        assert!(
+            headless
+                .follow_companion(
+                    Arc::new(MockSource {
+                        pid: 5003,
+                        wid: "hwnd:503".into(),
+                    }),
+                    &opts,
+                )
+                .unwrap()
+                .is_err(),
+            "headless relay stop must allow fresh restart"
+        );
         let _ = second_native.control_companion_value(LiveAction::Stop);
         drop(headless);
         drop(second_native);

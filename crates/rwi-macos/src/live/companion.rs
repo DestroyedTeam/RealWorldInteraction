@@ -43,7 +43,10 @@ impl Session {
                 .map_err(|_| fault("live_state_unavailable", "Preview state unavailable."))?;
             s.expire();
             if s.mode == Mode::Stopped {
-                if s.options.companion && s.stop_reason.as_deref() == Some("requested") {
+                if s.options.companion
+                    && !s.options.host_image_only
+                    && s.stop_reason.as_deref() == Some("requested")
+                {
                     return Err(fault(
                         "companion_live_user_dismissed",
                         "User closed the companion Live panel for this session.",
@@ -245,6 +248,21 @@ mod tests {
                 Ok(_) => panic!("user-closed companion panel must not auto-reopen"),
             };
         assert_eq!(dismissed.code, "companion_live_user_dismissed");
+
+        // Stopping a headless remote source ("requested") never counts as user panel dismissal.
+        let stopped_headless = companion_session(1, 100, 10);
+        {
+            let mut s = stopped_headless.shared.state.lock().unwrap();
+            s.options.host_image_only = true;
+            s.stop("requested");
+        }
+        assert!(
+            stopped_headless
+                .follow_companion(NativeMac::fixture_for_live(), 120_000)
+                .unwrap()
+                .is_err(),
+            "headless relay stop must allow fresh restart without user-dismissal block"
+        );
 
         let completed_idle = companion_session(1, 100, 10);
         completed_idle
