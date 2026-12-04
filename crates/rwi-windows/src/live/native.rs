@@ -20,8 +20,8 @@ use windows::{
         Graphics::{
             Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute},
             Gdi::{
-                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, ReleaseDC, SRCCOPY,
-                StretchDIBits,
+                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, HALFTONE, ReleaseDC,
+                SRCCOPY, SetBrushOrgEx, SetStretchBltMode, StretchDIBits, ValidateRect,
             },
         },
         System::LibraryLoader::GetModuleHandleW,
@@ -30,8 +30,8 @@ use windows::{
             DispatchMessageW, HWND_TOPMOST, MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW,
             RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetWindowDisplayAffinity,
             SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, WDA_EXCLUDEFROMCAPTURE,
-            WM_MOUSEACTIVATE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-            WS_POPUP,
+            WM_ERASEBKGND, WM_MOUSEACTIVATE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_POPUP,
         },
     },
     core::{PCWSTR, w},
@@ -199,7 +199,9 @@ impl SourceCapture for WindowsLiveSource {
             f64::from(rect.width),
             f64::from(rect.height),
         ];
-        let panel_rgb = downsample_panel_rgb(raw.raster.size, &raw.raster.rgb, 360);
+        let panel_edge = super::hud::panel_resize_edge(raw.raster.size);
+        let panel_rgb =
+            rwi_imaging::resize_visual_rgb(raw.raster.size, &raw.raster.rgb, panel_edge)?;
         let app_icon = crate::app_icon::app_icon_for_window(target_hwnd.0 as isize, before.pid);
         if let Some(ref icon) = app_icon {
             rwi_pointer::live_hud::register_app_icon(
@@ -314,27 +316,6 @@ fn verify_live_window(expected: &WindowRecord) -> Result<WindowRecord> {
     Ok(actual)
 }
 
-fn downsample_panel_rgb(size: [u32; 2], rgb: &[u8], max_edge: u32) -> (Vec<u8>, [u32; 2]) {
-    let [w, h] = size;
-    let longest = w.max(h).max(1);
-    if longest <= max_edge {
-        return (rgb.to_vec(), size);
-    }
-    let nw = ((u64::from(w) * u64::from(max_edge)) / u64::from(longest)).max(1) as u32;
-    let nh = ((u64::from(h) * u64::from(max_edge)) / u64::from(longest)).max(1) as u32;
-    let mut out = vec![0u8; (nw * nh * 3) as usize];
-    for y in 0..nh {
-        let sy = ((u64::from(y) * u64::from(h)) / u64::from(nh)) as usize;
-        for x in 0..nw {
-            let sx = ((u64::from(x) * u64::from(w)) / u64::from(nw)) as usize;
-            let si = (sy * w as usize + sx) * 3;
-            let di = (y as usize * nw as usize + x as usize) * 3;
-            out[di..di + 3].copy_from_slice(&rgb[si..si + 3]);
-        }
-    }
-    (out, [nw, nh])
-}
-
 pub(crate) fn start_session(source: WindowsLiveSource, options: LiveOptions) -> Result<Session> {
     let display = preview_display(&options)?;
     let presenter: Box<dyn PanelPresenter> = if options.host_image_only {
@@ -349,6 +330,7 @@ pub(crate) fn start_session(source: WindowsLiveSource, options: LiveOptions) -> 
 struct Win32PanelPresenter {
     hwnd: Option<HWND>,
     class_registered: bool,
+    last_size: Option<[u32; 2]>,
 }
 // HWND is exclusively created, pumped, painted and destroyed on the single `rwi-win-live-{id}` worker thread.
 unsafe impl Send for Win32PanelPresenter {}
@@ -367,6 +349,9 @@ unsafe extern "system" fn live_panel_wndproc(
 ) -> LRESULT {
     if msg == WM_MOUSEACTIVATE {
         return LRESULT(MA_NOACTIVATE as isize);
+    }
+    if msg == WM_ERASEBKGND {
+        return LRESULT(1);
     }
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
@@ -390,8 +375,7 @@ impl Win32PanelPresenter {
     ) -> std::result::Result<HWND, Value> {
         let _dpi =
             DpiScope::enter().map_err(|e| json!({"code": e.code, "message": e.next_step}))?;
-        let panel_w = (size[0].clamp(180, 360)) as i32;
-        let panel_h = (size[1].clamp(120, 270)) as i32;
+        let [panel_w, panel_h] = super::hud::panel_window_size(size);
         let x = (display.bounds[0] + display.bounds[2] - f64::from(panel_w) - 24.0).round() as i32;
         let y = (display.bounds[1] + 24.0).round() as i32;
 
@@ -484,15 +468,18 @@ impl Win32PanelPresenter {
             },
             ..Default::default()
         };
+        let [dst_w, dst_h] = super::hud::panel_window_size(size);
         unsafe {
             let dc = GetDC(Some(hwnd));
             if !dc.0.is_null() {
+                let _ = SetStretchBltMode(dc, HALFTONE);
+                let _ = SetBrushOrgEx(dc, 0, 0, None);
                 let _ = StretchDIBits(
                     dc,
                     0,
                     0,
-                    w.clamp(180, 360) as i32,
-                    h.clamp(120, 270) as i32,
+                    dst_w,
+                    dst_h,
                     0,
                     0,
                     w as i32,
@@ -503,6 +490,7 @@ impl Win32PanelPresenter {
                     SRCCOPY,
                 );
                 let _ = ReleaseDC(Some(hwnd), dc);
+                let _ = ValidateRect(Some(hwnd), None);
             }
         }
     }
@@ -529,9 +517,13 @@ impl PanelPresenter for Win32PanelPresenter {
         let Some(disp) = display else {
             return Err(json!({"code": "live_display_missing"}));
         };
-        let target_size = frame.map(|(_, s)| s).unwrap_or([280, 180]);
+        let target_size = frame
+            .map(|(_, s)| s)
+            .or(self.last_size)
+            .unwrap_or([280, 180]);
         let h = self.ensure_window(disp, target_size, label)?;
         let has_img = if let Some((rgb, sz)) = frame {
+            self.last_size = Some(sz);
             Self::blit_rgb(h, rgb, sz);
             true
         } else {
@@ -542,6 +534,7 @@ impl PanelPresenter for Win32PanelPresenter {
     }
 
     fn shutdown(&mut self) {
+        self.last_size = None;
         if let Some(h) = self.hwnd.take() {
             unsafe {
                 let _ = ShowWindow(h, SW_HIDE);

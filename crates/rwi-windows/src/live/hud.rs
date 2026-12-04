@@ -152,6 +152,54 @@ pub(crate) fn tap_act(
     res
 }
 
+pub(crate) const PANEL_MAX_WIDTH: u32 = 400;
+pub(crate) const PANEL_MAX_HEIGHT: u32 = 300;
+pub(crate) const PANEL_MIN_WIDTH: u32 = 160;
+pub(crate) const PANEL_MIN_HEIGHT: u32 = 100;
+
+/// Compute the longest-edge parameter for `rwi_imaging::resize_visual_rgb` so the
+/// preview preserves exact source aspect ratio while fitting inside
+/// `[PANEL_MAX_WIDTH, PANEL_MAX_HEIGHT]`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn panel_resize_edge(src_size: [u32; 2]) -> u32 {
+    let [w, h] = src_size;
+    if w == 0 || h == 0 {
+        return PANEL_MAX_WIDTH;
+    }
+    let mw = u64::from(PANEL_MAX_WIDTH);
+    let mh = u64::from(PANEL_MAX_HEIGHT);
+    let sw = u64::from(w);
+    let sh = u64::from(h);
+    let edge = if sw * mh >= sh * mw {
+        mw.min(sw)
+    } else if sh >= sw {
+        mh.min(sh)
+    } else {
+        ((mh * sw) / sh).min(sw)
+    };
+    (edge as u32).clamp(64, PANEL_MAX_WIDTH.max(PANEL_MAX_HEIGHT))
+}
+
+/// Compute aspect-preserving Win32 panel window dimensions `[width, height]`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn panel_window_size(frame_size: [u32; 2]) -> [i32; 2] {
+    let [w, h] = frame_size;
+    if w == 0 || h == 0 {
+        return [280, 180];
+    }
+    let (mut pw, mut ph) = (w, h);
+    if pw > PANEL_MAX_WIDTH || ph > PANEL_MAX_HEIGHT {
+        let edge = panel_resize_edge([pw, ph]);
+        let longest = pw.max(ph);
+        pw = ((u64::from(pw) * u64::from(edge)) / u64::from(longest)).max(1) as u32;
+        ph = ((u64::from(ph) * u64::from(edge)) / u64::from(longest)).max(1) as u32;
+    }
+    [
+        pw.clamp(PANEL_MIN_WIDTH, PANEL_MAX_WIDTH) as i32,
+        ph.clamp(PANEL_MIN_HEIGHT, PANEL_MAX_HEIGHT) as i32,
+    ]
+}
+
 pub(crate) fn decorate_panel_rgb(
     base_rgb: &[u8],
     size: [u32; 2],
@@ -171,4 +219,36 @@ pub(crate) fn decorate_panel_rgb(
         completion,
     );
     rgb
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_resize_and_window_size_preserve_landscape_and_portrait_aspect() {
+        // Wide Notepad (1794x1020) fits width=400 proportionally
+        let np_edge = panel_resize_edge([1794, 1020]);
+        assert_eq!(np_edge, 400);
+        assert_eq!(panel_window_size([400, 227]), [400, 227]);
+
+        // Portrait Calculator (640x1000) fits height=300 without vertical squash
+        let port_edge = panel_resize_edge([640, 1000]);
+        assert_eq!(port_edge, 300);
+        assert_eq!(panel_window_size([192, 300]), [192, 300]);
+
+        // Mild landscape taller than 4:3 (2426x1878) scales width so height stays <= 300
+        let calc_edge = panel_resize_edge([2426, 1878]);
+        assert_eq!(calc_edge, 387);
+        assert_eq!(panel_window_size([387, 299]), [387, 299]);
+
+        // Oversized portrait passed directly to panel_window_size still scales proportionally
+        assert_eq!(panel_window_size([230, 360]), [191, 300]);
+
+        // Small source stays un-upscaled above min bounds; tiny popup clamps cleanly
+        assert_eq!(panel_resize_edge([320, 200]), 320);
+        assert_eq!(panel_window_size([320, 200]), [320, 200]);
+        assert_eq!(panel_resize_edge([40, 30]), 64);
+        assert_eq!(panel_window_size([80, 60]), [160, 100]);
+    }
 }
