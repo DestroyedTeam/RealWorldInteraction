@@ -59,7 +59,7 @@ pub(crate) const AX_TREE_MAX_QUEUE: usize = 1024;
 pub(crate) const AX_TREE_MAX_DEPTH: usize = 40;
 pub struct NativeMac {
     pub(crate) pid: u32,
-    window: u32,
+    pub(crate) window: u32,
     identity: Identity,
     process: String,
     allow_input: bool,

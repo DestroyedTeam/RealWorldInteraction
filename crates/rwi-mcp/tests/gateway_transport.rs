@@ -658,6 +658,7 @@ fn profile(root: &std::path::Path, devices: &[&Device]) -> std::path::PathBuf {
     f.write_all(
         &serde_json::to_vec(&AdapterProfile {
             devices: devices.iter().map(|d| d.paired.clone()).collect(),
+            companion_live: None,
         })
         .unwrap(),
     )

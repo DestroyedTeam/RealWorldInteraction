@@ -5,6 +5,7 @@ mod browser_snapshot;
 mod cancellation;
 #[cfg(all(test, unix))]
 mod cancellation_tests;
+mod companion_live;
 #[cfg(all(test, unix))]
 mod control_lane_tests;
 mod convenience;
@@ -22,6 +23,7 @@ mod progress;
 mod repl;
 mod routing;
 mod shutdown;
+use shutdown::{mcp_result, mcp_result_with_text_projection};
 mod tool_surface;
 mod tools;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, model::*, service::RequestContext};
@@ -55,6 +57,7 @@ struct Gateway {
     presentation: Arc<Mutex<presentation::Presentation>>,
     repl: Arc<repl::Repl>,
     presence: Arc<presence::Views>,
+    companion_live: Arc<companion_live::Controller>,
     app_icons: Arc<Mutex<app_icons::Store>>,
     tool_surface: Arc<Mutex<tool_surface::Registry>>,
     saw_pre_init_probe: Arc<std::sync::atomic::AtomicBool>,
@@ -64,11 +67,13 @@ impl Gateway {
     fn new(profile: io::Result<AdapterProfile>) -> Self {
         let mut routes = BTreeMap::new();
         let mut error = None;
+        let mut companion_cfg = None;
         match profile.and_then(|p| {
             p.validate()?;
             Ok(p)
         }) {
             Ok(profile) => {
+                companion_cfg = profile.companion_live;
                 for d in profile.devices {
                     let id = d.device_id.clone();
                     let client = d
@@ -97,6 +102,9 @@ impl Gateway {
             presentation: Arc::new(Mutex::new(presentation::Presentation::default())),
             repl: Arc::new(repl::Repl::default()),
             presence: Arc::new(presence::Views::default()),
+            companion_live: Arc::new(companion_live::Controller::from_profile(
+                companion_cfg.as_ref(),
+            )),
             app_icons: Arc::new(Mutex::new(app_icons::Store::default())),
             tool_surface: Arc::new(Mutex::new(tool_surface::Registry::default())),
             saw_pre_init_probe: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -282,6 +290,7 @@ impl Gateway {
         result
     }
     async fn close(&self) {
+        self.companion_live.shutdown();
         self.repl.reset().await;
         let mut jobs = tokio::task::JoinSet::new();
         if let Ok(mut pending) = self.cancels.lock() {
@@ -312,35 +321,6 @@ impl Gateway {
             eprintln!("rwi-mcp: cleanup deadline; native resource release remains unconfirmed");
         }
     }
-}
-fn mcp_result(mut result: DeviceResult) -> CallToolResult {
-    // Older native agents can report a failed dispatch in a successful envelope.
-    // Surface the error without rewriting native uncertainty/effect evidence.
-    if let Some(failure) = result.data.get("dispatch_error").cloned()
-        && failure.is_object()
-    {
-        result.is_error = true;
-        for (key, source) in [("code", "code"), ("message", "next_step")] {
-            if result.data.get(key).is_none()
-                && let Some(value) = failure.get(source)
-            {
-                result.data[key] = value.clone();
-            }
-        }
-    }
-    portable_numbers(&mut result.data);
-    let mut reply = if result.is_error {
-        CallToolResult::structured_error(result.data)
-    } else {
-        CallToolResult::structured(result.data)
-    };
-    for image in result.images {
-        reply.content.push(Content::image(image.base64, image.mime));
-    }
-    reply
-}
-fn mcp_result_with_text_projection(result: DeviceResult, text: Option<Value>) -> CallToolResult {
-    presentation::apply_text_projection(mcp_result(result), text)
 }
 const SERVER_INSTRUCTIONS: &str = "RWI: use computer.targets({device_id}) for a known device; omit only for all peers (offline peers may delay). Add include_timings only if exposed by the tool input schema: adapter wall time, not native CPU; elapsed_ms is pre-cache. Never replay uncertain input. Keep GUI and terminal evidence separate.";
 
@@ -427,6 +407,7 @@ impl ServerHandler for Gateway {
         if let Some(canonical) = handshake::canonical_tool_name(p.name.as_ref()) {
             p.name = canonical.into();
         }
+        let _companion_guard = self.companion_live.begin_call(self, p.name.as_ref());
         if matches!(
             p.name.as_ref(),
             live_ui::PRESENCE_TOOL | live_ui::IMAGE_TOOL

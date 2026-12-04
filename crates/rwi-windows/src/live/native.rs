@@ -66,23 +66,37 @@ pub(crate) fn preview_display(options: &LiveOptions) -> Result<Option<PreviewDis
     if options.host_image_only {
         return Ok(None);
     }
-    let wanted = options.display.as_ref().ok_or_else(|| {
-        fault(
+    let d = if let Some(wanted) = options.display.as_ref() {
+        let mut matches = enumerate_preview_displays()?
+            .into_iter()
+            .filter(|d| wanted.matches(d.built_in, d.id, d.uuid.as_deref()))
+            .collect::<Vec<_>>();
+        if matches.len() != 1 {
+            return Err(fault(
+                "live_display_ambiguous",
+                "Select one current preview display by built_in or 1-based id.",
+            ));
+        }
+        matches.remove(0)
+    } else if options.companion {
+        let all = enumerate_preview_displays()?;
+        let usable = |d: &&PreviewDisplay| d.bounds[2] >= 300.0 && d.bounds[3] >= 300.0;
+        all.iter()
+            .find(|d| usable(d) && d.primary)
+            .or_else(|| all.iter().find(usable))
+            .cloned()
+            .ok_or_else(|| {
+                fault(
+                    "live_display_missing",
+                    "No usable active display (>=300px) is available for companion Live.",
+                )
+            })?
+    } else {
+        return Err(fault(
             "live_display_missing",
             "Native previews need one explicit display.",
-        )
-    })?;
-    let mut matches = enumerate_preview_displays()?
-        .into_iter()
-        .filter(|d| wanted.matches(d.built_in, d.id, d.uuid.as_deref()))
-        .collect::<Vec<_>>();
-    if matches.len() != 1 {
-        return Err(fault(
-            "live_display_ambiguous",
-            "Select one current preview display by built_in or 1-based id.",
         ));
-    }
-    let d = matches.remove(0);
+    };
     if d.bounds[2] < 300.0 || d.bounds[3] < 300.0 {
         return Err(fault(
             "live_display_too_small",
@@ -92,6 +106,7 @@ pub(crate) fn preview_display(options: &LiveOptions) -> Result<Option<PreviewDis
     Ok(Some(d))
 }
 
+#[derive(Clone)]
 pub(crate) struct WindowsLiveSource {
     pub identity: Identity,
     pub primary: WindowRecord,
@@ -101,6 +116,9 @@ pub(crate) struct WindowsLiveSource {
 impl SourceCapture for WindowsLiveSource {
     fn pid(&self) -> u32 {
         self.primary.pid
+    }
+    fn window_id(&self) -> &str {
+        &self.primary.window
     }
 
     fn check_display(&self, display: Option<&PreviewDisplay>) -> Result<()> {

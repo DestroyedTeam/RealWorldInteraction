@@ -323,6 +323,7 @@ impl Gateway {
                 ));
             }
         };
+        self.yield_companion_for_manual_live(&args.target).await;
         let mut result = if args.options.display.is_some() {
             self.invoke(
                 "computer.live",

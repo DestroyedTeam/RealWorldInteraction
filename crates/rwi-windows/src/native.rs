@@ -448,6 +448,16 @@ impl Backend for NativeWindows {
     fn live_controller(&self) -> Result<Arc<dyn rwi_core::LiveController>> {
         self.live_controller_impl()
     }
+    fn export_live_source(&mut self) -> Result<rwi_core::LiveSourceHandle> {
+        self.export_live_source_impl()
+    }
+    fn companion_live_sync(
+        &mut self,
+        source: rwi_core::LiveSourceHandle,
+        options: rwi_core::LiveOptions,
+    ) -> Result<Value> {
+        self.companion_live_sync_impl(source, options)
+    }
     fn observe(&mut self) -> Result<Scene> {
         self.scene(true, None, crate::revalidation::Scope::FullTree, None)
     }
@@ -631,62 +641,6 @@ impl Backend for NativeWindows {
         crate::live::hud::tap_act(&self.diagnostics, target, intent, value, res)
     }
     fn inspect(&mut self, scope: &Scope, predicate: &Predicate, expected: &str) -> Result<Oracle> {
-        self.check_identity()?;
-        let _dpi = DpiScope::enter()?;
-        let current = self.current()?;
-        if current.window != scope.window || current.pid != scope.pid {
-            return Err(fault(
-                "verification_scope_mismatch",
-                "Native oracle must match selected HWND/PID.",
-            ));
-        }
-        let w = hwnd(&current.window)?;
-        let epoch = current.native_epoch.as_deref().ok_or_else(|| {
-            fault(
-                "window_epoch_unknown",
-                "Selected window native epoch is unavailable.",
-            )
-        })?;
-        let matched = match predicate {
-            Predicate::WindowTitle => {
-                if current.title_truncated {
-                    return Err(fault(
-                        "native_title_truncated",
-                        "Window title exceeds the metadata bound; do not verify a truncated prefix.",
-                    ));
-                }
-                current.title == expected
-            }
-            Predicate::FocusedWindow => current.foreground && expected == current.window,
-            Predicate::Modal => {
-                let walk = uia::walk(w, current.pid, epoch)?;
-                walk.modal
-                    .map(|m| m.to_string() == expected)
-                    .ok_or_else(|| {
-                        fault(
-                            "modal_state_unknown",
-                            "UIA WindowPattern did not attest modality.",
-                        )
-                    })?
-            }
-            Predicate::ElementValue => uia::value_matches(
-                w,
-                current.pid,
-                epoch,
-                scope.element.as_deref().ok_or_else(|| {
-                    fault("element_required", "Use exact observed UIA runtime ID.")
-                })?,
-                expected,
-            )?,
-        };
-        self.check_identity()?;
-        Ok(Oracle {
-            identity: self.identity.clone(),
-            scope: scope.clone(),
-            assurance: "native-attested".into(),
-            matched,
-            source: "independent Win32/UIA read; no input acknowledgement or screenshot echo"
-                .into(),
-        })
+        self.inspect_impl(scope, predicate, expected)
     }
 }

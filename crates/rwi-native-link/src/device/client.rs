@@ -146,6 +146,7 @@ impl Client {
     pub fn new(device: PairedDevice, identity: Identity) -> io::Result<Self> {
         AdapterProfile {
             devices: vec![device.clone()],
+            companion_live: None,
         }
         .validate()?;
         let mut tls = (*identity.client_config(&device.agent_pin)?).clone();

@@ -1,4 +1,43 @@
 //! EOF is a sticky admission latch, not merely a notification to current calls.
+use super::{portable_numbers, presentation};
+use rmcp::model::{CallToolResult, Content};
+use rwi_core::device::DeviceResult;
+use serde_json::Value;
+
+pub(super) fn mcp_result(mut result: DeviceResult) -> CallToolResult {
+    // Older native agents can report a failed dispatch in a successful envelope.
+    // Surface the error without rewriting native uncertainty/effect evidence.
+    if let Some(failure) = result.data.get("dispatch_error").cloned()
+        && failure.is_object()
+    {
+        result.is_error = true;
+        for (key, source) in [("code", "code"), ("message", "next_step")] {
+            if result.data.get(key).is_none()
+                && let Some(value) = failure.get(source)
+            {
+                result.data[key] = value.clone();
+            }
+        }
+    }
+    portable_numbers(&mut result.data);
+    let mut reply = if result.is_error {
+        CallToolResult::structured_error(result.data)
+    } else {
+        CallToolResult::structured(result.data)
+    };
+    for image in result.images {
+        reply.content.push(Content::image(image.base64, image.mime));
+    }
+    reply
+}
+
+pub(super) fn mcp_result_with_text_projection(
+    result: DeviceResult,
+    text: Option<Value>,
+) -> CallToolResult {
+    presentation::apply_text_projection(mcp_result(result), text)
+}
+
 pub(super) struct Stop(pub tokio::sync::watch::Sender<bool>);
 impl Drop for Stop {
     fn drop(&mut self) {
@@ -55,6 +94,7 @@ mod tests {
                 identity: IdentityPaths::in_profile(&root.join("trust/model")),
                 agent_pin: pairing.agent.certificate_sha256,
             }],
+            companion_live: None,
         };
         let invokes = Arc::new(AtomicUsize::new(0));
         let seen = invokes.clone();

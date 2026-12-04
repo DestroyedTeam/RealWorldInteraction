@@ -219,6 +219,43 @@ impl NativeWindows {
         })?;
         Ok(session.controller())
     }
+
+    pub(super) fn export_live_source_impl(&mut self) -> Result<rwi_core::LiveSourceHandle> {
+        self.check_discovery_identity()?;
+        let primary = self.selected()?.clone();
+        Ok(rwi_core::LiveSourceHandle(Box::new(WindowsLiveSource {
+            identity: self.identity.clone(),
+            primary,
+            additional: Vec::new(),
+        })))
+    }
+
+    pub(super) fn companion_live_sync_impl(
+        &mut self,
+        source: rwi_core::LiveSourceHandle,
+        mut options: LiveOptions,
+    ) -> Result<Value> {
+        self.check_discovery_identity()?;
+        options.companion = true;
+        options.validate()?;
+        let source = *source.0.downcast::<WindowsLiveSource>().map_err(|_| {
+            fault(
+                "live_source_mismatch",
+                "Companion Live source belongs to a different platform backend.",
+            )
+        })?;
+        if let Some(existing) = &self.live
+            && let Ok(status) =
+                existing.follow_companion(Arc::new(source.clone()), options.duration_ms)?
+        {
+            return Ok(status);
+        }
+        let _dpi = DpiScope::enter()?;
+        let session: LiveSession = start_session(source, options)?;
+        let status = session.status();
+        self.live = Some(session);
+        Ok(status)
+    }
 }
 
 #[allow(dead_code)]

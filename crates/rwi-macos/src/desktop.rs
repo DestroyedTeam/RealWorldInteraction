@@ -96,6 +96,28 @@ impl LiveController for DesktopLiveControl {
             })?
             .view_update(update)
     }
+    fn control_companion(&self, action: LiveAction) -> Result<Value> {
+        if action == LiveAction::Start {
+            return Err(fault(
+                "live_start_requires_executor",
+                "Preview creation stays on the native work lane.",
+            ));
+        }
+        Ok(self
+            .session
+            .as_ref()
+            .map(|session| session.control_companion_native(action))
+            .unwrap_or_else(|| json!({"status":"stopped","ignored":true,"input_sent":false})))
+    }
+}
+fn apply_selected_click_capabilities(
+    caps: &mut Value,
+    input_enabled: bool,
+    selected_semantic_only: Option<bool>,
+) {
+    if let Some(semantic_only) = selected_semantic_only {
+        caps["pointer_click"] = NativeMac::pointer_click_capabilities(input_enabled, semantic_only);
+    }
 }
 impl NativeMacDesktop {
     /// Reads only native process/console identity, never windows, AX, capture or input.
@@ -207,6 +229,37 @@ impl NativeMacDesktop {
     }
     fn selected(&mut self) -> Result<&mut NativeMac> {
         self.selected.as_mut().ok_or_else(||fault("window_selection_required","Discover and explicitly bind an exact CGWindowID/PID/process fingerprint. No foreground window is chosen automatically."))
+    }
+    fn export_live_source_impl(&mut self) -> Result<LiveSourceHandle> {
+        self.check_identity()?;
+        Ok(LiveSourceHandle(Box::new(self.selected()?.visual_copy()?)))
+    }
+    fn companion_live_sync_impl(
+        &mut self,
+        source: LiveSourceHandle,
+        mut options: LiveOptions,
+    ) -> Result<Value> {
+        self.check_identity()?;
+        options.companion = true;
+        options.validate()?;
+        let source = *source.0.downcast::<NativeMac>().map_err(|_| {
+            fault(
+                "live_source_mismatch",
+                "Companion Live source belongs to a different platform backend.",
+            )
+        })?;
+        let source = if let Some(live) = &self.live {
+            match live.follow_companion(source, options.duration_ms)? {
+                Ok(status) => return Ok(status),
+                Err(returned) => returned,
+            }
+        } else {
+            source
+        };
+        let session = crate::live::Session::start(source, options)?;
+        let status = session.status();
+        self.live = Some(session);
+        Ok(status)
     }
     /// Read-only bounded settle after exactly one AXPosition mutation. A
     /// timeout reports unconfirmed placement rather than replaying the move.

@@ -205,6 +205,16 @@ impl LiveController for Controls {
         Ok(self.control_value(action))
     }
 
+    fn control_companion(&self, action: LiveAction) -> Result<Value> {
+        if action == LiveAction::Start {
+            return Err(fault(
+                "live_start_requires_executor",
+                "Preview creation stays on the native work lane.",
+            ));
+        }
+        Ok(self.control_companion_value(action))
+    }
+
     fn view_update(&self, update: LiveViewUpdate) -> Result<Value> {
         let mut s = self
             .shared

@@ -204,6 +204,7 @@ impl Peer {
                 identity: IdentityPaths::in_profile(&root.join("trust/model")),
                 agent_pin: pairing.agent.certificate_sha256,
             }],
+            companion_live: None,
         }));
         Self {
             _directory: directory,

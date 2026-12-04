@@ -34,7 +34,20 @@ pub trait LiveController: Send + Sync {
     }
     fn control(&self, action: LiveAction) -> Result<serde_json::Value>;
     fn view_update(&self, update: LiveViewUpdate) -> Result<serde_json::Value>;
+    /// Control a preview ONLY if it was started as a session-companion Live panel.
+    /// Manual Live previews are never modified or stopped through this path.
+    fn control_companion(&self, _action: LiveAction) -> Result<serde_json::Value> {
+        Err(fault(
+            "capability_unavailable",
+            "Companion Live control is not implemented on this backend.",
+        ))
+    }
 }
+
+/// Opaque read-only visual capture source exported by one backend so a sibling
+/// root backend in the same context can start or follow one companion Live panel
+/// without recreating the panel or crossing device/session boundaries.
+pub struct LiveSourceHandle(pub Box<dyn std::any::Any + Send>);
 
 pub type LiveControllers =
     std::collections::BTreeMap<String, Result<std::sync::Arc<dyn LiveController>>>;
@@ -68,6 +81,10 @@ pub struct LiveOptions {
     #[serde(default, skip_serializing_if = "is_false")]
     #[schemars(skip)]
     pub host_image_only: bool,
+    /// Adapter-only session-companion Live flag (at most one active companion panel per display).
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[schemars(skip)]
+    pub companion: bool,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -110,6 +127,12 @@ fn duration() -> u64 {
 }
 impl LiveOptions {
     pub fn validate(&self) -> Result<()> {
+        if self.companion && self.host_image_only {
+            return Err(fault(
+                "invalid_live_presentation",
+                "Companion Live uses the native presenter, not Host image-only mode.",
+            ));
+        }
         if self.host_image_only {
             if self.host_view_id.is_none() || self.display.is_some() {
                 return Err(fault(
@@ -117,16 +140,13 @@ impl LiveOptions {
                     "Host images require the adapter-owned view binding and no native viewer display.",
                 ));
             }
-        } else {
-            self.display
-                .as_ref()
-                .ok_or_else(|| {
-                    fault(
-                        "invalid_live_presentation",
-                        "Native previews need one explicit viewer display.",
-                    )
-                })?
-                .validate()?;
+        } else if let Some(display) = self.display.as_ref() {
+            display.validate()?;
+        } else if !self.companion {
+            return Err(fault(
+                "invalid_live_presentation",
+                "Native previews need one explicit viewer display.",
+            ));
         }
         if self.additional_windows.len() > 3
             || self
@@ -207,6 +227,47 @@ impl Engine {
             ));
         }
         self.backend(target)?.live(action, options)
+    }
+    /// Start, hot-swap, or renew the single context-owned companion Live panel on
+    /// `owner_target` (the non-detachable root desktop target) using the read-only
+    /// visual source currently selected on `source_target` within the same identity.
+    pub fn companion_live_sync(
+        &mut self,
+        owner_target: &str,
+        source_target: &str,
+        mut options: LiveOptions,
+    ) -> Result<serde_json::Value> {
+        operation::checkpoint("companion_live_sync")?;
+        if options.host_image_only || options.host_view_id.is_some() {
+            return Err(fault(
+                "invalid_live_presentation",
+                "Companion Live cannot use Host image-only or Host view bindings.",
+            ));
+        }
+        options.companion = true;
+        options.validate()?;
+        let owner_identity = self.identity(owner_target)?;
+        let source_identity = self.identity(source_target)?;
+        if owner_identity != source_identity {
+            return Err(fault(
+                "session_mismatch",
+                "Companion Live owner and source targets must share one desktop identity.",
+            ));
+        }
+        if owner_target != source_target
+            && self
+                .targets
+                .get(owner_target)
+                .is_some_and(|t| t.parent.is_some())
+        {
+            return Err(fault(
+                "companion_owner_root_required",
+                "Companion Live must be owned by the context root target.",
+            ));
+        }
+        let source = self.backend(source_target)?.export_live_source()?;
+        self.backend(owner_target)?
+            .companion_live_sync(source, options)
     }
 }
 
@@ -352,6 +413,7 @@ mod host_image_mode_tests {
         let s = serde_json::to_value(schemars::schema_for!(LiveOptions)).unwrap();
         assert!(s["properties"].get("host_image_only").is_none());
         assert!(s["properties"].get("host_view_id").is_none());
+        assert!(s["properties"].get("companion").is_none());
         assert!(
             s["required"]
                 .as_array()
@@ -359,6 +421,24 @@ mod host_image_mode_tests {
                 .contains(&json!("display"))
         );
         assert_eq!(s["additionalProperties"], false);
+    }
+    #[test]
+    fn companion_live_options_allow_default_display_and_reject_host_image_mode() {
+        let ok: LiveOptions = serde_json::from_value(json!({"companion":true})).unwrap();
+        ok.validate().unwrap();
+        assert!(ok.display.is_none());
+        let bad: LiveOptions = serde_json::from_value(
+            json!({"companion":true,"host_image_only":true,"host_view_id":"a".repeat(32)}),
+        )
+        .unwrap();
+        assert!(bad.validate().is_err());
+        let normal: LiveOptions = serde_json::from_value(json!({"display":{"id":1}})).unwrap();
+        assert!(
+            serde_json::to_value(normal)
+                .unwrap()
+                .get("companion")
+                .is_none()
+        );
     }
     #[test]
     fn live_action_schema_is_flat_string_enum_including_complete() {

@@ -1,5 +1,6 @@
 //! Context-owned Windows Live preview sessions, cached image export, and
 //! optional non-activating Win32 topmost preview panel.
+mod companion;
 mod controls;
 pub(crate) mod hud;
 #[cfg(windows)]
@@ -83,6 +84,9 @@ pub(crate) struct CapturedPreview {
 
 pub(crate) trait SourceCapture: Send + Sync {
     fn pid(&self) -> u32;
+    fn window_id(&self) -> &str {
+        ""
+    }
     fn capture(&self, max_edge: u32) -> Result<CapturedPreview>;
     fn check_display(&self, display: Option<&PreviewDisplay>) -> Result<()>;
 }
@@ -472,6 +476,13 @@ impl Session {
             return Err(fault(
                 "live_capacity",
                 "At most four active or draining preview sessions; stop an existing preview.",
+            ));
+        }
+        if options.companion && companion::slot_occupied(&registry, display.as_ref().map(|d| d.id))
+        {
+            return Err(fault(
+                "companion_live_slot_occupied",
+                "Another active session already owns the companion Live panel on this display.",
             ));
         }
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
