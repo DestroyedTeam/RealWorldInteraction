@@ -112,6 +112,16 @@ impl Gateway {
         stop_source: bool,
         complete_presenter: bool,
     ) {
+        let _guard = self.companion_live.transition_lock.lock().await;
+        self.stop_active_remote_relay_locked(stop_source, complete_presenter)
+            .await;
+    }
+
+    pub(super) async fn stop_active_remote_relay_locked(
+        &self,
+        stop_source: bool,
+        complete_presenter: bool,
+    ) {
         let taken = {
             let Ok(mut inner) = self.companion_live.inner.lock() else {
                 return;
@@ -120,9 +130,7 @@ impl Gateway {
             if let Some(ref r) = relay
                 && let Some(src) = inner.devices.get_mut(&r.source_device)
             {
-                src.live_active = false;
-                src.current_source = None;
-                src.last_sync_at = None;
+                src.clear_live();
             }
             relay
         };
@@ -149,7 +157,7 @@ impl Gateway {
         tokio::join!(stop_fut, complete_fut);
     }
 
-    pub(super) async fn companion_sync_remote(
+    pub(super) async fn companion_sync_remote_locked(
         &self,
         source_device: &str,
         source_owner: &str,
@@ -198,7 +206,7 @@ impl Gateway {
             }
         };
         if !same_relay {
-            self.stop_active_remote_relay(true, false).await;
+            self.stop_active_remote_relay_locked(true, false).await;
         }
 
         let headless_opts = self.companion_live.config.build_headless_options(&view_id);
@@ -237,46 +245,65 @@ impl Gateway {
             return;
         }
 
-        let Ok(mut inner) = self.companion_live.inner.lock() else {
-            return;
-        };
-        if inner.closed {
-            return;
-        }
-        if let Some(pres) = inner.devices.get_mut(presenter_device) {
-            // Presenter panel now displays the remote device; clear local source cache so
-            // switching back via snapshot/click within keepalive_refresh triggers instant hot-swap.
-            pres.live_active = false;
-            pres.current_source = None;
-            pres.last_sync_at = None;
-        }
-        let dev = inner.devices.entry(source_device.to_owned()).or_default();
-        dev.live_active = true;
-        dev.current_source = Some(source_target.to_owned());
-        dev.last_sync_at = Some(Instant::now());
-        dev.suppressed_until = None;
+        let should_retire = {
+            let Ok(mut inner) = self.companion_live.inner.lock() else {
+                return;
+            };
+            let blocked = inner.closed
+                || inner
+                    .devices
+                    .get(presenter_device)
+                    .is_some_and(|p| p.manual_live || p.user_dismissed)
+                || inner
+                    .devices
+                    .get(source_device)
+                    .is_some_and(|s| s.manual_live || s.user_dismissed);
+            if blocked {
+                true
+            } else {
+                if let Some(pres) = inner.devices.get_mut(presenter_device) {
+                    // Presenter panel now displays the remote device; clear local source cache so
+                    // switching back via snapshot/click within keepalive_refresh triggers instant hot-swap.
+                    pres.clear_live();
+                }
+                let dev = inner.devices.entry(source_device.to_owned()).or_default();
+                dev.live_active = true;
+                dev.current_source = Some(source_target.to_owned());
+                dev.last_sync_at = Some(Instant::now());
+                dev.suppressed_until = None;
 
-        if !same_relay && tokio::runtime::Handle::try_current().is_ok() {
-            let gw = self.clone();
-            let src_dev = source_device.to_owned();
-            let src_own = source_owner.to_owned();
-            let pres_dev = presenter_device.to_owned();
-            let pres_own = presenter_owner.clone();
-            let vid = view_id.clone();
-            let seq_ctr = view_seq_ctr.clone();
-            let task = tokio::spawn(async move {
-                gw.run_remote_relay_loop(src_dev, src_own, pres_dev, pres_own, vid, seq_ctr)
-                    .await;
-            });
-            inner.relay = Some(ActiveRelay {
-                source_device: source_device.to_owned(),
-                source_owner: source_owner.to_owned(),
-                presenter_device: presenter_device.to_owned(),
-                presenter_owner,
-                view_id,
-                view_seq: view_seq_ctr,
-                task,
-            });
+                if !same_relay && tokio::runtime::Handle::try_current().is_ok() {
+                    let gw = self.clone();
+                    let src_dev = source_device.to_owned();
+                    let src_own = source_owner.to_owned();
+                    let pres_dev = presenter_device.to_owned();
+                    let pres_own = presenter_owner.clone();
+                    let vid = view_id.clone();
+                    let seq_ctr = view_seq_ctr.clone();
+                    let task = tokio::spawn(async move {
+                        gw.run_remote_relay_loop(
+                            src_dev, src_own, pres_dev, pres_own, vid, seq_ctr,
+                        )
+                        .await;
+                    });
+                    if let Some(old) = inner.relay.replace(ActiveRelay {
+                        source_device: source_device.to_owned(),
+                        source_owner: source_owner.to_owned(),
+                        presenter_device: presenter_device.to_owned(),
+                        presenter_owner,
+                        view_id: view_id.clone(),
+                        view_seq: view_seq_ctr.clone(),
+                        task,
+                    }) {
+                        old.task.abort();
+                    }
+                }
+                false
+            }
+        };
+        if should_retire {
+            self.retire_headless_remote(source_device, source_owner, &view_id, &view_seq_ctr)
+                .await;
         }
     }
 
@@ -488,7 +515,7 @@ impl Gateway {
         }
     }
 
-    pub(super) async fn yield_remote_relay_for_manual(&self, device_id: &str) {
+    pub(super) async fn yield_remote_relay_for_manual_locked(&self, device_id: &str) {
         let taken = {
             let Ok(mut inner) = self.companion_live.inner.lock() else {
                 return;
@@ -504,9 +531,7 @@ impl Gateway {
             if let Some(ref r) = relay
                 && let Some(src) = inner.devices.get_mut(&r.source_device)
             {
-                src.live_active = false;
-                src.current_source = None;
-                src.last_sync_at = None;
+                src.clear_live();
             }
             relay
         };

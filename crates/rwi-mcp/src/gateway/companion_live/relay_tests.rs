@@ -271,6 +271,28 @@ async fn remote_device_streams_headlessly_to_operator_host_without_remote_popup(
             .any(|(t, a)| t == AGENT_METHOD && a["action"] == "complete")
     );
 
+    // Concurrent remote sync + manual yield must serialize cleanly without leaking an orphaned relay.
+    let gw2 = gw.clone();
+    let gw3 = gw.clone();
+    let win_calc_str = win_calc.to_owned();
+    let ((), ()) = tokio::join!(
+        async move {
+            gw2.companion_live_after_tool(
+                "computer.snapshot",
+                &json!({"target": win_calc_str}),
+                &DeviceResult::value(json!({"ok": true})),
+            )
+            .await;
+        },
+        async move {
+            gw3.yield_companion_for_manual_live("mac-host:m1:c1").await;
+        }
+    );
+    assert!(
+        gw.companion_live.inner.lock().unwrap().relay.is_none(),
+        "manual yield racing remote sync must never leave an orphaned relay"
+    );
+
     gw.close().await;
     stop.send_replace(true);
     mac_srv.await.unwrap().unwrap();

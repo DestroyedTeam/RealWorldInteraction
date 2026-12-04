@@ -30,6 +30,21 @@ struct DeviceState {
     idle_task: Option<tokio::task::JoinHandle<()>>,
 }
 
+impl DeviceState {
+    fn cancel_idle(&mut self) {
+        self.idle_epoch = self.idle_epoch.wrapping_add(1);
+        if let Some(h) = self.idle_task.take() {
+            h.abort();
+        }
+    }
+
+    fn clear_live(&mut self) {
+        self.live_active = false;
+        self.current_source = None;
+        self.last_sync_at = None;
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     closed: bool,
@@ -41,6 +56,9 @@ struct Inner {
 pub(super) struct Controller {
     config: EffectiveConfig,
     inner: Mutex<Inner>,
+    /// Serializes remote/local/manual Companion Live transitions so concurrent tool
+    /// calls can never leak an orphaned relay task or race a manual/local takeover.
+    transition_lock: tokio::sync::Mutex<()>,
 }
 
 impl Controller {
@@ -48,6 +66,7 @@ impl Controller {
         Self {
             config: resolve_config_with(profile_cfg, |k| std::env::var(k).ok()),
             inner: Mutex::new(Inner::default()),
+            transition_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -64,6 +83,7 @@ impl Controller {
                 presenter_device_id: None,
             },
             inner: Mutex::new(Inner::default()),
+            transition_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -81,10 +101,7 @@ impl Controller {
             }
             inner.in_flight += 1;
             for dev in inner.devices.values_mut() {
-                dev.idle_epoch = dev.idle_epoch.wrapping_add(1);
-                if let Some(handle) = dev.idle_task.take() {
-                    handle.abort();
-                }
+                dev.cancel_idle();
             }
         }
         Some(CallGuard {
@@ -99,12 +116,8 @@ impl Controller {
                 relay.task.abort();
             }
             for dev in inner.devices.values_mut() {
-                dev.idle_epoch = dev.idle_epoch.wrapping_add(1);
-                if let Some(handle) = dev.idle_task.take() {
-                    handle.abort();
-                }
-                dev.live_active = false;
-                dev.current_source = None;
+                dev.cancel_idle();
+                dev.clear_live();
             }
         }
     }
@@ -191,9 +204,7 @@ impl Gateway {
             let Some(owner) = dev.root_target.clone() else {
                 return;
             };
-            dev.live_active = false;
-            dev.current_source = None;
-            dev.last_sync_at = None;
+            dev.clear_live();
             dev.idle_task = None;
             owner
         };
@@ -224,27 +235,21 @@ impl Gateway {
         let Ok(device_id) = self.route_id("computer.live", &json!({"target": target})) else {
             return;
         };
+        // Set manual_live synchronously before acquiring transition_lock so any in-flight
+        // remote sync sees the manual override immediately upon completion.
         let stop_owner = {
             let Ok(mut inner) = self.companion_live.inner.lock() else {
                 return;
             };
             let dev = inner.devices.entry(device_id.clone()).or_default();
             dev.manual_live = true;
-            dev.idle_epoch = dev.idle_epoch.wrapping_add(1);
-            if let Some(h) = dev.idle_task.take() {
-                h.abort();
-            }
-            let owner = if dev.live_active {
-                dev.root_target.clone()
-            } else {
-                None
-            };
-            dev.live_active = false;
-            dev.current_source = None;
-            dev.last_sync_at = None;
+            dev.cancel_idle();
+            let owner = dev.live_active.then(|| dev.root_target.clone()).flatten();
+            dev.clear_live();
             owner
         };
-        self.yield_remote_relay_for_manual(&device_id).await;
+        let _guard = self.companion_live.transition_lock.lock().await;
+        self.yield_remote_relay_for_manual_locked(&device_id).await;
         if let Some(owner_target) = stop_owner {
             let _ = self
                 .send_companion_live(
@@ -291,29 +296,16 @@ impl Gateway {
             match action {
                 rwi_core::LiveAction::Stop => {
                     dev.user_dismissed = true;
-                    dev.live_active = false;
-                    dev.current_source = None;
-                    dev.last_sync_at = None;
-                    dev.idle_epoch = dev.idle_epoch.wrapping_add(1);
-                    if let Some(h) = dev.idle_task.take() {
-                        h.abort();
-                    }
+                    dev.clear_live();
+                    dev.cancel_idle();
                 }
                 rwi_core::LiveAction::Hide => {
                     dev.user_dismissed = true;
-                    dev.idle_epoch = dev.idle_epoch.wrapping_add(1);
-                    if let Some(h) = dev.idle_task.take() {
-                        h.abort();
-                    }
+                    dev.cancel_idle();
                 }
                 rwi_core::LiveAction::Complete => {
-                    dev.live_active = false;
-                    dev.current_source = None;
-                    dev.last_sync_at = None;
-                    dev.idle_epoch = dev.idle_epoch.wrapping_add(1);
-                    if let Some(h) = dev.idle_task.take() {
-                        h.abort();
-                    }
+                    dev.clear_live();
+                    dev.cancel_idle();
                 }
                 rwi_core::LiveAction::Resume => dev.user_dismissed = false,
                 rwi_core::LiveAction::Pause | rwi_core::LiveAction::Status => {}
@@ -489,13 +481,8 @@ impl Gateway {
                 Action::None
             } else if let Some(owner) = dev.root_target.clone() {
                 if dev.active_windows.is_empty() {
-                    dev.live_active = false;
-                    dev.current_source = None;
-                    dev.last_sync_at = None;
-                    dev.idle_epoch = dev.idle_epoch.wrapping_add(1);
-                    if let Some(h) = dev.idle_task.take() {
-                        h.abort();
-                    }
+                    dev.clear_live();
+                    dev.cancel_idle();
                     Action::Complete { owner }
                 } else if dev.current_source.as_deref() == Some(detached) {
                     dev.active_windows
@@ -545,13 +532,29 @@ impl Gateway {
         let Some(presenter_id) = self.companion_presenter_device() else {
             return;
         };
+        let _guard = self.companion_live.transition_lock.lock().await;
         if presenter_id != device_id {
-            self.companion_sync_remote(device_id, owner_target, source_target, &presenter_id)
-                .await;
+            self.companion_sync_remote_locked(
+                device_id,
+                owner_target,
+                source_target,
+                &presenter_id,
+            )
+            .await;
             return;
         }
         // Switching back to the Operator Host device itself stops any remote relay first.
-        self.stop_active_remote_relay(true, false).await;
+        self.stop_active_remote_relay_locked(true, false).await;
+        let still_allowed = self.companion_live.inner.lock().ok().is_some_and(|i| {
+            !i.closed
+                && !i
+                    .devices
+                    .get(device_id)
+                    .is_some_and(|d| d.manual_live || d.user_dismissed)
+        });
+        if !still_allowed {
+            return;
+        }
         let options = self.companion_live.config.build_options();
         let reply = self
             .send_companion_live(
