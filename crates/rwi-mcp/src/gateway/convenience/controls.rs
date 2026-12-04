@@ -63,8 +63,40 @@ pub(super) fn native_plain_display_candidates(observation: &Value) -> BTreeSet<S
 pub(super) fn eligible_control(e: &Value) -> bool {
     e["actions"]
         .as_array()
-        .is_some_and(|a| a.iter().any(standard_action))
+        .is_some_and(|a| a.iter().any(qualifying_action))
         || !e["control_type"].is_null()
+        || e["role"].as_str().is_some_and(uia_interactive_role)
+}
+
+fn uia_interactive_role(role: &str) -> bool {
+    matches!(
+        role,
+        "UIAButton"
+            | "UIACheckBox"
+            | "UIAComboBox"
+            | "UIADataItem"
+            | "UIADocument"
+            | "UIAEdit"
+            | "UIAHyperlink"
+            | "UIAListItem"
+            | "UIAMenuItem"
+            | "UIARadioButton"
+            | "UIASlider"
+            | "UIASpinner"
+            | "UIASplitButton"
+            | "UIATabItem"
+            | "UIATreeItem"
+    )
+}
+
+/// Actions that qualify an element as an interactive control in `computer.snapshot`
+/// and `computer.controls`. Accepts all macOS `AX*` actions and primary Windows `UIA*`
+/// actions (`UIAInvoke`, `UIAToggle`, `UIASelect`, `UIAExpandCollapse`), while excluding
+/// passive `UIAScrollIntoView`-only labels/images/panes from crowding real controls out
+/// of the 12 KiB display budget. (`standard_action` retains `UIAScrollIntoView` on any
+/// already-qualified Windows control.)
+fn qualifying_action(value: &Value) -> bool {
+    standard_action(value) && value.as_str() != Some("UIAScrollIntoView")
 }
 fn eligible_with_candidates(e: &Value, candidates: &BTreeSet<String>) -> bool {
     eligible_control(e) || e["id"].as_str().is_some_and(|id| candidates.contains(id))
@@ -114,9 +146,10 @@ pub(super) fn control_page_with_candidates(
 }
 
 pub(super) fn standard_action(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|s| s.starts_with("AX") && s.bytes().all(|c| c.is_ascii_alphanumeric()))
+    value.as_str().is_some_and(|s| {
+        (s.starts_with("AX") || s.starts_with("UIA"))
+            && s.bytes().all(|c| c.is_ascii_alphanumeric())
+    })
 }
 // Stable default display ranking only. Every native row remains in the
 // retained observation and explicit control pages keep their original order.
@@ -162,7 +195,17 @@ pub(super) fn low_priority_unnamed_container(e: &Value) -> bool {
         && unavailable_point
         && matches!(
             e["role"].as_str(),
-            Some("AXRow" | "AXColumn" | "AXGroup" | "AXToolbar")
+            Some(
+                "AXRow"
+                    | "AXColumn"
+                    | "AXGroup"
+                    | "AXToolbar"
+                    | "UIAGroup"
+                    | "UIAPane"
+                    | "UIAToolBar"
+                    | "UIACustom"
+                    | "UIAWindow"
+            )
         )
 }
 // Bounded display projection, never truncation of native authority or evidence.
