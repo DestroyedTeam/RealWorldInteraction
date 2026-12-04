@@ -212,4 +212,69 @@ impl NativeWindows {
         self.diagnostics = json!({"window":before,"target_security":target_security,"display_affinity":target_display_affinity,"capture_protected":target_capture_protected,"window_hierarchy":window_hierarchy,"occluding_windows":occluding_windows,"input_foreground":foreground,"displays":displays,"focused_element_ids":focused_element_ids,"uia":uia_details,"capture_timing":timing,"window_occluded":window_occluded,"capture_backend":capture_backend,"print_window_fallback_reason":print_window_fallback,"capture_scope":capture_scope,"capture_bounds_source":if before.dwm_visible_frame.is_some(){"DWM_EXTENDED_FRAME_BOUNDS in global physical pixels"}else{"GetWindowRect in PMv2 physical pixels"},"control_channels":{"native_semantic":{"channel":"windows_uia_and_win32_wm_settext","available":uia_details["status"]=="available","foreground_required":false,"capabilities":["uia_invoke","uia_toggle","uia_select","uia_value","win32_wm_settext"]},"synthetic_input":{"channel":"windows_sendinput_foreground_gated","available":self.input_grant.as_ref().is_some_and(|g| g.allows(&before)),"background_window_scoped":false,"foreground_system_available":true}},"content_fidelity":content_fidelity,"native_window_epoch_assurance":"HWND + PID + process creation + class; UIA root runtime when available. No WinEvent generation tracking","physical_host_guest_mapping":"not attested inside Windows; external input grant records configured VM route separately","input_grant":self.input_grant});
         Ok(Scene{identity:self.identity.clone(),assurance:"native-attested".into(),binding:Some(binding),mutation_ready,blocked:Some(blocked),image_size:[rectangle.width,rectangle.height],pixel_to_desktop:Some([1.,0.,0.,1.,f64::from(rectangle.x),f64::from(rectangle.y)]),elements,captured_unix_ms:SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,atomicity:"bounded UIA walk/GDI pre-post checks; input rechecks native focus/identity per balanced gesture; no atomic window-scoped SendInput or compositor transaction".into(),image_normalization:format!("top-down BGRA BI_RGB to RGB PNG; alpha discarded; physical pixels, no scaling; modal={modal:?}"),png})
     }
+
+    pub(super) fn inspect_impl(
+        &mut self,
+        scope: &Scope,
+        predicate: &Predicate,
+        expected: &str,
+    ) -> Result<Oracle> {
+        self.check_identity()?;
+        let _dpi = DpiScope::enter()?;
+        let current = self.current()?;
+        if current.window != scope.window || current.pid != scope.pid {
+            return Err(fault(
+                "verification_scope_mismatch",
+                "Native oracle must match selected HWND/PID.",
+            ));
+        }
+        let w = hwnd(&current.window)?;
+        let epoch = current.native_epoch.as_deref().ok_or_else(|| {
+            fault(
+                "window_epoch_unknown",
+                "Selected window native epoch is unavailable.",
+            )
+        })?;
+        let matched = match predicate {
+            Predicate::WindowTitle => {
+                if current.title_truncated {
+                    return Err(fault(
+                        "native_title_truncated",
+                        "Window title exceeds the metadata bound; do not verify a truncated prefix.",
+                    ));
+                }
+                current.title == expected
+            }
+            Predicate::FocusedWindow => current.foreground && expected == current.window,
+            Predicate::Modal => {
+                let walk = uia::walk(w, current.pid, epoch)?;
+                walk.modal
+                    .map(|m| m.to_string() == expected)
+                    .ok_or_else(|| {
+                        fault(
+                            "modal_state_unknown",
+                            "UIA WindowPattern did not attest modality.",
+                        )
+                    })?
+            }
+            Predicate::ElementValue => uia::value_matches(
+                w,
+                current.pid,
+                epoch,
+                scope.element.as_deref().ok_or_else(|| {
+                    fault("element_required", "Use exact observed UIA runtime ID.")
+                })?,
+                expected,
+            )?,
+        };
+        self.check_identity()?;
+        Ok(Oracle {
+            identity: self.identity.clone(),
+            scope: scope.clone(),
+            assurance: "native-attested".into(),
+            matched,
+            source: "independent Win32/UIA read; no input acknowledgement or screenshot echo"
+                .into(),
+        })
+    }
 }

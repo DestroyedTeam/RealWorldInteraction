@@ -253,6 +253,11 @@ impl Runtime {
         if tool == app_icon::METHOD {
             return self.cached_app_icon(peer, policy, arguments).await;
         }
+        if tool == companion_live::METHOD {
+            return self
+                .companion_live_call(peer, policy, token, arguments)
+                .await;
+        }
         if !catalog::cached_read(&tool) {
             return DeviceResult::error(
                 "cached_read_not_supported",

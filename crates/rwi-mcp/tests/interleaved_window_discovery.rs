@@ -157,6 +157,7 @@ impl Peer {
             .write_all(
                 &serde_json::to_vec(&AdapterProfile {
                     devices: vec![paired],
+                    companion_live: None,
                 })
                 .unwrap(),
             )

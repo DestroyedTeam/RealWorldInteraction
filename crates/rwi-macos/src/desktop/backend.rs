@@ -1,19 +1,6 @@
 //! Native desktop trait dispatch; selection helpers remain in the owner module.
 use super::*;
 
-fn apply_selected_click_capabilities(
-    caps: &mut Value,
-    input_enabled: bool,
-    selected_semantic_only: Option<bool>,
-) {
-    // A desktop without an exact selection has no synthetic window authority.
-    // Semantic-only selections still advertise implementation, but never mouse
-    // availability. Use the same shape as the pinned native backend.
-    if let Some(semantic_only) = selected_semantic_only {
-        caps["pointer_click"] = NativeMac::pointer_click_capabilities(input_enabled, semantic_only);
-    }
-}
-
 impl Backend for NativeMacDesktop {
     fn take_keyboard_dispatch(&mut self) -> Option<rwi_core::post_evidence::KeyboardDispatch> {
         let global = self.keyboard_dispatch.take();
@@ -559,6 +546,22 @@ impl Backend for NativeMacDesktop {
             uid: self.uid,
             session: self.live.as_ref().map(crate::live::Session::controller),
         }))
+    }
+    fn export_live_source(&mut self) -> Result<LiveSourceHandle> {
+        self.export_live_source_impl()
+    }
+    fn companion_live_sync(
+        &mut self,
+        source: LiveSourceHandle,
+        options: LiveOptions,
+    ) -> Result<Value> {
+        self.companion_live_sync_impl(source, options)
+    }
+    fn companion_live_present_remote(
+        &mut self,
+        frame: rwi_core::RemoteCompanionFrame,
+    ) -> Result<Value> {
+        self.companion_live_present_remote_impl(frame)
     }
     fn revalidate(&mut self, r: &Resolved) -> Result<Scene> {
         self.selected()?.revalidate(r)

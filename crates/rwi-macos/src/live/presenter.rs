@@ -374,16 +374,28 @@ impl Presenter {
                     .as_u64()
                     .map(|n| n.to_string())
                     .unwrap_or_else(|| "?".into());
-                if let Some(pid) = state.metadata["window"]["pid"].as_u64()
+                if let Some((icon_id, label, png)) = state.remote_app_icon.as_ref() {
+                    panel.set_icon_png(Some(icon_id), label, Some(png));
+                } else if state.remote_feed {
+                    panel.set_icon_png(None, "", None);
+                } else if let Some(pid) = state.metadata["window"]["pid"].as_u64()
                     && let Ok(pid_u32) = u32::try_from(pid)
+                    && pid_u32 > 0
                 {
                     panel.set_app_icon(pid_u32);
                 }
-                let caption = format!(
-                    "屏幕 {} · {}",
-                    source_screen,
-                    source_title.chars().take(48).collect::<String>()
-                );
+                let caption = if let Some(dev) = state.metadata["remote_device"].as_str() {
+                    format!(
+                        "{dev} · {}",
+                        source_title.chars().take(44).collect::<String>()
+                    )
+                } else {
+                    format!(
+                        "屏幕 {} · {}",
+                        source_screen,
+                        source_title.chars().take(48).collect::<String>()
+                    )
+                };
                 let chrome = (state.generation, state.mode, state.image_present, caption);
                 if panel.chrome.as_ref() != Some(&chrome) {
                     let message = NSString::from_str(if state.mode == Mode::Recovering {

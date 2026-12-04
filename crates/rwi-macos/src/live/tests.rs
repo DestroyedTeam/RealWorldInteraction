@@ -4,7 +4,9 @@ fn state() -> State {
     let options: LiveOptions =
         serde_json::from_value(json!({"display":{"id":1},"duration_ms":1000})).unwrap();
     State {
-        source: Arc::new(NativeMac::fixture_for_live()),
+        source: Some(Arc::new(NativeMac::fixture_for_live())),
+        remote_feed: false,
+        remote_app_icon: None,
         additional_sources: vec![],
         generation: 1,
         mode: Mode::Running,
@@ -400,7 +402,7 @@ fn native_presenter_failure_evidence_survives_stop_and_context_drop() {
 #[test]
 fn transient_source_loss_uses_bounded_read_only_recovery() {
     let mut s = state();
-    let source = s.source.clone();
+    let source = s.source.clone().unwrap();
     let deadline = s.deadline;
     for attempt in 1..=SOURCE_RECOVERY_ATTEMPTS {
         s.capture_failed(fault(
@@ -408,7 +410,7 @@ fn transient_source_loss_uses_bounded_read_only_recovery() {
             "Pinned source temporarily absent, never substitute",
         ));
         assert_eq!(s.source_retry_count, attempt);
-        assert!(s.latest.is_none() && Arc::ptr_eq(&source, &s.source));
+        assert!(s.latest.is_none() && Arc::ptr_eq(&source, s.source.as_ref().unwrap()));
         assert_eq!(s.deadline, deadline);
         if attempt < SOURCE_RECOVERY_ATTEMPTS {
             assert_eq!(s.mode, Mode::Recovering);
@@ -444,7 +446,7 @@ fn explicit_controls_disable_recovery_and_reject_late_frames() {
 fn successful_same_source_frame_clears_recovery_after_validation() {
     let mut s = state();
     let frame = s.latest.take().unwrap();
-    let source = s.source.clone();
+    let source = s.source.clone().unwrap();
     s.capture_failed(fault(
         "capture_binding_changed",
         "window resized during read",
@@ -455,7 +457,7 @@ fn successful_same_source_frame_clears_recovery_after_validation() {
     assert_eq!(s.source_retry_count, 0);
     assert!(s.last_error.is_none() && s.last_error_detail.is_none() && s.source_retry_at.is_none());
     assert_eq!(s.captured, 1);
-    assert!(s.latest.is_some() && Arc::ptr_eq(&source, &s.source));
+    assert!(s.latest.is_some() && Arc::ptr_eq(&source, s.source.as_ref().unwrap()));
 }
 #[test]
 fn identity_permissions_timeout_and_display_faults_never_auto_recover() {

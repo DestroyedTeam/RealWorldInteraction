@@ -217,6 +217,38 @@ pub trait Backend: Send {
             "Session-scoped local Live preview is not implemented on this backend.",
         ))
     }
+    /// Export a read-only visual capture source for the currently selected window
+    /// so a sibling root backend in the same context can start or follow one
+    /// companion Live panel without recreating it.
+    fn export_live_source(&mut self) -> Result<crate::LiveSourceHandle> {
+        Err(fault(
+            "capability_unavailable",
+            "Live visual source export is not implemented on this backend.",
+        ))
+    }
+    /// Start, hot-swap, or renew a companion Live preview using an exported
+    /// same-context visual source. Never replaces a manual Live session.
+    fn companion_live_sync(
+        &mut self,
+        _source: crate::LiveSourceHandle,
+        _options: crate::LiveOptions,
+    ) -> Result<serde_json::Value> {
+        Err(fault(
+            "capability_unavailable",
+            "Companion Live sync is not implemented on this backend.",
+        ))
+    }
+    /// Present a remote device's verified PNG frame on the operator host's native
+    /// Companion Live panel without creating a panel on the remote device.
+    fn companion_live_present_remote(
+        &mut self,
+        _frame: crate::RemoteCompanionFrame,
+    ) -> Result<serde_json::Value> {
+        Err(fault(
+            "capability_unavailable",
+            "Remote companion Live presentation is not implemented on this backend.",
+        ))
+    }
     fn observe_region(&mut self, _region: [u32; 4]) -> Result<Scene> {
         Err(fault(
             "capability_unavailable",

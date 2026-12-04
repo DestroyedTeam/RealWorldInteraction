@@ -44,6 +44,29 @@ impl Executor {
         *self.live_controls.lock().unwrap_or_else(|e| e.into_inner()) =
             self.engine.live_controllers();
     }
+    pub fn companion_live_sync(
+        &mut self,
+        owner_target: &str,
+        source_target: &str,
+        options: rwi_core::LiveOptions,
+    ) -> Result<DeviceResult> {
+        let result = self
+            .engine
+            .companion_live_sync(owner_target, source_target, options);
+        self.publish_live_controls();
+        value(result?)
+    }
+    pub fn companion_live_present_remote(
+        &mut self,
+        owner_target: &str,
+        frame: rwi_core::RemoteCompanionFrame,
+    ) -> Result<DeviceResult> {
+        let result = self
+            .engine
+            .companion_live_present_remote(owner_target, frame);
+        self.publish_live_controls();
+        value(result?)
+    }
     pub fn invoke(&mut self, tool: &str, args: Value) -> Result<DeviceResult> {
         macro_rules! args {
             ($t:ty) => {

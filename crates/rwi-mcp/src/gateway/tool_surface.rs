@@ -507,6 +507,7 @@ impl Gateway {
         result: DeviceResult,
         text: Option<Value>,
     ) -> CallToolResult {
+        self.companion_live_after_tool(tool, args, &result).await;
         let surface = self.resolve_tool_surface(tool, args, &result).await;
         attach(mcp_result_with_text_projection(result, text), surface)
     }

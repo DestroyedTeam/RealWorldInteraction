@@ -1,8 +1,10 @@
 //! Context-owned preview workers. Only the AppKit presenter touches windows.
+mod companion;
 pub(crate) mod hud_render;
 mod image;
 mod presentation_mode;
 mod presenter;
+mod remote_companion;
 mod stop_drain;
 mod view_gate;
 mod worker;
@@ -49,7 +51,9 @@ enum Mode {
     Stopped,
 }
 struct State {
-    source: Arc<NativeMac>,
+    source: Option<Arc<NativeMac>>,
+    remote_feed: bool,
+    remote_app_icon: Option<(String, String, Vec<u8>)>,
     additional_sources: Vec<Arc<NativeMac>>,
     generation: u64,
     mode: Mode,
@@ -271,11 +275,22 @@ impl Session {
                 "At most four active or draining preview sessions; stop an existing preview.",
             ));
         }
+        if options.companion
+            && !options.host_image_only
+            && companion::slot_occupied(&registry, display.as_ref().map(|d| d.id))
+        {
+            return Err(fault(
+                "companion_live_slot_occupied",
+                "Another active session already owns the companion Live panel on this display.",
+            ));
+        }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 host_view: options.host_view_id.clone().map(ViewGate::new),
-                source: Arc::new(source),
+                source: Some(Arc::new(source)),
+                remote_feed: false,
+                remote_app_icon: None,
                 additional_sources,
                 generation: 1,
                 mode: Mode::Running,
@@ -341,7 +356,9 @@ impl Session {
         if let Ok(mut s) = self.shared.state.lock() {
             s.expire();
             if s.mode != Mode::Stopped {
-                s.source = Arc::new(source);
+                s.source = Some(Arc::new(source));
+                s.remote_feed = false;
+                s.remote_app_icon = None;
                 // Additional sources belong to the explicitly started root,
                 // not a process name. A later root rebind must not keep them.
                 s.additional_sources.clear();
@@ -466,7 +483,7 @@ impl Controls {
             if done {
                 let on_requested_display = bounds
                     .flatten()
-                    .map(|rect| requested_display_contains(&status, rect));
+                    .map(|rect| presentation_mode::requested_display_contains(&status, rect));
                 status["presenter_readback"] = json!({
                     "on_screen":bounds.map(|bounds| bounds.is_some()),
                     "bounds":bounds.flatten().map(|r| [r.x,r.y,r.w,r.h]),
@@ -546,7 +563,7 @@ fn presentation_matches(status: &Value, bounds: Option<crate::geometry::Rect>) -
     if status["presenter_visible"].as_bool() != Some(visible) {
         return false;
     }
-    if bounds.is_some_and(|bounds| !requested_display_contains(status, bounds)) {
+    if bounds.is_some_and(|bounds| !presentation_mode::requested_display_contains(status, bounds)) {
         return false;
     }
     if status["presentation"] == presentation_mode::HOST_DESCRIPTION {
@@ -565,26 +582,6 @@ fn presentation_matches(status: &Value, bounds: Option<crate::geometry::Rect>) -
         _ => false,
     }
 }
-fn requested_display_contains(status: &Value, bounds: crate::geometry::Rect) -> bool {
-    let Some(values) = status["requested_preview_display"]["bounds"].as_array() else {
-        return false;
-    };
-    let [x, y, w, h] = values.as_slice() else {
-        return false;
-    };
-    let Some((x, y, w, h)) = x
-        .as_f64()
-        .zip(y.as_f64())
-        .zip(w.as_f64())
-        .zip(h.as_f64())
-        .map(|(((x, y), w), h)| (x, y, w, h))
-    else {
-        return false;
-    };
-    let display = crate::geometry::Rect { x, y, w, h };
-    display.valid() && display.contains_rect(bounds)
-}
-
 #[cfg(test)]
 mod tests;
 impl Drop for Session {

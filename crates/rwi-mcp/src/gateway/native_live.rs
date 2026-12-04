@@ -33,6 +33,7 @@ fn request(mut args: Value) -> Result<Value, DeviceResult> {
     if args.get("view").is_some()
         || args.pointer("/options/host_view_id").is_some()
         || args.pointer("/options/host_image_only").is_some()
+        || args.pointer("/options/companion").is_some()
     {
         return Err(DeviceResult::error(
             "host_view_reserved",
@@ -107,6 +108,9 @@ impl Gateway {
             Ok(args) => args,
             Err(error) => return error,
         };
+        if let Some(target) = args.get("target").and_then(Value::as_str) {
+            self.yield_companion_for_manual_live(target).await;
+        }
         // Shared call_native admission precedes this path. Device invocation
         // still enforces EOF/cancellation, context, authorization and no replay.
         // Deliberately do not register or fabricate a Host presence binding.

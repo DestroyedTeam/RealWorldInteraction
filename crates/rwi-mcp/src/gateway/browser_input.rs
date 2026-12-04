@@ -124,6 +124,7 @@ mod tests {
                 identity: IdentityPaths::in_profile(&root.join("trust/model")),
                 agent_pin: pair.agent.certificate_sha256,
             }],
+            companion_live: None,
         }));
         let a = json!({"device_id":"owned","session_ref":"browser:one","request_id":"once","observation_ref":"browser-observation:one","element_ref":"e1","action":"hover"});
         let r = g.invoke("browser.act", a.clone(), None).await;

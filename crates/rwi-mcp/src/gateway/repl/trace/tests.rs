@@ -242,6 +242,7 @@ impl Fixture {
                 identity: IdentityPaths::in_profile(&root.join("model")),
                 agent_pin: pairing.agent.certificate_sha256,
             }],
+            companion_live: None,
         }));
         *gateway.routes["device"].context.lock().await = Some(Connection {
             token: "context".into(),
