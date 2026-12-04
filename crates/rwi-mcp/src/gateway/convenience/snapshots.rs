@@ -200,6 +200,7 @@ pub(super) fn snapshot_mutation_ready(data: &Value) -> Value {
 pub(super) fn snapshot_native_complete(data: &Value) -> Value {
     data["adapter_status"]["observation_consistency"]["ax_coverage_after"]["complete"]
         .as_bool()
+        .or_else(|| data["adapter_status"]["native_details"]["uia"]["walk"]["complete"].as_bool())
         .map_or_else(|| json!("unknown"), |complete| json!(complete))
 }
 
@@ -255,6 +256,9 @@ pub(super) fn snapshot_coverage_preserves_unknown_for_old_or_visual_only_agents(
     for complete in [true, false] {
         let evidence = json!({"adapter_status":{"observation_consistency":{"ax_coverage_after":{"complete":complete}}}});
         assert_eq!(snapshot_native_complete(&evidence), complete);
+        let win_evidence =
+            json!({"adapter_status":{"native_details":{"uia":{"walk":{"complete":complete}}}}});
+        assert_eq!(snapshot_native_complete(&win_evidence), complete);
     }
 }
 

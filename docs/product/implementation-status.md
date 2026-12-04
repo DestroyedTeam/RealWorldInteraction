@@ -23,6 +23,12 @@
     5. `<30s` 内 `computer.snapshot(win11_calc)` → **同一 `live:12`** 在 **`1.31s`** 内无缝折返 `win11-vm` Calculator（`win11_local=0`）；
     6. 部分 `detach_window` 保持在播，摘除最后窗口后 Mac 侧实拍捕获 900ms 翠绿 `✓ RWI DONE` 完成态动画并以 `stop_reason="completed"` 干净收位（双端面板归零）。实拍证据与 JSON 归档于 [results.json](../../outputs/validation/rwi-v2.6-mac-win11-companion-live-2026-12-04/results.json)。
 
+<!-- RWI_MCP_WINDOWS_UIA_CONTROLS_FIX_2026_12_04 -->
+## Windows UIA 控件投影修复（`computer.snapshot` / `computer.controls`，2026-12-04，PR #5 `fix/rwi-mcp-windows-uia-controls`，`8f04fd5`）
+
+- **问题根因**：实机操作 Win11 Settings（`Apps > Startup`）与 `#32770` Run 对话框时发现，生产 `rwi-mcp` 的 `computer.snapshot` / `computer.controls` 在 Windows 上返回 `available_controls: 0, elements: []` 且 `native_complete: "unknown"`。根因为 `crates/rwi-mcp/src/gateway/convenience/controls.rs` 中 `standard_action` 仅放行 macOS `AX*` 动作，且 `eligible_control` 仅检查未合并到原始 `scene.elements` 的 `control_type`；同时 `snapshots.rs::snapshot_native_complete` 未读取 Windows `native_details.uia.walk.complete`。
+- **修复与验证（`8f04fd5`）**：在保持 macOS `AX*` 零回归的前提下，让 `standard_action` 兼容 `UIA*` 动作、`eligible_control` 通过主要 UIA 动作（`UIAInvoke`/`UIAToggle`/`UIASelect`/`UIAExpandCollapse`）或 Windows 交互角色（含无 `actions` 的 `#32770` `UIAEdit` / `UIADocument` 等）筛选控件，同时过滤仅带 `UIAScrollIntoView` 的装饰性 `UIAImage`/`UIAText`/`UIAPane` 噪声防挤占 12 KiB 显示预算，并透出 Windows `native_complete`。6/6 离线门禁全绿（`cargo test` **`1,658 passed, 0 failed, 11 ignored`**、`live_ui.test.mjs` `68/68`、`check_architecture.py` `0` 违规、双端 `clippy -D warnings` `0` 警告）；实机验证 Win11 Settings（`available_controls=36/48`、直接返还全部 8 个 `UIAToggle`、`native_complete=true`、`computer.controls` 精准命中 `Apps`/`Startup`）与 `#32770` Run（`available_controls=8`，直接含无 `actions` 的 `Open:` `UIAEdit`）全通。
+
 <!-- RWI_BACKLOG_P2_P3_APP_ICON_2026_12_03 -->
 ## [双端已落地并实机全通 · Codex 对话流每步图标已实拍验收] 目标应用原生图标极速缩略图提取与跨 Harness 呈现（P2/P3 UI/UX，2026-12-03/04，commits `5033d67` / `1e83d7f` / `codex/toolSurface`）
 

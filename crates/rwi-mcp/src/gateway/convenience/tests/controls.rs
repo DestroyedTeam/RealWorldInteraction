@@ -247,3 +247,61 @@ fn known_empty_ax_value_same_snapshot_detail_pointer_is_one_read_not_empty_infer
     assert!(null.data["value"].is_null());
     assert_eq!(snapshot["frame"], "same-frame");
 }
+
+#[test]
+fn windows_uia_controls_survive_snapshot_and_controls_query_without_scroll_noise() {
+    let mut rows = vec![
+        // Classic Win32 #32770 Run Edit box: no `actions` array and no `control_type` field on raw scene element.
+        json!({"id":"run-open","name":"Open:","role":"UIAEdit","value":"cmd.exe","point":[423.5,1914.0],"enabled":true,"visible":true,"occluded":false}),
+        // Passive WinUI 3 ScrollViewer decorative nodes that only expose UIAScrollIntoView.
+        json!({"id":"img-noise","name":"","role":"UIAImage","actions":["UIAScrollIntoView"],"point":[72.0,322.0],"enabled":true,"visible":true,"occluded":false}),
+        json!({"id":"txt-noise","name":"No impact","role":"UIAText","actions":["UIAScrollIntoView"],"point":[1645.0,390.0],"enabled":true,"visible":true,"occluded":false}),
+        json!({"id":"pane-noise","name":"ContentsView","role":"UIAPane","actions":["UIAScrollIntoView"],"point":[2048.0,1066.0],"enabled":true,"visible":true,"occluded":false}),
+        // Clickable custom widget exposing a primary UIA action must still qualify.
+        json!({"id":"custom-click","name":"Custom Tile","role":"UIACustom","actions":["UIAInvoke","UIAScrollIntoView"],"point":[500.0,600.0],"enabled":true,"visible":true,"occluded":false}),
+        // Win11 Settings Startup toggle button exposing UIAToggle + UIAScrollIntoView.
+        json!({"id":"feishu-toggle","name":"Feishu Launcher","role":"UIAButton","actions":["UIAToggle","UIAScrollIntoView"],"selected":true,"value":"on","point":[3188.5,663.0],"enabled":true,"visible":true,"occluded":false}),
+        // Win11 Settings navigation item exposing UIASelect.
+        json!({"id":"nav-apps","name":"Apps","role":"UIAListItem","actions":["UIASelect","UIAScrollIntoView"],"selected":false,"point":[312.0,722.0],"enabled":true,"visible":true,"occluded":false}),
+    ];
+    // Simulate 80 decorative UIAImage/UIAText nodes before the interactive toggle.
+    for i in 0..80 {
+        rows.insert(
+            1,
+            json!({"id":format!("scroll-only-{i}"),"name":"","role":"UIAImage","actions":["UIAScrollIntoView"],"point":[72.0,400.0],"enabled":true,"visible":true,"occluded":false}),
+        );
+    }
+
+    let (snapshot, total) = compact_controls(&rows, 64);
+    assert_eq!(total, 4);
+    let ids: Vec<_> = snapshot.iter().filter_map(|e| e["id"].as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["run-open", "custom-click", "feishu-toggle", "nav-apps"]
+    );
+    // Primary UIA actions AND UIAScrollIntoView are retained on qualified Windows controls.
+    assert_eq!(
+        snapshot[2]["actions"],
+        json!(["UIAToggle", "UIAScrollIntoView"])
+    );
+    assert_eq!(snapshot[2]["value"], "on");
+    assert_eq!(snapshot[2]["selected"], true);
+
+    let page = control_page(
+        &rows,
+        &ControlsArgs {
+            observation_ref: "obs".into(),
+            frame: "frame".into(),
+            query: "feishu".into(),
+            offset: 0,
+            limit: 16,
+        },
+    );
+    assert!(!page.is_error);
+    assert_eq!(page.data["matches"], 1);
+    assert_eq!(page.data["elements"][0]["id"], "feishu-toggle");
+    assert_eq!(
+        page.data["elements"][0]["actions"],
+        json!(["UIAToggle", "UIAScrollIntoView"])
+    );
+}
