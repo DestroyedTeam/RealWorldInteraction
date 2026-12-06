@@ -12,8 +12,8 @@
 | 轨道 | Scheduled Task 名称 | 周期与运行方式 | 核心职责 | 写权限边界 |
 | --- | --- | --- | --- | --- |
 | **Track A** | **RWI 实战遥测与 GitHub Issues 巡检官** | 每 **8 小时**（`everyMs: 28800000`）· 独立专用线程 + `freshSession` | 1) 巡检 GitHub Issues；2) 增量采集本机全部 AI Harness 真实 RWI 调用日志与会话反馈；3) 10 维量化诊断与逃逸归因；4) 去重后仅对真实 P0/P1/高频 P2 问题派单给 Mac/Win Session | 只读源码与日志；仅写 `work/governance/` 与派单通知；**不直接改产品代码** |
-| **Track B** | **RWI TOP 10 电脑操控竞品情报与能力补齐官** | 每日 **10:30**（`fixed_time`）· 独立专用线程 + `freshSession` | 深耕 **macOS / Windows** 双端（不分散至移动端/Linux），追踪全球 Top 10 Computer Use 竞品与新晋黑马的优缺点与真实 Issue 坑点，执行「查漏补缺 + 取优融合」评估并按 ROI 派发工程提案 | 只读源码 + 联网调研；仅写 `work/governance/` 与高 ROI 提案派单；**不直接改产品代码** |
-| **Track C** | **RWI 长期独立冷静终审官（Independent Chief Auditor）** | 每日 **21:30**（`fixed_time`，另支持交付后随时手动触发）· 独立专用线程 + `freshSession` | 保持严格对抗与怀疑姿态，独立构建并持续演进 [independent-audit-rubric.md](independent-audit-rubric.md) 审查体系；对 Mac/Win Session 的新合入 PR、生产部署与自验结论执行 8 维独立终审并给出 `APPROVE` / `APPROVE_WITH_CONDITIONS` / `REJECT` 裁决 | **严禁修改产品源码或放宽测试**；可演进审查标准文档（提 PR/交由人审或记录至审查台账）；不通过直接打回 Mac/Win Session |
+| **Track B** | **RWI TOP 10 电脑操控竞品情报与能力补齐官** | 每 **13 小时**（`everyMs: 46800000`，与 8h/12h 互质错峰）· 独立专用线程 + `freshSession` | 深耕 **macOS / Windows** 双端（不分散至移动端/Linux），追踪全球 Top 10 Computer Use 竞品与新晋黑马的优缺点与真实 Issue 坑点，执行「查漏补缺 + 取优融合」评估并按 ROI 派发工程提案 | 只读源码 + 联网调研；仅写 `work/governance/` 与高 ROI 提案派单；**不直接改产品代码** |
+| **Track C** | **RWI 长期独立冷静终审官（Independent Chief Auditor）** | 每 **12 小时**（`everyMs: 43200000`，另支持交付后随时手动触发）· 独立专用线程 + `freshSession` | 保持严格对抗与怀疑姿态，独立构建并持续演进 [independent-audit-rubric.md](independent-audit-rubric.md) 审查体系；对 Mac/Win Session 的新合入 PR、生产部署与自验结论执行 8 维独立终审并给出 `APPROVE` / `APPROVE_WITH_CONDITIONS` / `REJECT` 裁决 | **严禁修改产品源码或放宽测试**；可演进审查标准文档（提 PR/交由人审或记录至审查台账）；不通过直接打回 Mac/Win Session |
 
 ---
 
