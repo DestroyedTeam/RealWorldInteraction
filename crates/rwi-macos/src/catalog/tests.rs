@@ -314,3 +314,83 @@ fn discovery_exposes_owner_and_bundle_id_and_matches_owner_contains_filter() {
     .unwrap();
     assert!(invalid.validate().is_err());
 }
+
+#[test]
+fn app_identity_enrichment_does_not_break_require_same_or_catalog_select() {
+    let raw_window = Window {
+        id: 20429,
+        pid: 16051,
+        rect: Rect {
+            x: 786.,
+            y: 280.,
+            w: 1002.,
+            h: 650.,
+        },
+        alpha: 1.,
+        title: Some("App Cleaner & Uninstaller".into()),
+        owner_name: Some("App Cleaner & Uninstaller".into()),
+    };
+    let unenriched =
+        WindowRecord::from_native(&identity(), &raw_window, "16051:1:1".into(), None).unwrap();
+    let enriched = unenriched.clone().with_app_identity(
+        Some("App Cleaner & Uninstaller"),
+        Some("com.nektony.App-Cleaner-SIII"),
+    );
+    assert_eq!(
+        enriched.bundle_id.as_deref(),
+        Some("com.nektony.App-Cleaner-SIII")
+    );
+    assert_eq!(unenriched.bundle_id, None);
+    // Selection revalidation compares enriched catalog row against fresh from_native() row.
+    assert!(enriched.require_same(&unenriched).is_ok());
+    assert!(unenriched.require_same(&enriched).is_ok());
+
+    // Even when fallback owner_name filled a missing CG owner, authoritative identity matches.
+    let missing_owner_window = Window {
+        owner_name: None,
+        ..raw_window.clone()
+    };
+    let raw_missing_owner =
+        WindowRecord::from_native(&identity(), &missing_owner_window, "16051:1:1".into(), None)
+            .unwrap();
+    let fallback_enriched = raw_missing_owner.clone().with_app_identity(
+        Some("App Cleaner & Uninstaller"),
+        Some("com.nektony.App-Cleaner-SIII"),
+    );
+    assert!(fallback_enriched.require_same(&raw_missing_owner).is_ok());
+
+    // Two fresh catalog snapshots differing only in app-identity enrichment do not trigger ambiguity.
+    let mut catalog = Catalog::default();
+    catalog
+        .replace(
+            vec![enriched.clone()],
+            json!({"enumeration_complete": true}),
+        )
+        .unwrap();
+    catalog
+        .replace(
+            vec![unenriched.clone()],
+            json!({"enumeration_complete": true}),
+        )
+        .unwrap();
+    assert!(catalog.select(&selection(&enriched)).is_ok());
+
+    // Real authoritative mutations still fail closed with window_epoch_changed.
+    let mut moved = unenriched.clone();
+    moved.bounds[0] += 1.;
+    assert_eq!(
+        enriched.require_same(&moved).unwrap_err().code,
+        "window_epoch_changed"
+    );
+    let mut renamed = unenriched.clone();
+    renamed.title = Some("Other Window".into());
+    assert_eq!(
+        enriched.require_same(&renamed).unwrap_err().code,
+        "window_epoch_changed"
+    );
+    let logical = unenriched.clone().logical();
+    assert_eq!(
+        enriched.require_same(&logical).unwrap_err().code,
+        "window_epoch_changed"
+    );
+}

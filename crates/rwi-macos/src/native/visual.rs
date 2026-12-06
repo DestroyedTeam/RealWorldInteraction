@@ -218,7 +218,7 @@ impl NativeMac {
         let capture_ms = phase.elapsed().as_millis() as u64;
         operation::checkpoint("macos_visual_only_post_capture")?;
         let after = self.visual_window()?;
-        if before.record != after.record
+        if !before.record.same_authoritative_observation(&after.record)
             || before.displays != after.displays
             || before.on_screen_inventory_match != after.on_screen_inventory_match
         {
@@ -280,7 +280,7 @@ impl NativeMac {
             .as_millis() as u64;
         operation::checkpoint("macos_visual_post_capture")?;
         let after = self.visual_window()?;
-        if before.record != after.record
+        if !before.record.same_authoritative_observation(&after.record)
             || before.displays != after.displays
             || before.on_screen_inventory_match != after.on_screen_inventory_match
         {

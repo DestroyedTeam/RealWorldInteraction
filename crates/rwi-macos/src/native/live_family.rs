@@ -124,7 +124,7 @@ fn relay_ready(now: Instant, next: Option<Instant>) -> bool {
 impl LiveFamilyCapture {
     fn root(&mut self, source: &NativeMac, native: &visual::VisualWindow) -> Result<Cf> {
         if let Some(cached) = &self.root {
-            if cached.record == native.record {
+            if cached.record.same_authoritative_observation(&native.record) {
                 self.retained_root_checks = self.retained_root_checks.saturating_add(1);
                 if source.live_root_matches(&cached.element, native.rect) {
                     return Ok(cached.element.retained());
@@ -394,7 +394,7 @@ impl NativeMac {
             .collect::<Vec<_>>();
         let after = self.visual_window()?;
         let rechecked = self.live_sheets(&after, memo);
-        let native_pre_post_match = before.record == after.record
+        let native_pre_post_match = before.record.same_authoritative_observation(&after.record)
             && before.on_screen_inventory_match == after.on_screen_inventory_match
             && before.displays == after.displays;
         if !native_pre_post_match || !family.same(&rechecked) {

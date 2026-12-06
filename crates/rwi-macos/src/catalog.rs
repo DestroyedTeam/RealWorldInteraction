@@ -196,8 +196,21 @@ impl WindowRecord {
         self.native_epoch = digest(format!("{}:focused_ax_dialog", self.native_epoch).as_bytes());
         self
     }
+    /// Compares authoritative native observation fields while ignoring
+    /// discovery-only app-identity enrichment (`owner_name`, `bundle_id`).
+    pub(crate) fn same_authoritative_observation(&self, current: &Self) -> bool {
+        self.window == current.window
+            && self.pid == current.pid
+            && self.process_start == current.process_start
+            && self.native_epoch == current.native_epoch
+            && self.bounds == current.bounds
+            && self.title == current.title
+            && self.title_truncated == current.title_truncated
+            && self.display == current.display
+            && self.semantic_only == current.semantic_only
+    }
     pub(crate) fn require_same(&self, current: &Self) -> Result<()> {
-        if self != current {
+        if !self.same_authoritative_observation(current) {
             return Err(fault(
                 "window_epoch_changed",
                 "Observed CGWindowID/PID/process/bounds/title/display fingerprint changed; discover and select explicitly.",
@@ -413,7 +426,7 @@ impl Catalog {
                 "Select an exact fresh catalog entry, never a title/PID substitute.",
             )
         })?;
-        if matches.any(|other| other != found) {
+        if matches.any(|other| !other.same_authoritative_observation(found)) {
             return Err(fault(
                 "catalog_identity_ambiguous",
                 "Matching CGWindowID/PID/epoch observations disagree; wait for expiry or open a fresh context, then discover and select explicitly.",
