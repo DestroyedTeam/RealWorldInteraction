@@ -399,6 +399,9 @@ impl Backend for NativeWindows {
             json!({"status":"outside_legacy_discovery_scope"})
         };
         let title = query.title_contains.as_ref().map(|s| s.to_lowercase());
+        let owner = query.owner_contains.as_ref().map(|s| s.to_lowercase());
+        let missing_owners = windows.iter().filter(|w| w.owner_name.is_none()).count();
+        let complete = complete && (owner.is_none() || missing_owners == 0);
         self.catalog = windows
             .into_iter()
             .filter(|w| {
@@ -406,6 +409,11 @@ impl Backend for NativeWindows {
                     && title
                         .as_ref()
                         .is_none_or(|s| w.title.to_lowercase().contains(s))
+                    && owner.as_ref().is_none_or(|s| {
+                        w.owner_name
+                            .as_deref()
+                            .is_some_and(|n| n.to_lowercase().contains(s))
+                    })
                     && self.discovery_allows(w)
             })
             .collect();
@@ -420,7 +428,7 @@ impl Backend for NativeWindows {
             )
             .as_bytes(),
         );
-        self.catalog_header = json!({"identity":self.identity,"foreground":foreground,"captured_unix_ms":input::now_ms(),"activated":false,"input_sent":false,"enumeration_complete":complete,"native_windows_enumerated":native_count,"catalog_ttl_ms":30000,"displays":displays,"selected":self.selected,"filter":query,"input_grant_scoped":self.desktop_policy.is_none() && self.input_grant.is_some(),"native_api":"EnumWindows, GetWindow(GW_OWNER), process creation FILETIME, DWM, PMv2","coverage_note":"complete is true only if this response includes every matching native window and enumeration completed; pagination/partial is not absence. Prefer pid/title filtering."});
+        self.catalog_header = json!({"identity":self.identity,"foreground":foreground,"captured_unix_ms":input::now_ms(),"activated":false,"input_sent":false,"enumeration_complete":complete,"native_windows_enumerated":native_count,"catalog_ttl_ms":30000,"displays":displays,"selected":self.selected,"filter":query,"input_grant_scoped":self.desktop_policy.is_none() && self.input_grant.is_some(),"native_api":"EnumWindows, GetWindow(GW_OWNER), QueryFullProcessImageNameW, process creation FILETIME, DWM, PMv2","coverage_note":"complete is true only if this response includes every matching native window and enumeration completed; pagination/partial is not absence. Prefer pid/owner/title filtering."});
         crate::catalog_page(
             self.catalog_header.clone(),
             &self.catalog,

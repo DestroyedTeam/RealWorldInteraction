@@ -1,7 +1,7 @@
 //! Headless per-user desktop backend; selection is an explicit later read-only call.
 use crate::{
     capture::Capturer,
-    catalog::{Catalog, WindowRecord, matches_query},
+    catalog::{Catalog, WindowRecord},
     geometry::Rect,
     native::{Display, NativeMac, process_epoch, window_inventory, windows},
     session,

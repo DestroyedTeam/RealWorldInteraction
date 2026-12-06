@@ -114,6 +114,24 @@ fn query_process_name(process: HANDLE) -> Option<String> {
     (!base.is_empty()).then_some(base)
 }
 
+/// Lightweight read-only executable basename lookup for window discovery attribution.
+/// Fails soft to `None` when access is denied (e.g. elevated/protected processes).
+pub(crate) fn process_name_for_pid(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let process =
+        Handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?);
+    query_process_name(process.0).map(|mut name| {
+        let mut end = name.len().min(256);
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        name.truncate(end);
+        name
+    })
+}
+
 /// Read-only inspection of target PID integrity level, UIPI compatibility,
 /// executable basename and ARM64/x64/x86 execution architecture. Never opens
 /// the process with write rights. Fails closed on `ERROR_ACCESS_DENIED`.

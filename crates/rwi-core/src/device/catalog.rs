@@ -177,7 +177,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "computer.discover",
-            description: "Discover windows in the allocated desktop: at most 8 windows / 12 KiB structured data per page. On macOS each page also reports current displays with ColorSync UUIDs when available; numeric display ids and coordinates can change. Prefer an exact pid or title_contains filter. Use next_cursor alone for the same cached result; complete=false is not absence. Read-only, no focus or VM wakeup.",
+            description: "Discover windows in the allocated desktop: at most 8 windows / 12 KiB structured data per page. Each row reports owner_name (and bundle_id on macOS when available). On macOS each page also reports current displays with ColorSync UUIDs when available; numeric display ids and coordinates can change. Prefer an exact pid, owner_contains (app/bundle/process name), or title_contains filter. Use next_cursor alone for the same cached result; complete=false is not absence. Read-only, no focus or VM wakeup.",
             input_schema: serde_json::to_value(schemars::schema_for!(TargetArgs)).unwrap(),
             writes: false,
         },

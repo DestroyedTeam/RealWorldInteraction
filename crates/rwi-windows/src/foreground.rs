@@ -52,6 +52,7 @@ mod tests {
             native_epoch: Some(format!("epoch-{id}")),
             title: "same".into(),
             title_truncated: false,
+            owner_name: None,
             class: "generic".into(),
             rectangle: None,
             dwm_visible_frame: None,

@@ -346,6 +346,7 @@ fn changed_display_fingerprint_allows_exact_rediscovery_without_reusing_old_nati
         },
         alpha: 1.,
         title: Some("same-window".into()),
+        owner_name: None,
     };
     let display = crate::native::Display {
         id: 4,

@@ -14,6 +14,7 @@ fn explicit_visual_layers_follow_native_order_and_never_guess_missing_windows() 
             rect,
             alpha: 1.,
             title: None,
+            owner_name: None,
         },
         Window {
             id: 8,
@@ -21,6 +22,7 @@ fn explicit_visual_layers_follow_native_order_and_never_guess_missing_windows() 
             rect,
             alpha: 1.,
             title: None,
+            owner_name: None,
         },
     ];
     assert_eq!(

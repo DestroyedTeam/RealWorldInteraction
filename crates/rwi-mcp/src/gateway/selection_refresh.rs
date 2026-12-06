@@ -152,6 +152,9 @@ where
             || reference(&page).is_none_or(|r| !same_context(&expected, &r))
             || page.data["filter"]["pid"].as_u64() != Some(u64::from(selection.pid))
             || page.data["filter"].get("title_contains") != Some(&Value::Null)
+            || !page.data["filter"]
+                .get("owner_contains")
+                .is_none_or(Value::is_null)
         {
             return refused(&initial, pages, "discovery_not_clean_complete_same_context");
         }
@@ -394,6 +397,11 @@ mod tests {
             assert!(r.is_error);
             assert_eq!(c.len(), 1, "{ptr}");
         }
+        let mut p = page();
+        p.data["filter"]["owner_contains"] = json!("T3 Code");
+        let (r, _, c) = run(expired(), vec![p]).await;
+        assert!(r.is_error);
+        assert_eq!(c.len(), 1, "unexpected owner_contains filter");
     }
     #[tokio::test]
     async fn f77_selection_refresh_malformed_unknown_and_duplicate_rows_refuse() {

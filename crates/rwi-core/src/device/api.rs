@@ -255,6 +255,9 @@ pub struct TargetArgs {
     pub cursor: Option<String>,
     pub pid: Option<u32>,
     pub title_contains: Option<String>,
+    /// Case-insensitive substring match against app owner_name (and bundle_id on macOS).
+    #[serde(default, alias = "app_contains")]
+    pub owner_contains: Option<String>,
 }
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

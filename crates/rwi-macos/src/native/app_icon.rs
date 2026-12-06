@@ -331,6 +331,48 @@ fn extract_uncached(pid: u32, exec_path: Option<&str>) -> Option<CachedAppIcon> 
     })
 }
 
+/// Lightweight read-only app identity lookup `(localized_name, bundle_id)` for a running
+/// macOS PID without rasterizing icons or spawning subprocesses.
+pub(crate) fn process_identity_for_pid(pid: u32) -> (Option<String>, Option<String>) {
+    if pid == 0 || pid > i32::MAX as u32 {
+        return (None, None);
+    }
+    let exec_path = pid_exec_path(pid);
+    autoreleasepool(|_| unsafe {
+        let mut display_name = exec_path
+            .as_deref()
+            .map(basename_label)
+            .filter(|s| !s.is_empty());
+        let mut bundle_id: Option<String> = None;
+
+        if let Some(running_cls) = AnyClass::get(c"NSRunningApplication") {
+            let app: *mut AnyObject = msg_send![
+                running_cls,
+                runningApplicationWithProcessIdentifier: pid as i32
+            ];
+            if !app.is_null() {
+                if let Some(loc) = nsstring_to_rust(msg_send![app, localizedName]) {
+                    display_name = Some(loc);
+                }
+                bundle_id = nsstring_to_rust(msg_send![app, bundleIdentifier]);
+            }
+        }
+
+        if bundle_id.is_none()
+            && let Some(bundle_root) = exec_path.as_deref().and_then(app_bundle_root)
+            && let Some(bundle_cls) = AnyClass::get(c"NSBundle")
+        {
+            let ns_path = NSString::from_str(bundle_root);
+            let bundle: *mut AnyObject = msg_send![bundle_cls, bundleWithPath: &*ns_path];
+            if !bundle.is_null() {
+                bundle_id = nsstring_to_rust(msg_send![bundle, bundleIdentifier]);
+            }
+        }
+
+        (display_name, bundle_id)
+    })
+}
+
 /// Fetch or extract the cached 48x48 application icon thumbnail for a running macOS PID.
 /// Never activates the target app or captures window contents.
 pub fn app_icon_for_pid(pid: u32) -> Option<Arc<CachedAppIcon>> {

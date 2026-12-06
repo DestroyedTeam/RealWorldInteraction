@@ -76,6 +76,7 @@ mod tests {
             },
             alpha: 1.,
             title: None,
+            owner_name: None,
         }
     }
     #[test]

@@ -61,6 +61,10 @@ pub(crate) struct WindowRecord {
     pub bounds: [f64; 4],
     pub title: Option<String>,
     pub title_truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_id: Option<String>,
     /// The single unrotated active display containing this window, when it is
     /// unambiguous. `built_in` distinguishes the laptop panel from external
     /// displays so callers can honor a screen allocation exactly.
@@ -68,6 +72,21 @@ pub(crate) struct WindowRecord {
     /// No capture/pixel input authority; only advertised AX actions.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub semantic_only: bool,
+}
+
+fn bound_utf8(text: &str, max_bytes: usize) -> String {
+    let mut end = text.len().min(max_bytes);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+fn clean_opt_label(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| bound_utf8(s, 256))
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct DisplayRecord {
@@ -143,13 +162,8 @@ impl WindowRecord {
             )
             .as_bytes(),
         );
-        let title = w.title.as_ref().map(|title| {
-            let mut end = title.len().min(1024);
-            while !title.is_char_boundary(end) {
-                end -= 1;
-            }
-            title[..end].to_owned()
-        });
+        let title = w.title.as_deref().map(|t| bound_utf8(t, 1024));
+        let owner_name = clean_opt_label(w.owner_name.as_deref());
         Ok(Self {
             window: format!("cgwindow:{}", w.id),
             pid: w.pid,
@@ -158,17 +172,45 @@ impl WindowRecord {
             bounds: [w.rect.x, w.rect.y, w.rect.w, w.rect.h],
             title_truncated: w.title.as_ref().is_some_and(|t| t.len() > 1024),
             title,
+            owner_name,
+            bundle_id: None,
             display,
             semantic_only: false,
         })
+    }
+    pub(crate) fn with_app_identity(
+        mut self,
+        fallback_owner: Option<&str>,
+        bundle_id: Option<&str>,
+    ) -> Self {
+        if self.owner_name.is_none() {
+            self.owner_name = clean_opt_label(fallback_owner);
+        }
+        if self.bundle_id.is_none() {
+            self.bundle_id = clean_opt_label(bundle_id);
+        }
+        self
     }
     pub(crate) fn logical(mut self) -> Self {
         self.semantic_only = true;
         self.native_epoch = digest(format!("{}:focused_ax_dialog", self.native_epoch).as_bytes());
         self
     }
+    /// Compares authoritative native observation fields while ignoring
+    /// discovery-only app-identity enrichment (`owner_name`, `bundle_id`).
+    pub(crate) fn same_authoritative_observation(&self, current: &Self) -> bool {
+        self.window == current.window
+            && self.pid == current.pid
+            && self.process_start == current.process_start
+            && self.native_epoch == current.native_epoch
+            && self.bounds == current.bounds
+            && self.title == current.title
+            && self.title_truncated == current.title_truncated
+            && self.display == current.display
+            && self.semantic_only == current.semantic_only
+    }
     pub(crate) fn require_same(&self, current: &Self) -> Result<()> {
-        if self != current {
+        if !self.same_authoritative_observation(current) {
             return Err(fault(
                 "window_epoch_changed",
                 "Observed CGWindowID/PID/process/bounds/title/display fingerprint changed; discover and select explicitly.",
@@ -384,7 +426,7 @@ impl Catalog {
                 "Select an exact fresh catalog entry, never a title/PID substitute.",
             )
         })?;
-        if matches.any(|other| other != found) {
+        if matches.any(|other| !other.same_authoritative_observation(found)) {
             return Err(fault(
                 "catalog_identity_ambiguous",
                 "Matching CGWindowID/PID/epoch observations disagree; wait for expiry or open a fresh context, then discover and select explicitly.",
@@ -394,7 +436,11 @@ impl Catalog {
     }
 }
 
-pub(crate) fn matches_query(window: &Window, query: &DiscoveryQuery) -> bool {
+pub(crate) fn matches_query_with_bundle(
+    window: &Window,
+    bundle_id: Option<&str>,
+    query: &DiscoveryQuery,
+) -> bool {
     query.pid.is_none_or(|pid| pid == window.pid)
         && query.title_contains.as_ref().is_none_or(|title| {
             window
@@ -402,6 +448,88 @@ pub(crate) fn matches_query(window: &Window, query: &DiscoveryQuery) -> bool {
                 .as_ref()
                 .is_some_and(|v| v.to_lowercase().contains(&title.to_lowercase()))
         })
+        && query.owner_contains.as_ref().is_none_or(|owner| {
+            let needle = owner.to_lowercase();
+            window
+                .owner_name
+                .as_deref()
+                .is_some_and(|v| v.to_lowercase().contains(&needle))
+                || bundle_id.is_some_and(|b| b.to_lowercase().contains(&needle))
+        })
+}
+
+#[cfg(test)]
+pub(crate) fn matches_query(window: &Window, query: &DiscoveryQuery) -> bool {
+    matches_query_with_bundle(window, None, query)
+}
+
+pub(crate) fn build_discovery_rows(
+    identity: &Identity,
+    native: Vec<Window>,
+    display_list: Option<&[crate::native::Display]>,
+    query: &DiscoveryQuery,
+    invalid_rows: usize,
+) -> Result<(Vec<WindowRecord>, usize, usize)> {
+    let mut rows = Vec::new();
+    let mut unknown = invalid_rows;
+    let mut missing_owners = 0usize;
+    let mut pid_identities: std::collections::HashMap<u32, (Option<String>, Option<String>)> =
+        std::collections::HashMap::new();
+    let lookup_identity =
+        |cache: &mut std::collections::HashMap<u32, (Option<String>, Option<String>)>,
+         pid: u32|
+         -> (Option<String>, Option<String>) {
+            cache
+                .entry(pid)
+                .or_insert_with(|| crate::native::app_icon::process_identity_for_pid(pid))
+                .clone()
+        };
+    for window in native {
+        rwi_core::operation::checkpoint("macos_discovery_row")?;
+        if window.owner_name.is_none() {
+            missing_owners += 1;
+        }
+        if query.pid.is_some_and(|pid| pid != window.pid)
+            || query.title_contains.as_ref().is_some_and(|title| {
+                !window
+                    .title
+                    .as_ref()
+                    .is_some_and(|v| v.to_lowercase().contains(&title.to_lowercase()))
+            })
+        {
+            continue;
+        }
+        let mut cached_id: Option<(Option<String>, Option<String>)> = None;
+        if query.owner_contains.is_some() && !matches_query_with_bundle(&window, None, query) {
+            let id_pair = lookup_identity(&mut pid_identities, window.pid);
+            let owner_hit = matches_query_with_bundle(&window, id_pair.1.as_deref(), query)
+                || query.owner_contains.as_ref().is_some_and(|needle| {
+                    let low = needle.to_lowercase();
+                    id_pair
+                        .0
+                        .as_deref()
+                        .is_some_and(|name| name.to_lowercase().contains(&low))
+                });
+            if !owner_hit {
+                continue;
+            }
+            cached_id = Some(id_pair);
+        }
+        let display =
+            display_list.and_then(|list| crate::native::containing_display(list, window.rect));
+        match crate::native::process_epoch(window.pid)
+            .and_then(|process| WindowRecord::from_native(identity, &window, process, display))
+        {
+            Ok(row) => {
+                let (fallback_owner, bundle_id) =
+                    cached_id.unwrap_or_else(|| lookup_identity(&mut pid_identities, window.pid));
+                rows.push(row.with_app_identity(fallback_owner.as_deref(), bundle_id.as_deref()));
+            }
+            Err(error) if error.code == "process_user_mismatch" => (),
+            Err(_) => unknown += 1,
+        }
+    }
+    Ok((rows, unknown, missing_owners))
 }
 
 #[cfg(test)]

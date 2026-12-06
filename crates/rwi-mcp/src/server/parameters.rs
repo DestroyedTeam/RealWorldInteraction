@@ -185,6 +185,8 @@ pub(super) struct TargetArgs {
     pub(super) cursor: Option<String>,
     pub(super) pid: Option<u32>,
     pub(super) title_contains: Option<String>,
+    #[serde(default, alias = "app_contains")]
+    pub(super) owner_contains: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

@@ -60,6 +60,7 @@ mod tests {
             native_epoch: Some("epoch".into()),
             title: "selected".into(),
             title_truncated: false,
+            owner_name: None,
             class: "fixture".into(),
             rectangle: Some(Rect {
                 x: -1200,

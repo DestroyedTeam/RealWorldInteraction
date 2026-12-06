@@ -238,6 +238,7 @@ fn window_server_readback_requires_exact_owner_unique_id_and_complete_absence() 
         rect,
         alpha: 1.,
         title: None,
+        owner_name: None,
     };
     let mut inventory = WindowInventory {
         windows: vec![row.clone()],
