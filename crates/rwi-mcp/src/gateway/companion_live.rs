@@ -70,7 +70,7 @@ impl Controller {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn from_profile_without_env(profile_cfg: Option<&CompanionLiveConfig>) -> Self {
         Self {
             config: resolve_config_with(profile_cfg, |_| None),
