@@ -93,25 +93,33 @@ fn query_process_arch(process: HANDLE) -> Option<&'static str> {
 }
 
 fn query_process_name(process: HANDLE) -> Option<String> {
-    let mut buf = [0u16; 512];
-    let mut len = buf.len() as u32;
-    unsafe {
-        QueryFullProcessImageNameW(
-            process,
-            PROCESS_NAME_FORMAT(0),
-            PWSTR(buf.as_mut_ptr()),
-            &mut len,
-        )
+    const CAPACITIES: [usize; 4] = [512, 2048, 8192, 32_768];
+    for cap in CAPACITIES {
+        let mut buf = vec![0u16; cap];
+        let mut len = cap as u32;
+        match unsafe {
+            QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_FORMAT(0),
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+        } {
+            Ok(()) => {
+                let full = String::from_utf16_lossy(&buf[..len as usize]);
+                let base = full
+                    .rsplit(['\\', '/'])
+                    .next()
+                    .unwrap_or(&full)
+                    .trim()
+                    .to_owned();
+                return (!base.is_empty()).then_some(base);
+            }
+            Err(err) if err.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult() => continue,
+            Err(_) => return None,
+        }
     }
-    .ok()?;
-    let full = String::from_utf16_lossy(&buf[..len as usize]);
-    let base = full
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or(&full)
-        .trim()
-        .to_owned();
-    (!base.is_empty()).then_some(base)
+    None
 }
 
 /// Lightweight read-only executable basename lookup for window discovery attribution.

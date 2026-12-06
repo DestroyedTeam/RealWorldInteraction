@@ -507,7 +507,7 @@ impl DiscoveryQuery {
             || self
                 .owner_contains
                 .as_ref()
-                .is_some_and(|s| s.is_empty() || s.len() > 256)
+                .is_some_and(|s| s.trim().is_empty() || s.len() > 256)
             || (self.cursor.is_some()
                 && (self.pid.is_some()
                     || self.title_contains.is_some()

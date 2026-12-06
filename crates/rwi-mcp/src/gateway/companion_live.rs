@@ -70,6 +70,15 @@ impl Controller {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn from_profile_without_env(profile_cfg: Option<&CompanionLiveConfig>) -> Self {
+        Self {
+            config: resolve_config_with(profile_cfg, |_| None),
+            inner: Mutex::new(Inner::default()),
+            transition_lock: tokio::sync::Mutex::new(()),
+        }
+    }
+
     #[cfg(all(test, unix))]
     pub(super) fn for_test(idle_complete: Duration, keepalive_refresh: Duration) -> Self {
         Self {

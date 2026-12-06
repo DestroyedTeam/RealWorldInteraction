@@ -215,8 +215,9 @@ impl Backend for NativeMacDesktop {
                     if !rows
                         .iter()
                         .any(|row| row.window == format!("cgwindow:{}", window.id))
-                        && crate::catalog::matches_query_with_bundle(
+                        && crate::catalog::matches_effective_query(
                             &window,
+                            fallback_owner.as_deref(),
                             bundle_id.as_deref(),
                             query,
                         ) =>

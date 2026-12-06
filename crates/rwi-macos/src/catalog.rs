@@ -52,7 +52,8 @@ const MAX_SNAPSHOTS: usize = 8;
 const MAX_TOTAL_ROWS: usize = 2048;
 static NEXT_CONTEXT: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(crate) struct WindowRecord {
     pub window: String,
     pub pid: u32,
@@ -436,11 +437,26 @@ impl Catalog {
     }
 }
 
-pub(crate) fn matches_query_with_bundle(
+/// Computes the exact sanitized `(owner_name, bundle_id)` that `WindowRecord::with_app_identity`
+/// will emit so discovery filtering and returned row fields can never disagree.
+pub(crate) fn effective_app_identity(
+    cg_owner: Option<&str>,
+    fallback_owner: Option<&str>,
+    bundle_id: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let owner = clean_opt_label(cg_owner).or_else(|| clean_opt_label(fallback_owner));
+    let bundle = clean_opt_label(bundle_id);
+    (owner, bundle)
+}
+
+pub(crate) fn matches_effective_query(
     window: &Window,
+    fallback_owner: Option<&str>,
     bundle_id: Option<&str>,
     query: &DiscoveryQuery,
 ) -> bool {
+    let (effective_owner, effective_bundle) =
+        effective_app_identity(window.owner_name.as_deref(), fallback_owner, bundle_id);
     query.pid.is_none_or(|pid| pid == window.pid)
         && query.title_contains.as_ref().is_none_or(|title| {
             window
@@ -450,17 +466,37 @@ pub(crate) fn matches_query_with_bundle(
         })
         && query.owner_contains.as_ref().is_none_or(|owner| {
             let needle = owner.to_lowercase();
-            window
-                .owner_name
+            effective_owner
                 .as_deref()
                 .is_some_and(|v| v.to_lowercase().contains(&needle))
-                || bundle_id.is_some_and(|b| b.to_lowercase().contains(&needle))
+                || effective_bundle
+                    .as_deref()
+                    .is_some_and(|b| b.to_lowercase().contains(&needle))
         })
 }
 
 #[cfg(test)]
+pub(crate) fn matches_query_with_bundle(
+    window: &Window,
+    bundle_id: Option<&str>,
+    query: &DiscoveryQuery,
+) -> bool {
+    matches_effective_query(window, None, bundle_id, query)
+}
+
+#[cfg(test)]
 pub(crate) fn matches_query(window: &Window, query: &DiscoveryQuery) -> bool {
-    matches_query_with_bundle(window, None, query)
+    matches_effective_query(window, None, None, query)
+}
+
+type IdentityPair = (Option<String>, Option<String>);
+type IdentityCache = std::collections::HashMap<(u32, String), IdentityPair>;
+
+fn lookup_pid_identity(cache: &mut IdentityCache, pid: u32, process: &str) -> IdentityPair {
+    cache
+        .entry((pid, process.to_owned()))
+        .or_insert_with(|| crate::native::app_icon::process_identity_for_pid(pid))
+        .clone()
 }
 
 pub(crate) fn build_discovery_rows(
@@ -473,21 +509,33 @@ pub(crate) fn build_discovery_rows(
     let mut rows = Vec::new();
     let mut unknown = invalid_rows;
     let mut missing_owners = 0usize;
-    let mut pid_identities: std::collections::HashMap<u32, (Option<String>, Option<String>)> =
-        std::collections::HashMap::new();
-    let lookup_identity =
-        |cache: &mut std::collections::HashMap<u32, (Option<String>, Option<String>)>,
-         pid: u32|
-         -> (Option<String>, Option<String>) {
-            cache
-                .entry(pid)
-                .or_insert_with(|| crate::native::app_icon::process_identity_for_pid(pid))
-                .clone()
-        };
+    let mut pid_identities = IdentityCache::new();
     for window in native {
         rwi_core::operation::checkpoint("macos_discovery_row")?;
-        if window.owner_name.is_none() {
-            missing_owners += 1;
+        let cg_owner = clean_opt_label(window.owner_name.as_deref());
+        let mut cached: Option<(String, IdentityPair)> = None;
+        if cg_owner.is_none() {
+            if query.owner_contains.is_some() {
+                match crate::native::process_epoch(window.pid) {
+                    Ok(process) => {
+                        let pair = lookup_pid_identity(&mut pid_identities, window.pid, &process);
+                        let (eff_owner, eff_bundle) =
+                            effective_app_identity(None, pair.0.as_deref(), pair.1.as_deref());
+                        if eff_owner.is_none() && eff_bundle.is_none() {
+                            missing_owners += 1;
+                        }
+                        cached = Some((process, pair));
+                    }
+                    Err(error) if error.code == "process_user_mismatch" => continue,
+                    Err(_) => {
+                        missing_owners += 1;
+                        unknown += 1;
+                        continue;
+                    }
+                }
+            } else {
+                missing_owners += 1;
+            }
         }
         if query.pid.is_some_and(|pid| pid != window.pid)
             || query.title_contains.as_ref().is_some_and(|title| {
@@ -499,33 +547,29 @@ pub(crate) fn build_discovery_rows(
         {
             continue;
         }
-        let mut cached_id: Option<(Option<String>, Option<String>)> = None;
-        if query.owner_contains.is_some() && !matches_query_with_bundle(&window, None, query) {
-            let id_pair = lookup_identity(&mut pid_identities, window.pid);
-            let owner_hit = matches_query_with_bundle(&window, id_pair.1.as_deref(), query)
-                || query.owner_contains.as_ref().is_some_and(|needle| {
-                    let low = needle.to_lowercase();
-                    id_pair
-                        .0
-                        .as_deref()
-                        .is_some_and(|name| name.to_lowercase().contains(&low))
-                });
-            if !owner_hit {
-                continue;
-            }
-            cached_id = Some(id_pair);
+        let (process, id_pair) = match cached {
+            Some(entry) => entry,
+            None => match crate::native::process_epoch(window.pid) {
+                Ok(p) => {
+                    let pair = lookup_pid_identity(&mut pid_identities, window.pid, &p);
+                    (p, pair)
+                }
+                Err(error) if error.code == "process_user_mismatch" => continue,
+                Err(_) => {
+                    unknown += 1;
+                    continue;
+                }
+            },
+        };
+        if query.owner_contains.is_some()
+            && !matches_effective_query(&window, id_pair.0.as_deref(), id_pair.1.as_deref(), query)
+        {
+            continue;
         }
         let display =
             display_list.and_then(|list| crate::native::containing_display(list, window.rect));
-        match crate::native::process_epoch(window.pid)
-            .and_then(|process| WindowRecord::from_native(identity, &window, process, display))
-        {
-            Ok(row) => {
-                let (fallback_owner, bundle_id) =
-                    cached_id.unwrap_or_else(|| lookup_identity(&mut pid_identities, window.pid));
-                rows.push(row.with_app_identity(fallback_owner.as_deref(), bundle_id.as_deref()));
-            }
-            Err(error) if error.code == "process_user_mismatch" => (),
+        match WindowRecord::from_native(identity, &window, process, display) {
+            Ok(row) => rows.push(row.with_app_identity(id_pair.0.as_deref(), id_pair.1.as_deref())),
             Err(_) => unknown += 1,
         }
     }

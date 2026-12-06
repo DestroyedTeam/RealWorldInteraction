@@ -227,6 +227,16 @@ pub fn app_icon_by_id(icon_id: &str) -> Option<Arc<CachedAppIcon>> {
     cache().lock().ok().and_then(|g| g.get_by_id(icon_id))
 }
 
+#[cfg(windows)]
+pub(crate) fn is_application_frame_host_name(name: &str) -> bool {
+    shell::is_application_frame_host(name)
+}
+
+#[cfg(windows)]
+pub(crate) fn resolve_hosted_uwp_pid_for_hwnd(hwnd_raw: isize, host_pid: u32) -> Option<u32> {
+    shell::resolve_hosted_uwp_pid(hwnd_raw, host_pid)
+}
+
 #[cfg(not(windows))]
 pub fn app_icon_for_window(_hwnd_raw: isize, _pid: u32) -> Option<Arc<CachedAppIcon>> {
     None

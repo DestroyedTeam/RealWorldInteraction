@@ -130,7 +130,13 @@ async fn remote_device_streams_headlessly_to_operator_host_without_remote_popup(
         rx,
     ));
 
-    let gw = Gateway::new(Ok(AdapterProfile {
+    let companion_cfg = CompanionLiveConfig {
+        enabled: true,
+        idle_complete_ms: 60_000,
+        presenter_device_id: Some("mac-host".into()),
+        ..Default::default()
+    };
+    let mut gw = Gateway::new(Ok(AdapterProfile {
         devices: vec![
             PairedDevice {
                 device_id: "mac-host".into(),
@@ -145,13 +151,10 @@ async fn remote_device_streams_headlessly_to_operator_host_without_remote_popup(
                 agent_pin: pairing.agent.certificate_sha256,
             },
         ],
-        companion_live: Some(CompanionLiveConfig {
-            enabled: true,
-            idle_complete_ms: 60_000,
-            presenter_device_id: Some("mac-host".into()),
-            ..Default::default()
-        }),
+        companion_live: Some(companion_cfg.clone()),
     }));
+    // Isolate from host process subagent env vars (e.g. T3CODE_THREAD_ID=delegated-task).
+    gw.companion_live = Arc::new(Controller::from_profile_without_env(Some(&companion_cfg)));
     // Open only win11-vm via targets (simulating user targeting Win11 directly).
     let t_win = gw.targets(Some("win11-vm")).await;
     assert!(!t_win.is_error);

@@ -147,8 +147,11 @@ pub(super) fn control_page_with_candidates(
 
 pub(super) fn standard_action(value: &Value) -> bool {
     value.as_str().is_some_and(|s| {
-        (s.starts_with("AX") || s.starts_with("UIA"))
-            && s.bytes().all(|c| c.is_ascii_alphanumeric())
+        (s.starts_with("AX") && s.bytes().all(|c| c.is_ascii_alphanumeric()))
+            || matches!(
+                s,
+                "UIAInvoke" | "UIAToggle" | "UIAExpandCollapse" | "UIASelect" | "UIAScrollIntoView"
+            )
     })
 }
 // Stable default display ranking only. Every native row remains in the
