@@ -1,5 +1,19 @@
+<!-- RWI_AUDIT_20261207_001_REMEDIATION -->
+## [独立终审 `AUDIT-20261207-001` 阻断项全量闭环 · Mac 生产已重部署实机反转 PASS · Win11 待拉取同步] `wait_for` 分页/可见性/Unicode 修复、macOS 归属对齐与生产禁 `PartialEq`、子会话单测隔离、Windows UWP/长路径补齐（2026-12-07，branch `fix/audit-20261207-001-remediation`）
+
+- **响应独立终审裁决书 `AUDIT-20261207-001`（`REJECT (BLOCK)`）全量整改**：
+  1. **B1（`rwi-mcp/src/gateway/convenience/wait_for.rs` + `rwi-core/src/lib.rs`）**：`contains_ci` 改为 Unicode `to_lowercase()` 与双端 `discover` 对齐；`Window` 轮询新增有界多页遍历（`MAX_WAIT_DISCOVER_PAGES=32` 跟随 `next_cursor`），`present=false` 严格要求全分页扫完且 `enumeration_complete == true`（废弃 `!= false`）；平台未提供布尔 `visible`（macOS）时立即 fail-closed 返回 `capability_unavailable` 杜绝误报缺席；`eval_control` `present=false` 严格要求 `snapshot_native_complete == true`；`owner_contains` 拒止纯空白输入。
+  2. **B2（`rwi-macos/src/{catalog.rs, desktop/backend.rs}`）**：统一 `effective_app_identity` 与 `matches_effective_query`，确保过滤真值源与输出行字段 100% 一致、空白 `kCGWindowOwnerName` 计入 `missing_owners`、`focused_dialog_window` 路径对齐、`pid_identities` 改以 `(pid, process_epoch)` 为键防 PID 复用串名；`WindowRecord` 改为 `#[cfg_attr(test, derive(PartialEq))]`，由编译器在生产构建中强制所有身份比对走 `same_authoritative_observation`。
+  3. **B3（`rwi-mcp/src/gateway/companion_live{,.rs,/relay_tests.rs}`）**：新增测试专用 `Controller::from_profile_without_env` 隔离宿主 `T3CODE_THREAD_ID=delegated-task` / `RWI_COMPANION_LIVE=off`，根治子会话环境单测确定性失败。
+  4. **C1/C2（`rwi-windows/src/{desktop/integrity.rs, desktop.rs, app_icon.rs}`）**：`query_process_name` 对 `ERROR_INSUFFICIENT_BUFFER` 做 `512 → 2048 → 8192 → 32768` 有界扩容重试；发现层识别 `ApplicationFrameHost.exe` 时复用轻量只读 `resolve_hosted_uwp_pid_for_hwnd`（零 COM / 零光栅化）解析托管 UWP 真实进程名，并以 `(pid, process_created)` 为缓存键。
+  5. **C4 / L1 / 审查体系自进化**：`controls.rs::standard_action` 显式白名单化 5 项 Windows `UIA*` 动作；修复下文 Win11 报告死链并明确 PR #7 Win11 生产待同步；[independent-audit-rubric.md](../governance/independent-audit-rubric.md) 吸收终审官全部 3 条自进化提案升级至 **v1.1**。
+- **6/6 双端离线门禁（`T3CODE_THREAD_ID="thread:delegated-task:test"` 隔离复测全绿）**：`cargo fmt --all -- --check` PASS、`tools/check_architecture.py` `0` 违规、macOS 与 Windows ARM64 `xwin clippy -D warnings` `0` 告警、`cargo test --workspace --locked --offline` **`1,677 passed, 0 failed, 11 ignored`**（49 suites）、`live_ui.test.mjs` **`68/68 passed`**。
+- **macOS 生产重部署与 `AUDIT-20261207-001` 全套 PoC 反转实机验收（PASS · 严格排除微信）**：
+  - 已部署 `rwi-mcp`（SHA-256 `58f1c40b...`）与原证书 `24B346A9...` 签名 `RWI Agent.app`（SHA-256 `3cd40278...`，PID `61147`，**4/4 macOS 27.3 TCC 完整**）。
+  - 隔离 `TextEdit` `Äpfel_PoC_Fix.txt` 实机验证：`POC1` `wait_for(title_contains="äpfel_poc_fix")` 命中 `matched=true`；`POC2`/`POC3` `visible=true`（`present=true/false`）均立即返回 `capability_unavailable`；`L1` 空白 `owner_contains="   "` 在 `discover`/`wait_for` 均立即拒止；完整跨工具链 `discover → attach_window → detach_window → bind_window → observe` PASS 且已彻底清理。
+
 <!-- RWI_DISCOVER_OWNER_ATTRIBUTION_2026_12_06 -->
-## [Mac 生产已部署并实机验收 PASS · 双端代码与离线门禁全绿] `computer.discover` 补齐应用归属（`owner_name`/`bundle_id`）与按应用过滤（`owner_contains`/`app_contains`）（2026-12-06，PR #7 `feat/rwi-discover-owner-attribution`，commits `9c1acd1` / `2ef85c3`）
+## [Mac 生产已部署并实机验收 PASS · Win11 生产待拉取同步 · 双端代码与离线门禁全绿] `computer.discover` 补齐应用归属（`owner_name`/`bundle_id`）与按应用过滤（`owner_contains`/`app_contains`）（2026-12-06，PR #7 `feat/rwi-discover-owner-attribution`，commits `9c1acd1` / `2ef85c3`，merged `06f9cca`）
 
 - **问题根因（Nexus 跨项目实测双盲复现）**：macOS `parse_window_inventory` 原先未读取 `kCGWindowOwnerName`，且双端 `WindowRecord` 与 `DiscoveryQuery` 仅包含 `pid` / `title` / `title_contains`；对于 T3 Code (Beta)、VS Code、Cursor、浏览器等以当前项目/文档作标题的应用（如 `title="Nexus / Resume Update and AI Harness Design"`），`computer.discover(title_contains="T3")` 返 0，分页遍历也无法分辨窗口归属。
 - **纯 Rust 双端落地（`9c1acd1` + `2ef85c3`，严守 ADR 0002）**：
@@ -27,7 +41,7 @@
 - **双端生产部署与全链路真机终验（PASS · 严守仅排除微信红线）**：
   - **macOS 生产部署**：已部署新版 `rwi-mcp`（SHA-256 `8c185957...`）、launchd 托管签名 `RWI Agent.app`（SHA-256 `c45926d2...`，证书 `24B346A9...`，PID `66904`，**4/4 macOS 27.3 TCC 完整**；已清理历史 `.app` 回滚目录并刷新 LaunchServices 消除系统设置中 `RWI Agent.before-*` 别名），`profile.json` 启用 `companion_live: { enabled: true, idle_complete_ms: 120000 }`。
   - **Mac 本机随行 8/8 + 真实空闲自动收位与唤醒 PASS**：Layer-1 `delegated-task` 抑制（0 面板）→ `targets/discover`（0 面板）→ 零 Live 调用 `attach_window(Calculator)` 自动拉起 → Layer-2 并发无标识子会话 0 报错零叠窗 → 切换 `Podman Desktop` 原位热切换 → 摘除最后窗口 `✓ RWI DONE` 清零 → 同会话再操作自动唤醒；5s 临时空闲配置实测 `T+1.5s (panels=1)` → `T+7.3s (panels=0)` → 后续 `snapshot` 自动唤醒 `(panels=1)`。
-  - **Win11 ARM64 生产部署与 7/7 验收 PASS**：ARM64 `rwi-agent.exe`（SHA-256 `3b8a979c...`，PID `7860`，Session 1），无头推流全程 `0` 个 `RWI.LivePanel.v1` 本地浮窗，16 张 PIL 校验截图 `BAD=0`，环境清零（见 [REPORT.zh-CN.md](../../outputs/validation/rwi-v2.6-win11-companion-live-2026-12-04/REPORT.zh-CN.md)）。
+  - **Win11 ARM64 生产部署与 7/7 验收 PASS**：ARM64 `rwi-agent.exe`（SHA-256 `3b8a979c...`，PID `7860`，Session 1），无头推流全程 `0` 个 `RWI.LivePanel.v1` 本地浮窗，16 张 PIL 校验截图 `BAD=0`，环境清零（跨端汇总证据归档于 [results.json](../../outputs/validation/rwi-v2.6-mac-win11-companion-live-2026-12-04/results.json)）。
   - **Mac Operator ↔ `win11-vm` 跨端 6/6 真机终验 PASS（5/5 PIL 校验 `NSPanel` 实拍 `BAD=0`）**：
     1. 4/4 Mac TCC 完整、`mac-host` & `win11-vm` 在线、初始双端 `0` 面板；
     2. 零 Live 调用 `attach_window(win11-vm, Notepad)` → Mac 自动弹出 Liquid Glass 面板（`session_id: live:12`，`win11-vm · a6...` + Fluent Notepad 图标，`200×153 pt`，`win11_local=0`）；

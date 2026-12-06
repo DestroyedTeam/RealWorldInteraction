@@ -1,4 +1,4 @@
-# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.0）
+# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.1）
 
 > 维护者：RWI 长期独立冷静终审官（Track C · Independent Chief Auditor）
 > 核心公理：**“研发侧的自验通过只是待证假说，而非终审事实；一次输入回执永远不等于目标已验证。”**
@@ -26,7 +26,11 @@
 ### Pillar 2 — 跨工具契约链一致性（Cross-Tool Contract Integrity）
 - **永久教训条款（源自 2026-12-06 `9c1acd1` 线上逃逸事故）**：修改任何前置数据结构（如 `WindowRecord`、`DiscoveryQuery`、`Scene`、`Target`、`Lease`）后，**绝不允许仅验收该工具自身**；必须端到端验证整条下游消费链：
   `computer.targets` → `computer.discover`（含新过滤参数）→ `computer.attach_window` → `computer.detach_window` → `computer.bind_window` → `computer.observe` / `computer.snapshot` → `computer.controls` → 至少一项只读/安全隔离交互。
-- 重点审查派生 `PartialEq` / `Eq` / `Hash` / `Serialize` 是否因新增展示/富化字段破坏权威身份比对或缓存键。
+- 重点审查派生 `PartialEq` / `Eq` / `Hash` / `Serialize` 是否因新增展示/富化字段破坏权威身份比对或缓存键；已区分权威字段与富化字段的结构体（如 `WindowRecord`）**禁止在生产代码保留 `#[derive(PartialEq)]`**（`#[cfg_attr(test, derive(PartialEq))]` 除外）。
+- **永久教训条款（源自 2026-12-07 `AUDIT-20261207-001`）— 下游 `wait_for` 契约同源与分页完备性门禁**：
+  1. 凡修改 `discover` / `observe` 过滤参数或行字段并接入 `wait_for`，上下游大小写折叠必须统一为 Unicode `to_lowercase()`，且过滤真值源与输出行字段严格一致；
+  2. `present=false` 缺席判定必须严格要求全分页扫完（`next_cursor == null`）且 `enumeration_complete == true` / `native_complete == true`，**严禁使用 `!= false`**；
+  3. 平台未提供字段（如 macOS 无 `visible`）必须显式 fail-closed 报错（`capability_unavailable`），绝不可恒假误报缺席。
 
 ### Pillar 3 — 安全、身份、租约与不可重放（Safety & Fail-Closed）
 - 主机/访客/会话/席位/桌面/PID/进程启动时间/窗口 epoch 强校验无旁路。
@@ -37,6 +41,7 @@
 - 共享协议字段、别名、长度上限、错误码在 macOS 与 Windows 保持语义一致。
 - 任一平台暂不支持的能力或部分缺失数据（如无权限/受保护进程缺少 `owner_name`）必须诚实报告（如 `enumeration_complete: false`），绝不静默伪造或夸大覆盖率。
 - 检查 `cargo xwin clippy --target aarch64-pc-windows-msvc` 与 GitHub Actions 双端（`macos-latest` + `windows-latest`）均全绿。
+- **永久教训条款（2026-12-07）**：宿主机 `rwi-mcp` 扩展 `TargetArgs` 等请求字段时须明确评估旧版远端 Agent 混部行为并推进双端同步；Windows 应用归属须穿透 UWP `ApplicationFrameHost.exe` 托管进程并处理 `ERROR_INSUFFICIENT_BUFFER`。
 
 ### Pillar 5 — 性能、延迟与 Token 负载纪律（Perf & Payload Budget）
 - 分页响应严格受控（如 `discover` `<= 12,288 B`）、图标内联严格受控（`<= 4096 chars`）。
@@ -58,7 +63,8 @@
 
 ### Pillar 8 — 证据完整性、文档诚实度与可复现性（Evidence Integrity）
 - 所有涉及截图的交付须通过 `PIL.Image.verify()` + `load()`（`BAD=0`），且实际图像内容与文字结论逐一对应。
-- 复核 [implementation-status.md](../product/implementation-status.md) 的描述是否存在夸大、过期 SHA-256 或未闭环声明。
+- 复核 [implementation-status.md](../product/implementation-status.md) 近期段落的全部相对文件链接是否真实存在（零死链），以及描述是否存在夸大、过期 SHA-256 或未闭环声明。
+- **永久教训条款（2026-12-07）— 子会话环境变量隔离单测门禁**：任何依赖进程环境变量切换特性的离线单测必须在测试内显式隔离宿主环境，确保在 `T3CODE_THREAD_ID="thread:delegated-task:test"` 下 `cargo test --workspace --locked --offline` 100% 确定性通过。
 
 ---
 
@@ -74,4 +80,5 @@
 
 ## 4. 审查体系演进日志（Rubric Changelog）
 
+- **v1.1（2026-12-07）**：吸收首份独立终审 `AUDIT-20261207-001` 全部 3 条自进化提案：新增 Pillar 2 `wait_for` Unicode/全分页/严苛 `== true`/缺失字段 fail-closed 与生产禁派生 `PartialEq` 门禁；新增 Pillar 4/6 混部协议与 Windows UWP/长路径归属门禁；新增 Pillar 7/8 子会话环境变量隔离单测与状态文档死链核验门禁。
 - **v1.0（2026-12-07）**：建立 8 维独立终审体系；纳入 `2026-12-06 9c1acd1` 逃逸事故教训，强制要求所有窗口发现/元数据结构改动必须跑通 `discover → attach_window → detach_window → bind_window → observe` 全链回归。

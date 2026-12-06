@@ -259,10 +259,12 @@ pub fn record(w: HWND, z: usize) -> Result<WindowRecord> {
     record_with_owner_cache(w, z, None)
 }
 
+type OwnerCache = std::collections::HashMap<(u32, Option<u64>), Option<String>>;
+
 fn record_with_owner_cache(
     w: HWND,
     z: usize,
-    owner_cache: Option<&mut std::collections::HashMap<u32, Option<String>>>,
+    mut owner_cache: Option<&mut OwnerCache>,
 ) -> Result<WindowRecord> {
     checkpoint("window_metadata")?;
     if !unsafe { IsWindow(Some(w)) }.as_bool() {
@@ -328,13 +330,30 @@ fn record_with_owner_cache(
         owner = next;
     }
     let parent = unsafe { GetAncestor(w, GA_PARENT) };
-    let owner_name = match owner_cache {
-        Some(cache) => cache
-            .entry(pid)
-            .or_insert_with(|| integrity::process_name_for_pid(pid))
-            .clone(),
-        None => integrity::process_name_for_pid(pid),
+    let lookup_owner = |target_pid: u32,
+                        target_created: Option<u64>,
+                        cache: &mut Option<&mut OwnerCache>|
+     -> Option<String> {
+        match cache.as_deref_mut() {
+            Some(map) => map
+                .entry((target_pid, target_created))
+                .or_insert_with(|| integrity::process_name_for_pid(target_pid))
+                .clone(),
+            None => integrity::process_name_for_pid(target_pid),
+        }
     };
+    let mut owner_name = lookup_owner(pid, created, &mut owner_cache);
+    if owner_name
+        .as_deref()
+        .is_some_and(crate::app_icon::is_application_frame_host_name)
+        && let Some(child_pid) = crate::app_icon::resolve_hosted_uwp_pid_for_hwnd(w.0 as isize, pid)
+        && child_pid != pid
+    {
+        let child_created = process_created(child_pid).ok();
+        if let Some(hosted) = lookup_owner(child_pid, child_created, &mut owner_cache) {
+            owner_name = Some(hosted);
+        }
+    }
     let dpi = unsafe { GetDpiForWindow(w) };
     Ok(WindowRecord {
         window: window_id(w),

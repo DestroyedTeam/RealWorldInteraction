@@ -394,3 +394,55 @@ fn app_identity_enrichment_does_not_break_require_same_or_catalog_select() {
         "window_epoch_changed"
     );
 }
+
+#[test]
+fn effective_owner_filter_matches_emitted_row_and_rejects_whitespace_only_owner() {
+    // When CGWindowOwnerName is non-empty ("Foo"), fallback_owner ("Bar") is NOT emitted by
+    // with_app_identity, so owner_contains="Bar" must NOT admit a row emitted as owner_name="Foo".
+    let cg_named = Window {
+        id: 501,
+        pid: 42,
+        rect: row(1).rect(),
+        alpha: 1.,
+        title: Some("Doc".into()),
+        owner_name: Some("Foo".into()),
+    };
+    let q_bar: DiscoveryQuery = serde_json::from_value(json!({"owner_contains": "Bar"})).unwrap();
+    assert!(!matches_effective_query(
+        &cg_named,
+        Some("Bar"),
+        Some("com.example.foo"),
+        &q_bar
+    ));
+    let q_foo: DiscoveryQuery = serde_json::from_value(json!({"owner_contains": "foo"})).unwrap();
+    assert!(matches_effective_query(
+        &cg_named,
+        Some("Bar"),
+        Some("com.example.foo"),
+        &q_foo
+    ));
+
+    // When CGWindowOwnerName is whitespace-only, effective_app_identity falls back to fallback_owner.
+    let ws_cg = Window {
+        owner_name: Some("   ".into()),
+        ..cg_named
+    };
+    let (eff_owner, eff_bundle) = effective_app_identity(
+        ws_cg.owner_name.as_deref(),
+        Some("Bar"),
+        Some("com.example.bar"),
+    );
+    assert_eq!(eff_owner.as_deref(), Some("Bar"));
+    assert_eq!(eff_bundle.as_deref(), Some("com.example.bar"));
+    assert!(matches_effective_query(
+        &ws_cg,
+        Some("Bar"),
+        Some("com.example.bar"),
+        &q_bar
+    ));
+
+    // Pure-whitespace owner_contains is rejected by DiscoveryQuery::validate().
+    let ws_query: DiscoveryQuery =
+        serde_json::from_value(json!({"owner_contains": "   "})).unwrap();
+    assert!(ws_query.validate().is_err());
+}
