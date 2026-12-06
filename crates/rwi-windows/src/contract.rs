@@ -189,6 +189,8 @@ pub struct WindowRecord {
     pub native_epoch: Option<String>,
     pub title: String,
     pub title_truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
     pub class: String,
     pub rectangle: Option<Rect>,
     pub dwm_visible_frame: Option<Rect>,
@@ -293,10 +295,31 @@ mod tests {
             rwi_core::DiscoveryQuery {
                 cursor: Some("x".into()),
                 pid: Some(4),
-                title_contains: None
+                title_contains: None,
+                owner_contains: None,
             }
             .validate()
             .is_err()
+        );
+        assert!(
+            rwi_core::DiscoveryQuery {
+                cursor: Some("x".into()),
+                pid: None,
+                title_contains: None,
+                owner_contains: Some("Code.exe".into()),
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            rwi_core::DiscoveryQuery {
+                cursor: None,
+                pid: None,
+                title_contains: None,
+                owner_contains: Some("Code.exe".into()),
+            }
+            .validate()
+            .is_ok()
         );
     }
     #[test]
@@ -371,6 +394,7 @@ mod tests {
             native_epoch: Some(id.into()),
             title: "same".into(),
             title_truncated: false,
+            owner_name: None,
             class: "same".into(),
             rectangle: None,
             dwm_visible_frame: None,

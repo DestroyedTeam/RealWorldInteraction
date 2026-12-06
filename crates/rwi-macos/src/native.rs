@@ -131,6 +131,7 @@ pub(crate) struct Window {
     pub rect: Rect,
     pub alpha: f64,
     pub title: Option<String>,
+    pub owner_name: Option<String>,
 }
 
 /// Window/context changes invalidate the capture. Unrelated semantic changes
@@ -256,6 +257,7 @@ fn parse_window_inventory(array: Cf) -> Result<WindowInventory> {
                     },
                     alpha: ffi::real(ffi::field(row.0, "kCGWindowAlpha")).unwrap_or(1.0),
                     title: ffi::string(ffi::field(row.0, "kCGWindowName")).ok(),
+                    owner_name: ffi::string(ffi::field(row.0, "kCGWindowOwnerName")).ok(),
                 });
             }
         }

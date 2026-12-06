@@ -48,6 +48,12 @@ pub(super) enum WaitCondition {
         pid: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title_contains: Option<String>,
+        #[serde(
+            default,
+            alias = "app_contains",
+            skip_serializing_if = "Option::is_none"
+        )]
+        owner_contains: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         visible: Option<bool>,
         #[serde(default = "default_present")]
@@ -117,6 +123,7 @@ pub(super) fn validate_wait_for(args: &WaitForArgs) -> Result<(), DeviceResult> 
         WaitCondition::Window {
             pid,
             title_contains,
+            owner_contains,
             visible,
             ..
         } => {
@@ -125,9 +132,13 @@ pub(super) fn validate_wait_for(args: &WaitForArgs) -> Result<(), DeviceResult> 
                     "window wait requires desktop target and does not accept device_id.",
                 ));
             }
-            if pid.is_none() && title_contains.is_none() && visible.is_none() {
+            if pid.is_none()
+                && title_contains.is_none()
+                && owner_contains.is_none()
+                && visible.is_none()
+            {
                 return Err(invalid(
-                    "window wait requires at least one of pid, title_contains, or visible.",
+                    "window wait requires at least one of pid, title_contains, owner_contains, or visible.",
                 ));
             }
             if title_contains
@@ -135,6 +146,12 @@ pub(super) fn validate_wait_for(args: &WaitForArgs) -> Result<(), DeviceResult> 
                 .is_some_and(|s| s.is_empty() || s.len() > MAX_FILTER_BYTES)
             {
                 return Err(invalid("title_contains must be 1..=256 bytes."));
+            }
+            if owner_contains
+                .as_deref()
+                .is_some_and(|s| s.is_empty() || s.len() > MAX_FILTER_BYTES)
+            {
+                return Err(invalid("owner_contains must be 1..=256 bytes."));
             }
         }
         WaitCondition::Foreground { pid, window } => {
@@ -199,6 +216,7 @@ fn eval_window(
     reply: DeviceResult,
     pid: Option<u32>,
     title_contains: Option<&str>,
+    owner_contains: Option<&str>,
     visible: Option<bool>,
     present: bool,
 ) -> PollEval {
@@ -211,8 +229,12 @@ fn eval_window(
     let matched = rows.iter().find(|row| {
         let pid_ok = pid.is_none_or(|want| row["pid"].as_u64() == Some(u64::from(want)));
         let title_ok = title_contains.is_none_or(|want| contains_ci(row["title"].as_str(), want));
+        let owner_ok = owner_contains.is_none_or(|want| {
+            contains_ci(row["owner_name"].as_str(), want)
+                || contains_ci(row["bundle_id"].as_str(), want)
+        });
         let vis_ok = visible.is_none_or(|want| row["visible"].as_bool() == Some(want));
-        pid_ok && title_ok && vis_ok
+        pid_ok && title_ok && owner_ok && vis_ok
     });
     match (present, matched) {
         (true, Some(row)) => PollEval::Matched(json!({
@@ -375,6 +397,7 @@ where
             WaitCondition::Window {
                 pid,
                 title_contains,
+                owner_contains,
                 visible,
                 present,
             } => {
@@ -385,8 +408,18 @@ where
                 if let Some(t) = title_contains {
                     query["title_contains"] = json!(t);
                 }
+                if let Some(o) = owner_contains {
+                    query["owner_contains"] = json!(o);
+                }
                 let reply = call("computer.discover", query, false).await;
-                eval_window(reply, *pid, title_contains.as_deref(), *visible, *present)
+                eval_window(
+                    reply,
+                    *pid,
+                    title_contains.as_deref(),
+                    owner_contains.as_deref(),
+                    *visible,
+                    *present,
+                )
             }
             WaitCondition::Foreground { pid, window } => {
                 let query = match effective_device_id {

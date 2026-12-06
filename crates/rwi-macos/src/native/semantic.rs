@@ -211,6 +211,7 @@ mod tests {
             },
             alpha: 1.,
             title: Some(String::new()),
+            owner_name: None,
         }
     }
     #[test]

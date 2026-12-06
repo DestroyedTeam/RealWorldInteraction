@@ -22,6 +22,7 @@ pub(super) fn row(id: u32) -> WindowRecord {
             },
             alpha: 1.,
             title: Some(format!("Window {id}")),
+            owner_name: None,
         },
         "100:1:1".into(),
         None,
@@ -150,6 +151,7 @@ fn utf8_and_unknown_titles_are_bounded_and_filters_are_explicit() {
         rect: row(1).rect(),
         alpha: 1.,
         title: Some("中文🙂".repeat(2000)),
+        owner_name: None,
     };
     let r = WindowRecord::from_native(&identity(), &w, "100:1:1".into(), None).unwrap();
     assert!(r.title_truncated && r.title.as_ref().unwrap().len() <= 1024);
@@ -220,6 +222,7 @@ fn volatile_memory_counter_in_title_does_not_drift_native_epoch() {
         rect: row(1).rect(),
         alpha: 1.,
         title: Some("pelican.png (9.6 MiB) — Krita".into()),
+        owner_name: None,
     };
     let updated_mem = Window {
         title: Some("pelican.png (10.8 MiB) — Krita".into()),
@@ -240,4 +243,74 @@ fn volatile_memory_counter_in_title_does_not_drift_native_epoch() {
     assert_eq!(a.native_epoch, b.native_epoch);
     assert_ne!(a.native_epoch, c.native_epoch);
     assert_ne!(a.native_epoch, d.native_epoch);
+}
+
+#[test]
+fn discovery_exposes_owner_and_bundle_id_and_matches_owner_contains_filter() {
+    let t3 = Window {
+        id: 18119,
+        pid: 50453,
+        rect: row(1).rect(),
+        alpha: 1.,
+        title: Some("Nexus / Resume Update and AI Harness Design".into()),
+        owner_name: Some("T3 Code (Beta)".into()),
+    };
+    let record = WindowRecord::from_native(&identity(), &t3, "50453:1:1".into(), None)
+        .unwrap()
+        .with_app_identity(Some("IgnoredFallback"), Some("com.t3tools.t3code"));
+    assert_eq!(record.owner_name.as_deref(), Some("T3 Code (Beta)"));
+    assert_eq!(record.bundle_id.as_deref(), Some("com.t3tools.t3code"));
+    let serialized = serde_json::to_value(&record).unwrap();
+    assert_eq!(serialized["owner_name"], "T3 Code (Beta)");
+    assert_eq!(serialized["bundle_id"], "com.t3tools.t3code");
+
+    // owner_contains matches app owner_name even when window title only has project name.
+    let by_owner: DiscoveryQuery =
+        serde_json::from_value(json!({"owner_contains": "t3 code"})).unwrap();
+    assert!(by_owner.validate().is_ok());
+    assert!(matches_query_with_bundle(
+        &t3,
+        Some("com.t3tools.t3code"),
+        &by_owner
+    ));
+
+    // app_contains alias deserializes into owner_contains and matches bundle_id too.
+    let by_bundle: DiscoveryQuery =
+        serde_json::from_value(json!({"app_contains": "com.t3tools.t3code"})).unwrap();
+    assert!(by_bundle.validate().is_ok());
+    assert!(matches_query_with_bundle(
+        &t3,
+        Some("com.t3tools.t3code"),
+        &by_bundle
+    ));
+
+    // Combined owner_contains + title_contains uses logical AND.
+    let both: DiscoveryQuery = serde_json::from_value(json!({
+        "owner_contains": "t3",
+        "title_contains": "nexus"
+    }))
+    .unwrap();
+    assert!(matches_query_with_bundle(
+        &t3,
+        Some("com.t3tools.t3code"),
+        &both
+    ));
+    let mismatch: DiscoveryQuery = serde_json::from_value(json!({
+        "owner_contains": "t3",
+        "title_contains": "calculator"
+    }))
+    .unwrap();
+    assert!(!matches_query_with_bundle(
+        &t3,
+        Some("com.t3tools.t3code"),
+        &mismatch
+    ));
+
+    // cursor + owner_contains is rejected just like cursor + title_contains.
+    let invalid: DiscoveryQuery = serde_json::from_value(json!({
+        "cursor": "c/8",
+        "owner_contains": "t3"
+    }))
+    .unwrap();
+    assert!(invalid.validate().is_err());
 }

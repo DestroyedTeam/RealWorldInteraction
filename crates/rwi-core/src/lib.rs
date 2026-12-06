@@ -490,6 +490,8 @@ pub struct DiscoveryQuery {
     pub cursor: Option<String>,
     pub pid: Option<u32>,
     pub title_contains: Option<String>,
+    #[serde(default, alias = "app_contains")]
+    pub owner_contains: Option<String>,
 }
 impl DiscoveryQuery {
     pub fn validate(&self) -> Result<()> {
@@ -502,11 +504,18 @@ impl DiscoveryQuery {
                 .title_contains
                 .as_ref()
                 .is_some_and(|s| s.is_empty() || s.len() > 256)
-            || (self.cursor.is_some() && (self.pid.is_some() || self.title_contains.is_some()))
+            || self
+                .owner_contains
+                .as_ref()
+                .is_some_and(|s| s.is_empty() || s.len() > 256)
+            || (self.cursor.is_some()
+                && (self.pid.is_some()
+                    || self.title_contains.is_some()
+                    || self.owner_contains.is_some()))
         {
             return Err(fault(
                 "invalid_discovery_query",
-                "Use a bounded PID/title filter on the first page, or its opaque cursor alone.",
+                "Use a bounded PID/title/owner filter on the first page, or its opaque cursor alone.",
             ));
         }
         Ok(())

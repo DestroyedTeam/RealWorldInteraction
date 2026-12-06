@@ -199,32 +199,27 @@ impl Backend for NativeMacDesktop {
             .as_ref()
             .is_some_and(|list| list.iter().all(|display| display.uuid.is_some()));
         let missing_titles = native.iter().filter(|w| w.title.is_none()).count();
-        let mut rows = Vec::new();
-        let mut unknown = inventory.invalid_rows;
-        for window in native {
-            operation::checkpoint("macos_discovery_row")?;
-            if !matches_query(&window, query) {
-                continue;
-            }
-            let display = display_list
-                .as_ref()
-                .and_then(|list| crate::native::containing_display(list, window.rect));
-            match process_epoch(window.pid).and_then(|process| {
-                WindowRecord::from_native(&self.identity, &window, process, display)
-            }) {
-                Ok(row) => rows.push(row),
-                Err(error) if error.code == "process_user_mismatch" => (),
-                Err(_) => unknown += 1,
-            }
-        }
+        let (mut rows, unknown, missing_owners) = crate::catalog::build_discovery_rows(
+            &self.identity,
+            native,
+            display_list.as_deref(),
+            query,
+            inventory.invalid_rows,
+        )?;
         let mut semantic_probe = Value::Null;
         if let Some(pid) = query.pid {
+            let (fallback_owner, bundle_id) =
+                crate::native::app_icon::process_identity_for_pid(pid);
             match crate::native::focused_dialog_window(pid) {
                 Ok(Some(window))
                     if !rows
                         .iter()
                         .any(|row| row.window == format!("cgwindow:{}", window.id))
-                        && matches_query(&window, query) =>
+                        && crate::catalog::matches_query_with_bundle(
+                            &window,
+                            bundle_id.as_deref(),
+                            query,
+                        ) =>
                 {
                     let display = display_list
                         .as_ref()
@@ -236,6 +231,7 @@ impl Backend for NativeMacDesktop {
                             process_epoch(pid)?,
                             display,
                         )?
+                        .with_app_identity(fallback_owner.as_deref(), bundle_id.as_deref())
                         .logical(),
                     );
                     semantic_probe =
@@ -253,8 +249,10 @@ impl Backend for NativeMacDesktop {
             "semantic_dialog_probe":semantic_probe,
             "menu_bar_extras":query.pid.map(crate::native::menubar_extras_probe).unwrap_or(Value::Null),
             "unknown_or_invalid_rows":unknown,"unavailable_native_titles":missing_titles,
-            "enumeration_complete":unknown==0 && (query.title_contains.is_none() || missing_titles==0),
-            "coverage":"bounded on-screen CG rows with independently known same-UID process identity; hidden/minimized windows are outside scope; missing titles may omit title-filter matches",
+            "enumeration_complete":unknown==0
+                && (query.title_contains.is_none() || missing_titles==0)
+                && (query.owner_contains.is_none() || missing_owners==0),
+            "coverage":"bounded on-screen CG rows with independently known same-UID process identity; hidden/minimized windows are outside scope; missing titles/owners may omit filtered matches",
             "native_api":"CGWindowListCopyWindowInfo + proc_pidinfo + active displays; exact-pid queries additionally ground the focused AX dialog without pixels",
             "epoch_assurance":"observed_fingerprint_not_native_window_birth",
             "captured_unix_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().to_string(),

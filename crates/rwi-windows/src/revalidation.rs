@@ -96,6 +96,7 @@ mod tests {
             native_epoch: Some("epoch".into()),
             title: "fixture".into(),
             title_truncated: false,
+            owner_name: None,
             class: "fixture".into(),
             rectangle: Some(bounds),
             dwm_visible_frame: Some(bounds),

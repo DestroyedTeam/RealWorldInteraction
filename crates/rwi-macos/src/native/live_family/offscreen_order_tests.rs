@@ -32,6 +32,7 @@ fn row(id: u32, pid: u32) -> Window {
         },
         alpha: 1.,
         title: None,
+        owner_name: None,
     }
 }
 #[test]

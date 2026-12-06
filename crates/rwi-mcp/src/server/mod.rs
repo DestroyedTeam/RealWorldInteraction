@@ -451,7 +451,7 @@ impl Server {
     }
     #[tool(
         name = "computer.discover",
-        description = "Discover windows in the allocated desktop: at most 8 windows / 12 KiB structured data per page. Prefer an exact pid or title_contains filter to avoid model-side long enumeration. Use next_cursor alone for the same cached result; complete=false is not absence. Read-only, no focus or VM wakeup.",
+        description = "Discover windows in the allocated desktop: at most 8 windows / 12 KiB structured data per page. Each row reports owner_name (and bundle_id on macOS when available). Prefer an exact pid, owner_contains (app/bundle/process name), or title_contains filter to avoid model-side long enumeration. Use next_cursor alone for the same cached result; complete=false is not absence. Read-only, no focus or VM wakeup.",
         annotations(read_only_hint = true)
     )]
     async fn discover(&self, Parameters(a): Parameters<TargetArgs>) -> CallToolResult {
@@ -462,6 +462,7 @@ impl Server {
                     cursor: a.cursor,
                     pid: a.pid,
                     title_contains: a.title_contains,
+                    owner_contains: a.owner_contains,
                 },
             )?)
         })

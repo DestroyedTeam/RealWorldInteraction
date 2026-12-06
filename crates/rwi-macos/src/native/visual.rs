@@ -564,6 +564,7 @@ mod window_local_visual_contract {
             },
             alpha: 1.,
             title: Some("own".into()),
+            owner_name: None,
         }
     }
     #[test]

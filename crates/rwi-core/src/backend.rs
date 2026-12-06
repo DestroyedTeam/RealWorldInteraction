@@ -262,7 +262,11 @@ pub trait Backend: Send {
         ))
     }
     fn discover_with(&mut self, query: &DiscoveryQuery) -> Result<serde_json::Value> {
-        if query.cursor.is_some() || query.pid.is_some() || query.title_contains.is_some() {
+        if query.cursor.is_some()
+            || query.pid.is_some()
+            || query.title_contains.is_some()
+            || query.owner_contains.is_some()
+        {
             return Err(fault(
                 "capability_unavailable",
                 "This backend does not provide filtered window discovery.",

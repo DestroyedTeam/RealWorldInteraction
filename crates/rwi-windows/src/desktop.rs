@@ -256,6 +256,14 @@ fn key(w: HWND) -> Option<NativeWindowKey> {
     })
 }
 pub fn record(w: HWND, z: usize) -> Result<WindowRecord> {
+    record_with_owner_cache(w, z, None)
+}
+
+fn record_with_owner_cache(
+    w: HWND,
+    z: usize,
+    owner_cache: Option<&mut std::collections::HashMap<u32, Option<String>>>,
+) -> Result<WindowRecord> {
     checkpoint("window_metadata")?;
     if !unsafe { IsWindow(Some(w)) }.as_bool() {
         return Err(fault("window_gone", "Discover again."));
@@ -320,6 +328,13 @@ pub fn record(w: HWND, z: usize) -> Result<WindowRecord> {
         owner = next;
     }
     let parent = unsafe { GetAncestor(w, GA_PARENT) };
+    let owner_name = match owner_cache {
+        Some(cache) => cache
+            .entry(pid)
+            .or_insert_with(|| integrity::process_name_for_pid(pid))
+            .clone(),
+        None => integrity::process_name_for_pid(pid),
+    };
     let dpi = unsafe { GetDpiForWindow(w) };
     Ok(WindowRecord {
         window: window_id(w),
@@ -329,6 +344,7 @@ pub fn record(w: HWND, z: usize) -> Result<WindowRecord> {
             .map(|c| digest(format!("{}:{pid}:{c}:{class}", window_id(w)).as_bytes())),
         title: wide(&title),
         title_truncated: title_len as usize >= title.len() - 1,
+        owner_name,
         class,
         rectangle,
         dwm_visible_frame,
@@ -404,10 +420,11 @@ pub fn windows() -> Result<(Vec<WindowRecord>, bool)> {
         api("window_enumeration_failed", result)?;
     }
     let mut records = vec![];
+    let mut owner_cache = std::collections::HashMap::new();
     let mut complete = list.complete;
     for (z, w) in list.handles.into_iter().enumerate() {
         checkpoint("window_enumeration")?;
-        if let Ok(r) = record(HWND(w as *mut c_void), z) {
+        if let Ok(r) = record_with_owner_cache(HWND(w as *mut c_void), z, Some(&mut owner_cache)) {
             records.push(r);
         } else {
             complete = false;

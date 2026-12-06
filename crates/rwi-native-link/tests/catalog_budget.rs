@@ -38,6 +38,7 @@ fn pages(count: usize, foreground: usize) -> Vec<Value> {
                 native_epoch: Some(key.native_epoch),
                 title: format!("topmost-fixture-{index}"),
                 title_truncated: false,
+                owner_name: None,
                 class: "OriginalFormatFixture".into(),
                 rectangle: None,
                 dwm_visible_frame: None,

@@ -20,6 +20,7 @@ async fn window_wait_polls_until_present_and_sends_no_input() {
         condition: WaitCondition::Window {
             pid: Some(512),
             title_contains: Some("nemessix".into()),
+            owner_contains: None,
             visible: Some(true),
             present: true,
         },
@@ -147,6 +148,7 @@ async fn invalid_wait_args_refuse_before_any_rpc() {
         condition: WaitCondition::Window {
             pid: Some(1),
             title_contains: None,
+            owner_contains: None,
             visible: None,
             present: true,
         },
@@ -197,4 +199,48 @@ async fn multiple_devices_without_device_id_refuses_foreground_wait() {
     .await;
     assert!(result.is_error);
     assert_eq!(result.data["code"], "invalid_arguments");
+}
+
+#[tokio::test]
+async fn window_wait_matches_owner_contains_and_forwards_filter_to_discover() {
+    let mut replies = VecDeque::from(vec![DeviceResult::value(json!({
+        "catalog_id": "c1",
+        "enumeration_complete": true,
+        "matching_windows": 1,
+        "windows": [{
+            "window": "cgwindow:18119",
+            "pid": 50453,
+            "title": "Nexus / Resume Update and AI Harness Design",
+            "owner_name": "T3 Code (Beta)",
+            "bundle_id": "com.t3tools.t3code"
+        }]
+    }))]);
+    let mut calls = Vec::new();
+    let args: WaitForArgs = serde_json::from_value(json!({
+        "target": "mac:inst:desktop",
+        "condition": {
+            "kind": "window",
+            "owner_contains": "T3 Code"
+        },
+        "timeout_ms": 2000,
+        "poll_interval_ms": 100
+    }))
+    .unwrap();
+    let result = wait_for(
+        args,
+        None,
+        |tool, a, cleanup| {
+            calls.push((tool, a, cleanup));
+            ready(replies.pop_front().unwrap())
+        },
+        |_| ready(true),
+    )
+    .await;
+    assert!(!result.is_error);
+    assert_eq!(result.data["matched"], true);
+    assert_eq!(
+        result.data["match"]["window"]["owner_name"],
+        "T3 Code (Beta)"
+    );
+    assert_eq!(calls[0].1["owner_contains"], "T3 Code");
 }

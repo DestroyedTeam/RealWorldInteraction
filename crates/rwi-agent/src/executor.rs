@@ -132,6 +132,7 @@ impl Executor {
                         cursor: a.cursor,
                         pid: a.pid,
                         title_contains: a.title_contains,
+                        owner_contains: a.owner_contains,
                     },
                 )?)
             }
