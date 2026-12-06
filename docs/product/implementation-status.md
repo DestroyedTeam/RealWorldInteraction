@@ -1,3 +1,16 @@
+<!-- RWI_DISCOVER_OWNER_ATTRIBUTION_2026_12_06 -->
+## [Mac 生产已部署并实机验收 PASS · 双端代码与离线门禁全绿] `computer.discover` 补齐应用归属（`owner_name`/`bundle_id`）与按应用过滤（`owner_contains`/`app_contains`）（2026-12-06，branch `feat/rwi-discover-owner-attribution`，commit `9c1acd1`）
+
+- **问题根因（Nexus 跨项目实测双盲复现）**：macOS `parse_window_inventory` 原先未读取 `kCGWindowOwnerName`，且双端 `WindowRecord` 与 `DiscoveryQuery` 仅包含 `pid` / `title` / `title_contains`；对于 T3 Code (Beta)、VS Code、Cursor、浏览器等以当前项目/文档作标题的应用（如 `title="Nexus / Resume Update and AI Harness Design"`），`computer.discover(title_contains="T3")` 返 0，分页遍历也无法分辨窗口归属。
+- **纯 Rust 双端落地（`9c1acd1`，严守 ADR 0002）**：
+  1. **共享查询契约与工具层（`rwi-core` / `rwi-agent` / `rwi-mcp`）**：`DiscoveryQuery`、`TargetArgs` 与 `computer.wait_for`（`WaitCondition::Window`）新增可选 `owner_contains`（支持 `app_contains` 别名，1..=256 字节，严格与 `cursor` 互斥）；`selection_refresh` 拒绝非空 `owner_contains` 同时向后兼容旧版不带该字段的 Agent 响应；更新 `computer.discover` 工具描述提示模型优先按 `pid` / `owner_contains` / `title_contains` 过滤。
+  2. **macOS（`rwi-macos/src/{native.rs, native/app_icon.rs, catalog.rs, desktop/backend.rs}`）**：在 `parse_window_inventory` 直接读取 `kCGWindowOwnerName`，新增无光栅化轻量 `process_identity_for_pid(pid)` 按 PID 去重缓存解析 `bundle_id` 与回退应用名；每条 `windows[]` 输出有界 `owner_name`（`<=256 B`）与 `bundle_id`（`<=256 B`）；`owner_contains` 同时不区分大小写匹配 `owner_name` 与 `bundle_id`，且在 `missing_owners > 0` 时诚实将 `enumeration_complete` 置 `false`。
+  3. **Windows 对齐（`rwi-windows/src/{desktop/integrity.rs, desktop.rs, contract.rs, native.rs}`）**：新增按 PID 去重缓存的轻量 `process_name_for_pid`（`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`，提权/受保护进程 fail-soft 为 `None`），每条 `windows[]` 输出 `owner_name`（可执行文件名如 `Code.exe` / `Notepad.exe`）并支持 `owner_contains` 过滤与诚实 `enumeration_complete` 语义。
+- **6/6 双端离线门禁（`9c1acd1`）**：`cargo fmt --all -- --check` PASS、`tools/check_architecture.py` `0` 违规、macOS 与 Windows ARM64（`cargo xwin clippy --target aarch64-pc-windows-msvc`）`clippy -D warnings` 均 `0` 告警、`cargo test --workspace --locked --offline` **`1,673 passed, 0 failed, 11 ignored`**（49 suites）、`node --test crates/rwi-mcp/tests/live_ui.test.mjs` **`68/68 passed`**。
+- **macOS 生产部署与真机验收（PASS · 只读零抢焦 · 严格排除微信）**：
+  - 已部署 `rwi-mcp`（SHA-256 `1b0bcb33...`）与原证书 `24B346A9...` 签名 `RWI Agent.app`（SHA-256 `a1f4d847...`，launchd PID `3716`，**4/4 macOS 27.3 TCC 完整**）。
+  - 真实 stdio 端到端验证：`computer.discover(owner_contains="T3 Code")` 与 `computer.discover(app_contains="com.t3tools.t3code")` 均 1 次命中 **T3 Code (Beta)**（`cgwindow:18119` / `cgwindow:18131`，`pid=50453`，`owner_name="T3 Code (Beta)"`，`bundle_id="com.t3tools.t3code"`，`enumeration_complete=true`）；无过滤首页 8 条全带 `owner_name` + `bundle_id` 且总大小 **`6,611 B <= 12,288 B`**。
+
 <!-- RWI_SESSION_COMPANION_LIVE_2026_12_04 -->
 ## [操控方跨设备无头推流架构已落地 · 双端生产已部署 · Mac ↔ Win11 跨端 6/6 实机终验全通] 跨 Harness 会话级自动随行 Live View（Companion Live，2026-12-04，PR #6 `feat/rwi-session-companion-live`，commits `da7d260` / `d87c08b` / `951c94a` / `41e2a07`）
 
