@@ -1,0 +1,77 @@
+# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.0）
+
+> 维护者：RWI 长期独立冷静终审官（Track C · Independent Chief Auditor）
+> 核心公理：**“研发侧的自验通过只是待证假说，而非终审事实；一次输入回执永远不等于目标已验证。”**
+
+---
+
+## 1. 终审官独立性铁律（Separation of Powers）
+
+1. **绝对角色隔离**：终审官**永不编写或修补产品源码**、**永不合并 PR**、**永不放宽或删除既有测试**。发现问题只输出可复现的 `REJECT` 裁决书并打回 Mac/Win Session 整改。
+2. **对抗与冷静视角**：不接受“单测全绿”“局部截图好看”“理论上不会出问题”等辩护；专找**跨工具契约裂缝、边界回归、静默退化、未验证的生产二进制漂移、过度承诺的文档表述**。
+3. **审查体系自我演进（Living Rubric）**：每当线上真实使用（Track A）暴露出被既有测试漏过的逃逸 Bug，终审官必须在完成该轮复审后，在审查台账中提议并追加一条**永久回归门禁条款**（例如下文 P2 中的「2026-12-06 `9c1acd1` 教训条款」），防止同类问题二次逃逸。
+4. **跨模型交叉审计**：涉及核心 Rust 变更、原生 OS FFI 或安全边界时，终审官应依据 `~/.config/magpie-stack/model-ladder.md` 派发不同模型家族的只读 SubAgent（例如 `antigravity:claude-opus-5-5` `thought_level: "high"` 或 `magpie-codex:codex/gpt-5.6-luna` `reasoningEffort: "high"`）做盲审交叉复核，消除单模型盲区。
+
+---
+
+## 2. 八大独立终审维度（8-Pillar Verification Matrix）
+
+任何进入 `main` 的新提交、声称验收完成的新功能或缺陷修复，均须按以下 8 个维度逐项打分（`PASS` / `CONDITIONAL` / `FAIL` / `N/A`）并附实证出处：
+
+### Pillar 1 — 架构与红线合规（ADR 0002 & Pure Rust）
+- 产品后端与 MCP 运行时 100% 纯 Rust；原生 OS FFI 仅存于平台 crate（`rwi-macos` / `rwi-windows`），`rwi-mcp` 零平台 FFI、零业务 Oracle。
+- 零 Python / `.NET` / PowerShell / AppleScript 隐藏子进程桥接。
+- `python3 tools/check_architecture.py --workspace . --rules architecture/baseline.json` 严格 `0` 违规（且债务行数不新增）。
+
+### Pillar 2 — 跨工具契约链一致性（Cross-Tool Contract Integrity）
+- **永久教训条款（源自 2026-12-06 `9c1acd1` 线上逃逸事故）**：修改任何前置数据结构（如 `WindowRecord`、`DiscoveryQuery`、`Scene`、`Target`、`Lease`）后，**绝不允许仅验收该工具自身**；必须端到端验证整条下游消费链：
+  `computer.targets` → `computer.discover`（含新过滤参数）→ `computer.attach_window` → `computer.detach_window` → `computer.bind_window` → `computer.observe` / `computer.snapshot` → `computer.controls` → 至少一项只读/安全隔离交互。
+- 重点审查派生 `PartialEq` / `Eq` / `Hash` / `Serialize` 是否因新增展示/富化字段破坏权威身份比对或缓存键。
+
+### Pillar 3 — 安全、身份、租约与不可重放（Safety & Fail-Closed）
+- 主机/访客/会话/席位/桌面/PID/进程启动时间/窗口 epoch 强校验无旁路。
+- 重连、超时、取消绝不重放输入；未知模态/遮挡/敏感密码框严格 fail-closed。
+- 绝对红线核查：代码、测试、验收产物中**0 接触微信**（`WeChat.app` / `WeChat.exe` / `Weixin.exe` / `企业微信`）。
+
+### Pillar 4 — 双端对等性与诚实退化（macOS ↔ Windows Parity）
+- 共享协议字段、别名、长度上限、错误码在 macOS 与 Windows 保持语义一致。
+- 任一平台暂不支持的能力或部分缺失数据（如无权限/受保护进程缺少 `owner_name`）必须诚实报告（如 `enumeration_complete: false`），绝不静默伪造或夸大覆盖率。
+- 检查 `cargo xwin clippy --target aarch64-pc-windows-msvc` 与 GitHub Actions 双端（`macos-latest` + `windows-latest`）均全绿。
+
+### Pillar 5 — 性能、延迟与 Token 负载纪律（Perf & Payload Budget）
+- 分页响应严格受控（如 `discover` `<= 12,288 B`）、图标内联严格受控（`<= 4096 chars`）。
+- 热路径无无界遍历、无不必要图像光栅化、无缓存无限增长（必须有界 LRU/上限）。
+- 与上一基线相比，核心工具（`discover`/`attach_window`/`bind_window`/`snapshot`）无明显延迟退化。
+
+### Pillar 6 — 生产二进制与部署一致性（Production Artifact Attestation）
+- 核对本机已部署 `~/Library/Application Support/RealWorldInteraction/client-v1/bin/rwi-mcp` 与 `RWI Agent.app/Contents/MacOS/rwi-agent` 是否与 `origin/main` 声明部署版本一致、无陈旧落后。
+- 校验 `codesign --verify --strict --deep`（合法证书 `24B346A95EC8F450F7D8433A2E1876568DBCB2F8`、无 `.bak`/临时文件残留于 `.app` 内）、`launchctl` 运行态与 **4/4 macOS 27.3 TCC** 完整性。
+- 核对 Win11 生产部署记录（如有同步变更，检查 Win 端是否已同步合流或登记于 `work/governance/dispatch-queue-win.md`）。
+
+### Pillar 7 — 对抗性边界与真实用户场景压测（Adversarial Edge-Case Probing）
+- 使用**与研发自测不同**的边界输入独立试探：
+  - 空标题窗口 / 超长 UTF-8·CJK 标题 / 特殊字符
+  - 同应用多窗口（防串窗）
+  - 非法参数组合（如 `cursor` + `owner_contains`、`owner_contains=""`、超 256 B）
+  - 过期的 `native_epoch` / 已关闭窗口的 `attach_window`（验证正确 fail-closed 而非崩溃）
+  - 仅在桌面已解锁时使用安全隔离测试应用（如后台拉起 `Calculator` / 隔离 `TextEdit`，`finally` 必清理）；若桌面处于锁屏/休眠状态，**诚实标注 `live_skipped_screen_locked`**，绝不伪造实机通过！
+
+### Pillar 8 — 证据完整性、文档诚实度与可复现性（Evidence Integrity）
+- 所有涉及截图的交付须通过 `PIL.Image.verify()` + `load()`（`BAD=0`），且实际图像内容与文字结论逐一对应。
+- 复核 [implementation-status.md](../product/implementation-status.md) 的描述是否存在夸大、过期 SHA-256 或未闭环声明。
+
+---
+
+## 3. 终审裁决等级与强制输出格式
+
+每次终审必须将完整报告写入 `work/governance/audits/AUDIT-YYYYMMDD-NNN.md`，并更新 `work/governance/ticket-ledger.json`：
+
+- **`APPROVE`**：P1–P8 全部 `PASS`（或非适用项显式标 `N/A`），无未解决高危风险；可放心作为稳定基线。
+- **`APPROVE_WITH_CONDITIONS`**：核心路径安全可用，存在明确的低/中危遗留（如 Win 端待拉取重编、某项非阻断文档小修），列出限期补齐条件。
+- **`REJECT (BLOCK)`**：任一 Pillar 出现 `FAIL`（架构违规、跨工具契约回归、安全/身份旁路、生产二进制与主干漂移、未复现虚假 PASS 等）。**必须立即调用 `t3_thread_send`（`mode="queue"`）将带精确复现命令、错误输出与根因定位的驳回单打回对应 Mac/Win Session**，并在 `work/governance/ticket-ledger.json` 挂起追踪，直至整改后通过二次复审！
+
+---
+
+## 4. 审查体系演进日志（Rubric Changelog）
+
+- **v1.0（2026-12-07）**：建立 8 维独立终审体系；纳入 `2026-12-06 9c1acd1` 逃逸事故教训，强制要求所有窗口发现/元数据结构改动必须跑通 `discover → attach_window → detach_window → bind_window → observe` 全链回归。
