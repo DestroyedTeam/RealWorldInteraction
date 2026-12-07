@@ -316,7 +316,7 @@ impl Sink for NativeSink<'_> {
         }
         match batch {
             Batch::Click { .. } => self.feedback.click(self.window, self.target.point),
-            Batch::Move | Batch::Wheel(_) => {
+            Batch::Move | Batch::Wheel { .. } => {
                 self.feedback.show(self.window, self.target.point, false)
             }
             _ => {}
@@ -418,7 +418,7 @@ pub(crate) fn move_to(point: [f64; 2]) -> Result<INPUT> {
         y,
     ))
 }
-fn events(batch: &Batch, point: [f64; 2]) -> Result<(Vec<INPUT>, Vec<INPUT>)> {
+fn encode_batch(batch: &Batch, pointer_move: Option<INPUT>) -> (Vec<INPUT>, Vec<INPUT>) {
     let mut out = vec![];
     let mut release = vec![];
     match batch {
@@ -434,25 +434,52 @@ fn events(batch: &Batch, point: [f64; 2]) -> Result<(Vec<INPUT>, Vec<INPUT>)> {
             out.extend(release.iter().copied());
         }
         Batch::Move => {
-            out.push(move_to(point)?);
+            if let Some(m) = pointer_move {
+                out.push(m);
+            }
         }
-        Batch::Click { right } => {
+        Batch::Click { right, modifiers } => {
             let (down, up) = if *right {
                 (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
             } else {
                 (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
             };
-            out.extend([move_to(point)?, mouse(down, 0, 0, 0), mouse(up, 0, 0, 0)]);
+            if let Some(m) = pointer_move {
+                out.push(m);
+            }
+            out.extend(modifiers.iter().map(|vk| key(*vk, None, false)));
+            out.extend([mouse(down, 0, 0, 0), mouse(up, 0, 0, 0)]);
+            let mod_ups: Vec<INPUT> = modifiers
+                .iter()
+                .rev()
+                .map(|vk| key(*vk, None, true))
+                .collect();
+            out.extend(mod_ups.iter().copied());
             release.push(mouse(up, 0, 0, 0));
+            release.extend(mod_ups);
         }
-        Batch::Wheel(units) => {
-            out.extend([
-                move_to(point)?,
-                mouse(MOUSEEVENTF_WHEEL, *units as u32, 0, 0),
-            ]);
+        Batch::Wheel { delta_x, delta_y } => {
+            if let Some(m) = pointer_move {
+                out.push(m);
+            }
+            if *delta_y != 0 {
+                out.push(mouse(MOUSEEVENTF_WHEEL, *delta_y as u32, 0, 0));
+            }
+            if *delta_x != 0 {
+                out.push(mouse(MOUSEEVENTF_HWHEEL, *delta_x as u32, 0, 0));
+            }
         }
     }
-    Ok((out, release))
+    (out, release)
+}
+fn events(batch: &Batch, point: [f64; 2]) -> Result<(Vec<INPUT>, Vec<INPUT>)> {
+    let pointer_move = matches!(
+        batch,
+        Batch::Move | Batch::Click { .. } | Batch::Wheel { .. }
+    )
+    .then(|| move_to(point))
+    .transpose()?;
+    Ok(encode_batch(batch, pointer_move))
 }
 
 /// Post one balanced foreground keyboard chord with release-only cleanup on
@@ -490,50 +517,4 @@ pub(crate) fn send_balanced_chord(keys: &[u16], counters: &mut Counters) -> Resu
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn encoded_batches_are_balanced_and_no_clipboard_or_focus_api_is_needed() {
-        let (unicode, cleanup) = events(&Batch::Unicode(vec![0xd83e, 0xdd80]), [0., 0.]).unwrap();
-        assert_eq!(unicode.len(), 4);
-        assert_eq!(cleanup.len(), 2);
-        assert_eq!(unsafe { unicode[0].Anonymous.ki.wVk }.0, 0);
-        assert_eq!(
-            unsafe { unicode[1].Anonymous.ki.dwFlags },
-            KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
-        );
-        let (chord, cleanup) = events(&Batch::Chord(vec![0x11, 0x53]), [0., 0.]).unwrap();
-        assert_eq!(chord.len(), 4);
-        assert_eq!(cleanup.len(), 2);
-        assert_eq!(unsafe { chord[2].Anonymous.ki.wVk }.0, 0x53);
-        assert_eq!(unsafe { chord[3].Anonymous.ki.wVk }.0, 0x11);
-        let (shell, cleanup) = events(&Batch::Chord(vec![0x5b, 0x45]), [0., 0.]).unwrap();
-        assert_eq!(shell.len(), 4);
-        assert_eq!(cleanup.len(), 2);
-        assert_eq!(
-            unsafe { shell[0].Anonymous.ki.dwFlags },
-            KEYEVENTF_EXTENDEDKEY
-        );
-        assert_eq!(
-            unsafe { shell[3].Anonymous.ki.dwFlags },
-            KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP
-        );
-    }
-
-    #[test]
-    fn move_batch_emits_single_absolute_move_without_button_clicks() {
-        let _ = Batch::Move;
-        // Smoke-check move_to flags via mouse helper without requiring live display metrics.
-        let m = mouse(
-            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-            0,
-            100,
-            200,
-        );
-        assert_eq!(m.r#type, INPUT_MOUSE);
-        let flags = unsafe { m.Anonymous.mi.dwFlags };
-        assert!(flags.contains(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK));
-        assert!(!flags.contains(MOUSEEVENTF_LEFTDOWN));
-        assert!(!flags.contains(MOUSEEVENTF_RIGHTDOWN));
-    }
-}
+mod tests;
