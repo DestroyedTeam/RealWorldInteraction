@@ -13,26 +13,26 @@ pub(super) fn copy_nested_receipt_fields(call: &mut Value, data: &Value) {
     }
 }
 
+fn is_mutation_tool(tool: &str) -> bool {
+    // Structural derivation from the authoritative device catalog (`d.writes`)
+    // instead of a hand-maintained whitelist; excludes `browser.session` which
+    // also serves read-only `query` actions.
+    tool != "browser.session"
+        && rwi_core::device::catalog::definitions()
+            .into_iter()
+            .any(|def| def.writes && def.name == tool)
+}
+
 /// A failed cell is not a rollback. Summarize attempts separately from later
 /// observation/local-JS failures without inventing application acceptance.
 pub(super) fn execution_summary(calls: &[Value], failed: bool, cleanup_failed: bool) -> Value {
     let mut returned = 0;
     let mut rejected = 0;
     let mut unconfirmed = 0;
-    for call in calls.iter().filter(|c| {
-        matches!(
-            c["tool"].as_str(),
-            Some(
-                "computer.act"
-                    | "computer.act_checked"
-                    | "computer.move_window"
-                    | "computer.resize_window"
-                    | "computer.window_state"
-                    | "computer.activate_window"
-                    | "computer.launch_application"
-            )
-        )
-    }) {
+    for call in calls
+        .iter()
+        .filter(|c| c["tool"].as_str().is_some_and(is_mutation_tool))
+    {
         if call["dispatch"] == "rejected_before_dispatch"
             && call["native_dispatch_entered"] == false
         {
@@ -130,5 +130,23 @@ mod tests {
         assert_eq!(summary["dispatch_unconfirmed"], 1);
         assert_eq!(summary["last_failed_tool"], "computer.resize_window");
         assert_eq!(summary["last_failed_code"], "window_resize_failed");
+
+        for tool in [
+            "computer.set_text",
+            "computer.focus_element",
+            "computer.select_window_local",
+            "computer.hotkey",
+            "computer.focus_window",
+            "browser.act",
+            "computer.resize_window",
+            "computer.window_state",
+        ] {
+            assert!(
+                is_mutation_tool(tool),
+                "{tool} must be classified as a mutation tool"
+            );
+        }
+        assert!(!is_mutation_tool("computer.observe"));
+        assert!(!is_mutation_tool("computer.targets"));
     }
 }

@@ -10,8 +10,9 @@
 mod state_ops;
 
 use super::window_geometry_policy::{
-    StatePlan, check_process_allowed_for_geometry, classify_sheet_probe_error, display_for_window,
-    fallback_work_area, plan_window_state, rect_matches_work_area, state_transition_settled,
+    StatePlan, check_authorized_display_policy, check_process_allowed_for_geometry,
+    classify_sheet_attr_read, classify_sheet_probe_error, display_for_window, fallback_work_area,
+    plan_window_state, rect_matches_work_area, state_transition_settled,
     validate_resize_window_state, validate_resize_within_bounds, visible_frame_to_cg_top_left,
 };
 use super::*;
@@ -38,17 +39,9 @@ pub(in crate::native) struct WindowGeometryState {
     pub(super) authorized_display: Option<crate::catalog::AuthorizedDisplay>,
 }
 
-pub(super) fn ax_element_is_sheet(element: &Cf) -> bool {
-    ax_element_is_sheet_strict(element).unwrap_or(false)
-}
-
-fn ax_element_is_sheet_strict(element: &Cf) -> Result<bool> {
+pub(super) fn ax_element_is_sheet_strict(element: &Cf) -> Result<bool> {
     let read_opt = |attr: &str| -> Result<Option<String>> {
-        match element.attr(attr) {
-            Ok(val) => Ok(val.string().ok()),
-            Err(err) if ffi::attribute_is_absent(&err, attr) => Ok(None),
-            Err(err) => Err(err),
-        }
+        classify_sheet_attr_read(attr, element.attr(attr).map(|val| val.string().ok()))
     };
     let role = read_opt("AXRole")?;
     let subrole = read_opt("AXSubrole")?;
@@ -76,40 +69,43 @@ fn read_ax_minimized(window: &Cf) -> Result<bool> {
 }
 
 fn ns_screen_visible_frame_cg(display: &Display) -> Option<Rect> {
-    let screen_class = AnyClass::get(c"NSScreen")?;
-    let primary_height = CGDisplay::main().bounds().size.height;
-    let key = NSString::from_str("NSScreenNumber");
-    unsafe {
-        let screens: Retained<AnyObject> = msg_send![screen_class, screens];
-        let count: usize = msg_send![&*screens, count];
-        for idx in 0..count {
-            let screen: *mut AnyObject = msg_send![&*screens, objectAtIndex: idx];
-            if screen.is_null() {
-                continue;
-            }
-            let desc: *mut AnyObject = msg_send![screen, deviceDescription];
-            if desc.is_null() {
-                continue;
-            }
-            let number: *mut AnyObject = msg_send![desc, objectForKey: &*key];
-            if number.is_null() {
-                continue;
-            }
-            let screen_id: u32 = msg_send![number, unsignedIntValue];
-            if screen_id == display.id {
-                let frame: NSRect = msg_send![screen, visibleFrame];
-                return visible_frame_to_cg_top_left(
-                    primary_height,
-                    frame.origin.x,
-                    frame.origin.y,
-                    frame.size.width,
-                    frame.size.height,
-                    display.rect,
-                );
+    objc2::rc::autoreleasepool(|_| {
+        let screen_class = AnyClass::get(c"NSScreen")?;
+        let primary_height = CGDisplay::main().bounds().size.height;
+        let key = NSString::from_str("NSScreenNumber");
+        unsafe {
+            let screens: Option<Retained<AnyObject>> = msg_send![screen_class, screens];
+            let screens = screens?;
+            let count: usize = msg_send![&*screens, count];
+            for idx in 0..count {
+                let screen: *mut AnyObject = msg_send![&*screens, objectAtIndex: idx];
+                if screen.is_null() {
+                    continue;
+                }
+                let desc: *mut AnyObject = msg_send![screen, deviceDescription];
+                if desc.is_null() {
+                    continue;
+                }
+                let number: *mut AnyObject = msg_send![desc, objectForKey: &*key];
+                if number.is_null() {
+                    continue;
+                }
+                let screen_id: u32 = msg_send![number, unsignedIntValue];
+                if screen_id == display.id {
+                    let frame: NSRect = msg_send![screen, visibleFrame];
+                    return visible_frame_to_cg_top_left(
+                        primary_height,
+                        frame.origin.x,
+                        frame.origin.y,
+                        frame.size.width,
+                        frame.size.height,
+                        display.rect,
+                    );
+                }
             }
         }
-    }
-    None
+        None
+    })
 }
 
 fn work_area_for_display(display: &Display) -> Result<Rect> {
@@ -182,9 +178,20 @@ impl NativeMac {
         }
     }
 
-    pub(super) fn record_sheet_surface(&self, is_sheet: bool) {
+    pub(in crate::native) fn record_sheet_surface(&self, is_sheet: bool) {
         if let Ok(mut state) = self.window_geometry.lock() {
             state.sheet_surface = Some(is_sheet);
+        }
+    }
+
+    pub(in crate::native) fn copy_sheet_surface_from(&self, other: &NativeMac) {
+        let cached = other
+            .window_geometry
+            .lock()
+            .ok()
+            .and_then(|s| s.sheet_surface);
+        if let Some(is_sheet) = cached {
+            self.record_sheet_surface(is_sheet);
         }
     }
 
@@ -233,22 +240,13 @@ impl NativeMac {
         self.verify_live_session_and_process()
     }
 
-    fn check_authorized_display(&self, display: &Display) -> Result<()> {
+    fn check_authorized_display(&self, display: Option<&Display>) -> Result<()> {
         let auth = self
             .window_geometry
             .lock()
             .ok()
             .and_then(|s| s.authorized_display);
-        if let Some(authorized) = auth {
-            let record = crate::catalog::DisplayRecord::from_native(display);
-            if !authorized.allows(Some(&record)) {
-                return Err(fault(
-                    "unauthorized_display",
-                    "Pinned window is outside the authorized display; nothing was modified.",
-                ));
-            }
-        }
-        Ok(())
+        check_authorized_display_policy(auth, display)
     }
 
     /// Strict exact-window AX lookup via `_AXUIElementGetWindow == Some(self.window)`.
@@ -301,19 +299,19 @@ impl NativeMac {
         Ok(())
     }
 
-    /// Returns cached bind/observe sheet classification with ZERO AX IPC on warm path.
-    /// On cold path (e.g. direct `NativeMac` without bind probe), runs zero-pre-IPC
+    /// Returns `(is_sheet, ax_probed)`. On warm cache hit (bind/observe/live_family),
+    /// returns `Ok((cached, false))` with ZERO AX IPC. On cold path, runs zero-pre-IPC
     /// WeChat exclusion first and fails closed on real AX timeouts/errors instead of
     /// silently degrading an `AXSheet` to parent-window capture.
-    pub(crate) fn cached_or_probe_is_ax_sheet(&self) -> Result<bool> {
+    pub(crate) fn cached_or_probe_is_ax_sheet(&self) -> Result<(bool, bool)> {
         if let Ok(state) = self.window_geometry.lock()
             && let Some(cached) = state.sheet_surface
         {
-            return Ok(cached);
+            return Ok((cached, false));
         }
         self.require_process_not_excluded(None)?;
         if unsafe { ffi::AXIsProcessTrusted() } == 0 {
-            return Ok(false);
+            return Ok((false, false));
         }
         let application = unsafe { Cf::owned(ffi::AXUIElementCreateApplication(self.pid as i32))? };
         unsafe {
@@ -332,12 +330,12 @@ impl NativeMac {
                     )
                 })?;
                 self.record_sheet_surface(is_sheet);
-                Ok(is_sheet)
+                Ok((is_sheet, true))
             }
             Err(err) => {
                 let is_sheet = classify_sheet_probe_error(&err)?;
                 self.record_sheet_surface(is_sheet);
-                Ok(is_sheet)
+                Ok((is_sheet, true))
             }
         }
     }
@@ -370,7 +368,7 @@ impl NativeMac {
                 "Pinned window does not intersect an unrotated active display; nothing was resized.",
             )
         })?;
-        self.check_authorized_display(display)?;
+        self.check_authorized_display(Some(display))?;
         let work_area = work_area_for_display(display)?;
         let maximized = rect_matches_work_area(expected, work_area);
         validate_resize_window_state(false, maximized)?;
@@ -407,5 +405,33 @@ impl NativeMac {
             "activated": false,
             "goal_verified": false
         }))
+    }
+}
+
+#[cfg(test)]
+mod sheet_cache_tests {
+    use super::*;
+
+    #[test]
+    fn sheet_surface_cache_copies_across_visual_clones_and_avoids_ax_probe() {
+        let src = NativeMac::fixture_for_live();
+        let dst = NativeMac::fixture_for_live();
+
+        // Unpopulated cache stays None when copied (never defaults to false).
+        dst.copy_sheet_surface_from(&src);
+        assert_eq!(dst.window_geometry.lock().unwrap().sheet_surface, None);
+
+        // Populated sheet surface propagates and hits warm cache with ax_probed == false.
+        src.record_sheet_surface(true);
+        dst.copy_sheet_surface_from(&src);
+        assert_eq!(dst.cached_or_probe_is_ax_sheet().unwrap(), (true, false));
+
+        // Explicit non-sheet surface also stays warm without AX IPC.
+        let non_sheet = NativeMac::fixture_for_live();
+        non_sheet.record_sheet_surface(false);
+        assert_eq!(
+            non_sheet.cached_or_probe_is_ax_sheet().unwrap(),
+            (false, false)
+        );
     }
 }

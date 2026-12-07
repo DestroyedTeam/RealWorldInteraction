@@ -11,7 +11,6 @@ impl NativeMac {
         &self,
         window: &Cf,
         plan: StatePlan,
-        before_rect: Option<Rect>,
         target_rect: Option<Rect>,
     ) -> Result<(bool, Option<bool>, Option<Rect>)> {
         let deadline = Instant::now() + Duration::from_millis(WINDOW_STATE_SETTLE_TIMEOUT_MS);
@@ -21,7 +20,7 @@ impl NativeMac {
             operation::checkpoint("macos_window_state_settle")?;
             last_min = read_ax_minimized(window).ok();
             last_rect = ax_rect(window).ok();
-            if state_transition_settled(plan, before_rect, last_min, last_rect, target_rect) {
+            if state_transition_settled(plan, last_min, last_rect, target_rect) {
                 return Ok((true, last_min, last_rect));
             }
             if Instant::now() >= deadline {
@@ -57,9 +56,9 @@ impl NativeMac {
             .and_then(|r| display_for_window(&all_displays, r))
             .map(|d| Ok::<_, rwi_core::Fault>((d, work_area_for_display(d)?)))
             .transpose()?;
-        if let Some((display, _)) = display_and_work {
-            self.check_authorized_display(display)?;
-        }
+        // Unconditional authorized_display check (`RWI-TICKET-20261208-009`):
+        // minimized/offscreen/rotated windows with display==None fail closed when restricted.
+        self.check_authorized_display(display_and_work.as_ref().map(|(d, _)| *d))?;
         let was_maximized = !was_minimized
             && current_rect
                 .zip(display_and_work.as_ref().map(|(_, w)| *w))
@@ -103,8 +102,7 @@ impl NativeMac {
                 self.dispatches
                     .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 set_ax_minimized(&window, true)?;
-                let (settled, min_after, after) =
-                    self.settle_window_state(&window, plan, current_rect, None)?;
+                let (settled, min_after, after) = self.settle_window_state(&window, plan, None)?;
                 Ok(json!({
                     "window": self.window_name(),
                     "requested": "minimize",
@@ -135,8 +133,7 @@ impl NativeMac {
                 self.dispatches
                     .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 set_ax_minimized(&window, false)?;
-                let (settled, min_after, after) =
-                    self.settle_window_state(&window, plan, current_rect, None)?;
+                let (settled, min_after, after) = self.settle_window_state(&window, plan, None)?;
                 Ok(json!({
                     "window": self.window_name(),
                     "requested": "restore",
@@ -186,8 +183,8 @@ impl NativeMac {
                     guard.pre_maximize_rect = Some(expected);
                 }
                 let (settled, min_after, after) =
-                    self.settle_window_state(&window, plan, Some(expected), Some(work_area))?;
-                let max_after = after.is_some_and(|r| rect_matches_work_area(r, work_area));
+                    self.settle_window_state(&window, plan, Some(work_area))?;
+                let max_after = after.map(|r| rect_matches_work_area(r, work_area));
                 Ok(json!({
                     "window": self.window_name(),
                     "requested": "maximize",
@@ -199,7 +196,7 @@ impl NativeMac {
                     "settled": settled,
                     "was_minimized": false,
                     "was_maximized": false,
-                    "minimized_after": min_after.unwrap_or(false),
+                    "minimized_after": min_after,
                     "maximized_after": max_after,
                     "before": rect_json(expected),
                     "after": after.map(rect_json),
@@ -234,7 +231,11 @@ impl NativeMac {
                     guard.pre_maximize_rect = None;
                 }
                 let (settled, min_after, after) =
-                    self.settle_window_state(&window, plan, current_rect, Some(prev))?;
+                    self.settle_window_state(&window, plan, Some(prev))?;
+                let work_area = display_and_work.as_ref().map(|(_, w)| *w);
+                let max_after = after
+                    .zip(work_area)
+                    .map(|(r, w)| rect_matches_work_area(r, w));
                 Ok(json!({
                     "window": self.window_name(),
                     "requested": "restore",
@@ -244,9 +245,9 @@ impl NativeMac {
                     "settled": settled,
                     "was_minimized": false,
                     "was_maximized": true,
-                    "minimized_after": min_after.unwrap_or(false),
-                    "maximized_after": false,
-                    "restored_from_maximize": true,
+                    "minimized_after": min_after,
+                    "maximized_after": max_after,
+                    "restored_from_maximize": settled,
                     "before": current_rect.map(rect_json),
                     "after": after.map(rect_json),
                     "observed_rectangle": after.map(rect_json),

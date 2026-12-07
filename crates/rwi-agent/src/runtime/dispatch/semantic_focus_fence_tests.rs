@@ -20,20 +20,32 @@ fn fence(result: &DeviceResult, entered: bool, release: bool, pending: bool) -> 
     )
 }
 #[test]
-fn semantic_focus_nested_uncertainty_now_fences_but_old_tool_policy_is_unchanged() {
+fn semantic_focus_nested_uncertainty_now_fences_structurally_while_top_level_policy_stays_intact() {
     let result = uncertain();
     assert!(
         !needs_input_fence(true, true, true, &result),
         "old top-level predicate reproduces the gap"
     );
     assert!(fence(&result, true, true, false));
-    assert!(!needs_execution_input_fence(
+    // Structural receipt unwrapping (`RWI-TICKET-20261208-006`) fences ANY write
+    // tool returning nested `{"receipt": {"dispatch": "uncertain"}}`.
+    assert!(needs_execution_input_fence(
         "computer.act_checked",
         true,
         true,
         true,
         false,
         &result
+    ));
+    // Top-level non-nested `computer.act_checked` clean return remains unfenced.
+    let top_level_ok = DeviceResult::value(json!({"dispatch":"returned","goal_verified":false}));
+    assert!(!needs_execution_input_fence(
+        "computer.act_checked",
+        true,
+        true,
+        true,
+        false,
+        &top_level_ok
     ));
     assert!(fence(&result, false, false, false));
     assert!(fence(&result, false, true, true));

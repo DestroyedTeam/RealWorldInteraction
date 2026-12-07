@@ -203,6 +203,7 @@ impl NativeMac {
                 "Live source identity changed before subscription.",
             ));
         }
+        copy.copy_sheet_surface_from(self);
         Ok(copy)
     }
 
@@ -268,13 +269,14 @@ impl NativeMac {
         let before = self.visual_window()?;
         let source_rect = integer_visual_rect(before.rect)?;
         let before_feedback = crate::overlay::status_json();
+        let (is_sheet, sheet_ax_probed) = self.cached_or_probe_is_ax_sheet()?;
         let capture = self.capturer.capture_visual(
             self.pid,
             self.window,
             before.rect,
             options.max_edge,
             !before.on_screen_inventory_match,
-            self.cached_or_probe_is_ax_sheet()?,
+            is_sheet,
         )?;
         let captured_unix_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -311,7 +313,7 @@ impl NativeMac {
             "capture_scope": "exact_window_local", "containing_display_required": false,
             "on_screen_inventory_match": before.on_screen_inventory_match,
             "native_record_scope": "exact ID/PID; offscreen record does not classify hidden/minimized",
-            "ax_walk": false, "input_authority": false, "frame_created": false,
+            "ax_walk": false, "sheet_ax_probed": sheet_ax_probed, "input_authority": false, "frame_created": false,
             "selection_updated": false, "output_png_bytes": capture.png.len(),
         });
         if let Some(summary) = occlusion::inspect_window(self.window, self.pid, after.rect) {

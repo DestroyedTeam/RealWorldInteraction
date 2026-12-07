@@ -9,18 +9,20 @@ pub(super) fn needs_execution_input_fence(
     native_call_pending: bool,
     result: &DeviceResult,
 ) -> bool {
-    if !matches!(
-        tool,
-        "computer.focus_element"
-            | "computer.select_window_local"
-            | "computer.set_text"
-            | "computer.resize_window"
-            | "computer.window_state"
-    ) {
-        return needs_input_fence(writes, entered, resources_released, result);
-    }
     if !writes {
         return false;
+    }
+    let has_nested_receipt = result
+        .data
+        .get("receipt")
+        .and_then(Value::as_object)
+        .is_some();
+    let is_semantic_exemptible = matches!(
+        tool,
+        "computer.focus_element" | "computer.select_window_local" | "computer.set_text"
+    );
+    if !has_nested_receipt && !is_semantic_exemptible {
+        return needs_input_fence(writes, entered, resources_released, result);
     }
     if !resources_released
         || native_call_pending
