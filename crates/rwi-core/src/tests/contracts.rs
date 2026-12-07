@@ -160,6 +160,14 @@ fn native_action_revision_ignores_only_pointer_hints_and_preserves_semantic_iden
         base.action_revision(Some("AXPress")),
         moved_hit.action_revision(Some("AXPress"))
     );
+    // Traversal-only `children_truncated` must not invalidate single-element revalidation.
+    let mut truncated = base.clone();
+    truncated.children_truncated = true;
+    assert_eq!(base.revision(), truncated.revision());
+    assert_eq!(
+        base.action_revision(Some("AXPress")),
+        truncated.action_revision(Some("AXPress"))
+    );
     for change in 0..8 {
         let mut altered = base.clone();
         match change {

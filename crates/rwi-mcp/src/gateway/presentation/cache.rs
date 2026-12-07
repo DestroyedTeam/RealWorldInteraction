@@ -7,9 +7,18 @@ pub(super) struct Entry {
     pub(super) expires_at: Instant,
     pub(super) tool: String,
     pub(super) target: Option<String>,
+    pub(super) root_element: Option<String>,
+    pub(super) projected_limit: Option<usize>,
     pub(super) data: Value,
     pub(super) bytes: usize,
     pub(super) sha: String,
+}
+
+pub(in crate::gateway) struct DiffObservation {
+    pub data: Value,
+    pub target: Option<String>,
+    pub root_element: Option<String>,
+    pub projected_limit: Option<usize>,
 }
 
 pub(super) struct ViewEntry {
@@ -23,24 +32,35 @@ impl Presentation {
     /// Retain nested-call metadata without projecting or treating it as native
     /// execution history. Same explicit adapter-local lifetime as observations.
     pub fn retain(&mut self, tool: &str, data: Value) -> Option<String> {
-        self.retain_with_target(tool, data, None)
+        self.retain_with_scope(tool, data, None, None, None)
     }
 
-    /// Retain a raw `computer.observe` payload tagged with its owning target handle
-    /// (stored outside `data` so `computer.result` bytes and `metadata_sha256` stay untouched).
+    /// Retain a raw `computer.observe` payload tagged with its owning target handle,
+    /// caller-requested `root_element`, and caller-projected `limit` (all stored
+    /// outside `data` so `computer.result` bytes and `metadata_sha256` stay untouched).
     pub(in crate::gateway) fn retain_observation(
         &mut self,
         data: Value,
         target: &str,
+        root_element: Option<&str>,
+        projected_limit: usize,
     ) -> Option<String> {
-        self.retain_with_target("computer.observe", data, Some(target.to_owned()))
+        self.retain_with_scope(
+            "computer.observe",
+            data,
+            Some(target.to_owned()),
+            root_element.map(str::to_owned),
+            Some(projected_limit),
+        )
     }
 
-    fn retain_with_target(
+    fn retain_with_scope(
         &mut self,
         tool: &str,
         data: Value,
         target: Option<String>,
+        root_element: Option<String>,
+        projected_limit: Option<usize>,
     ) -> Option<String> {
         let (size, sha) = metadata_fingerprint(&data)?;
         self.make_room(size);
@@ -52,6 +72,8 @@ impl Presentation {
             expires_at: Instant::now() + TTL,
             tool: tool.into(),
             target,
+            root_element,
+            projected_limit,
             data,
             bytes: size,
             sha,
@@ -165,12 +187,17 @@ impl Presentation {
     pub(in crate::gateway) fn observation_for_diff(
         &mut self,
         reference: &str,
-    ) -> Option<(Value, Option<String>)> {
+    ) -> Option<DiffObservation> {
         self.prune();
         let entry = self
             .entries
             .iter()
             .find(|e| e.id == reference && e.tool == "computer.observe")?;
-        Some((entry.data.clone(), entry.target.clone()))
+        Some(DiffObservation {
+            data: entry.data.clone(),
+            target: entry.target.clone(),
+            root_element: entry.root_element.clone(),
+            projected_limit: entry.projected_limit,
+        })
     }
 }

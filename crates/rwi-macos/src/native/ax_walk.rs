@@ -84,6 +84,7 @@ pub(super) fn ax_tree(
     let root_role = root.attr("AXRole").ok().and_then(|v| v.string().ok());
     if let Some(tbl) = table_rows::read_table_or_outline_children(root, root_role.as_deref()) {
         coverage.offscreen_rows_omitted += tbl.offscreen_rows_omitted;
+        coverage.dropped_queue_nodes += tbl.dropped_children;
         let capacity = AX_TREE_MAX_QUEUE.saturating_sub(pending.len());
         coverage.dropped_queue_nodes += tbl.children.len().saturating_sub(capacity);
         pending.extend(
@@ -104,6 +105,7 @@ pub(super) fn ax_tree(
                         .map(|child| (child, 1, 1, None)),
                 );
             }
+            Err(ref err) if ffi::attribute_is_absent(err, "AXChildren") => {}
             Err(_) => coverage.child_reads_failed += 1,
         }
     }
@@ -148,6 +150,7 @@ pub(super) fn ax_tree(
                             .map(|child| (child, depth, raw_depth + 1, parent_out_idx)),
                     );
                 }
+                Err(ref err) if ffi::attribute_is_absent(err, "AXChildren") => {}
                 Err(_) => {
                     coverage.child_reads_failed += 1;
                     if let Some(pidx) = parent_out_idx {
@@ -203,7 +206,8 @@ pub(super) fn ax_tree(
         let child_batch =
             if let Some(tbl) = table_rows::read_table_or_outline_children(&node, node_role) {
                 coverage.offscreen_rows_omitted += tbl.offscreen_rows_omitted;
-                if tbl.offscreen_rows_omitted > 0
+                coverage.dropped_queue_nodes += tbl.dropped_children;
+                if (tbl.offscreen_rows_omitted > 0 || tbl.dropped_children > 0)
                     && let Some(idx) = my_out_idx
                 {
                     out[idx].element.children_truncated = true;
@@ -229,6 +233,7 @@ pub(super) fn ax_tree(
                         .map(|child| (child, depth + 1, raw_depth + 1, my_out_idx)),
                 );
             }
+            Err(ref err) if ffi::attribute_is_absent(err, "AXChildren") => {}
             Err(_) => {
                 coverage.child_reads_failed += 1;
                 if let Some(idx) = my_out_idx {
@@ -499,6 +504,37 @@ mod tests {
         assert!(!summary.complete);
         assert_eq!(summary.names, vec!["Sidebar", "Item 1"]);
         assert_eq!(summary.truncated_names, vec!["Sidebar"]);
+    }
+
+    #[test]
+    fn leaf_absent_ax_children_is_distinct_from_real_ax_child_read_errors() {
+        let mut absent_unsupported = rwi_core::fault("ax_attribute_unavailable", "unsupported");
+        absent_unsupported.diagnostic = Some(Box::new(serde_json::json!({
+            "api": "AXUIElementCopyAttributeValue",
+            "attribute": "AXChildren",
+            "ax_error": -25205
+        })));
+        let mut absent_no_value = rwi_core::fault("ax_attribute_unavailable", "no value");
+        absent_no_value.diagnostic = Some(Box::new(serde_json::json!({
+            "api": "AXUIElementCopyAttributeValue",
+            "attribute": "AXChildren",
+            "ax_error": -25212
+        })));
+        let mut real_cannot_complete = rwi_core::fault("ax_attribute_unavailable", "timeout");
+        real_cannot_complete.diagnostic = Some(Box::new(serde_json::json!({
+            "api": "AXUIElementCopyAttributeValue",
+            "attribute": "AXChildren",
+            "ax_error": -25204
+        })));
+        let array_budget = rwi_core::fault("native_array_budget", "over 256");
+
+        assert!(ffi::attribute_is_absent(&absent_unsupported, "AXChildren"));
+        assert!(ffi::attribute_is_absent(&absent_no_value, "AXChildren"));
+        assert!(!ffi::attribute_is_absent(
+            &real_cannot_complete,
+            "AXChildren"
+        ));
+        assert!(!ffi::attribute_is_absent(&array_budget, "AXChildren"));
     }
 
     #[test]

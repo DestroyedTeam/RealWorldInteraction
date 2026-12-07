@@ -52,6 +52,7 @@ impl ScrollDelta {
             Self::new(parsed.delta_x, parsed.delta_y, max_abs)
         } else {
             let delta_y: i32 = raw
+                .trim()
                 .parse()
                 .map_err(|_| fault("invalid_scroll", "Expected signed integer scroll units."))?;
             Self::new(0, delta_y, max_abs)
@@ -76,6 +77,7 @@ mod tests {
         let v = ScrollDelta::new(0, -240, 2000).unwrap();
         assert_eq!(v.encode_wire(), "-240");
         assert_eq!(ScrollDelta::parse(Some("-240"), 2000).unwrap(), v);
+        assert_eq!(ScrollDelta::parse(Some("  -240 \n"), 2000).unwrap(), v);
 
         let h = ScrollDelta::new(120, 0, 2000).unwrap();
         assert_eq!(h.encode_wire(), r#"{"delta_x":120,"delta_y":0}"#);

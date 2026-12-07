@@ -279,8 +279,9 @@ pub(super) struct ScrollArgs {
     pub(super) target: String,
     pub(super) request_id: String,
     pub(super) at: ScrollTarget,
-    /// Signed native horizontal units: positive left/right per OS convention.
-    /// macOS pixels +/-2000; Windows wheel units, multiples of 120, +/-1200. Default 0.
+    /// Signed native horizontal units: macOS negative scrolls right / positive scrolls left
+    /// (CGEvent wheel2 pixels, +/-2000); Windows positive scrolls right / negative scrolls left
+    /// (MOUSEEVENTF_HWHEEL units, multiples of 120, +/-1200). Default 0.
     #[serde(default)]
     pub(super) delta_x: i32,
     /// Signed native vertical units: positive up, negative down. macOS pixels

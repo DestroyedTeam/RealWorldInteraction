@@ -2,10 +2,12 @@
 //!
 //! Always runs against a fresh `computer.observe` result and never reuses stale
 //! frames, views, or occlusion states. Falls back honestly to full `elements`
-//! whenever the base reference is expired/unknown, targets a different window
-//! or subtree, or produces a diff that is not strictly smaller than the full
+//! whenever the base reference is expired/unknown, targets a different window,
+//! native epoch, subtree, or projection limit, contains unstable/duplicate
+//! element IDs, or produces a diff that is not strictly smaller than the full
 //! projected element list.
 use super::*;
+use crate::gateway::presentation::DiffObservation;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -48,6 +50,12 @@ fn obs_root_element(obs: &Value) -> Option<&str> {
         .or_else(|| obs["adapter_status"]["native_details"]["uia"]["walk"]["root_element"].as_str())
 }
 
+fn obs_native_epoch(obs: &Value) -> Option<&str> {
+    obs["scene"]["binding"]["native_epoch"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+}
+
 /// Apply optional `SnapshotArgs.diff_from` onto the fresh snapshot response.
 /// On `mode == "delta"`, clears redundant `elements` (full rows remain in
 /// `observation_ref` for `computer.controls`) and attaches `diff`.
@@ -55,19 +63,21 @@ fn obs_root_element(obs: &Value) -> Option<&str> {
 pub(super) fn apply_snapshot_diff(
     result_data: &mut Value,
     base_ref: &str,
-    prev: Option<&(Value, Option<String>)>,
+    prev: Option<&DiffObservation>,
     current_target: &str,
+    current_root_element: Option<&str>,
     current_obs: &Value,
     limit: usize,
 ) {
-    let Some((prev_obs, prev_target)) = prev else {
+    let Some(prev) = prev else {
         result_data["diff"] = fallback(base_ref, "base_observation_expired_or_unknown");
         return;
     };
-    if prev_target.as_deref() != Some(current_target) {
+    if prev.target.as_deref() != Some(current_target) {
         result_data["diff"] = fallback(base_ref, "target_changed");
         return;
     }
+    let prev_obs = &prev.data;
     let prev_win = snapshot_window(prev_obs);
     let curr_win = snapshot_window(current_obs);
     if prev_win.is_null() || curr_win.is_null() {
@@ -78,8 +88,21 @@ pub(super) fn apply_snapshot_diff(
         result_data["diff"] = fallback(base_ref, "window_changed");
         return;
     }
-    if obs_root_element(prev_obs) != obs_root_element(current_obs) {
+    match (obs_native_epoch(prev_obs), obs_native_epoch(current_obs)) {
+        (Some(prev_epoch), Some(curr_epoch)) if prev_epoch == curr_epoch => {}
+        _ => {
+            result_data["diff"] = fallback(base_ref, "window_epoch_changed");
+            return;
+        }
+    }
+    if prev.root_element.as_deref() != current_root_element
+        || obs_root_element(prev_obs) != obs_root_element(current_obs)
+    {
         result_data["diff"] = fallback(base_ref, "root_element_changed");
+        return;
+    }
+    if prev.projected_limit != Some(limit) {
+        result_data["diff"] = fallback(base_ref, "limit_changed");
         return;
     }
     let Some(prev_rows) = prev_obs["scene"]["elements"].as_array() else {
@@ -95,9 +118,11 @@ pub(super) fn apply_snapshot_diff(
 
     let mut prev_by_id: HashMap<&str, &Value> = HashMap::with_capacity(prev_elements.len());
     for el in &prev_elements {
-        if let Some(id) = el["id"].as_str() {
-            prev_by_id.insert(id, el);
-        } else {
+        let Some(id) = el["id"].as_str().filter(|s| !s.is_empty()) else {
+            result_data["diff"] = fallback(base_ref, "unstable_element_ids");
+            return;
+        };
+        if prev_by_id.insert(id, el).is_some() {
             result_data["diff"] = fallback(base_ref, "unstable_element_ids");
             return;
         }
@@ -109,11 +134,14 @@ pub(super) fn apply_snapshot_diff(
     let mut unchanged_count: usize = 0;
 
     for curr in current_elements {
-        let Some(id) = curr["id"].as_str() else {
+        let Some(id) = curr["id"].as_str().filter(|s| !s.is_empty()) else {
             result_data["diff"] = fallback(base_ref, "unstable_element_ids");
             return;
         };
-        curr_ids.insert(id);
+        if !curr_ids.insert(id) {
+            result_data["diff"] = fallback(base_ref, "unstable_element_ids");
+            return;
+        }
         match prev_by_id.get(id) {
             None => added.push(curr.clone()),
             Some(prev_el) => match element_changes(prev_el, curr) {
@@ -161,13 +189,27 @@ mod tests {
     use super::*;
 
     fn mk_obs(frame: &str, pid: u64, window: &str, elements: Vec<Value>) -> Value {
+        mk_obs_with_epoch(frame, pid, window, Some("epoch-1"), elements)
+    }
+
+    fn mk_obs_with_epoch(
+        frame: &str,
+        pid: u64,
+        window: &str,
+        native_epoch: Option<&str>,
+        elements: Vec<Value>,
+    ) -> Value {
+        let mut binding = json!({
+            "scope": {"pid": pid, "window": window},
+            "mutation_context": {"window_title": "Test"}
+        });
+        if let Some(ep) = native_epoch {
+            binding["native_epoch"] = json!(ep);
+        }
         json!({
             "frame": frame,
             "scene": {
-                "binding": {
-                    "scope": {"pid": pid, "window": window},
-                    "mutation_context": {"window_title": "Test"}
-                },
+                "binding": binding,
                 "elements": elements
             },
             "adapter_status": {
@@ -176,6 +218,20 @@ mod tests {
                 }
             }
         })
+    }
+
+    fn mk_diff_obs(
+        data: Value,
+        target: &str,
+        root_element: Option<&str>,
+        projected_limit: Option<usize>,
+    ) -> DiffObservation {
+        DiffObservation {
+            data,
+            target: Some(target.to_owned()),
+            root_element: root_element.map(str::to_owned),
+            projected_limit,
+        }
     }
 
     fn mk_btn(i: usize, name: &str, value: &str) -> Value {
@@ -200,17 +256,23 @@ mod tests {
         curr_rows.remove(18);
         curr_rows.push(mk_btn(99, "New Item", "fresh"));
 
-        let prev_obs = mk_obs("f1", 42, "cgwindow:7", prev_rows);
+        let prev_obs = mk_diff_obs(
+            mk_obs("f1", 42, "cgwindow:7", prev_rows),
+            "mac:w7",
+            None,
+            Some(64),
+        );
         let curr_obs = mk_obs("f2", 42, "cgwindow:7", curr_rows.clone());
         let (curr_els, _) =
             compact_controls_with_candidates(&curr_rows, 64, &std::collections::BTreeSet::new());
-        let mut out = json!({"frame": "f2", "view_id": "v2", "elements": curr_els.clone()});
+        let mut out = json!({"frame": "f2", "view_id": "v2", "elements": curr_els});
 
         apply_snapshot_diff(
             &mut out,
             "obs-ref-1",
-            Some(&(prev_obs, Some("mac:w7".into()))),
+            Some(&prev_obs),
             "mac:w7",
+            None,
             &curr_obs,
             64,
         );
@@ -239,7 +301,7 @@ mod tests {
 
         // 1. Expired / unknown base reference
         let mut out_exp = json!({"elements": curr_els.clone()});
-        apply_snapshot_diff(&mut out_exp, "expired", None, "mac:w7", &curr_obs, 64);
+        apply_snapshot_diff(&mut out_exp, "expired", None, "mac:w7", None, &curr_obs, 64);
         assert_eq!(out_exp["diff"]["mode"], "full_fallback");
         assert_eq!(
             out_exp["diff"]["fallback_reason"],
@@ -248,13 +310,19 @@ mod tests {
         assert_eq!(out_exp["elements"].as_array().unwrap().len(), 3);
 
         // 2. Different window / PID
-        let other_obs = mk_obs("f1", 42, "cgwindow:999", rows.clone());
+        let other_obs = mk_diff_obs(
+            mk_obs("f1", 42, "cgwindow:999", rows.clone()),
+            "mac:w7",
+            None,
+            Some(64),
+        );
         let mut out_win = json!({"elements": curr_els.clone()});
         apply_snapshot_diff(
             &mut out_win,
             "ref-other",
-            Some(&(other_obs, Some("mac:w7".into()))),
+            Some(&other_obs),
             "mac:w7",
+            None,
             &curr_obs,
             64,
         );
@@ -266,13 +334,19 @@ mod tests {
         let old_rows: Vec<Value> = (10..13)
             .map(|i| mk_btn(i, &format!("Old {i}"), "v0"))
             .collect();
-        let old_obs = mk_obs("f1", 42, "cgwindow:7", old_rows);
-        let mut out_big = json!({"elements": curr_els.clone()});
+        let old_obs = mk_diff_obs(
+            mk_obs("f1", 42, "cgwindow:7", old_rows),
+            "mac:w7",
+            None,
+            Some(64),
+        );
+        let mut out_big = json!({"elements": curr_els});
         apply_snapshot_diff(
             &mut out_big,
             "ref-big",
-            Some(&(old_obs, Some("mac:w7".into()))),
+            Some(&old_obs),
             "mac:w7",
+            None,
             &curr_obs,
             64,
         );
@@ -285,46 +359,176 @@ mod tests {
     }
 
     #[test]
-    fn presentation_cache_roundtrip_enforces_target_and_root_element_identity() {
+    fn presentation_cache_roundtrip_enforces_target_root_element_and_limit_without_mutating_sha() {
         let mut cache = crate::gateway::presentation::Presentation::default();
         let rows: Vec<Value> = (0..12)
             .map(|i| mk_btn(i, &format!("Row {i}"), "v1"))
             .collect();
-        let mut base_obs = mk_obs("f1", 7, "cgwindow:55", rows.clone());
-        base_obs["adapter_status"]["observation_consistency"]["ax_coverage_after"]["root_element"] =
-            json!("table-root");
+        // Windows/legacy shape: `adapter_status` omits `root_element` entirely.
+        let base_obs = mk_obs("f1", 7, "hwnd:55", rows.clone());
+        let expected_sha = rwi_core::digest(&serde_json::to_vec(&base_obs).unwrap());
         let base_ref = cache
-            .retain_observation(base_obs, "mac:w55")
+            .retain_observation(base_obs, "win:w55", Some("sub-table"), 2)
             .expect("retained");
 
-        // Different target string must trigger `target_changed` fallback.
+        // Adapter-side metadata stays outside `entry.data` so `computer.result` & sha256 match verbatim.
+        let read_back = cache.read(crate::gateway::presentation::ResultArgs {
+            result_ref: base_ref.clone(),
+            pointer: "/frame".into(),
+            offset: 0,
+            limit: 16,
+            byte_offset: None,
+        });
+        assert!(!read_back.is_error);
+        assert_eq!(read_back.data["metadata_sha256"], expected_sha);
+
         let prev = cache.observation_for_diff(&base_ref);
-        let curr_obs = mk_obs("f2", 7, "cgwindow:55", rows.clone());
-        let (curr_els, _) =
+        let curr_obs = mk_obs("f2", 7, "hwnd:55", rows.clone());
+        let (curr_els_2, _) =
+            compact_controls_with_candidates(&rows, 2, &std::collections::BTreeSet::new());
+        let (curr_els_64, _) =
             compact_controls_with_candidates(&rows, 64, &std::collections::BTreeSet::new());
-        let mut out_target = json!({"elements": curr_els.clone()});
+
+        // 1. Different target string triggers `target_changed`.
+        let mut out_target = json!({"elements": curr_els_2.clone()});
         apply_snapshot_diff(
             &mut out_target,
             &base_ref,
             prev.as_ref(),
-            "mac:other-target",
+            "win:other-target",
+            Some("sub-table"),
             &curr_obs,
-            64,
+            2,
         );
         assert_eq!(out_target["diff"]["mode"], "full_fallback");
         assert_eq!(out_target["diff"]["fallback_reason"], "target_changed");
 
-        // Same target & window, but changed root_element scope triggers `root_element_changed`.
-        let mut out_root = json!({"elements": curr_els});
+        // 2. Windows/legacy cross-subtree (even without `adapter_status.root_element`) triggers `root_element_changed`.
+        let mut out_root = json!({"elements": curr_els_2});
         apply_snapshot_diff(
             &mut out_root,
             &base_ref,
             prev.as_ref(),
-            "mac:w55",
+            "win:w55",
+            None,
             &curr_obs,
-            64,
+            2,
         );
         assert_eq!(out_root["diff"]["mode"], "full_fallback");
         assert_eq!(out_root["diff"]["fallback_reason"], "root_element_changed");
+
+        // 3. Projection limit widening (`limit=2 -> limit=64`) MUST fail closed so unseen controls never vanish.
+        let mut out_limit = json!({"elements": curr_els_64});
+        apply_snapshot_diff(
+            &mut out_limit,
+            &base_ref,
+            prev.as_ref(),
+            "win:w55",
+            Some("sub-table"),
+            &curr_obs,
+            64,
+        );
+        assert_eq!(out_limit["diff"]["mode"], "full_fallback");
+        assert_eq!(out_limit["diff"]["fallback_reason"], "limit_changed");
+        assert_eq!(out_limit["elements"].as_array().unwrap().len(), 12);
+    }
+
+    #[test]
+    fn epoch_change_missing_epoch_and_duplicate_ids_fail_closed_to_full_fallback() {
+        let rows: Vec<Value> = (0..10)
+            .map(|i| mk_btn(i, &format!("Btn {i}"), "v1"))
+            .collect();
+        let (curr_els, _) =
+            compact_controls_with_candidates(&rows, 64, &std::collections::BTreeSet::new());
+
+        // 1. Changed native_epoch (same PID & window handle) triggers `window_epoch_changed`.
+        let prev_ep1 = mk_diff_obs(
+            mk_obs_with_epoch("f1", 42, "cgwindow:7", Some("epoch-1"), rows.clone()),
+            "mac:w7",
+            None,
+            Some(64),
+        );
+        let curr_ep2 = mk_obs_with_epoch("f2", 42, "cgwindow:7", Some("epoch-2"), rows.clone());
+        let mut out_ep = json!({"elements": curr_els.clone()});
+        apply_snapshot_diff(
+            &mut out_ep,
+            "ref-ep1",
+            Some(&prev_ep1),
+            "mac:w7",
+            None,
+            &curr_ep2,
+            64,
+        );
+        assert_eq!(out_ep["diff"]["mode"], "full_fallback");
+        assert_eq!(out_ep["diff"]["fallback_reason"], "window_epoch_changed");
+        assert_eq!(out_ep["elements"].as_array().unwrap().len(), 10);
+
+        // 2. Missing or blank native_epoch fails closed as `window_epoch_changed`.
+        let curr_no_ep = mk_obs_with_epoch("f2", 42, "cgwindow:7", Some("   "), rows.clone());
+        let mut out_no_ep = json!({"elements": curr_els.clone()});
+        apply_snapshot_diff(
+            &mut out_no_ep,
+            "ref-ep1",
+            Some(&prev_ep1),
+            "mac:w7",
+            None,
+            &curr_no_ep,
+            64,
+        );
+        assert_eq!(out_no_ep["diff"]["mode"], "full_fallback");
+        assert_eq!(out_no_ep["diff"]["fallback_reason"], "window_epoch_changed");
+
+        // 3. Duplicate element ID in `prev` triggers `unstable_element_ids`.
+        let mut dup_prev_rows = rows.clone();
+        dup_prev_rows[4]["id"] = json!("el-3");
+        let prev_dup = mk_diff_obs(
+            mk_obs("f1", 42, "cgwindow:7", dup_prev_rows),
+            "mac:w7",
+            None,
+            Some(64),
+        );
+        let curr_clean = mk_obs("f2", 42, "cgwindow:7", rows.clone());
+        let mut out_dup_prev = json!({"elements": curr_els});
+        apply_snapshot_diff(
+            &mut out_dup_prev,
+            "ref-dup-prev",
+            Some(&prev_dup),
+            "mac:w7",
+            None,
+            &curr_clean,
+            64,
+        );
+        assert_eq!(out_dup_prev["diff"]["mode"], "full_fallback");
+        assert_eq!(
+            out_dup_prev["diff"]["fallback_reason"],
+            "unstable_element_ids"
+        );
+        assert_eq!(out_dup_prev["elements"].as_array().unwrap().len(), 10);
+
+        // 4. Duplicate element ID in `current` triggers `unstable_element_ids`.
+        let mut dup_curr_rows = rows;
+        dup_curr_rows[5]["id"] = json!("el-2");
+        let curr_dup = mk_obs("f2", 42, "cgwindow:7", dup_curr_rows.clone());
+        let (dup_curr_els, _) = compact_controls_with_candidates(
+            &dup_curr_rows,
+            64,
+            &std::collections::BTreeSet::new(),
+        );
+        let mut out_dup_curr = json!({"elements": dup_curr_els});
+        apply_snapshot_diff(
+            &mut out_dup_curr,
+            "ref-ep1",
+            Some(&prev_ep1),
+            "mac:w7",
+            None,
+            &curr_dup,
+            64,
+        );
+        assert_eq!(out_dup_curr["diff"]["mode"], "full_fallback");
+        assert_eq!(
+            out_dup_curr["diff"]["fallback_reason"],
+            "unstable_element_ids"
+        );
+        assert_eq!(out_dup_curr["elements"].as_array().unwrap().len(), 10);
     }
 }
