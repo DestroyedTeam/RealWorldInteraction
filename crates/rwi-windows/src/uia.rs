@@ -186,7 +186,7 @@ impl Client {
     ) -> Result<()> {
         let start = Instant::now();
         let mut current = element.clone();
-        for _ in 0..32 {
+        for _ in 0..=crate::uia_semantics::UIA_TREE_RAW_MAX_DEPTH {
             checkpoint("uia_root_ancestry")?;
             if start.elapsed() > Duration::from_millis(1500) {
                 break;
@@ -211,7 +211,10 @@ impl Client {
         }
         Err(fault(
             "uia_ancestry_incomplete",
-            "Could not attest element ancestry within 32 levels / 1500 ms; no input.",
+            &format!(
+                "Could not attest element ancestry within {} levels / 1500 ms; no input.",
+                crate::uia_semantics::UIA_TREE_RAW_MAX_DEPTH
+            ),
         ))
     }
     // Preserve S_OK + null (end of tree) separately from E_POINTER/provider

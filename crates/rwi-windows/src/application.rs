@@ -899,8 +899,12 @@ mod win {
                 complete: bool,
             }
             unsafe extern "system" fn enumerate(hwnd: HWND, parameter: LPARAM) -> BOOL {
-                let list = unsafe { &mut *(parameter.0 as *mut List) };
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let raw = parameter.0 as *mut List;
+                if raw.is_null() {
+                    return BOOL(0);
+                }
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let list = unsafe { &mut *raw };
                     list.seen += 1;
                     if list.handles.len() == MAX_ENUMERATED_WINDOWS {
                         list.complete = false;
@@ -908,11 +912,15 @@ mod win {
                     }
                     list.handles.push(hwnd);
                     BOOL(1)
-                }))
-                .unwrap_or_else(|_| {
-                    list.complete = false;
-                    BOOL(0)
-                })
+                })) {
+                    Ok(cont) => cont,
+                    Err(_) => {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            unsafe { (*raw).complete = false };
+                        }));
+                        BOOL(0)
+                    }
+                }
             }
             let mut list = List {
                 handles: Vec::with_capacity(MAX_ENUMERATED_WINDOWS),

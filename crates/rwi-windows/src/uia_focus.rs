@@ -12,6 +12,10 @@ impl Projection {
             published: HashSet::new(),
         }
     }
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn set_focus(&mut self, runtime: Vec<i32>) {
+        self.runtime = Some(runtime);
+    }
     pub(crate) fn focused(&self, runtime: Option<&Vec<i32>>) -> Option<bool> {
         self.runtime.as_ref().zip(runtime).map(|(a, b)| a == b)
     }

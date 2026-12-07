@@ -92,7 +92,7 @@ fn query_process_arch(process: HANDLE) -> Option<&'static str> {
         .map(|_| process_arch_label(process_machine.0, native_machine.0))
 }
 
-fn query_process_name(process: HANDLE) -> Option<String> {
+fn query_process_image_path(process: HANDLE) -> Option<String> {
     const CAPACITIES: [usize; 4] = [512, 2048, 8192, 32_768];
     for cap in CAPACITIES {
         let mut buf = vec![0u16; cap];
@@ -106,20 +106,38 @@ fn query_process_name(process: HANDLE) -> Option<String> {
             )
         } {
             Ok(()) => {
-                let full = String::from_utf16_lossy(&buf[..len as usize]);
-                let base = full
-                    .rsplit(['\\', '/'])
-                    .next()
-                    .unwrap_or(&full)
+                let full = String::from_utf16_lossy(&buf[..len as usize])
                     .trim()
                     .to_owned();
-                return (!base.is_empty()).then_some(base);
+                return (!full.is_empty()).then_some(full);
             }
             Err(err) if err.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult() => continue,
             Err(_) => return None,
         }
     }
     None
+}
+
+fn query_process_name(process: HANDLE) -> Option<String> {
+    let full = query_process_image_path(process)?;
+    let base = full
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(&full)
+        .trim()
+        .to_owned();
+    (!base.is_empty()).then_some(base)
+}
+
+/// Read-only full executable image path lookup for pre-message exclusion checks.
+/// Fails closed (`None`) when access is denied or the PID is unavailable.
+pub(crate) fn process_image_path_for_pid(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let process =
+        Handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?);
+    query_process_image_path(process.0)
 }
 
 /// Lightweight read-only executable basename lookup for window discovery attribution.
