@@ -326,6 +326,8 @@ impl Client {
 #[derive(Debug, Clone, Serialize)]
 pub struct Walk {
     pub root_runtime_id: Vec<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_element: Option<String>,
     pub elements: Vec<Element>,
     pub details: Vec<serde_json::Value>,
     pub modal: Option<bool>,
@@ -389,6 +391,7 @@ pub(crate) fn root_identity(w: HWND) -> Result<Walk> {
     checkpoint("uia_pixel_preflight_root_returned")?;
     Ok(Walk {
         root_runtime_id,
+        root_element: None,
         elements: vec![],
         details: vec![],
         modal,

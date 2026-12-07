@@ -9,7 +9,7 @@ use crate::{
     uia_walk::{
         ChromiumWakeHost, ScopedRootHost, UiaWalkHost, WalkOutcome, is_abort_fault,
         needs_chromium_uia_wake, resolve_scoped_root_bfs, run_bounded_uia_walk,
-        run_chromium_uia_wake, run_scoped_walk_sequence,
+        run_chromium_uia_wake, run_scoped_walk_sequence, should_adopt_wake_retry,
     },
 };
 use std::{
@@ -510,7 +510,12 @@ pub(super) fn walk_scoped(
             retry_window_state.2,
             start,
         )?;
-        if !retry_reader.elements.is_empty() || reader.elements.is_empty() {
+        if should_adopt_wake_retry(
+            &reader.elements,
+            outcome.offscreen_rows_omitted,
+            &retry_reader.elements,
+            retry_outcome.offscreen_rows_omitted,
+        ) {
             root_runtime_id = retry_runtime_id;
             window_state = retry_window_state;
             reader = retry_reader;
@@ -523,6 +528,7 @@ pub(super) fn walk_scoped(
     let document_state = reader.documents.finish(complete);
     Ok(Walk {
         root_runtime_id,
+        root_element: root_element.map(str::to_owned),
         elements: reader.elements,
         details: reader.details,
         modal,

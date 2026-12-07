@@ -268,3 +268,92 @@ fn needs_chromium_uia_wake_detects_missing_document_even_with_browser_chrome_con
     with_doc.push(make_el("UIADocument"));
     assert!(!needs_chromium_uia_wake(&with_doc));
 }
+
+#[test]
+fn should_adopt_wake_retry_preserves_richer_initial_walk_during_uia_rebuild() {
+    let make_el = |id: &str, role: &str| rwi_core::Element {
+        id: id.into(),
+        name: role.into(),
+        role: Some(role.into()),
+        enabled: Some(true),
+        actions: vec![],
+        point: [10.0, 10.0],
+        visible: Some(true),
+        occluded: Some(false),
+        state_revision: None,
+        selected: None,
+        value: None,
+        value_truncated: false,
+        children_truncated: false,
+        description: None,
+    };
+    let initial_chrome: Vec<_> = (0..6)
+        .map(|i| make_el(&format!("init-{i}"), "UIAButton"))
+        .collect();
+    let transient_root = vec![make_el("root-only", "UIAWindow")];
+    let materialized_doc = vec![
+        make_el("doc-win", "UIAWindow"),
+        make_el("doc-root", "UIADocument"),
+        make_el("doc-btn", "UIAButton"),
+    ];
+
+    // AUDIT-20261207-008 C2 exact regression: initial Chromium walk collected outer chrome
+    // plus offscreen_rows_omitted > 0; post-wake retry hit UIA tree rebuild returning only
+    // 1 root node without UIADocument -> MUST NOT overwrite initial walk or flip complete=true.
+    assert!(!should_adopt_wake_retry(
+        &initial_chrome,
+        42,
+        &transient_root,
+        0
+    ));
+    // Equal element count without UIADocument that silently drops offscreen_rows_omitted -> reject.
+    assert!(!should_adopt_wake_retry(
+        &initial_chrome,
+        42,
+        &initial_chrome,
+        0
+    ));
+    // Materializing UIADocument always wins over a doc-less initial walk even with fewer nodes.
+    assert!(should_adopt_wake_retry(
+        &initial_chrome,
+        42,
+        &materialized_doc,
+        0
+    ));
+    // Strictly richer non-doc retry or equal count preserving offscreen coverage is accepted.
+    let expanded_chrome: Vec<_> = (0..8)
+        .map(|i| make_el(&format!("exp-{i}"), "UIAButton"))
+        .collect();
+    assert!(should_adopt_wake_retry(
+        &initial_chrome,
+        42,
+        &expanded_chrome,
+        0
+    ));
+    assert!(should_adopt_wake_retry(
+        &initial_chrome,
+        42,
+        &initial_chrome,
+        42
+    ));
+    // Empty initial recovers on non-empty retry; empty retry never replaces initial.
+    assert!(should_adopt_wake_retry(&[], 0, &transient_root, 0));
+    assert!(!should_adopt_wake_retry(&initial_chrome, 0, &[], 0));
+    assert!(!should_adopt_wake_retry(&[], 0, &[], 0));
+    // If initial already had UIADocument (<=2 elements), never regress to doc-less or fewer nodes.
+    let small_with_doc = vec![make_el("w0", "UIAWindow"), make_el("d0", "UIADocument")];
+    let doc_only = vec![make_el("d1", "UIADocument")];
+    assert!(!should_adopt_wake_retry(
+        &small_with_doc,
+        0,
+        &expanded_chrome,
+        0
+    ));
+    assert!(!should_adopt_wake_retry(&small_with_doc, 0, &doc_only, 0));
+    assert!(should_adopt_wake_retry(
+        &small_with_doc,
+        0,
+        &materialized_doc,
+        0
+    ));
+}

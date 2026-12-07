@@ -46,6 +46,7 @@ pub(crate) fn read(w: HWND, pid: u32, epoch: &str, target: &rwi_core::Resolved) 
     checkpoint("uia_target_read_returned")?;
     Ok(Walk {
         root_runtime_id,
+        root_element: None,
         elements: reader.elements,
         details: reader.details,
         modal,
