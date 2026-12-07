@@ -30,6 +30,7 @@ static WAKE_PROBED: OnceLock<Mutex<HashSet<(usize, u32, String)>>> = OnceLock::n
 struct NativeWakeHost {
     w: HWND,
     pid: u32,
+    pinned_process: Option<crate::desktop::integrity::PinnedProcessHandle>,
 }
 
 impl ChromiumWakeHost for NativeWakeHost {
@@ -37,7 +38,7 @@ impl ChromiumWakeHost for NativeWakeHost {
         unsafe { IsWindow(Some(self.w)) }.as_bool()
     }
 
-    fn process_identity(&self) -> Option<String> {
+    fn process_identity(&mut self) -> Option<String> {
         let mut live_pid = 0u32;
         unsafe {
             GetWindowThreadProcessId(self.w, Some(&mut live_pid));
@@ -45,7 +46,19 @@ impl ChromiumWakeHost for NativeWakeHost {
         if live_pid == 0 || live_pid != self.pid {
             return None;
         }
-        crate::desktop::integrity::process_image_path_for_pid(live_pid)
+        let (path, pinned) =
+            crate::desktop::integrity::pinned_process_image_path_for_pid(live_pid)?;
+        // Re-check HWND PID AFTER opening the kernel handle so the PID could not
+        // have recycled between the first GetWindowThreadProcessId and OpenProcess.
+        let mut verify_pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(self.w, Some(&mut verify_pid));
+        }
+        if verify_pid != live_pid {
+            return None;
+        }
+        self.pinned_process = Some(pinned);
+        Some(path)
     }
 
     fn window_class(&self) -> Option<String> {
@@ -58,15 +71,28 @@ impl ChromiumWakeHost for NativeWakeHost {
     }
 
     fn send_wm_getobject(&mut self) -> bool {
+        if self.pinned_process.is_none() {
+            return false;
+        }
         // Modern Chromium/Edge hosts web content inside a child `Chrome_RenderWidgetHostHWND`
         // (backed by `LegacyRenderWidgetHostHWND::OnGetObject`) and activates native UIA on
         // `UiaRootObjectId` (-25) as well as legacy MSAA `OBJID_CLIENT` (-4). Probe `self.w`
-        // and up to 4 same-PID render children after the fail-closed exclusion gate has passed.
+        // and up to 4 same-PID render children while `self.pinned_process` pins `self.pid`.
         const UIA_ROOT_OBJECT_ID: isize = -25;
         let mut targets = vec![self.w];
         collect_same_pid_chromium_render_children(self.w, self.pid, &mut targets);
         let mut any_sent = false;
         for hwnd in targets {
+            if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+                continue;
+            }
+            let mut target_pid = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, Some(&mut target_pid));
+            }
+            if target_pid != self.pid {
+                continue;
+            }
             for obj_id in [OBJID_CLIENT.0 as isize, UIA_ROOT_OBJECT_ID] {
                 let mut result = 0usize;
                 let sent = unsafe {
@@ -142,7 +168,11 @@ fn collect_same_pid_chromium_render_children(parent: HWND, expected_pid: u32, ou
 
 pub(super) fn maybe_wake_chromium_uia(w: HWND, pid: u32, epoch: &str) -> bool {
     let probes = WAKE_PROBED.get_or_init(|| Mutex::new(HashSet::new()));
-    let mut host = NativeWakeHost { w, pid };
+    let mut host = NativeWakeHost {
+        w,
+        pid,
+        pinned_process: None,
+    };
     run_chromium_uia_wake(probes, w.0 as usize, pid, epoch, &mut host)
 }
 
@@ -182,6 +212,16 @@ fn cached_actions(e: &IUIAutomationElement) -> Vec<String> {
     .collect()
 }
 
+fn cached_role(e: &IUIAutomationElement) -> Option<String> {
+    unsafe { e.CachedControlType() }
+        .ok()
+        .map(|control| crate::uia_semantics::control_type_role(control.0))
+}
+
+fn cached_offscreen(e: &IUIAutomationElement) -> Option<bool> {
+    unsafe { e.CachedIsOffscreen() }.ok().map(|v| v.as_bool())
+}
+
 pub(super) fn is_cached_transparent_web_wrapper(e: &IUIAutomationElement) -> bool {
     if unsafe { e.CachedIsPassword() }
         .ok()
@@ -190,9 +230,7 @@ pub(super) fn is_cached_transparent_web_wrapper(e: &IUIAutomationElement) -> boo
     {
         return false;
     }
-    let role = unsafe { e.CachedControlType() }
-        .ok()
-        .map(|control| crate::uia_semantics::control_type_role(control.0));
+    let role = cached_role(e);
     let name = cached_text(e, UIA_NamePropertyId);
     let automation_id = cached_text(e, UIA_AutomationIdPropertyId);
     let help_text = cached_text(e, UIA_HelpTextPropertyId);
@@ -243,6 +281,14 @@ impl ScopedRootHost for NativeScopedRootHost<'_> {
 
     fn is_transparent(&mut self, node: &Self::Node) -> bool {
         is_cached_transparent_web_wrapper(node)
+    }
+
+    fn node_role(&mut self, node: &Self::Node) -> Option<String> {
+        cached_role(node)
+    }
+
+    fn node_offscreen(&mut self, node: &Self::Node) -> Option<bool> {
+        cached_offscreen(node)
     }
 
     fn element_id(&mut self, node: &Self::Node) -> Option<String> {
@@ -332,6 +378,14 @@ impl UiaWalkHost for NativeWalkHost<'_, '_> {
 
     fn is_transparent(&mut self, node: &Self::Node) -> bool {
         is_cached_transparent_web_wrapper(node)
+    }
+
+    fn node_role(&mut self, node: &Self::Node) -> Option<String> {
+        cached_role(node)
+    }
+
+    fn node_offscreen(&mut self, node: &Self::Node) -> Option<bool> {
+        cached_offscreen(node)
     }
 
     fn first_child(&mut self, node: &Self::Node) -> Result<Option<Self::Node>> {
@@ -435,7 +489,8 @@ pub(super) fn walk_scoped(
     let enough_budget_for_wake = start.elapsed() + Duration::from_millis(600)
         < Duration::from_millis(UIA_TREE_MAX_DURATION_MS);
     if root_element.is_none()
-        && outcome.truncation.is_none()
+        && (outcome.truncation.is_none()
+            || outcome.truncation.as_deref() == Some("offscreen_rows_omitted"))
         && needs_chromium_uia_wake(&reader.elements)
         && enough_budget_for_wake
         && maybe_wake_chromium_uia(w, pid, epoch)
@@ -464,7 +519,7 @@ pub(super) fn walk_scoped(
     }
     checkpoint("uia_walk_returned")?;
     let (modal, interaction_state, blocked_by_modal) = window_state;
-    let complete = outcome.truncation.is_none();
+    let complete = outcome.truncation.is_none() && outcome.offscreen_rows_omitted == 0;
     let document_state = reader.documents.finish(complete);
     Ok(Walk {
         root_runtime_id,
@@ -481,5 +536,6 @@ pub(super) fn walk_scoped(
         document_context_unavailable: reader.documents.unavailable,
         chromium_uia_wake_attempted,
         skipped_transparent_wrappers: outcome.skipped_transparent_wrappers,
+        offscreen_rows_omitted: outcome.offscreen_rows_omitted,
     })
 }

@@ -20,6 +20,8 @@ pub const UIA_TREE_MAX_DEPTH: usize = 32;
 pub const UIA_TREE_RAW_MAX_DEPTH: usize = 96;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const UIA_TREE_MAX_TRANSPARENT_WRAPPERS: usize = 1024;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const UIA_TREE_MAX_OFFSCREEN_ROWS_SCANNED: usize = 2048;
 pub const UIA_TREE_MAX_DURATION_MS: u64 = 2500;
 pub const UIA_VALUE_TRANSPORT_CHARS: usize = 64;
 pub const UIA_DESCRIPTION_TRANSPORT_CHARS: usize = 64;
@@ -67,6 +69,46 @@ pub fn is_transparent_web_wrapper(
         && actions
             .iter()
             .all(|action| action == UIA_ACTION_SCROLL_INTO_VIEW)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowContainerScope {
+    ListOrTable,
+    Tree,
+}
+
+/// Identifies virtualized row containers (`List`/`Table`/`DataGrid`/`Tree`/`TreeItem`)
+/// whose offscreen row children can be pruned using cached `UIA_IsOffscreenPropertyId`.
+pub fn row_container_scope(role: Option<&str>) -> Option<RowContainerScope> {
+    match role {
+        Some("UIAList" | "UIATable" | "UIADataGrid") => Some(RowContainerScope::ListOrTable),
+        Some("UIATree" | "UIATreeItem") => Some(RowContainerScope::Tree),
+        _ => None,
+    }
+}
+
+/// Returns `true` strictly when a child row (`ListItem`/`DataItem`/`TreeItem`) inside
+/// a virtualized row container is explicitly reported `CachedIsOffscreen == Some(true)`.
+/// Unknown (`None`) or visible (`Some(false)`) rows and structural children (`UIAHeader`,
+/// `UIAScrollBar`, buttons) are never pruned.
+pub fn is_prunable_offscreen_row(
+    parent_scope: Option<RowContainerScope>,
+    child_role: Option<&str>,
+    child_offscreen: Option<bool>,
+) -> bool {
+    if child_offscreen != Some(true) {
+        return false;
+    }
+    match parent_scope {
+        Some(RowContainerScope::ListOrTable) => {
+            matches!(
+                child_role,
+                Some("UIAListItem" | "UIADataItem" | "UIATreeItem")
+            )
+        }
+        Some(RowContainerScope::Tree) => matches!(child_role, Some("UIATreeItem")),
+        None => false,
+    }
 }
 
 /// Map Windows `UIA_ControlTypePropertyId` to readable semantic role names,

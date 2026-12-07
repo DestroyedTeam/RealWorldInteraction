@@ -339,6 +339,7 @@ pub struct Walk {
     pub document_context_unavailable: Option<String>,
     pub chromium_uia_wake_attempted: bool,
     pub skipped_transparent_wrappers: usize,
+    pub offscreen_rows_omitted: usize,
 }
 
 fn root_window_state(root: &IUIAutomationElement) -> (Option<bool>, Option<String>, Option<bool>) {
@@ -403,6 +404,7 @@ pub(crate) fn root_identity(w: HWND) -> Result<Walk> {
         ),
         chromium_uia_wake_attempted: false,
         skipped_transparent_wrappers: 0,
+        offscreen_rows_omitted: 0,
     })
 }
 pub fn walk(w: HWND, pid: u32, epoch: &str) -> Result<Walk> {

@@ -3,9 +3,10 @@
 //! Compiled on Windows and in cross-platform tests so offline regressions exercise
 //! the exact production state machines without fake shadow logic.
 use crate::uia_semantics::{
-    UIA_TREE_MAX_DEPTH, UIA_TREE_MAX_DURATION_MS, UIA_TREE_MAX_NODES,
-    UIA_TREE_MAX_TRANSPARENT_WRAPPERS, UIA_TREE_RAW_MAX_DEPTH, is_chromium_uia_window_class,
-    is_excluded_wechat_process,
+    RowContainerScope, UIA_TREE_MAX_DEPTH, UIA_TREE_MAX_DURATION_MS, UIA_TREE_MAX_NODES,
+    UIA_TREE_MAX_OFFSCREEN_ROWS_SCANNED, UIA_TREE_MAX_TRANSPARENT_WRAPPERS, UIA_TREE_RAW_MAX_DEPTH,
+    is_chromium_uia_window_class, is_excluded_wechat_process, is_prunable_offscreen_row,
+    row_container_scope,
 };
 use rwi_core::{Fault, Result, fault};
 use std::{
@@ -55,7 +56,8 @@ pub(crate) trait ChromiumWakeHost {
     fn is_window(&self) -> bool;
     /// Read-only executable path or process name for the target PID.
     /// Returning `None` MUST fail closed and suppress any Win32 message.
-    fn process_identity(&self) -> Option<String>;
+    /// Implementations may retain a read-only kernel process handle across the wake call.
+    fn process_identity(&mut self) -> Option<String>;
     fn window_class(&self) -> Option<String>;
     /// Sends `SendMessageTimeoutW(WM_GETOBJECT, 0, OBJID_CLIENT)` and returns
     /// `true` strictly when the Win32 call returned a non-zero status.
@@ -121,49 +123,56 @@ pub(crate) trait ScopedRootHost {
     /// Returns `Ok(Some(node))` iff the authoritative focused element matches `wanted`.
     fn focused_if_matches(&mut self, wanted: &str) -> Result<Option<Self::Node>>;
     fn is_transparent(&mut self, node: &Self::Node) -> bool;
+    fn node_role(&mut self, node: &Self::Node) -> Option<String>;
+    fn node_offscreen(&mut self, node: &Self::Node) -> Option<bool>;
     fn element_id(&mut self, node: &Self::Node) -> Option<String>;
     fn verify_under_root(&mut self, node: &Self::Node) -> Result<()>;
     fn first_child(&mut self, node: &Self::Node) -> Result<Option<Self::Node>>;
     fn next_sibling(&mut self, node: &Self::Node) -> Result<Option<Self::Node>>;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn enqueue_scoped_children<H: ScopedRootHost>(
     host: &mut H,
     element: &H::Node,
-    queue: &mut VecDeque<(H::Node, usize, usize)>,
+    queue: &mut VecDeque<(H::Node, usize, usize, Option<RowContainerScope>)>,
     next_logical_depth: usize,
     raw_depth: usize,
     counted_visited: usize,
+    row_scope: Option<RowContainerScope>,
     budget: Duration,
 ) -> Result<()> {
-    let first = match host.first_child(element) {
+    let mut cursor = match host.first_child(element) {
         Ok(Some(first)) => first,
         Ok(None) => return Ok(()),
         Err(error) if is_abort_fault(&error) => return Err(error),
         Err(_) => return Ok(()),
     };
-    if queue.len() + counted_visited >= UIA_TREE_QUEUE_HEADROOM {
-        return Ok(());
-    }
-    queue.push_back((first.clone(), next_logical_depth, raw_depth + 1));
-    let mut next = first;
-    let mut siblings = 1usize;
+    let mut siblings = 0usize;
+    let mut offscreen_scanned = 0usize;
     loop {
+        let child_role = host.node_role(&cursor);
+        let child_offscreen = host.node_offscreen(&cursor);
+        if is_prunable_offscreen_row(row_scope, child_role.as_deref(), child_offscreen) {
+            offscreen_scanned += 1;
+            if offscreen_scanned >= UIA_TREE_MAX_OFFSCREEN_ROWS_SCANNED {
+                break;
+            }
+        } else {
+            if siblings >= UIA_TREE_MAX_SIBLINGS_PER_NODE
+                || queue.len() + counted_visited >= UIA_TREE_QUEUE_HEADROOM
+            {
+                break;
+            }
+            queue.push_back((cursor.clone(), next_logical_depth, raw_depth + 1, row_scope));
+            siblings += 1;
+        }
         host.checkpoint("uia_scoped_root_sibling")?;
         if host.elapsed() > budget {
             break;
         }
-        match host.next_sibling(&next) {
-            Ok(Some(sibling)) => {
-                if siblings >= UIA_TREE_MAX_SIBLINGS_PER_NODE
-                    || queue.len() + counted_visited >= UIA_TREE_QUEUE_HEADROOM
-                {
-                    break;
-                }
-                queue.push_back((sibling.clone(), next_logical_depth, raw_depth + 1));
-                next = sibling;
-                siblings += 1;
-            }
+        match host.next_sibling(&cursor) {
+            Ok(Some(sibling)) => cursor = sibling,
             Ok(None) => break,
             Err(error) if is_abort_fault(&error) => return Err(error),
             Err(_) => break,
@@ -173,7 +182,7 @@ fn enqueue_scoped_children<H: ScopedRootHost>(
 }
 
 /// Locates `wanted` under `window_root` using the exact same transparent Web
-/// container skipping and depth/node/wrapper budgets as `run_bounded_uia_walk`.
+/// container skipping, offscreen virtual-row pruning, and budgets as `run_bounded_uia_walk`.
 pub(crate) fn resolve_scoped_root_bfs<H: ScopedRootHost>(
     window_root: H::Node,
     wanted: &str,
@@ -190,11 +199,11 @@ pub(crate) fn resolve_scoped_root_bfs<H: ScopedRootHost>(
         }
     }
     let budget = Duration::from_millis(UIA_TREE_MAX_DURATION_MS);
-    let mut queue = VecDeque::from([(window_root, 0usize, 0usize)]);
+    let mut queue = VecDeque::from([(window_root, 0usize, 0usize, None)]);
     let mut counted_visited = 0usize;
     let mut seen_ids = HashSet::new();
     let mut skipped_transparent_wrappers = 0usize;
-    while let Some((element, logical_depth, raw_depth)) = queue.pop_front() {
+    while let Some((element, logical_depth, raw_depth, parent_row_scope)) = queue.pop_front() {
         host.checkpoint("uia_scoped_root_bfs")?;
         if counted_visited >= UIA_TREE_MAX_NODES || host.elapsed() > budget {
             break;
@@ -212,6 +221,7 @@ pub(crate) fn resolve_scoped_root_bfs<H: ScopedRootHost>(
                 logical_depth,
                 raw_depth,
                 counted_visited,
+                parent_row_scope,
                 budget,
             )?;
             continue;
@@ -230,6 +240,7 @@ pub(crate) fn resolve_scoped_root_bfs<H: ScopedRootHost>(
         if logical_depth >= UIA_TREE_MAX_DEPTH || raw_depth >= UIA_TREE_RAW_MAX_DEPTH {
             continue;
         }
+        let child_row_scope = row_container_scope(host.node_role(&element).as_deref());
         enqueue_scoped_children(
             host,
             &element,
@@ -237,6 +248,7 @@ pub(crate) fn resolve_scoped_root_bfs<H: ScopedRootHost>(
             logical_depth + 1,
             raw_depth,
             counted_visited,
+            child_row_scope,
             budget,
         )?;
     }
@@ -268,6 +280,8 @@ pub(crate) trait UiaWalkHost {
     fn elements_len(&self) -> usize;
     fn mark_children_truncated(&mut self, idx: usize);
     fn is_transparent(&mut self, node: &Self::Node) -> bool;
+    fn node_role(&mut self, node: &Self::Node) -> Option<String>;
+    fn node_offscreen(&mut self, node: &Self::Node) -> Option<bool>;
     fn first_child(&mut self, node: &Self::Node) -> Result<Option<Self::Node>>;
     fn next_sibling(&mut self, node: &Self::Node) -> Result<Option<Self::Node>>;
 }
@@ -277,6 +291,7 @@ pub(crate) struct WalkOutcome {
     pub(crate) truncation: Option<String>,
     pub(crate) focus_unavailable: Option<String>,
     pub(crate) skipped_transparent_wrappers: usize,
+    pub(crate) offscreen_rows_omitted: usize,
 }
 
 enum EnqueueOutcome {
@@ -288,17 +303,21 @@ enum EnqueueOutcome {
     TimeBudgetExceeded(String),
 }
 
+type WalkQueueItem<N> = (N, usize, usize, Option<usize>, Option<RowContainerScope>);
+
 #[allow(clippy::too_many_arguments)]
 fn enqueue_walk_children<H: UiaWalkHost>(
     host: &mut H,
     element: &H::Node,
-    queue: &mut VecDeque<(H::Node, usize, usize, Option<usize>)>,
+    queue: &mut VecDeque<WalkQueueItem<H::Node>>,
     logical_depth: usize,
     raw_depth: usize,
     parent_element_idx: Option<usize>,
+    row_scope: Option<RowContainerScope>,
+    offscreen_rows_omitted: &mut usize,
     budget: Duration,
 ) -> Result<EnqueueOutcome> {
-    let first = match host.first_child(element) {
+    let mut cursor = match host.first_child(element) {
         Ok(Some(first)) => first,
         Ok(None) => return Ok(EnqueueOutcome::Complete),
         Err(error) if is_abort_fault(&error) => return Err(error),
@@ -309,21 +328,38 @@ fn enqueue_walk_children<H: UiaWalkHost>(
             return Ok(EnqueueOutcome::NodeTruncated(error.to_string()));
         }
     };
-    if queue.len() + host.details_len() >= UIA_TREE_QUEUE_HEADROOM {
-        if let Some(idx) = parent_element_idx {
-            host.mark_children_truncated(idx);
-        }
-        return Ok(EnqueueOutcome::NodeTruncated(budget_message()));
-    }
-    queue.push_back((
-        first.clone(),
-        logical_depth,
-        raw_depth + 1,
-        parent_element_idx,
-    ));
-    let mut next = first;
-    let mut siblings_enqueued = 1usize;
+    let mut siblings_enqueued = 0usize;
+    let mut offscreen_scanned = 0usize;
     loop {
+        let child_role = host.node_role(&cursor);
+        let child_offscreen = host.node_offscreen(&cursor);
+        if is_prunable_offscreen_row(row_scope, child_role.as_deref(), child_offscreen) {
+            *offscreen_rows_omitted += 1;
+            offscreen_scanned += 1;
+            if let Some(idx) = parent_element_idx {
+                host.mark_children_truncated(idx);
+            }
+            if offscreen_scanned >= UIA_TREE_MAX_OFFSCREEN_ROWS_SCANNED {
+                return Ok(EnqueueOutcome::NodeTruncated(budget_message()));
+            }
+        } else {
+            if siblings_enqueued >= UIA_TREE_MAX_SIBLINGS_PER_NODE
+                || queue.len() + host.details_len() >= UIA_TREE_QUEUE_HEADROOM
+            {
+                if let Some(idx) = parent_element_idx {
+                    host.mark_children_truncated(idx);
+                }
+                return Ok(EnqueueOutcome::NodeTruncated(budget_message()));
+            }
+            queue.push_back((
+                cursor.clone(),
+                logical_depth,
+                raw_depth + 1,
+                parent_element_idx,
+                row_scope,
+            ));
+            siblings_enqueued += 1;
+        }
         host.checkpoint("uia_walk_sibling")?;
         if host.elapsed() > budget {
             if let Some(idx) = parent_element_idx {
@@ -331,25 +367,8 @@ fn enqueue_walk_children<H: UiaWalkHost>(
             }
             return Ok(EnqueueOutcome::TimeBudgetExceeded(budget_message()));
         }
-        match host.next_sibling(&next) {
-            Ok(Some(sibling)) => {
-                if siblings_enqueued >= UIA_TREE_MAX_SIBLINGS_PER_NODE
-                    || queue.len() + host.details_len() >= UIA_TREE_QUEUE_HEADROOM
-                {
-                    if let Some(idx) = parent_element_idx {
-                        host.mark_children_truncated(idx);
-                    }
-                    return Ok(EnqueueOutcome::NodeTruncated(budget_message()));
-                }
-                queue.push_back((
-                    sibling.clone(),
-                    logical_depth,
-                    raw_depth + 1,
-                    parent_element_idx,
-                ));
-                next = sibling;
-                siblings_enqueued += 1;
-            }
+        match host.next_sibling(&cursor) {
+            Ok(Some(sibling)) => cursor = sibling,
             Ok(None) => return Ok(EnqueueOutcome::Complete),
             Err(error) if is_abort_fault(&error) => return Err(error),
             Err(error) => {
@@ -362,8 +381,8 @@ fn enqueue_walk_children<H: UiaWalkHost>(
     }
 }
 
-/// Bounded BFS UIA walk with transparent Web wrapper skipping, sibling-preserving
-/// `continue` semantics on raw-depth / provider errors, and scoped focus containment.
+/// Bounded BFS UIA walk with transparent Web wrapper skipping, cached offscreen
+/// virtual-row pruning, sibling-preserving `continue` semantics, and scoped focus containment.
 pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
     traversal_root: H::Node,
     scoped: bool,
@@ -381,11 +400,15 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
             host.append_focused(sample)?;
         }
     }
-    let mut queue = VecDeque::from([(traversal_root, 0usize, 0usize, None)]);
+    let mut queue: VecDeque<WalkQueueItem<H::Node>> =
+        VecDeque::from([(traversal_root, 0usize, 0usize, None, None)]);
     let mut truncation = None;
     let mut skipped_transparent_wrappers = 0usize;
+    let mut offscreen_rows_omitted = 0usize;
     let budget = Duration::from_millis(UIA_TREE_MAX_DURATION_MS);
-    while let Some((element, logical_depth, raw_depth, parent_element_idx)) = queue.pop_front() {
+    while let Some((element, logical_depth, raw_depth, parent_element_idx, parent_row_scope)) =
+        queue.pop_front()
+    {
         host.checkpoint("uia_walk_node")?;
         if host.details_len() >= UIA_TREE_MAX_NODES
             || host.elements_len() >= UIA_TREE_MAX_ELEMENTS
@@ -416,6 +439,8 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
                 logical_depth,
                 raw_depth,
                 parent_element_idx,
+                parent_row_scope,
+                &mut offscreen_rows_omitted,
                 budget,
             )? {
                 EnqueueOutcome::Complete => {}
@@ -450,6 +475,7 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
             ));
             continue;
         }
+        let child_row_scope = row_container_scope(host.node_role(&element).as_deref());
         match enqueue_walk_children(
             host,
             &element,
@@ -457,6 +483,8 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
             logical_depth + 1,
             raw_depth,
             next_parent,
+            child_row_scope,
+            &mut offscreen_rows_omitted,
             budget,
         )? {
             EnqueueOutcome::Complete => {}
@@ -474,11 +502,15 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
     for parent in queued_parents {
         host.mark_children_truncated(parent);
     }
+    if offscreen_rows_omitted > 0 && truncation.is_none() {
+        truncation = Some("offscreen_rows_omitted".into());
+    }
     host.checkpoint("uia_walk_returned")?;
     Ok(WalkOutcome {
         truncation,
         focus_unavailable,
         skipped_transparent_wrappers,
+        offscreen_rows_omitted,
     })
 }
 
@@ -501,6 +533,8 @@ pub(crate) fn run_scoped_walk_sequence<Node, WindowState, WalkResult>(
 
 #[cfg(test)]
 mod edge_tests;
+#[cfg(test)]
+mod offscreen_tests;
 #[cfg(test)]
 mod wake_tests;
 #[cfg(test)]
