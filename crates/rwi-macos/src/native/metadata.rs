@@ -493,7 +493,7 @@ fn dialog_semantics(role: Option<&str>, subrole: Option<&str>) -> bool {
     [role, subrole].into_iter().flatten().any(|value| {
         matches!(
             value,
-            "AXSheet" | "AXDialog" | "AXSystemDialog" | "AXPopover"
+            "AXSheet" | "AXDialog" | "AXSystemDialog" | "AXPopover" | "AXMenu"
         )
     })
 }
@@ -501,6 +501,7 @@ fn dialog_semantics(role: Option<&str>, subrole: Option<&str>) -> bool {
 #[test]
 fn ax_sheet_role_without_subrole_is_a_groundable_dialog() {
     assert!(dialog_semantics(Some("AXSheet"), None));
+    assert!(dialog_semantics(Some("AXMenu"), None));
     assert!(dialog_semantics(Some("AXWindow"), Some("AXDialog")));
     assert!(!dialog_semantics(Some("AXWindow"), None));
     assert!(!dialog_semantics(None, None));

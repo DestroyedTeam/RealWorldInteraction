@@ -288,6 +288,9 @@ impl Presentation {
         let mut omitted = Vec::new();
         if tool == "computer.targets" {
             targets::project_known_fields(&mut data, &mut omitted);
+            if bytes(&data) > COMPACT_BYTES {
+                targets::compact_over_budget_experimental_caps(&mut data, &mut omitted);
+            }
         } else {
             let details = &raw["adapter_status"]["native_details"]["uia"]["walk"]["details"];
             for element in data["scene"]["elements"].as_array_mut().unwrap() {
@@ -434,6 +437,9 @@ impl Presentation {
             device.get_mut("state")?.as_object_mut()?.remove("targets");
         }
         expected["presentation"] = data["presentation"].clone();
+        if data.get("active_targets").is_some() {
+            targets::hoist_active_target_handles(&mut expected);
+        }
         if expected != *data {
             return None;
         }

@@ -457,6 +457,20 @@ impl NativeMac {
         if let Ok(extras) = application.attr("AXExtrasMenuBar") {
             pending.push_back((extras, 0usize));
         }
+        // Context menus opened via AXShowMenu often appear as direct AXChildren of
+        // the AXApplication or under AXFocusedUIElement rather than inside AXWindows.
+        if let Ok(app_children_val) = application.attr("AXChildren")
+            && let Ok(app_children) = (unsafe { ffi::array(app_children_val.0, 64) })
+        {
+            for child in app_children {
+                if dialog_subrole(&child) {
+                    pending.push_back((child, 1usize));
+                }
+            }
+        }
+        if let Ok(focused_el) = application.attr("AXFocusedUIElement") {
+            pending.push_back((focused_el, 0usize));
+        }
         let search_start = Instant::now();
         let mut searched = 0usize;
         let mut search_truncated = false;

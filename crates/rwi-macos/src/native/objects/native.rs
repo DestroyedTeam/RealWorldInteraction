@@ -133,8 +133,43 @@ pub(in crate::native) fn exact(
             "The exact retained provider changed during ancestry validation; no input.",
         ));
     }
-    // Attributes/geometry must still match the object-qualified identity. Never
-    // resolve a stale ID by registering a replacement object with similar data.
+    // Read-only re-check before mutating the object registry: if Chromium/Vivaldi
+    // reports a transient pure-translation AXPosition glitch, one bounded 25ms settle
+    // re-read can recover without bumping `entry.serial` or relaxing bounds safety.
+    let expected_attrs = {
+        let registry = objects.lock().map_err(|_| {
+            fault(
+                "semantic_object_registry_unavailable",
+                "Native object registry is unavailable; no substitution.",
+            )
+        })?;
+        registry.attributes_for(id)
+    };
+    let (mut probe_desc, mut probe_evidence) = element_description_observed(&element)?;
+    if expected_attrs.as_deref() != Some(probe_desc.element.id.as_str())
+        && let Some(be) = before_identity.as_ref().and_then(|s| s.evidence.as_ref())
+        && probe_evidence.pure_translation_from(be)
+    {
+        std::thread::sleep(Duration::from_millis(25));
+        checkpoint()?;
+        let retried = element_description_observed(&element)?;
+        probe_desc = retried.0;
+        probe_evidence = retried.1;
+    }
+    if expected_attrs.as_deref() != Some(probe_desc.element.id.as_str()) {
+        // Report accurate serial equality (same retained object, no spurious serial bump)
+        // when only geometry shifted.
+        let same_serial = before_identity.as_ref().map(|s| s.serial).unwrap_or(0);
+        let after_snapshot = super::identity::Snapshot {
+            evidence: Some(probe_evidence),
+            serial: same_serial,
+        };
+        return Err(super::identity::changed_fault(
+            before_identity.as_ref(),
+            Some(&after_snapshot),
+        ));
+    }
+    // Exact attributes & geometry match; confirm full object-qualified ID via registry.
     let (fresh, after_identity) = describe_observed(&element, root, objects)?;
     if fresh.element.id != id {
         return Err(super::identity::changed_fault(

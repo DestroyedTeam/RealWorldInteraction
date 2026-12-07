@@ -24,6 +24,17 @@ use std::{
 };
 
 const LIFETIME: Duration = Duration::from_secs(600);
+
+pub(crate) fn policy_disabled_reason(err: &str) -> String {
+    if err.contains("No such file or directory")
+        || err.contains("os error 2")
+        || err.contains("cannot find the file")
+    {
+        "browser_policy_not_configured".into()
+    } else {
+        "browser_policy_disabled".into()
+    }
+}
 trait ChildHandle: Send {
     fn facts(&self) -> Value;
     /// At most one CDP close and one own-child kill; later calls only reap.
@@ -138,7 +149,7 @@ impl BrowserRuntime {
             reason: if !implemented {
                 Some("browser_platform_unsupported".into())
             } else if let Err(e) = &self.policy {
-                Some(format!("browser_policy_disabled:{e}"))
+                Some(policy_disabled_reason(e))
             } else if !authorized {
                 Some("browser_principal_permission_denied".into())
             } else if !ready {

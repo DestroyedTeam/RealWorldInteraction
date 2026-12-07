@@ -185,8 +185,16 @@ impl Client {
             last_describe_reconnect: reconnects.last(),
         }
     }
+    #[cfg(test)]
     async fn connect(&self, generation: Arc<()>) -> io::Result<Connection> {
-        tokio::time::timeout(CONNECT_TIMEOUT, async {
+        self.connect_with_timeout(generation, CONNECT_TIMEOUT).await
+    }
+    async fn connect_with_timeout(
+        &self,
+        generation: Arc<()>,
+        timeout: Duration,
+    ) -> io::Result<Connection> {
+        tokio::time::timeout(timeout, async {
             let tcp = TcpStream::connect(self.device.endpoint).await?;
             tcp.set_nodelay(true)?;
             let stream = TlsConnector::from(self.tls.clone())
@@ -294,16 +302,23 @@ impl Client {
                 self.shared.reused.fetch_add(1, Ordering::Relaxed);
                 c
             }
-            None => match self.connect(generation.clone()).await {
-                Ok(c) => c,
-                Err(error) => {
-                    self.shared.retire(&generation);
-                    return Err(AttemptFailure {
-                        failure: Failure::other(error),
-                        reused,
-                    });
+            None => {
+                let timeout = if matches!(request.call, Call::Describe) {
+                    DESCRIBE_CONNECT_TIMEOUT
+                } else {
+                    CONNECT_TIMEOUT
+                };
+                match self.connect_with_timeout(generation.clone(), timeout).await {
+                    Ok(c) => c,
+                    Err(error) => {
+                        self.shared.retire(&generation);
+                        return Err(AttemptFailure {
+                            failure: Failure::other(error),
+                            reused,
+                        });
+                    }
                 }
-            },
+            }
         };
         let result = self.exchange(&mut connection, request, bytes).await;
         match result {

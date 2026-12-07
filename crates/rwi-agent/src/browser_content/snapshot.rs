@@ -20,7 +20,7 @@ impl BrowserRuntime {
             reason: if !implemented {
                 Some("browser_platform_unsupported".into())
             } else if let Err(e) = &self.policy {
-                Some(format!("browser_policy_disabled:{e}"))
+                Some(policy_disabled_reason(e))
             } else if !authorized {
                 Some("browser_snapshot_permission_denied".into())
             } else if !ready {
