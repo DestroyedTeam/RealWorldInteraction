@@ -111,6 +111,25 @@ pub struct MoveWindowArgs {
     pub request_id: String,
     pub display: crate::DisplayTarget,
 }
+/// Explicit lease-scoped native window resize to bounded logical points.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResizeWindowArgs {
+    pub target: String,
+    pub lease: String,
+    pub request_id: String,
+    pub width: u32,
+    pub height: u32,
+}
+/// Explicit lease-scoped native window state transition (`minimize`/`maximize`/`restore`).
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WindowStateArgs {
+    pub target: String,
+    pub lease: String,
+    pub request_id: String,
+    pub state: crate::WindowStateAction,
+}
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActArgs {

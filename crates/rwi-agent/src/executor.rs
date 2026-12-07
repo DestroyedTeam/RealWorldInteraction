@@ -275,6 +275,25 @@ impl Executor {
                     &a.display,
                 )?)
             }
+            "computer.resize_window" => {
+                let a = args!(ResizeWindowArgs);
+                value(self.engine.resize_window(
+                    &a.target,
+                    &a.lease,
+                    &a.request_id,
+                    rwi_core::WindowSize {
+                        width: a.width,
+                        height: a.height,
+                    },
+                )?)
+            }
+            "computer.window_state" => {
+                let a = args!(WindowStateArgs);
+                value(
+                    self.engine
+                        .window_state(&a.target, &a.lease, &a.request_id, a.state)?,
+                )
+            }
             "computer.act_checked" => {
                 let a = args!(CheckedActArgs);
                 value(self.engine.act_checked(rwi_core::CheckedAction {

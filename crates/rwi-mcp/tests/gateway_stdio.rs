@@ -464,7 +464,7 @@ fn pre_initialize_probe_returns_method_not_found_and_allows_initialize() {
         true,
     );
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 53);
+    assert_eq!(tools.len(), 55);
     assert!(tools.iter().all(|t| {
         let name = t["name"].as_str().unwrap();
         !name.contains('.')

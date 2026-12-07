@@ -60,6 +60,10 @@ fn node_is_transparent_wrapper(node: &Cf) -> bool {
     )
 }
 
+fn is_absent_ax_children(err: &rwi_core::Fault) -> bool {
+    ffi::attribute_is_absent(err, "AXChildren")
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ax_tree(
     root: &Cf,
@@ -85,6 +89,7 @@ pub(super) fn ax_tree(
     if let Some(tbl) = table_rows::read_table_or_outline_children(root, root_role.as_deref()) {
         coverage.offscreen_rows_omitted += tbl.offscreen_rows_omitted;
         coverage.dropped_queue_nodes += tbl.dropped_children;
+        coverage.child_reads_failed += tbl.read_errors;
         let capacity = AX_TREE_MAX_QUEUE.saturating_sub(pending.len());
         coverage.dropped_queue_nodes += tbl.children.len().saturating_sub(capacity);
         pending.extend(
@@ -105,7 +110,7 @@ pub(super) fn ax_tree(
                         .map(|child| (child, 1, 1, None)),
                 );
             }
-            Err(ref err) if ffi::attribute_is_absent(err, "AXChildren") => {}
+            Err(ref err) if is_absent_ax_children(err) => {}
             Err(_) => coverage.child_reads_failed += 1,
         }
     }
@@ -150,7 +155,7 @@ pub(super) fn ax_tree(
                             .map(|child| (child, depth, raw_depth + 1, parent_out_idx)),
                     );
                 }
-                Err(ref err) if ffi::attribute_is_absent(err, "AXChildren") => {}
+                Err(ref err) if is_absent_ax_children(err) => {}
                 Err(_) => {
                     coverage.child_reads_failed += 1;
                     if let Some(pidx) = parent_out_idx {
@@ -203,19 +208,21 @@ pub(super) fn ax_tree(
             continue;
         }
         let node_role = my_out_idx.and_then(|idx| out[idx].element.role.as_deref());
-        let child_batch =
-            if let Some(tbl) = table_rows::read_table_or_outline_children(&node, node_role) {
-                coverage.offscreen_rows_omitted += tbl.offscreen_rows_omitted;
-                coverage.dropped_queue_nodes += tbl.dropped_children;
-                if (tbl.offscreen_rows_omitted > 0 || tbl.dropped_children > 0)
-                    && let Some(idx) = my_out_idx
-                {
-                    out[idx].element.children_truncated = true;
-                }
-                Ok(tbl.children)
-            } else {
-                node.children()
-            };
+        let child_batch = if let Some(tbl) =
+            table_rows::read_table_or_outline_children(&node, node_role)
+        {
+            coverage.offscreen_rows_omitted += tbl.offscreen_rows_omitted;
+            coverage.dropped_queue_nodes += tbl.dropped_children;
+            coverage.child_reads_failed += tbl.read_errors;
+            if (tbl.offscreen_rows_omitted > 0 || tbl.dropped_children > 0 || tbl.read_errors > 0)
+                && let Some(idx) = my_out_idx
+            {
+                out[idx].element.children_truncated = true;
+            }
+            Ok(tbl.children)
+        } else {
+            node.children()
+        };
         match child_batch {
             Ok(children) => {
                 let capacity = AX_TREE_MAX_QUEUE.saturating_sub(pending.len());
@@ -233,7 +240,7 @@ pub(super) fn ax_tree(
                         .map(|child| (child, depth + 1, raw_depth + 1, my_out_idx)),
                 );
             }
-            Err(ref err) if ffi::attribute_is_absent(err, "AXChildren") => {}
+            Err(ref err) if is_absent_ax_children(err) => {}
             Err(_) => {
                 coverage.child_reads_failed += 1;
                 if let Some(idx) = my_out_idx {
@@ -528,13 +535,10 @@ mod tests {
         })));
         let array_budget = rwi_core::fault("native_array_budget", "over 256");
 
-        assert!(ffi::attribute_is_absent(&absent_unsupported, "AXChildren"));
-        assert!(ffi::attribute_is_absent(&absent_no_value, "AXChildren"));
-        assert!(!ffi::attribute_is_absent(
-            &real_cannot_complete,
-            "AXChildren"
-        ));
-        assert!(!ffi::attribute_is_absent(&array_budget, "AXChildren"));
+        assert!(is_absent_ax_children(&absent_unsupported));
+        assert!(is_absent_ax_children(&absent_no_value));
+        assert!(!is_absent_ax_children(&real_cannot_complete));
+        assert!(!is_absent_ax_children(&array_budget));
     }
 
     #[test]

@@ -4,6 +4,7 @@ mod pending;
 use crate::{ffi, geometry::Rect};
 use block2::RcBlock;
 mod image;
+pub(crate) mod sheet_filter;
 mod timing;
 #[cfg(test)]
 use core_graphics::{
@@ -20,7 +21,7 @@ use objc2::{
     rc::{Allocated, Retained, autoreleasepool},
     runtime::{AnyClass, AnyObject, Bool},
 };
-use objc2_foundation::NSRect;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 use rwi_core::{Result, fault};
 use std::{
     ffi::c_void,
@@ -73,7 +74,17 @@ pub(crate) fn api_available() -> bool {
 }
 impl Capturer {
     pub fn capture(&self, pid: u32, window: u32, expected: Rect) -> Result<Capture> {
-        self.capture_with_limit(pid, window, expected, None, false)
+        self.capture_with_limit(pid, window, expected, None, false, false)
+    }
+
+    pub(crate) fn capture_for_window(
+        &self,
+        pid: u32,
+        window: u32,
+        expected: Rect,
+        is_sheet: bool,
+    ) -> Result<Capture> {
+        self.capture_with_limit(pid, window, expected, None, false, is_sheet)
     }
 
     /// Size the response-only visual from ScreenCaptureKit's actual native
@@ -86,6 +97,7 @@ impl Capturer {
         expected: Rect,
         max_edge: u32,
         include_offscreen: bool,
+        is_sheet: bool,
     ) -> Result<Capture> {
         if !(64..=2048).contains(&max_edge) {
             return Err(fault(
@@ -93,7 +105,14 @@ impl Capturer {
                 "Use a bounded visual output with max_edge 64..2048 pixels.",
             ));
         }
-        self.capture_with_limit(pid, window, expected, Some(max_edge), include_offscreen)
+        self.capture_with_limit(
+            pid,
+            window,
+            expected,
+            Some(max_edge),
+            include_offscreen,
+            is_sheet,
+        )
     }
 
     fn capture_with_limit(
@@ -103,6 +122,7 @@ impl Capturer {
         expected: Rect,
         max_edge: Option<u32>,
         include_offscreen: bool,
+        is_sheet: bool,
     ) -> Result<Capture> {
         let caller_started = Instant::now();
         let on_screen_only = Bool::from(offscreen_policy::onscreen_only(
@@ -188,21 +208,33 @@ impl Capturer {
                                     "PID or bounds changed before capture.",
                                 ));
                             }
-                            let allocated: Allocated<AnyObject> = msg_send![filter_class, alloc];
-                            let filter: Retained<AnyObject> =
-                                msg_send![allocated,initWithDesktopIndependentWindow:selected];
-                            let scale: f32 = msg_send![&*filter, pointPixelScale];
-                            let content_rect: NSRect = msg_send![&*filter, contentRect];
-                            if !scale.is_finite()
-                                || scale <= 0.0
-                                || (content_rect.size.width - rect.w).abs() > 0.01
-                                || (content_rect.size.height - rect.h).abs() > 0.01
-                            {
-                                return Err(fault(
-                                    "capture_geometry_unknown",
-                                    "Filter content does not match the pinned full window.",
-                                ));
-                            }
+                            let (filter, source_rect, scale) = if is_sheet {
+                                let (f, sr, sc) = sheet_filter::build_sheet_filter(
+                                    content,
+                                    filter_class,
+                                    selected,
+                                    rect,
+                                )?;
+                                (f, Some(sr), sc)
+                            } else {
+                                let allocated: Allocated<AnyObject> =
+                                    msg_send![filter_class, alloc];
+                                let filter: Retained<AnyObject> =
+                                    msg_send![allocated,initWithDesktopIndependentWindow:selected];
+                                let scale: f32 = msg_send![&*filter, pointPixelScale];
+                                let content_rect: NSRect = msg_send![&*filter, contentRect];
+                                if !scale.is_finite()
+                                    || scale <= 0.0
+                                    || (content_rect.size.width - rect.w).abs() > 0.01
+                                    || (content_rect.size.height - rect.h).abs() > 0.01
+                                {
+                                    return Err(fault(
+                                        "capture_geometry_unknown",
+                                        "Filter content does not match the pinned full window.",
+                                    ));
+                                }
+                                (filter, None, scale)
+                            };
                             let native_width = (rect.w * scale as f64).round() as usize;
                             let native_height = (rect.h * scale as f64).round() as usize;
                             validate_pixels(native_width, native_height)?;
@@ -220,7 +252,7 @@ impl Capturer {
                             }
                             let configuration = screenshot_configuration_for(
                                 configuration_class,
-                                rect,
+                                source_rect,
                                 width,
                                 height,
                                 modern,
@@ -319,7 +351,7 @@ impl Capturer {
 /// Older systems retain their existing SCStreamConfiguration capture path.
 unsafe fn screenshot_configuration_for(
     class: &AnyClass,
-    _rect: Rect,
+    source_rect: Option<Rect>,
     width: usize,
     height: usize,
     modern: bool,
@@ -329,16 +361,18 @@ unsafe fn screenshot_configuration_for(
         let _: () = msg_send![&*config, setWidth:width as isize];
         let _: () = msg_send![&*config, setHeight:height as isize];
         let _: () = msg_send![&*config, setShowsCursor:Bool::NO];
+        if let Some(sr) = source_rect {
+            let ns_rect = NSRect::new(NSPoint::new(sr.x, sr.y), NSSize::new(sr.w, sr.h));
+            let _: () = msg_send![&*config, setSourceRect:ns_rect];
+        }
         if modern {
-            // The filter already selects the complete window. A display-space
-            // crop here can crop the window a second time (observed on macOS 27).
-            // Leave sourceRect at its native full-frame default.
-
             let _: () = msg_send![&*config, setIgnoreShadows:Bool::YES];
             let _: () = msg_send![&*config, setIncludeChildWindows:Bool::NO];
             let _: () = msg_send![&*config, setDynamicRange:0isize];
         } else {
-            let _: () = msg_send![&*config, setIgnoreShadowsSingleWindow:Bool::YES];
+            if source_rect.is_none() {
+                let _: () = msg_send![&*config, setIgnoreShadowsSingleWindow:Bool::YES];
+            }
             let _: () = msg_send![&*config, setScalesToFit:Bool::NO];
         }
         config
@@ -385,17 +419,23 @@ mod tests {
             return;
         };
         unsafe {
-            let rect = Rect {
-                x: -1200.0,
+            let sheet_local = Rect {
+                x: 120.0,
                 y: 283.0,
                 w: 880.0,
                 h: 448.0,
             };
-            let config = screenshot_configuration_for(class, rect, 1760, 896, true);
+            let config = screenshot_configuration_for(class, None, 1760, 896, true);
             let source: NSRect = msg_send![&*config, sourceRect];
             let defaults: Retained<AnyObject> = msg_send![class, new];
             let default_source: NSRect = msg_send![&*defaults, sourceRect];
             assert_eq!(source, default_source);
+            let sheet_cfg = screenshot_configuration_for(class, Some(sheet_local), 1760, 896, true);
+            let sheet_source: NSRect = msg_send![&*sheet_cfg, sourceRect];
+            assert_eq!(sheet_source.origin.x, 120.0);
+            assert_eq!(sheet_source.origin.y, 283.0);
+            assert_eq!(sheet_source.size.width, 880.0);
+            assert_eq!(sheet_source.size.height, 448.0);
             let width: isize = msg_send![&*config, width];
             let height: isize = msg_send![&*config, height];
             let children: Bool = msg_send![&*config, includeChildWindows];

@@ -14,6 +14,8 @@ pub(super) fn execution_summary(calls: &[Value], failed: bool, cleanup_failed: b
                 "computer.act"
                     | "computer.act_checked"
                     | "computer.move_window"
+                    | "computer.resize_window"
+                    | "computer.window_state"
                     | "computer.activate_window"
                     | "computer.launch_application"
             )

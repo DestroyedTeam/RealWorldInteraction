@@ -270,6 +270,15 @@ impl Backend for NativeMac {
             "activated": false,
         }))
     }
+    fn resize_window(&mut self, size: rwi_core::WindowSize) -> Result<serde_json::Value> {
+        self.resize_window_to(size)
+    }
+    fn set_window_state(
+        &mut self,
+        state: rwi_core::WindowStateAction,
+    ) -> Result<serde_json::Value> {
+        self.apply_window_state(state)
+    }
     fn act(
         &mut self,
         expected: &Binding,
@@ -395,7 +404,12 @@ impl NativeMac {
                 let before = self.capture_guard_metadata()?;
                 let before_ms = phase.elapsed().as_millis() as u64;
                 let phase = Instant::now();
-                let capture = self.capturer.capture(self.pid, self.window, before.rect)?;
+                let capture = self.capturer.capture_for_window(
+                    self.pid,
+                    self.window,
+                    before.rect,
+                    before.is_sheet,
+                )?;
                 let capture_ms = phase.elapsed().as_millis() as u64;
                 let phase = Instant::now();
                 let after = match root_element {

@@ -18,6 +18,7 @@ mod checked_action;
 mod engine_lifecycle;
 mod engine_mutation;
 mod engine_observation;
+mod engine_window;
 #[cfg(test)]
 mod journal_tail_regression;
 mod live;
@@ -60,6 +61,8 @@ mod set_text_route;
 mod tests;
 pub mod text_effect;
 pub mod trajectory;
+pub mod window_geometry;
+pub use window_geometry::{WindowSize, WindowStateAction};
 pub mod window_local;
 mod window_local_route;
 pub const INLINE_BYTES: usize = 8 * 1024 * 1024;
@@ -191,10 +194,8 @@ impl Element {
     pub fn revision(&self) -> String {
         self.action_revision(None)
     }
-    /// Explicit native semantic actions address an exact object, not a pointer
-    /// hit. Preserve all semantic attributes; omit traversal-only `children_truncated`
-    /// (single-element revalidation does not re-walk descendants) and, for explicit
-    /// native actions, pointer hit-test hints (`visible`/`occluded`).
+    /// Preserve all semantic attributes; omit traversal-only `children_truncated`
+    /// and, for explicit native actions, pointer hit-test hints (`visible`/`occluded`).
     pub fn action_revision(&self, native_action: Option<&str>) -> String {
         let mut evidence = self.clone();
         evidence.children_truncated = false;

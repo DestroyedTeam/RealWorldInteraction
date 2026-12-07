@@ -109,6 +109,15 @@ pub(in crate::gateway::convenience) struct BatchArgs {
     /// coordinate steps on delayed-paint canvases (e.g. Qt/Krita).
     #[serde(default)]
     pub(in crate::gateway::convenience) step_settle_ms: u64,
+    /// Optional base `observation_ref` from a prior `computer.snapshot` or
+    /// `computer.batch` to return an inline semantic diff under `snapshot.diff`.
+    /// Requires `snapshot_after=true` (1..=128 bytes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::gateway::convenience) diff_from: Option<String>,
+    /// Maximum compact controls projected into `snapshot.elements` when
+    /// `snapshot_after=true` (1..=128, default 64, matching `computer.snapshot`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::gateway::convenience) snapshot_limit: Option<usize>,
 }
 
 impl BatchAction {
@@ -155,6 +164,22 @@ pub(super) fn validate_batch(args: &BatchArgs) -> Result<bool, DeviceResult> {
         return Err(invalid(
             "frame must be nonempty and at most 512 bytes when supplied.",
         ));
+    }
+    if let Some(diff_from) = args.diff_from.as_deref() {
+        if !args.snapshot_after {
+            return Err(invalid("diff_from requires snapshot_after=true."));
+        }
+        if diff_from.trim().is_empty() || diff_from.len() > 128 {
+            return Err(invalid("diff_from must be nonempty and at most 128 bytes."));
+        }
+    }
+    if let Some(limit) = args.snapshot_limit {
+        if !args.snapshot_after {
+            return Err(invalid("snapshot_limit requires snapshot_after=true."));
+        }
+        if !(1..=128).contains(&limit) {
+            return Err(invalid("snapshot_limit must be 1..=128."));
+        }
     }
     let mut needs_view = false;
     let mut total_time_ms: u64 = 0;

@@ -52,6 +52,8 @@ async fn macos_ax_coverage_focused_element_ids_resolves_omitted_element() {
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         None,
         |tool, args, cleanup| {
@@ -112,6 +114,8 @@ async fn flat_dispatch_precheck_error_with_native_dispatch_entered_false_keeps_u
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         None,
         |tool, args, cleanup| {
@@ -178,6 +182,8 @@ async fn contradictory_returned_dispatch_with_error_still_marks_mutated() {
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         None,
         |t, a, c| {
@@ -357,6 +363,8 @@ async fn click_modifiers_triple_click_and_horizontal_scroll_wire_encoding() {
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         Some(geom),
         |t, a, c| {
