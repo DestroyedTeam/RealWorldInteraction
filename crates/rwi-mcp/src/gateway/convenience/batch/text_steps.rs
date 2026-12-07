@@ -23,6 +23,7 @@ pub(super) fn hard_abort_code(code: &str) -> bool {
             | "lease_expired"
             | "session_mismatch"
             | "session_or_process_changed"
+            | "window_epoch_changed"
             | "target_blocked"
             | "desktop_locked"
             | "secure_event_input_active"
@@ -41,6 +42,7 @@ pub(super) struct TextStepOutcome {
     pub(super) ok: bool,
     pub(super) code: Option<String>,
     pub(super) status: Option<String>,
+    pub(super) maybe_mutated: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -56,7 +58,12 @@ pub(super) fn record(
     first_error_message: &mut Option<String>,
     steps: &mut Vec<Value>,
 ) -> bool {
-    let TextStepOutcome { ok, code, status } = outcome;
+    let TextStepOutcome {
+        ok,
+        code,
+        status,
+        maybe_mutated: _,
+    } = outcome;
     if ok {
         *completed_steps += 1;
     } else {
@@ -150,10 +157,11 @@ where
             ));
         };
         *latest_frame = Some(observed_frame.to_owned());
-        if frame.is_none() || refresh_after_mutation {
+        let needs_focused_element = element.is_none();
+        if frame.is_none() || refresh_after_mutation || needs_focused_element {
             frame = Some(observed_frame.to_owned());
         }
-        if element.is_none() {
+        if needs_focused_element {
             element = focused_element(&observed.data);
             if element.is_none() {
                 return failed(&DeviceResult::error(
@@ -221,10 +229,13 @@ where
         && result.data["dispatch"] == "returned"
         && result.data["dispatch_error"].is_null();
     let code = (!ok).then(|| error_code(&result));
+    let rejected_before_dispatch = result.data["dispatch"] == "rejected_before_dispatch"
+        && result.data["native_dispatch_entered"] == false;
     TextStepOutcome {
         ok,
         code,
         status: result.data["dispatch"].as_str().map(str::to_owned),
+        maybe_mutated: !rejected_before_dispatch,
     }
 }
 
@@ -233,6 +244,7 @@ fn failed(result: &DeviceResult) -> TextStepOutcome {
         ok: false,
         code: Some(error_code(result)),
         status: result.data["dispatch"].as_str().map(str::to_owned),
+        maybe_mutated: false,
     }
 }
 

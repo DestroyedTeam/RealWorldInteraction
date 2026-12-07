@@ -304,7 +304,7 @@ where
         }
         match reply.data.get("next_cursor") {
             None | Some(Value::Null) => {}
-            Some(Value::String(next)) if !next.is_empty() => {
+            Some(Value::String(next)) if !next.trim().is_empty() => {
                 if !visited_cursors.insert(next.clone()) {
                     return PollEval::Pending(
                         json!({"matching_windows": total_rows_seen, "pages_scanned": pages_scanned, "cursor_cycle_detected": true, "enumeration_complete": false}),

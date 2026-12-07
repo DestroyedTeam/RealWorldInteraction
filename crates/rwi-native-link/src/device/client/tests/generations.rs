@@ -130,7 +130,10 @@ async fn retiring_before_the_first_write_is_not_sent_or_automatically_retried() 
     client.shared.retire(&token);
     let request = request("retired", Call::Describe);
     let bytes = serde_json::to_vec(&request).unwrap();
-    let Err(error) = client.exchange(&mut connection, &request, &bytes).await else {
+    let Err(error) = client
+        .exchange(&mut connection, &request, &bytes, None)
+        .await
+    else {
         panic!("retired stream sent")
     };
     assert_eq!(error.error.to_string(), "device_pool_retired_not_sent");

@@ -140,3 +140,123 @@ fn dual_os_online_targets_fits_16kib_preserves_faults_and_colon_device_ids() {
             .contains("browser_policy_not_configured")
     );
 }
+
+#[test]
+fn faulty_service_process_status_is_preserved_while_healthy_duplicate_collapses() {
+    let raw = json!({
+        "devices": [
+            {
+                "device_id": "mac-faulty",
+                "state": {
+                    "platform": "macos",
+                    "runtime_status": {"status": "available", "permissions": {"accessibility": true}},
+                    "service_process_status": {
+                        "status": "degraded",
+                        "last_error": "launchd_helper_restarting",
+                        "detail": "d".repeat(600)
+                    },
+                    "recent_operations": [{"id": "op1", "blob": "r".repeat(16_500)}]
+                }
+            },
+            {
+                "device_id": "mac-healthy",
+                "state": {
+                    "platform": "macos",
+                    "runtime_status": {"status": "available", "permissions": {"accessibility": true}},
+                    "service_process_status": {"status": "available", "permissions": {"accessibility": true}}
+                }
+            }
+        ],
+        "targets": [
+            {
+                "target": "mac-faulty:inst:desktop",
+                "capabilities": {"adapter": "rust-macos-native"}
+            },
+            {
+                "target": "mac-healthy:inst:desktop",
+                "capabilities": {"adapter": "rust-macos-native"}
+            }
+        ]
+    });
+    let out = Presentation::default()
+        .project("computer.targets", DeviceResult::value(&raw))
+        .data;
+    assert_eq!(
+        out["devices"][0]["state"]["service_process_status"]["status"],
+        "degraded"
+    );
+    assert_eq!(
+        out["devices"][0]["state"]["service_process_status"]["last_error"],
+        "launchd_helper_restarting"
+    );
+    assert_eq!(
+        out["devices"][1]["state"]["service_process_status"]["details_pointer"],
+        "/devices/1/state/service_process_status"
+    );
+}
+
+#[test]
+fn borderline_targets_with_omitted_sections_and_locked_device_without_targets_stay_in_budget() {
+    let mut caps_list = Vec::new();
+    for i in 0..40 {
+        caps_list.push(json!({
+            "id": format!("computer.tool_{i}"),
+            "implemented": true,
+            "authorized": true,
+            "available": true,
+            "reason": null
+        }));
+    }
+    let raw = json!({
+        "devices": [
+            {
+                "device_id": "locked-mac",
+                "state": {
+                    "platform": "macos",
+                    "availability": "unavailable",
+                    "capabilities": caps_list,
+                    "executor_features": {"a": "x".repeat(2500)},
+                    "recent_operations": [{"id": "old", "blob": "y".repeat(3000)}]
+                }
+            },
+            {
+                "device_id": "online-mac",
+                "state": {
+                    "platform": "macos",
+                    "capabilities": caps_list,
+                    "runtime_status": {"permissions": {"accessibility": true}},
+                    "note_padding": "p".repeat(6200)
+                }
+            }
+        ],
+        "targets": [
+            {
+                "target": "online-mac:inst:desktop",
+                "capabilities": {
+                    "adapter": "rust-macos-native",
+                    "background_input": {"implemented": true, "blob": "z".repeat(400)},
+                    "extra_policy": {"blob": "q".repeat(4000)}
+                }
+            }
+        ]
+    });
+    let out = Presentation::default()
+        .project("computer.targets", DeviceResult::value(&raw))
+        .data;
+    let out_bytes = serde_json::to_vec(&out).unwrap().len();
+    assert!(
+        out_bytes <= COMPACT_BYTES,
+        "borderline payload + omitted_sections must trigger next pass and stay <= {COMPACT_BYTES} B, got {out_bytes}"
+    );
+    assert!(out["presentation"].get("over_budget").is_none());
+    // Locked device with no `targets[]` entry must also have been compacted.
+    assert!(
+        out["devices"][0]["state"]
+            .get("recent_operations")
+            .is_none()
+    );
+    assert_eq!(
+        out["devices"][0]["state"]["executor_features"]["details_pointer"],
+        "/devices/0/state/executor_features"
+    );
+}

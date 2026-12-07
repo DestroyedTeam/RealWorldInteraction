@@ -35,7 +35,27 @@ pub(super) enum ChromiumAxMode {
 
 fn is_excluded_name(text: &str) -> bool {
     let lower = text.trim().to_ascii_lowercase();
-    lower.contains("wechat") || lower.contains("weixin") || lower.contains("微信")
+    lower.contains("wechat")
+        || lower.contains("weixin")
+        || lower.contains("微信")
+        || lower.contains("wxwork")
+        || lower.contains("wework")
+        || lower.contains("企业微信")
+}
+
+/// Fail-closed classification requiring a known executable path so `AXTitle`
+/// can never bypass WeChat/WeWork exclusion when the binary belongs to WeChat
+/// or Enterprise WeChat, or when `proc_pidpath` cannot be verified.
+pub(super) fn classify_process_for_ax(
+    exec_path: Option<&Path>,
+    app_title: &str,
+) -> Option<ChromiumAxMode> {
+    let exec_path = exec_path?;
+    let path_str = exec_path.to_string_lossy();
+    if is_excluded_name(&path_str) || is_excluded_name(app_title) {
+        return None;
+    }
+    classify_chromium_electron_app(app_title).or_else(|| classify_executable_bundle_path(exec_path))
 }
 
 /// Inspect `<Bundle>.app/Contents/Frameworks` from an executable path without spawning subprocesses.
@@ -204,18 +224,15 @@ fn window_has_materialized_children(application: &Cf) -> bool {
 /// `kAXErrorSuccess (0)` and Chromium's `kAXErrorNotImplemented (-25208)`, verify via readback,
 /// and poll boundedly before marking verified.
 pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf) {
+    // Always verify the real executable path FIRST (fail-closed if unreadable)
+    // so a window/app title can never bypass the WeChat / WeWork exclusion.
+    let exec_path = process_executable_path(pid);
     let title = application
         .attr("AXTitle")
         .ok()
         .and_then(|v| v.string().ok())
         .unwrap_or_default();
-    if is_excluded_name(&title) {
-        return;
-    }
-    let mode = classify_chromium_electron_app(&title).or_else(|| {
-        process_executable_path(pid).and_then(|path| classify_executable_bundle_path(&path))
-    });
-    let Some(mode) = mode else {
+    let Some(mode) = classify_process_for_ax(exec_path.as_deref(), &title) else {
         return;
     };
     if !should_attempt_activation(pid, process) {
@@ -341,6 +358,10 @@ mod tests {
             "WeChat",
             "微信",
             "Weixin",
+            "WXWork",
+            "WeWork",
+            "WeWorkMac",
+            "企业微信",
         ] {
             assert_eq!(
                 classify_chromium_electron_app(excluded),
@@ -411,5 +432,47 @@ mod tests {
         assert_eq!(classify_executable_bundle_path(&native_exec), None);
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn classify_process_for_ax_is_fail_closed_and_checks_exec_path_before_title() {
+        // Missing executable path (proc_pidpath failed) MUST fail closed even for Chrome title.
+        assert_eq!(classify_process_for_ax(None, "Google Chrome"), None);
+        // Spoofed Chrome/Electron titles on WeChat or WeWork executables MUST be excluded.
+        assert_eq!(
+            classify_process_for_ax(
+                Some(Path::new("/Applications/WeChat.app/Contents/MacOS/WeChat")),
+                "Google Chrome"
+            ),
+            None
+        );
+        assert_eq!(
+            classify_process_for_ax(
+                Some(Path::new(
+                    "/Applications/企业微信.app/Contents/MacOS/WXWork"
+                )),
+                "Visual Studio Code"
+            ),
+            None
+        );
+        assert_eq!(
+            classify_process_for_ax(
+                Some(Path::new(
+                    "/Applications/WeWork.app/Contents/MacOS/WeWorkMac"
+                )),
+                "Electron"
+            ),
+            None
+        );
+        // Legitimate Chromium executable path + title classifies normally.
+        assert_eq!(
+            classify_process_for_ax(
+                Some(Path::new(
+                    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+                )),
+                "Google Chrome"
+            ),
+            Some(ChromiumAxMode::ChromiumBrowser)
+        );
     }
 }

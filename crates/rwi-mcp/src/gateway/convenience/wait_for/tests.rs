@@ -444,7 +444,7 @@ async fn window_wait_stops_immediately_on_repeating_cursor_cycle() {
 
 #[tokio::test]
 async fn window_wait_fails_closed_on_empty_or_non_string_next_cursor() {
-    for bad_cursor in [json!(""), json!(123), json!({"page": 2})] {
+    for bad_cursor in [json!(""), json!("   "), json!(123), json!({"page": 2})] {
         let bad_page = DeviceResult::value(json!({
             "catalog_id": "c-bad",
             "enumeration_complete": true,

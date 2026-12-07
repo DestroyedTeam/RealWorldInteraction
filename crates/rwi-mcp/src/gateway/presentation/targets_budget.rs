@@ -60,28 +60,97 @@ fn known_native_device_ids(data: &Value, win_devices: &[String]) -> Vec<String> 
         })
         .collect();
     let mut matched = Vec::new();
+    let mut devices_with_targets = Vec::new();
     for target in data
         .get("targets")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
     {
-        if !target_is_known_native(target, win_devices) {
-            continue;
-        }
         let Some(handle) = target.get("target").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(dev) = all_devs
+        let Some(dev) = all_devs
             .iter()
             .filter(|d| handle.starts_with(d.as_str()) && handle[d.len()..].starts_with(':'))
             .max_by_key(|d| d.len())
-            && !matched.contains(dev)
-        {
+        else {
+            continue;
+        };
+        if !devices_with_targets.contains(dev) {
+            devices_with_targets.push(dev.clone());
+        }
+        if target_is_known_native(target, win_devices) && !matched.contains(dev) {
             matched.push(dev.clone());
         }
     }
+    // Locked or unavailable native devices have no `targets[]` entries yet still
+    // carry full `devices[*].state`; compact them unless an unknown adapter is declared.
+    for dev_obj in data
+        .get("devices")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = dev_obj.get("device_id").and_then(Value::as_str) else {
+            continue;
+        };
+        if matched.iter().any(|m| m == id) || devices_with_targets.iter().any(|d| d == id) {
+            continue;
+        }
+        let Some(state) = dev_obj.get("state").and_then(Value::as_object) else {
+            continue;
+        };
+        let known_platform = matches!(
+            state.get("platform").and_then(Value::as_str),
+            Some("macos" | "windows")
+        );
+        let adapter_ok = matches!(
+            state.get("adapter").and_then(Value::as_str),
+            None | Some("rust-macos-native" | "rust-windows-native")
+        );
+        if known_platform && adapter_ok {
+            matched.push(id.to_owned());
+        }
+    }
     matched
+}
+
+fn service_process_status_collapsible(service: &Value, runtime: Option<&Value>) -> bool {
+    if runtime == Some(service) {
+        return true;
+    }
+    let Some(obj) = service.as_object() else {
+        return false;
+    };
+    let status_ok = obj
+        .get("status")
+        .and_then(Value::as_str)
+        .is_none_or(|s| s == "available");
+    let availability_ok = obj
+        .get("availability")
+        .and_then(Value::as_str)
+        .is_none_or(|s| s == "available");
+    let running_ok = obj
+        .get("running")
+        .and_then(Value::as_bool)
+        .is_none_or(|b| b);
+    let no_faults = [
+        "error",
+        "last_error",
+        "last_error_detail",
+        "reason",
+        "dispatch_error",
+    ]
+    .iter()
+    .all(|k| obj.get(*k).is_none_or(Value::is_null));
+    status_ok && availability_ok && running_ok && no_faults
+}
+
+fn sync_omitted(data: &mut Value, omitted: &[&'static str]) {
+    if let Some(pres) = data.get_mut("presentation").and_then(Value::as_object_mut) {
+        pres.insert("omitted_sections".into(), json!(omitted));
+    }
 }
 
 fn compact_section_object(entry: &Value, pointer: String) -> Value {
@@ -159,10 +228,10 @@ pub(super) fn compact_over_budget(
                 state.remove("recent_operations");
                 compacted = true;
             }
-            if state
-                .get("service_process_status")
-                .is_some_and(Value::is_object)
+            if let Some(service) = state.get("service_process_status")
+                && service.is_object()
                 && state.get("runtime_status").is_some_and(Value::is_object)
+                && service_process_status_collapsible(service, state.get("runtime_status"))
             {
                 state.insert(
                     "service_process_status".into(),
@@ -288,6 +357,7 @@ pub(super) fn compact_over_budget(
     }
     if compacted {
         omitted.push("/targets/*/capabilities & /devices/*/state secondary sub-details (raw in computer.result)");
+        sync_omitted(data, omitted);
     }
     if json_bytes(data) > budget {
         let mut compacted_caps = false;
@@ -357,6 +427,7 @@ pub(super) fn compact_over_budget(
             omitted.push(
                 "/devices/*/state/{capabilities,executor_features} uniform rows summarized (raw in computer.result)",
             );
+            sync_omitted(data, omitted);
         }
     }
     if json_bytes(data) > budget {
@@ -405,6 +476,7 @@ pub(super) fn compact_over_budget(
         if trimmed_extra {
             omitted
                 .push("/targets/*/capabilities secondary policy detail (raw in computer.result)");
+            sync_omitted(data, omitted);
         }
     }
 }
