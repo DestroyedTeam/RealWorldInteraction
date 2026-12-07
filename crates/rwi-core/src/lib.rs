@@ -8,6 +8,10 @@ mod click_delivery_options;
 pub use click_delivery_options::{
     ClickDeliveryOptions, ClickEventSource, ClickMouseSubtype, ExperimentalClickPhase,
 };
+mod click_options;
+pub use click_options::{ClickGestureOptions, KeyModifier, parse_click_value};
+mod scroll_options;
+pub use scroll_options::ScrollDelta;
 mod key_preparation;
 pub use key_preparation::{KeyChordPayload, KeyPreparation};
 mod checked_action;
@@ -235,7 +239,7 @@ pub enum Intent {
 impl Intent {
     pub fn validate(&self, value: Option<&str>) -> Result<()> {
         if matches!(self, Self::Click) {
-            ClickDeliveryOptions::from_click_value(value)?;
+            parse_click_value(value)?;
         }
         if matches!(self, Self::DoubleClick | Self::ContextMenu) && value.is_some() {
             return Err(fault(

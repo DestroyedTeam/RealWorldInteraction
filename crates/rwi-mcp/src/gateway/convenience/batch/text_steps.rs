@@ -242,6 +242,7 @@ where
     let rejected_before_dispatch = (receipt["dispatch"] == "rejected_before_dispatch"
         || (result.is_error && result.data["dispatch"] == "rejected_before_dispatch")
         || (result.is_error && result.data["native_dispatch_entered"] == false))
+        && receipt["dispatch"] != "returned"
         && receipt.get("native_dispatch_entered") != Some(&json!(true))
         && result.data.get("native_dispatch_entered") != Some(&json!(true));
     TextStepOutcome {

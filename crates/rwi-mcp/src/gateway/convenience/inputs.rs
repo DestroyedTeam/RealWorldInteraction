@@ -183,15 +183,20 @@ where
     F: FnMut(&'static str, Value, bool) -> Fut,
     Fut: Future<Output = DeviceResult>,
 {
-    if !device::valid_id(&args.request_id)
-        || args.delta_y == 0
-        || args.delta_y.unsigned_abs() > 2000
-    {
+    if !device::valid_id(&args.request_id) {
         return invalid(
-            "Use a stable request_id and nonzero bounded native delta_y; platform limits still apply.",
+            "Use a stable request_id and nonzero bounded native delta_x/delta_y; platform limits still apply.",
         );
     }
-    let value = args.delta_y.to_string();
+    let delta = match rwi_core::ScrollDelta::new(args.delta_x, args.delta_y, 2000) {
+        Ok(delta) => delta,
+        Err(_) => {
+            return invalid(
+                "Use a stable request_id and nonzero bounded native delta_x/delta_y (+/-2000); platform limits still apply.",
+            );
+        }
+    };
+    let value = delta.encode_wire();
     let (tool, action) = match args.at {
         ScrollTarget::Element { frame, element } => {
             if frame.is_empty() || element.is_empty() {

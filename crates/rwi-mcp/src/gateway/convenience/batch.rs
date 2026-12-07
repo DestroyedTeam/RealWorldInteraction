@@ -260,17 +260,36 @@ where
 
         let mut extra_waypoints: Option<usize> = None;
         let act_payload = match action {
-            BatchAction::Click { click_count, .. } => {
-                let intent = if *click_count == 2 {
+            BatchAction::Click {
+                click_count,
+                modifiers,
+                ..
+            } => {
+                let intent = if *click_count == 2 && modifiers.is_empty() {
                     "double_click"
                 } else {
                     "click"
                 };
-                Ok(json!({"reference":reference,"intent":intent}))
+                let mut act = json!({"reference":reference,"intent":intent});
+                if let Some(val) =
+                    rwi_core::ClickGestureOptions::new(*click_count, modifiers.clone())
+                        .and_then(|opts| opts.to_click_value())
+                        .expect("validated click gesture")
+                {
+                    act["value"] = json!(val);
+                }
+                Ok(act)
             }
             BatchAction::Hover { .. } => Ok(json!({"reference":reference,"intent":"move_pointer"})),
-            BatchAction::Scroll { delta_y, .. } => {
-                Ok(json!({"reference":reference,"intent":"scroll","value":delta_y.to_string()}))
+            BatchAction::Scroll {
+                delta_x, delta_y, ..
+            } => {
+                let value = rwi_core::ScrollDelta {
+                    delta_x: *delta_x,
+                    delta_y: *delta_y,
+                }
+                .encode_wire();
+                Ok(json!({"reference":reference,"intent":"scroll","value":value}))
             }
             BatchAction::Drag {
                 from,
@@ -558,6 +577,8 @@ where
     }
 }
 
+#[cfg(test)]
+mod focus_tests;
 #[cfg(test)]
 mod mixed_tests;
 #[cfg(test)]

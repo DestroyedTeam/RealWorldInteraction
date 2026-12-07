@@ -1,6 +1,7 @@
 //! Bounded macOS AX tree traversal with transparent web-wrapper logical-depth
-//! skipping, parent `children_truncated` signaling, and scoped `root_element`
-//! subtree drill-down.
+//! skipping, parent `children_truncated` signaling, `AXVisibleRows` virtual
+//! table/outline pruning, and scoped `root_element` subtree drill-down.
+mod table_rows;
 use super::*;
 
 /// Hard raw nesting ceiling for transparent anonymous web wrappers so pathological
@@ -80,18 +81,31 @@ pub(super) fn ax_tree(
     let mut pending: VecDeque<(Cf, usize, usize, Option<usize>)> = VecDeque::new();
     let mut coverage = coverage::Coverage::default();
     let mut focus_budget = focus_availability::Budget::default();
-    match root.children() {
-        Ok(children) => {
-            let capacity = AX_TREE_MAX_QUEUE.saturating_sub(pending.len());
-            coverage.dropped_queue_nodes += children.len().saturating_sub(capacity);
-            pending.extend(
-                children
-                    .into_iter()
-                    .take(capacity)
-                    .map(|child| (child, 1, 1, None)),
-            );
+    let root_role = root.attr("AXRole").ok().and_then(|v| v.string().ok());
+    if let Some(tbl) = table_rows::read_table_or_outline_children(root, root_role.as_deref()) {
+        coverage.offscreen_rows_omitted += tbl.offscreen_rows_omitted;
+        let capacity = AX_TREE_MAX_QUEUE.saturating_sub(pending.len());
+        coverage.dropped_queue_nodes += tbl.children.len().saturating_sub(capacity);
+        pending.extend(
+            tbl.children
+                .into_iter()
+                .take(capacity)
+                .map(|child| (child, 1, 1, None)),
+        );
+    } else {
+        match root.children() {
+            Ok(children) => {
+                let capacity = AX_TREE_MAX_QUEUE.saturating_sub(pending.len());
+                coverage.dropped_queue_nodes += children.len().saturating_sub(capacity);
+                pending.extend(
+                    children
+                        .into_iter()
+                        .take(capacity)
+                        .map(|child| (child, 1, 1, None)),
+                );
+            }
+            Err(_) => coverage.child_reads_failed += 1,
         }
-        Err(_) => coverage.child_reads_failed += 1,
     }
     let mut out: Vec<AxElement> = Vec::new();
     while !pending.is_empty() {
@@ -185,7 +199,20 @@ pub(super) fn ax_tree(
             }
             continue;
         }
-        match node.children() {
+        let node_role = my_out_idx.and_then(|idx| out[idx].element.role.as_deref());
+        let child_batch =
+            if let Some(tbl) = table_rows::read_table_or_outline_children(&node, node_role) {
+                coverage.offscreen_rows_omitted += tbl.offscreen_rows_omitted;
+                if tbl.offscreen_rows_omitted > 0
+                    && let Some(idx) = my_out_idx
+                {
+                    out[idx].element.children_truncated = true;
+                }
+                Ok(tbl.children)
+            } else {
+                node.children()
+            };
+        match child_batch {
             Ok(children) => {
                 let capacity = AX_TREE_MAX_QUEUE.saturating_sub(pending.len());
                 let dropped = children.len().saturating_sub(capacity);

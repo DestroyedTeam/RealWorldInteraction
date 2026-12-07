@@ -10,12 +10,12 @@ pub(super) fn validate_click_delivery(a: &ClickArgs) -> Result<&'static str, Dev
             ..
         }
     );
-    if a.delivery.is_some() && (action || a.click_count != 1) {
+    if a.delivery.is_some() && (action || a.click_count != 1 || !a.modifiers.is_empty()) {
         return Err(invalid(
-            "Explicit delivery requires click_count=1 and no native action.",
+            "Explicit delivery requires click_count=1, no modifiers, and no native action.",
         ));
     }
-    click_intent(a.click_count, action)
+    click_intent(a.click_count, action, !a.modifiers.is_empty())
 }
 
 fn click_capability(
@@ -137,6 +137,13 @@ where
         match serde_json::to_string(delivery) {
             Ok(value) => Some(value),
             Err(_) => return invalid("Cannot encode explicit click delivery."),
+        }
+    } else if a.click_count == 3 || !a.modifiers.is_empty() {
+        match rwi_core::ClickGestureOptions::new(a.click_count, a.modifiers.clone())
+            .and_then(|opts| opts.to_click_value())
+        {
+            Ok(encoded) => encoded,
+            Err(error) => return DeviceResult::error(&error.code, &error.next_step),
         }
     } else {
         None

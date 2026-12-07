@@ -240,6 +240,18 @@ impl Gateway {
                 {
                     return invalid("root_element must be nonempty and at most 512 bytes.");
                 }
+                if a.diff_from
+                    .as_ref()
+                    .is_some_and(|r| r.trim().is_empty() || r.len() > 128)
+                {
+                    return invalid("diff_from must be nonempty and at most 128 bytes.");
+                }
+                let prev_for_diff = a.diff_from.as_deref().and_then(|base| {
+                    self.presentation
+                        .lock()
+                        .ok()
+                        .and_then(|mut c| c.observation_for_diff(base))
+                });
                 let mut observe_args = json!({"target":a.target,"inline_image":false});
                 if let Some(root) = a.root_element.as_ref() {
                     observe_args["root_element"] = json!(root);
@@ -268,7 +280,7 @@ impl Gateway {
                     .presentation
                     .lock()
                     .ok()
-                    .and_then(|mut c| c.retain("computer.observe", d.clone()));
+                    .and_then(|mut c| c.retain_observation(d.clone(), &a.target));
                 let image = if d["artifact_id"].is_null()
                     && d["scene"]["image_size"] == json!([0, 0])
                 {
@@ -311,6 +323,16 @@ impl Gateway {
                 }
                 if let Some(root) = a.root_element.as_ref() {
                     result.data["root_element"] = json!(root);
+                }
+                if let Some(base_ref) = a.diff_from.as_deref() {
+                    apply_snapshot_diff(
+                        &mut result.data,
+                        base_ref,
+                        prev_for_diff.as_ref(),
+                        &a.target,
+                        d,
+                        a.limit,
+                    );
                 }
                 result
             }

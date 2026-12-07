@@ -1,0 +1,176 @@
+//! Adapter-local bounded retention cache for raw observations and delivered views.
+//! Entries expire strictly after `TTL` without read-side lifetime renewal.
+use super::*;
+
+pub(super) struct Entry {
+    pub(super) id: String,
+    pub(super) expires_at: Instant,
+    pub(super) tool: String,
+    pub(super) target: Option<String>,
+    pub(super) data: Value,
+    pub(super) bytes: usize,
+    pub(super) sha: String,
+}
+
+pub(super) struct ViewEntry {
+    pub(super) expires_at: Instant,
+    pub(super) target: String,
+    pub(super) view_id: String,
+    pub(super) geometry: ViewGeometry,
+}
+
+impl Presentation {
+    /// Retain nested-call metadata without projecting or treating it as native
+    /// execution history. Same explicit adapter-local lifetime as observations.
+    pub fn retain(&mut self, tool: &str, data: Value) -> Option<String> {
+        self.retain_with_target(tool, data, None)
+    }
+
+    /// Retain a raw `computer.observe` payload tagged with its owning target handle
+    /// (stored outside `data` so `computer.result` bytes and `metadata_sha256` stay untouched).
+    pub(in crate::gateway) fn retain_observation(
+        &mut self,
+        data: Value,
+        target: &str,
+    ) -> Option<String> {
+        self.retain_with_target("computer.observe", data, Some(target.to_owned()))
+    }
+
+    fn retain_with_target(
+        &mut self,
+        tool: &str,
+        data: Value,
+        target: Option<String>,
+    ) -> Option<String> {
+        let (size, sha) = metadata_fingerprint(&data)?;
+        self.make_room(size);
+        // This is an adapter-local lookup token, not a native execution ID.
+        // Keep all UUID entropy while dropping separators from the MCP surface.
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        self.entries.push_back(Entry {
+            id: id.clone(),
+            expires_at: Instant::now() + TTL,
+            tool: tool.into(),
+            target,
+            data,
+            bytes: size,
+            sha,
+        });
+        Some(id)
+    }
+
+    pub(super) fn prune(&mut self) {
+        let now = Instant::now();
+        self.entries.retain(|e| now < e.expires_at);
+        self.views.retain(|v| now < v.expires_at);
+    }
+
+    /// Remember the read-only affine mapping of a delivered view_id for
+    /// multi-waypoint drag/batch geometry checks. Never grants input authority.
+    pub(in crate::gateway) fn remember_view(
+        &mut self,
+        target: &str,
+        view_id: &str,
+        mapping: &Value,
+    ) {
+        self.prune();
+        let Some(geometry) = ViewGeometry::from_mapping(mapping) else {
+            return;
+        };
+        self.views
+            .retain(|v| !(v.target == target && v.view_id == view_id));
+        while self.views.len() >= CACHE_ENTRIES {
+            self.views.pop_front();
+        }
+        self.views.push_back(ViewEntry {
+            expires_at: Instant::now() + TTL,
+            target: target.to_owned(),
+            view_id: view_id.to_owned(),
+            geometry,
+        });
+    }
+
+    pub(in crate::gateway) fn view_geometry(
+        &mut self,
+        target: &str,
+        view_id: &str,
+    ) -> Option<ViewGeometry> {
+        self.prune();
+        self.views
+            .iter()
+            .rev()
+            .find(|v| v.target == target && v.view_id == view_id)
+            .map(|v| v.geometry.clone())
+    }
+
+    pub(super) fn make_room(&mut self, incoming_bytes: usize) {
+        debug_assert!(incoming_bytes <= CACHE_BYTES);
+        self.prune();
+        while self.entries.len() >= CACHE_ENTRIES
+            || self.entries.iter().map(|e| e.bytes).sum::<usize>() + incoming_bytes > CACHE_BYTES
+        {
+            self.entries.pop_front();
+        }
+    }
+
+    /// Borrow the retained original rows without capture, RPC or lifetime renewal.
+    #[cfg(test)]
+    pub(in crate::gateway) fn observation_rows(
+        &mut self,
+        reference: &str,
+        frame: &str,
+    ) -> Result<&[Value], DeviceResult> {
+        self.observation_data(reference, frame)?["scene"]["elements"]
+            .as_array()
+            .map(Vec::as_slice)
+            .ok_or_else(|| {
+                error(
+                    "observation_shape_unknown",
+                    "Retained data has no native element array.",
+                )
+            })
+    }
+
+    /// Same original observation/ref/frame/TTL, with no projection or renewal.
+    pub(in crate::gateway) fn observation_data(
+        &mut self,
+        reference: &str,
+        frame: &str,
+    ) -> Result<&Value, DeviceResult> {
+        self.prune();
+        let entry = self.entries.iter().find(|e| e.id == reference).ok_or_else(|| {
+            error(
+                "observation_expired",
+                "Retained observation is unavailable; obtain a new snapshot, never replay input.",
+            )
+        })?;
+        if entry.tool != "computer.observe" || entry.data["frame"] != frame {
+            return Err(error(
+                "observation_frame_mismatch",
+                "Use observation_ref and frame from the same snapshot.",
+            ));
+        }
+        if !entry.data["scene"]["elements"].is_array() {
+            return Err(error(
+                "observation_shape_unknown",
+                "Retained data has no native element array.",
+            ));
+        }
+        Ok(&entry.data)
+    }
+
+    /// Non-renewing lookup of a prior `computer.observe` entry for `SnapshotArgs.diff_from`.
+    /// Returns `None` on expiry, eviction, or non-observation handle so the caller
+    /// falls back cleanly to a full snapshot rather than failing.
+    pub(in crate::gateway) fn observation_for_diff(
+        &mut self,
+        reference: &str,
+    ) -> Option<(Value, Option<String>)> {
+        self.prune();
+        let entry = self
+            .entries
+            .iter()
+            .find(|e| e.id == reference && e.tool == "computer.observe")?;
+        Some((entry.data.clone(), entry.target.clone()))
+    }
+}

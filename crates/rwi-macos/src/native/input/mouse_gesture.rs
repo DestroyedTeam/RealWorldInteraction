@@ -61,6 +61,7 @@ impl MouseGesture {
         click_count: i64,
         pressure: f64,
         delta: [i64; 2],
+        flags: CGEventFlags,
     ) -> Result<CGEvent> {
         let event = CGEvent::new_mouse_event(
             self.source.clone(),
@@ -76,7 +77,7 @@ impl MouseGesture {
         })?;
         // Constructor defaults were probed independently: delta and eventNumber
         // are zero; up clickCount is zero. Do not infer a sequence from them.
-        event.set_flags(CGEventFlags::empty());
+        event.set_flags(flags);
         event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, self.button as i64);
         event.set_integer_value_field(EventField::MOUSE_EVENT_NUMBER, self.event_number);
         event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, click_count);
@@ -105,16 +106,38 @@ impl MouseGesture {
         &self.source
     }
     pub(super) fn tracking_event(&self) -> Result<CGEvent> {
-        self.event(CGEventType::MouseMoved, self.last_point, 0, 0.0, [0; 2])
+        self.event(
+            CGEventType::MouseMoved,
+            self.last_point,
+            0,
+            0.0,
+            [0; 2],
+            CGEventFlags::empty(),
+        )
     }
     pub(super) fn down_event(&self) -> Result<CGEvent> {
-        self.event(self.button_types().0, self.last_point, 1, 1.0, [0; 2])
+        self.event(
+            self.button_types().0,
+            self.last_point,
+            1,
+            1.0,
+            [0; 2],
+            CGEventFlags::empty(),
+        )
     }
+    #[cfg(test)]
     pub(super) fn click_pair(&mut self, click_count: i64) -> Result<(CGEvent, CGEvent)> {
-        if !(1..=2).contains(&click_count) {
+        self.click_pair_with_flags(click_count, CGEventFlags::empty())
+    }
+    pub(super) fn click_pair_with_flags(
+        &mut self,
+        click_count: i64,
+        flags: CGEventFlags,
+    ) -> Result<(CGEvent, CGEvent)> {
+        if !(1..=3).contains(&click_count) {
             return Err(fault(
                 "invalid_mouse_click_count",
-                "Only a bounded click/double-click pair is supported.",
+                "Only bounded 1..=3 click pairs are supported.",
             ));
         }
         if self.click_pair_built {
@@ -124,8 +147,8 @@ impl MouseGesture {
         let (down, _, up) = self.button_types();
         // Allocate the release before the guarded down/up pair, as before.
         Ok((
-            self.event(down, self.last_point, click_count, 1.0, [0; 2])?,
-            self.event(up, self.last_point, click_count, 0.0, [0; 2])?,
+            self.event(down, self.last_point, click_count, 1.0, [0; 2], flags)?,
+            self.event(up, self.last_point, click_count, 0.0, [0; 2], flags)?,
         ))
     }
     pub(super) fn motion_event(&self, point: [f64; 2]) -> Result<(CGEvent, Motion)> {
@@ -150,7 +173,14 @@ impl MouseGesture {
             delta[axis] = relative.round() as i64;
             remainder[axis] = relative - delta[axis] as f64;
         }
-        let event = self.event(self.button_types().1, point, 1, 1.0, delta)?;
+        let event = self.event(
+            self.button_types().1,
+            point,
+            1,
+            1.0,
+            delta,
+            CGEventFlags::empty(),
+        )?;
         Ok((event, Motion { point, remainder }))
     }
     pub(super) fn commit_motion(&mut self, motion: Motion) {
@@ -164,8 +194,28 @@ impl MouseGesture {
     }
     pub(super) fn release_event(&self) -> Result<CGEvent> {
         // Release-only: no source replacement, cancellation gate, move or down.
-        self.event(self.button_types().2, self.last_point, 1, 0.0, [0; 2])
+        self.event(
+            self.button_types().2,
+            self.last_point,
+            1,
+            0.0,
+            [0; 2],
+            CGEventFlags::empty(),
+        )
     }
+}
+
+pub(super) fn modifier_flags(modifiers: &[rwi_core::KeyModifier]) -> CGEventFlags {
+    let mut flags = CGEventFlags::empty();
+    for m in modifiers {
+        flags |= match m {
+            rwi_core::KeyModifier::Command => CGEventFlags::CGEventFlagCommand,
+            rwi_core::KeyModifier::Control => CGEventFlags::CGEventFlagControl,
+            rwi_core::KeyModifier::Alt => CGEventFlags::CGEventFlagAlternate,
+            rwi_core::KeyModifier::Shift => CGEventFlags::CGEventFlagShift,
+        };
+    }
+    flags
 }
 
 #[cfg(test)]

@@ -511,3 +511,56 @@ fn default_and_capability_flag_keys_do_not_block_budget_compaction() {
     assert!(caps.get("live").is_none());
     assert!(caps.get("visual_only_snapshot").is_none());
 }
+
+#[test]
+fn falsy_healthy_error_keys_compact_while_mid_key_error_tokens_are_preserved() {
+    let raw = json!({
+        "devices": [
+            {
+                "device_id": "mac-host",
+                "state": {
+                    "platform": "macos",
+                    "runtime_status": {"status": "available", "filler": "s".repeat(14_000)},
+                    "executor_features": {
+                        "is_error": false,
+                        "error_count": 0,
+                        "errors": [],
+                        "last_error": "",
+                        "padding": "e".repeat(6_000)
+                    }
+                }
+            }
+        ],
+        "targets": [
+            {
+                "target": "mac-host:inst:desktop",
+                "capabilities": {
+                    "adapter": "rust-macos-native",
+                    "input_dispatch": {
+                        "implemented": true,
+                        "validation_error_code": "bad_state",
+                        "note": "d".repeat(3_000)
+                    },
+                    "pointer_move": {
+                        "implemented": true,
+                        "is_error": false,
+                        "extra": "p".repeat(3_000)
+                    }
+                }
+            }
+        ]
+    });
+    let out = Presentation::default()
+        .project("computer.targets", DeviceResult::value(&raw))
+        .data;
+    assert!(out["presentation"].get("over_budget").is_none());
+    assert!(
+        out["devices"][0]["state"]["executor_features"]
+            .get("details_pointer")
+            .is_some(),
+        "healthy falsy error fields must not block compaction"
+    );
+    let caps = &out["targets"][0]["capabilities"];
+    assert!(caps.get("pointer_move").is_none());
+    assert_eq!(caps["input_dispatch"]["validation_error_code"], "bad_state");
+}

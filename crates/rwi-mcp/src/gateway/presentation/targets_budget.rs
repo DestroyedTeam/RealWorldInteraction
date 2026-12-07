@@ -40,42 +40,39 @@ fn has_unknown_adapter(v: &Value) -> bool {
 }
 
 fn is_fault_key(k: &str) -> bool {
+    if k == "ax_error_preserved" {
+        return false;
+    }
     matches!(
         k,
-        "error"
-            | "last_error"
-            | "last_error_detail"
-            | "reason"
-            | "code"
-            | "dispatch_error"
-            | "reconnect_failure"
-            | "original_failure"
-            | "fault"
-    ) || k.ends_with("_error")
-        || k.ends_with("_errors")
-        || k.ends_with("_error_detail")
-        || k.starts_with("error_")
-        || k.ends_with("_fault")
-        || k.ends_with("_faults")
-        || k.starts_with("fault_")
+        "reason" | "code" | "reconnect_failure" | "original_failure"
+    ) || k
+        .split('_')
+        .any(|tok| matches!(tok, "error" | "errors" | "fault" | "faults"))
+}
+
+fn is_truthy_fault_value(val: &Value) -> bool {
+    match val {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => {
+            n.as_i64() != Some(0) && n.as_u64() != Some(0) && n.as_f64() != Some(0.0)
+        }
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(_) => true,
+    }
+}
+
+fn is_active_fault_entry(k: &str, val: &Value) -> bool {
+    (is_fault_key(k) && is_truthy_fault_value(val))
+        || (k == "outcome" && val.as_str() == Some("failed"))
+        || has_fault_field(val)
 }
 
 fn has_fault_field(v: &Value) -> bool {
     match v {
-        Value::Object(map) => {
-            for (k, val) in map {
-                if !val.is_null() && is_fault_key(k) {
-                    return true;
-                }
-                if k == "outcome" && val.as_str() == Some("failed") {
-                    return true;
-                }
-                if has_fault_field(val) {
-                    return true;
-                }
-            }
-            false
-        }
+        Value::Object(map) => map.iter().any(|(k, val)| is_active_fault_entry(k, val)),
         Value::Array(arr) => arr.iter().any(has_fault_field),
         _ => false,
     }
@@ -230,7 +227,7 @@ fn compact_section_object(entry: &Value, pointer: String) -> Value {
                 k.as_str(),
                 "implemented" | "available" | "authorized" | "enabled" | "visible"
             );
-            let keep_fault = (!v.is_null() && is_fault_key(k)) || has_fault_field(v);
+            let keep_fault = is_active_fault_entry(k, v);
             if (keep_bool && !v.is_null()) || keep_fault {
                 compact.insert(k.clone(), v.clone());
             }
@@ -242,9 +239,7 @@ fn compact_section_object(entry: &Value, pointer: String) -> Value {
 
 fn collapse_idle_pointer_feedback(pf: &mut Map<String, Value>, pointer: String) -> bool {
     if pf.get("visible").and_then(Value::as_bool) == Some(false)
-        && !pf
-            .iter()
-            .any(|(k, v)| (!v.is_null() && is_fault_key(k)) || has_fault_field(v))
+        && !pf.iter().any(|(k, v)| is_active_fault_entry(k, v))
     {
         let mut next = Map::new();
         for keep in ["implemented", "installed", "created", "visible"] {
@@ -464,10 +459,8 @@ pub(super) fn compact_over_budget(
                         let reason_val = item.get("reason");
                         let reason_absent = reason_val.is_none_or(Value::is_null);
                         let extra_fault = item.as_object().is_some_and(|obj| {
-                            obj.iter().any(|(k, v)| {
-                                k != "reason"
-                                    && ((!v.is_null() && is_fault_key(k)) || has_fault_field(v))
-                            })
+                            obj.iter()
+                                .any(|(k, v)| k != "reason" && is_active_fault_entry(k, v))
                         });
                         if impl_ok
                             && auth_ok
@@ -540,8 +533,7 @@ pub(super) fn compact_over_budget(
                             | "window_selected"
                             | "unsupported"
                             | "foreground_diagnostics"
-                    ) || is_fault_key(k)
-                        || has_fault_field(v)
+                    ) || is_active_fault_entry(k, v)
                 });
                 if caps.len() != before {
                     caps.insert(

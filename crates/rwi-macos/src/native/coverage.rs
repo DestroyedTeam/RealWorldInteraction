@@ -11,6 +11,7 @@ pub(super) struct Coverage {
     pub node_budget_reached: bool,
     pub time_budget_reached: bool,
     pub skipped_transparent_wrappers: usize,
+    pub offscreen_rows_omitted: usize,
 }
 
 impl Coverage {
@@ -23,6 +24,7 @@ impl Coverage {
             (self.time_budget_reached, "time_budget"),
             (self.child_reads_failed > 0, "children_read_unavailable"),
             (self.descriptions_failed > 0, "element_read_unavailable"),
+            (self.offscreen_rows_omitted > 0, "offscreen_rows_omitted"),
             (remaining > 0, "pending_nodes"),
         ] {
             if present {
@@ -34,6 +36,7 @@ impl Coverage {
             "complete":reasons.is_empty(), "reasons":reasons,
             "visited_nodes":self.visited, "described_nodes":self.described,
             "skipped_transparent_wrappers":self.skipped_transparent_wrappers,
+            "offscreen_rows_omitted":self.offscreen_rows_omitted,
             "maximum_depth_seen":self.maximum_depth_seen,
             "unexpanded_depth_nodes":self.unexpanded_depth_nodes,
             "dropped_queue_nodes":self.dropped_queue_nodes, "pending_nodes":remaining,
@@ -78,6 +81,10 @@ mod tests {
             },
             Coverage {
                 descriptions_failed: 1,
+                ..Coverage::default()
+            },
+            Coverage {
+                offscreen_rows_omitted: 488,
                 ..Coverage::default()
             },
         ] {
