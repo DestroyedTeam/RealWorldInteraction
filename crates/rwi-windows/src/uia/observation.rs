@@ -89,6 +89,9 @@ impl<'a> Reader<'a> {
             details: vec![],
         }
     }
+    pub(super) fn set_focus(&mut self, runtime: Vec<i32>) {
+        self.projection.set_focus(runtime);
+    }
     pub(super) fn append(
         &mut self,
         e: &IUIAutomationElement,

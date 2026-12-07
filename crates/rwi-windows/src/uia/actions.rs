@@ -15,12 +15,10 @@ use crate::{
     input::Counters,
     uia_semantics::{
         UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL_INTO_VIEW,
-        UIA_ACTION_SELECT, UIA_ACTION_TOGGLE, UIA_TREE_MAX_DEPTH, UIA_TREE_MAX_DURATION_MS,
-        UIA_TREE_MAX_NODES,
+        UIA_ACTION_SELECT, UIA_ACTION_TOGGLE, UIA_TREE_MAX_DURATION_MS, UIA_TREE_RAW_MAX_DEPTH,
     },
 };
 use rwi_core::Resolved;
-use std::collections::VecDeque;
 
 pub(super) fn element_id(w: HWND, pid: u32, epoch: &str, runtime: &[i32]) -> String {
     digest(format!("{}:{pid}:{epoch}:{runtime:?}", window_id(w)).as_bytes())
@@ -35,49 +33,18 @@ fn find_by_bfs(
     wanted: &str,
     start: Instant,
 ) -> Result<IUIAutomationElement> {
-    let mut queue = VecDeque::new();
-    queue.push_back((root.clone(), 0usize));
-    let mut visited = 0usize;
-    let budget = Duration::from_millis(UIA_TREE_MAX_DURATION_MS);
-    while let Some((e, depth)) = queue.pop_front() {
-        checkpoint("uia_exact_bfs")?;
-        visited += 1;
-        if visited > UIA_TREE_MAX_NODES || start.elapsed() > budget {
-            return Err(fault(
-                "uia_target_not_found_in_budget",
-                "Exact UIA element was not reached within the bounded traversal; reobserve.",
-            ));
-        }
-        if let Ok(rid) = runtime_id(&e)
-            && element_id(w, pid, epoch, &rid) == wanted
-        {
-            return Ok(e);
-        }
-        if depth < UIA_TREE_MAX_DEPTH
-            && let Ok(Some(mut next)) = client.related(&e, 0)
-        {
-            queue.push_back((next.clone(), depth + 1));
-            let mut siblings = 1usize;
-            while siblings < 256 && queue.len() + visited < UIA_TREE_MAX_NODES + 64 {
-                checkpoint("uia_exact_bfs_sibling")?;
-                if start.elapsed() > budget {
-                    break;
-                }
-                match client.related(&next, 1) {
-                    Ok(Some(s)) => {
-                        queue.push_back((s.clone(), depth + 1));
-                        next = s;
-                        siblings += 1;
-                    }
-                    _ => break,
-                }
+    walk_ext::resolve_element_under_root(client, root, w, pid, epoch, wanted, start).map_err(
+        |error| {
+            if crate::uia_walk::is_abort_fault(&error) {
+                error
+            } else {
+                fault(
+                    "uia_target_changed",
+                    "Exact UIA runtime ID no longer exists under the bound window; reobserve.",
+                )
             }
-        }
-    }
-    Err(fault(
-        "uia_target_changed",
-        "Exact UIA runtime ID no longer exists under the bound window; reobserve.",
-    ))
+        },
+    )
 }
 
 /// Locate one exact UIA element under `root`, working on both foreground and
@@ -117,7 +84,7 @@ pub(super) fn locate_exact_element(
             )
         }
     {
-        for _ in 0..UIA_TREE_MAX_DEPTH {
+        for _ in 0..=UIA_TREE_RAW_MAX_DEPTH {
             checkpoint("uia_point_hint_ancestry")?;
             if start.elapsed() > Duration::from_millis(UIA_TREE_MAX_DURATION_MS) {
                 break;

@@ -34,14 +34,22 @@ pub fn is_chromium_uia_window_class(class_name: &str) -> bool {
     )
 }
 
-pub fn is_excluded_wechat_process(exe_name: &str) -> bool {
-    let name = exe_name.trim().to_lowercase();
-    matches!(
-        name.as_str(),
-        "wechat" | "weixin" | "wxwork" | "微信" | "企业微信"
-    ) || name
-        .strip_suffix(".exe")
-        .is_some_and(|base| matches!(base, "wechat" | "weixin" | "wxwork" | "微信" | "企业微信"))
+pub fn is_excluded_wechat_process(exe_name_or_path: &str) -> bool {
+    let lower = exe_name_or_path.trim().to_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    const EXCLUDED_TOKENS: [&str; 8] = [
+        "wechat",
+        "weixin",
+        "wxwork",
+        "wework",
+        "wecom",
+        "微信",
+        "企业微信",
+        "企業微信",
+    ];
+    EXCLUDED_TOKENS.iter().any(|token| lower.contains(token))
 }
 
 pub fn is_transparent_web_wrapper(
@@ -282,10 +290,30 @@ mod tests {
             assert!(is_chromium_uia_window_class(class));
         }
         assert!(!is_chromium_uia_window_class("Chrome_WidgetWin_2"));
-        for process in ["WeChat.exe", "Weixin.exe", "企业微信", "WXWork.exe"] {
+        for process in [
+            "WeChat.exe",
+            "WeChatAppEx.exe",
+            "Weixin.exe",
+            "WXWork.exe",
+            "WXWorkWeb.exe",
+            "WeWork.exe",
+            "WeCom.exe",
+            "微信",
+            "微信.exe",
+            "企业微信",
+            "企业微信.exe",
+            "企業微信",
+            "企業微信.exe",
+            r"C:\Program Files\Tencent\WeCom\WeCom.exe",
+            r"C:\Program Files (x86)\Tencent\WeChat\WeChat.exe",
+        ] {
             assert!(is_excluded_wechat_process(process), "{process}");
         }
+        assert!(!is_excluded_wechat_process(""));
+        assert!(!is_excluded_wechat_process("   "));
         assert!(!is_excluded_wechat_process("chrome.exe"));
+        assert!(!is_excluded_wechat_process("msedge.exe"));
+        assert!(!is_excluded_wechat_process("Code.exe"));
     }
 
     #[test]
