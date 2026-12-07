@@ -240,7 +240,8 @@ where
         && receipt["dispatch_error"].is_null();
     let code = (!ok).then(|| error_code(&result));
     let rejected_before_dispatch = (receipt["dispatch"] == "rejected_before_dispatch"
-        || (result.is_error && result.data["dispatch"] == "rejected_before_dispatch"))
+        || (result.is_error && result.data["dispatch"] == "rejected_before_dispatch")
+        || (result.is_error && result.data["native_dispatch_entered"] == false))
         && receipt.get("native_dispatch_entered") != Some(&json!(true))
         && result.data.get("native_dispatch_entered") != Some(&json!(true));
     TextStepOutcome {
@@ -264,6 +265,7 @@ fn focused_element(observation: &Value) -> Option<String> {
     let mut ids = BTreeSet::new();
     for value in [
         &observation["adapter_status"]["focused_element_ids"],
+        &observation["adapter_status"]["observation_consistency"]["ax_coverage_after"]["focused_element_ids"],
         &observation["adapter_status"]["native_details"]["focused_element_ids"],
         &observation["adapter_status"]["native_details"]["uia"]["focused_element_ids"],
     ] {

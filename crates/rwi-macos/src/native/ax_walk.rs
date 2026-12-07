@@ -71,6 +71,11 @@ pub(super) fn ax_tree(
     scoped_root_id: Option<&str>,
 ) -> Result<(Vec<AxElement>, serde_json::Value)> {
     let start = Instant::now();
+    // Single read-only application-scoped focus snapshot for `computer.batch` parity.
+    // Exact keyboard/text dispatch revalidates AXFocusedUIElement independently; we
+    // only emit IDs of visited elements matching this pinned window/subtree via CFEqual.
+    let focused_ax = application.attr("AXFocusedUIElement").ok();
+    let mut focused_ids: Vec<String> = Vec::new();
     // Queue entries: (node, logical_depth, raw_depth, parent_out_idx)
     let mut pending: VecDeque<(Cf, usize, usize, Option<usize>)> = VecDeque::new();
     let mut coverage = coverage::Coverage::default();
@@ -155,6 +160,13 @@ pub(super) fn ax_tree(
                 // Exact input revalidation does not walk this tree or read this field.
                 e.focus_availability = focus_budget
                     .observe(e.text_class, || node.attribute_settable_status("AXFocused"));
+                if focused_ax
+                    .as_ref()
+                    .is_some_and(|f| unsafe { ffi::CFEqual(f.0, node.0) != 0 })
+                    && !focused_ids.contains(&e.element.id)
+                {
+                    focused_ids.push(e.element.id.clone());
+                }
                 coverage.described += 1;
                 out.push(e);
                 Some(out.len() - 1)
@@ -213,7 +225,14 @@ pub(super) fn ax_tree(
     if let Some(availability) = focus_availability::project(&out) {
         evidence["editable_focus_availability"] = availability;
     }
+    record_focused_evidence(&mut evidence, &focused_ids);
     Ok((out, evidence))
+}
+
+pub(super) fn record_focused_evidence(evidence: &mut serde_json::Value, focused_ids: &[String]) {
+    if !focused_ids.is_empty() {
+        evidence["focused_element_ids"] = serde_json::json!(focused_ids);
+    }
 }
 
 #[cfg(test)]
@@ -453,5 +472,19 @@ mod tests {
         assert!(!summary.complete);
         assert_eq!(summary.names, vec!["Sidebar", "Item 1"]);
         assert_eq!(summary.truncated_names, vec!["Sidebar"]);
+    }
+
+    #[test]
+    fn record_focused_evidence_emits_only_nonempty_focused_element_ids() {
+        let mut empty = serde_json::json!({"complete": true});
+        record_focused_evidence(&mut empty, &[]);
+        assert!(empty.get("focused_element_ids").is_none());
+
+        let mut single = serde_json::json!({"complete": true});
+        record_focused_evidence(&mut single, &["el-focus-1".to_owned()]);
+        assert_eq!(
+            single["focused_element_ids"],
+            serde_json::json!(["el-focus-1"])
+        );
     }
 }
