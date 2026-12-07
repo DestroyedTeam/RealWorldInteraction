@@ -475,7 +475,11 @@ fn offscreen_scan_cap_bounds_giant_virtual_list_and_preserves_sibling_controls()
         UIA_TREE_MAX_OFFSCREEN_ROWS_SCANNED
     );
     assert!(host.truncated_ids.contains("giant"));
-    assert_eq!(outcome.truncation, Some(budget_message()));
+    assert_ne!(offscreen_row_scan_budget_message(), budget_message());
+    assert_eq!(
+        outcome.truncation,
+        Some(offscreen_row_scan_budget_message())
+    );
     // Sibling button outside giant table is still visited via `continue`.
     assert!(host.emitted.contains(&"save-btn".to_string()));
 }

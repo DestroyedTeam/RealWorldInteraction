@@ -41,14 +41,49 @@ pub(crate) fn budget_message() -> String {
     )
 }
 
+pub(crate) fn offscreen_row_scan_budget_message() -> String {
+    format!("{UIA_TREE_MAX_OFFSCREEN_ROWS_SCANNED} offscreen-row scan budget; coverage incomplete")
+}
+
+fn has_uia_document(elements: &[rwi_core::Element]) -> bool {
+    elements
+        .iter()
+        .any(|element| element.role.as_deref() == Some("UIADocument"))
+}
+
 /// Returns `true` when an unscoped Chromium/Electron/WebView2 walk appears to have
 /// seen only an empty surface or outer Views browser chrome without a materialized
 /// web content `UIADocument` node.
 pub(crate) fn needs_chromium_uia_wake(elements: &[rwi_core::Element]) -> bool {
-    elements.len() <= 2
-        || !elements
-            .iter()
-            .any(|element| element.role.as_deref() == Some("UIADocument"))
+    elements.len() <= 2 || !has_uia_document(elements)
+}
+
+/// Decides whether a post-wake retry walk should replace the initial walk.
+/// Guards against transient UIA tree-rebuild frames that return fewer elements
+/// or drop `UIADocument` / `offscreen_rows_omitted` coverage after `WM_GETOBJECT`.
+pub(crate) fn should_adopt_wake_retry(
+    initial_elements: &[rwi_core::Element],
+    initial_offscreen_rows_omitted: usize,
+    retry_elements: &[rwi_core::Element],
+    retry_offscreen_rows_omitted: usize,
+) -> bool {
+    if retry_elements.is_empty() {
+        return false;
+    }
+    if initial_elements.is_empty() {
+        return true;
+    }
+    let initial_has_doc = has_uia_document(initial_elements);
+    let retry_has_doc = has_uia_document(retry_elements);
+    if retry_has_doc && !initial_has_doc {
+        return true;
+    }
+    if initial_has_doc && !retry_has_doc {
+        return false;
+    }
+    retry_elements.len() > initial_elements.len()
+        || (retry_elements.len() == initial_elements.len()
+            && retry_offscreen_rows_omitted >= initial_offscreen_rows_omitted)
 }
 
 /// Host callbacks for `run_chromium_uia_wake`.
@@ -340,7 +375,9 @@ fn enqueue_walk_children<H: UiaWalkHost>(
                 host.mark_children_truncated(idx);
             }
             if offscreen_scanned >= UIA_TREE_MAX_OFFSCREEN_ROWS_SCANNED {
-                return Ok(EnqueueOutcome::NodeTruncated(budget_message()));
+                return Ok(EnqueueOutcome::NodeTruncated(
+                    offscreen_row_scan_budget_message(),
+                ));
             }
         } else {
             if siblings_enqueued >= UIA_TREE_MAX_SIBLINGS_PER_NODE
