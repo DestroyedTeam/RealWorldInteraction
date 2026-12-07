@@ -396,3 +396,118 @@ fn preserves_windows_pointer_error_divergent_service_status_and_nested_tier3_fau
         true
     );
 }
+
+#[test]
+fn tier1_compact_section_object_preserves_dispatch_error_reconnect_failure_and_nested_faults() {
+    let raw = json!({
+        "devices": [
+            {
+                "device_id": "mac-host",
+                "state": {
+                    "platform": "macos",
+                    "runtime_status": {"status": "available"},
+                    "recent_operations": [{"id": "op1", "blob": "r".repeat(16_500)}]
+                }
+            }
+        ],
+        "targets": [
+            {
+                "target": "mac-host:inst:desktop",
+                "capabilities": {
+                    "adapter": "rust-macos-native",
+                    "input_dispatch": {
+                        "implemented": true,
+                        "available": true,
+                        "dispatch_error": {"code": "post_event_denied"},
+                        "nested_probe": {"reconnect_failure": {"message": "reset"}},
+                        "verbose_prose": "v".repeat(1000)
+                    },
+                    "pointer_move": {
+                        "foreground_system": {
+                            "implemented": true,
+                            "original_failure": {"message": "cursor_fenced"},
+                            "verbose_prose": "p".repeat(1000)
+                        }
+                    }
+                }
+            }
+        ]
+    });
+    let out = Presentation::default()
+        .project("computer.targets", DeviceResult::value(&raw))
+        .data;
+    let disp = &out["targets"][0]["capabilities"]["input_dispatch"];
+    assert_eq!(disp["dispatch_error"]["code"], "post_event_denied");
+    assert_eq!(
+        disp["nested_probe"]["reconnect_failure"]["message"],
+        "reset"
+    );
+    assert!(disp.get("verbose_prose").is_none());
+    assert_eq!(
+        out["targets"][0]["capabilities"]["pointer_move"]["foreground_system"]["original_failure"]
+            ["message"],
+        "cursor_fenced"
+    );
+}
+
+#[test]
+fn default_and_capability_flag_keys_do_not_block_budget_compaction() {
+    let raw = json!({
+        "devices": [
+            {
+                "device_id": "mac-host",
+                "state": {
+                    "platform": "macos",
+                    "runtime_status": {"status": "available", "filler": "s".repeat(11_000)},
+                    "executor_features": {
+                        "live_display_modes": {"default": "inline", "padding": "e".repeat(9_000)}
+                    },
+                    "recent_operations": [{"id": "op1", "blob": "r".repeat(2_000)}]
+                }
+            }
+        ],
+        "targets": [
+            {
+                "target": "mac-host:inst:desktop",
+                "capabilities": {
+                    "adapter": "rust-macos-native",
+                    "capture_visual": {
+                        "implemented": true,
+                        "max_edge": {"default": 1024, "minimum": 64, "maximum": 2048},
+                        "note": "c".repeat(2000)
+                    },
+                    "live": {
+                        "implemented": true,
+                        "default_duration_ms": 120000,
+                        "note": "l".repeat(2000)
+                    },
+                    "visual_only_snapshot": {
+                        "implemented": true,
+                        "ax_error_preserved": true,
+                        "note": "v".repeat(2000)
+                    },
+                    "pointer_move": {
+                        "implemented": true,
+                        "default_delivery": "background_window",
+                        "extra": "p".repeat(6000)
+                    }
+                }
+            }
+        ]
+    });
+    let out = Presentation::default()
+        .project("computer.targets", DeviceResult::value(&raw))
+        .data;
+    assert!(out["presentation"].get("over_budget").is_none());
+    assert!(
+        out["devices"][0]["state"]["executor_features"]
+            .get("details_pointer")
+            .is_some(),
+        "executor_features with 'default' key must compact when healthy"
+    );
+    let caps = &out["targets"][0]["capabilities"];
+    assert!(caps.get("pointer_move").is_none());
+    assert!(caps.get("capture_visual").is_none());
+    assert!(caps.get("live").is_none());
+    assert!(caps.get("visual_only_snapshot").is_none());
+}

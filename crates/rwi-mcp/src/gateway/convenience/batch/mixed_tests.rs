@@ -56,44 +56,16 @@ fn returned_act(req: &str) -> DeviceResult {
     }))
 }
 
-/// Real nested `rwi-core/src/set_text_route.rs:234` response envelope.
 fn nested_set_text_returned(req: &str) -> DeviceResult {
-    DeviceResult::value(json!({
-        "receipt": {
-            "request_id": req,
-            "frame": "frame-0",
-            "scope": {"pid": 42, "window": "win-1"},
-            "dispatch": "returned",
-            "dispatch_error": null,
-            "system_accepted": true,
-            "goal_verified": false,
-            "replay": "forbidden",
-            "deduplicated": false
-        },
-        "value_readback": {"setter_status": 0, "setter_attempts": 1},
-        "grounding_invalidated": {"scope": "same_app_cached_aliases"}
-    }))
+    DeviceResult::value(
+        json!({"receipt":{"request_id":req,"frame":"frame-0","scope":{"pid":42,"window":"win-1"},"dispatch":"returned","dispatch_error":null,"system_accepted":true,"goal_verified":false,"replay":"forbidden","deduplicated":false},"value_readback":{"setter_status":0,"setter_attempts":1},"grounding_invalidated":{"scope":"same_app_cached_aliases"}}),
+    )
 }
 
 fn nested_set_text_rejected_before_dispatch(req: &str, code: &str) -> DeviceResult {
-    DeviceResult::value(json!({
-        "receipt": {
-            "request_id": req,
-            "frame": "frame-0",
-            "scope": {"pid": 42, "window": "win-1"},
-            "dispatch": "rejected_before_dispatch",
-            "dispatch_error": {
-                "code": code,
-                "message": "Policy rejected set_text before native setter."
-            },
-            "system_accepted": null,
-            "goal_verified": false,
-            "replay": "forbidden",
-            "deduplicated": false
-        },
-        "value_readback": null,
-        "grounding_invalidated": null
-    }))
+    DeviceResult::value(
+        json!({"receipt":{"request_id":req,"frame":"frame-0","scope":{"pid":42,"window":"win-1"},"dispatch":"rejected_before_dispatch","dispatch_error":{"code":code,"message":"Policy rejected set_text before native setter."},"system_accepted":null,"goal_verified":false,"replay":"forbidden","deduplicated":false},"value_readback":null,"grounding_invalidated":null}),
+    )
 }
 
 #[tokio::test]
@@ -476,4 +448,127 @@ async fn pure_set_text_and_press_key_need_no_view_id_with_nested_receipt() {
     assert!(!result.is_error, "{result:?}");
     assert_eq!(result.data["completed_steps"], 2);
     assert!(result.data.get("view_id").is_none());
+}
+
+#[tokio::test]
+async fn macos_ax_coverage_focused_element_ids_resolves_omitted_element() {
+    let mac_observe = json!({
+        "frame": "mac-frame-1",
+        "scene": {
+            "binding": {"scope": {"pid": 77, "window": "cgwindow:99"}},
+            "blocked": false,
+            "mutation_ready": true
+        },
+        "adapter_status": {
+            "observation_consistency": {
+                "ax_coverage_after": {
+                    "complete": true,
+                    "focused_element_ids": ["mac-focused-text-field"]
+                }
+            }
+        }
+    });
+    let mut replies = VecDeque::from([
+        DeviceResult::value(json!({"lease":"lease-mac-focus"})),
+        DeviceResult::value(mac_observe),
+        returned_act("mac-omit-el:s0"),
+        DeviceResult::value(json!({"released":true})),
+    ]);
+    let mut calls = Vec::new();
+    let res = execute(
+        BatchArgs {
+            target: "mac:1".into(),
+            request_id: "mac-omit-el".into(),
+            view_id: None,
+            frame: None,
+            actions: vec![BatchAction::TypeText {
+                text: "hello-mac".into(),
+                frame: None,
+                element: None,
+            }],
+            stop_on_error: true,
+            snapshot_after: false,
+            max_edge: 1280,
+            step_settle_ms: 0,
+        },
+        None,
+        |tool, args, cleanup| {
+            calls.push((tool, args, cleanup));
+            ready(replies.pop_front().expect("planned reply"))
+        },
+        |_| ready(true),
+        |_, _, _| {},
+    )
+    .await;
+    assert!(!res.is_error, "{:?}", res.data);
+    let act = calls
+        .iter()
+        .find(|(t, _, _)| *t == "computer.act_checked")
+        .expect("act_checked called");
+    assert_eq!(act.1["frame"], "mac-frame-1");
+    assert_eq!(act.1["element"], "mac-focused-text-field");
+}
+
+#[tokio::test]
+async fn flat_dispatch_precheck_error_with_native_dispatch_entered_false_keeps_unmutated_state() {
+    // Exact `rwi-agent/src/runtime/dispatch.rs:213` flat pre-dispatch error envelope (no `dispatch` key).
+    let flat_precheck_err = DeviceResult {
+        is_error: true,
+        data: json!({
+            "code": "focus_element_changed",
+            "message": "Exact enabled/visible/revision facts changed or unknown; no setter.",
+            "native_dispatch_entered": false
+        }),
+        images: vec![],
+    };
+    let mut replies = VecDeque::from([
+        DeviceResult::value(json!({"lease":"lease-flat-err"})),
+        flat_precheck_err,
+        returned_act("flat-pre:s1"),
+        DeviceResult::value(json!({"released":true})),
+    ]);
+    let mut calls = Vec::new();
+    let res = execute(
+        BatchArgs {
+            target: "mac:1".into(),
+            request_id: "flat-pre".into(),
+            view_id: None,
+            frame: Some("frame-pre".into()),
+            actions: vec![
+                BatchAction::TypeText {
+                    text: "first".into(),
+                    frame: None,
+                    element: Some("el-1".into()),
+                },
+                BatchAction::TypeText {
+                    text: "second".into(),
+                    frame: None,
+                    element: Some("el-2".into()),
+                },
+            ],
+            stop_on_error: false,
+            snapshot_after: false,
+            max_edge: 1280,
+            step_settle_ms: 0,
+        },
+        None,
+        |tool, args, cleanup| {
+            calls.push((tool, args, cleanup));
+            ready(replies.pop_front().expect("planned reply"))
+        },
+        |_| ready(true),
+        |_, _, _| {},
+    )
+    .await;
+    assert_eq!(res.data["completed_steps"], 1);
+    assert_eq!(res.data["steps"][0]["code"], "focus_element_changed");
+    assert_eq!(res.data["steps"][1]["ok"], true);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(t, _, _)| *t == "computer.observe")
+            .count(),
+        0,
+        "flat native_dispatch_entered=false error must not falsely invalidate args.frame"
+    );
 }
