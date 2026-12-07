@@ -130,8 +130,25 @@ fn query_process_name(process: HANDLE) -> Option<String> {
 }
 
 /// RAII guard holding a read-only `PROCESS_QUERY_LIMITED_INFORMATION` handle
-/// so Windows cannot recycle the verified PID while a wake message is in flight.
+/// so Windows cannot recycle the verified PID while a wake message or geometry
+/// operation is in flight.
 pub(crate) struct PinnedProcessHandle(#[allow(dead_code)] Handle);
+
+impl PinnedProcessHandle {
+    /// Query the pinned process creation timestamp (`FILETIME` 100ns ticks)
+    /// directly from the held kernel handle without reopening the PID.
+    pub(crate) fn process_created(&self) -> Option<u64> {
+        let (mut created, mut exit, mut kernel, mut user) = (
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+        );
+        unsafe { GetProcessTimes(self.0.0, &mut created, &mut exit, &mut kernel, &mut user) }
+            .ok()?;
+        Some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+    }
+}
 
 /// Read-only full executable image path lookup returning a kernel-pinned process
 /// handle for the duration of pre-message exclusion checks and wake dispatch.

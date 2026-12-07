@@ -198,27 +198,38 @@ pub(super) fn resolve_hosted_uwp_pid(hwnd_raw: isize, host_pid: u32) -> Option<u
     (state.found_pid != 0).then_some(state.found_pid)
 }
 
-/// Authoritative hosted UWP CoreWindow child PID for discovery attribution.
+/// Authoritative hosted UWP CoreWindow `(child_hwnd, child_pid)` for identity attestation.
 /// Never falls back to arbitrary IME/broker child windows.
-pub(super) fn resolve_hosted_uwp_core_pid(hwnd_raw: isize, host_pid: u32) -> Option<u32> {
+pub(super) fn resolve_hosted_uwp_core_window(
+    hwnd_raw: isize,
+    host_pid: u32,
+) -> Option<(isize, u32)> {
     if hwnd_raw == 0 || host_pid == 0 {
         return None;
     }
-    find_foreign_child_pid_with_mode(HWND(hwnd_raw as *mut std::ffi::c_void), host_pid, true)
+    find_foreign_child_with_mode(HWND(hwnd_raw as *mut std::ffi::c_void), host_pid, true)
+}
+
+/// Authoritative hosted UWP CoreWindow child PID for discovery attribution.
+/// Never falls back to arbitrary IME/broker child windows.
+pub(super) fn resolve_hosted_uwp_core_pid(hwnd_raw: isize, host_pid: u32) -> Option<u32> {
+    resolve_hosted_uwp_core_window(hwnd_raw, host_pid).map(|(_, pid)| pid)
 }
 
 fn find_foreign_child_pid(parent: HWND, host_pid: u32) -> Option<u32> {
-    find_foreign_child_pid_with_mode(parent, host_pid, false)
+    find_foreign_child_with_mode(parent, host_pid, false).map(|(_, pid)| pid)
 }
 
-fn find_foreign_child_pid_with_mode(
+fn find_foreign_child_with_mode(
     parent: HWND,
     host_pid: u32,
     core_window_only: bool,
-) -> Option<u32> {
+) -> Option<(isize, u32)> {
     struct ChildSearch {
         host_pid: u32,
+        core_window_hwnd: isize,
         core_window_pid: u32,
+        fallback_hwnd: isize,
         fallback_pid: u32,
     }
     unsafe extern "system" fn enum_child(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -236,10 +247,12 @@ fn find_foreign_child_pid_with_mode(
                 if n > 0
                     && String::from_utf16_lossy(&cls[..n as usize]) == "Windows.UI.Core.CoreWindow"
                 {
+                    state.core_window_hwnd = hwnd.0 as isize;
                     state.core_window_pid = cpid;
                     return BOOL(0);
                 }
                 if state.fallback_pid == 0 {
+                    state.fallback_hwnd = hwnd.0 as isize;
                     state.fallback_pid = cpid;
                 }
             }
@@ -249,7 +262,9 @@ fn find_foreign_child_pid_with_mode(
     }
     let mut state = ChildSearch {
         host_pid,
+        core_window_hwnd: 0,
         core_window_pid: 0,
+        fallback_hwnd: 0,
         fallback_pid: 0,
     };
     let _ = unsafe {
@@ -259,14 +274,15 @@ fn find_foreign_child_pid_with_mode(
             LPARAM(&mut state as *mut ChildSearch as isize),
         )
     };
-    let chosen = if state.core_window_pid != 0 {
-        state.core_window_pid
+    if state.core_window_pid != 0 && state.core_window_hwnd != 0 {
+        Some((state.core_window_hwnd, state.core_window_pid))
     } else if core_window_only {
-        0
+        None
+    } else if state.fallback_pid != 0 && state.fallback_hwnd != 0 {
+        Some((state.fallback_hwnd, state.fallback_pid))
     } else {
-        state.fallback_pid
-    };
-    (chosen != 0).then_some(chosen)
+        None
+    }
 }
 
 /// Query the Application User Model ID (AUMID) of a packaged MSIX/Store/UWP/WinUI 3 process.

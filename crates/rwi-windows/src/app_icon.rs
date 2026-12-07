@@ -237,6 +237,19 @@ pub(crate) fn resolve_hosted_uwp_core_pid_for_hwnd(hwnd_raw: isize, host_pid: u3
     shell::resolve_hosted_uwp_core_pid(hwnd_raw, host_pid)
 }
 
+#[cfg(windows)]
+pub(crate) fn resolve_hosted_uwp_core_window_for_hwnd(
+    hwnd_raw: isize,
+    host_pid: u32,
+) -> Option<(isize, u32)> {
+    shell::resolve_hosted_uwp_core_window(hwnd_raw, host_pid)
+}
+
+#[cfg(windows)]
+pub(crate) fn process_aumid_for_pid(pid: u32) -> Option<String> {
+    shell::query_process_aumid(pid)
+}
+
 #[cfg(not(windows))]
 pub fn app_icon_for_window(_hwnd_raw: isize, _pid: u32) -> Option<Arc<CachedAppIcon>> {
     None
