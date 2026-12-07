@@ -359,8 +359,9 @@ async fn describe_disconnect_then_stalled_reconnect_shares_single_deadline() {
         write(&mut first, &reply(warm), RESPONSE_CAP).await.unwrap();
         let query = raw_request(&mut first).await;
         assert_eq!(query.id, "shared-budget");
-        // Consume ~700ms before disconnecting, leaving ~800ms for reconnect + exchange.
-        tokio::time::sleep(Duration::from_millis(700)).await;
+        // Consume 1100ms before disconnecting, leaving ~400ms for reconnect + exchange.
+        // Under a per-stage 1500ms bug this would take >= 2600ms (> 1900ms assertion).
+        tokio::time::sleep(Duration::from_millis(1100)).await;
         first.shutdown().await.unwrap();
         let mut second = accept(&listener, tls).await;
         let _retried = raw_request(&mut second).await;
@@ -379,10 +380,137 @@ async fn describe_disconnect_then_stalled_reconnect_shares_single_deadline() {
         "expected reconnect failure detail, got: {err}"
     );
     assert!(
-        elapsed < Duration::from_millis(2400),
-        "attempt + reconnect must share ONE 1.5s deadline, took {elapsed:?}"
+        elapsed < Duration::from_millis(1900),
+        "attempt + reconnect must share ONE 1.5s deadline (discriminative < 1900ms), took {elapsed:?}"
     );
     assert_eq!(client.transport_stats().describe_reconnect_attempts, 1);
     let _ = done_tx.send(());
     task.await.unwrap();
+}
+
+#[tokio::test]
+async fn describe_stalled_reconnect_tls_handshake_respects_shared_deadline() {
+    let (case, listener) = Case::new().await;
+    let tls = keepalive(&case);
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let mut first = accept(&listener, tls).await;
+        let warm = raw_request(&mut first).await;
+        write(&mut first, &reply(warm), RESPONSE_CAP).await.unwrap();
+        let _query = raw_request(&mut first).await;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        first.shutdown().await.unwrap();
+        // Accept raw TCP on reconnect without answering TLS ClientHello.
+        let (_stalled_tcp, _) = listener.accept().await.unwrap();
+        let _ = done_rx.await;
+    });
+    let client = case.client();
+    client.call(&request("warm", Call::Describe)).await.unwrap();
+    let started = std::time::Instant::now();
+    let err = client
+        .call(&request("stalled-tls", Call::Describe))
+        .await
+        .unwrap_err();
+    let elapsed = started.elapsed();
+    assert!(
+        err.to_string().contains("describe_reconnect_failed"),
+        "expected reconnect failure detail, got: {err}"
+    );
+    assert!(
+        elapsed < Duration::from_millis(1900),
+        "stalled TLS reconnect must stay within shared 1.5s deadline, took {elapsed:?}"
+    );
+    assert_eq!(client.transport_stats().describe_reconnect_attempts, 1);
+    let _ = done_tx.send(());
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn describe_budget_exhausted_before_disconnect_skips_reconnect() {
+    let (case, listener) = Case::new().await;
+    let tls = keepalive(&case);
+    let task = tokio::spawn(async move {
+        let mut first = accept(&listener, tls).await;
+        let warm = raw_request(&mut first).await;
+        write(&mut first, &reply(warm), RESPONSE_CAP).await.unwrap();
+        let _query = raw_request(&mut first).await;
+        // Delay shutdown beyond DESCRIBE_CONNECT_TIMEOUT (1500ms).
+        tokio::time::sleep(Duration::from_millis(1700)).await;
+        let _ = first.shutdown().await;
+        no_more_connections(&listener).await;
+    });
+    let client = case.client();
+    client.call(&request("warm", Call::Describe)).await.unwrap();
+    let started = std::time::Instant::now();
+    let err = client
+        .call(&request("expired-first-leg", Call::Describe))
+        .await
+        .unwrap_err();
+    let elapsed = started.elapsed();
+    assert_eq!(err.to_string(), "device_call_timeout_effect_unknown");
+    assert!(
+        elapsed < Duration::from_millis(1900),
+        "expired first leg must fail within shared 1.5s deadline, took {elapsed:?}"
+    );
+    assert_eq!(client.transport_stats().describe_reconnect_attempts, 0);
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn describe_permit_wait_counts_against_shared_deadline_and_preserves_work_pool() {
+    let (case, listener) = Case::new().await;
+    let (entered_tx, mut entered_rx) = tokio::sync::mpsc::unbounded_channel();
+    let release = Arc::new(Semaphore::new(0));
+    let held = release.clone();
+    let _server = case.serve(listener, move |_, r| {
+        let entered_tx = entered_tx.clone();
+        let held = held.clone();
+        async move {
+            if matches!(r.call, Call::CloseContext) {
+                let _ = entered_tx.send(());
+                held.acquire().await.unwrap().forget();
+            }
+            reply(r)
+        }
+    });
+    let client = case.client();
+    // Warm one healthy work-lane keepalive connection.
+    client
+        .call(&request("warm-work", Call::OpenContext))
+        .await
+        .unwrap();
+    assert_eq!(client.shared.work.idle.lock().unwrap().len(), 1);
+    // Saturate both control-lane permits.
+    let mut blockers = tokio::task::JoinSet::new();
+    for i in 0..2 {
+        let c = client.clone();
+        blockers.spawn(async move {
+            c.call(&request(&format!("block-ctrl-{i}"), Call::CloseContext))
+                .await
+        });
+    }
+    for _ in 0..2 {
+        tokio::time::timeout(Duration::from_secs(2), entered_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let started = std::time::Instant::now();
+    let err = client
+        .call(&request("permit-starved", Call::Describe))
+        .await
+        .unwrap_err();
+    let elapsed = started.elapsed();
+    assert_eq!(err.to_string(), "device_pool_busy_not_sent");
+    assert!(
+        elapsed < Duration::from_millis(1900),
+        "permit-starved Describe must fail within 1.5s, took {elapsed:?}"
+    );
+    // Healthy work-lane pool must NOT have been wiped by local Describe timeout.
+    assert_eq!(client.shared.work.idle.lock().unwrap().len(), 1);
+    assert_eq!(client.transport_stats().pool_invalidations, 0);
+    release.add_permits(2);
+    while let Some(done) = blockers.join_next().await {
+        done.unwrap().unwrap();
+    }
 }

@@ -8,7 +8,7 @@ use std::time::Duration;
 mod grounding;
 mod schema;
 mod text_steps;
-use grounding::{Baseline, resolve_post_mutation};
+use grounding::{Baseline, prevalidate_view_baseline, resolve_post_mutation};
 use schema::validate_batch;
 pub(super) use schema::{BatchAction, BatchArgs};
 use text_steps::{error_code, hard_abort_code, is_text_step, pre_dispatch_surface_retryable};
@@ -87,6 +87,41 @@ where
     let mut baseline: Option<Baseline> = None;
     let mut latest_frame: Option<String> = None;
 
+    if text_before_coord
+        && let (Some(view_id), Some(geom)) = (args.view_id.as_deref(), geometry.as_ref())
+        && let Some(first_coord) = args.actions.iter().find(|a| a.needs_view())
+    {
+        let anchor = match first_coord {
+            BatchAction::Click { x, y, .. }
+            | BatchAction::Hover { x, y }
+            | BatchAction::Scroll { x, y, .. } => [*x, *y],
+            BatchAction::Drag {
+                from,
+                to,
+                points,
+                duration_ms,
+            } => {
+                extract_drag_points(*from, *to, points.clone(), *duration_ms).expect("validated")[0]
+            }
+            _ => unreachable!(),
+        };
+        match prevalidate_view_baseline(&args, view_id, anchor, geom, &mut call).await {
+            Ok(base) => baseline = Some(base),
+            Err(err) => {
+                if let Some(token) = lease {
+                    let release = call("computer.release", json!({"lease": token}), true).await;
+                    if release.is_error {
+                        return DeviceResult::error(
+                            "input_cleanup_unconfirmed",
+                            "Failed to release lease after pre-batch view validation error.",
+                        );
+                    }
+                }
+                return err;
+            }
+        }
+    }
+
     for (index, action) in args.actions.iter().enumerate() {
         let step_request_id = format!("{}:s{index}", args.request_id);
         let kind = action.kind_name();
@@ -112,7 +147,7 @@ where
                 action,
                 &step_request_id,
                 lease.as_deref().expect("validated lease"),
-                mutated && latest_frame.is_none(),
+                mutated,
                 &mut latest_frame,
                 &mut call,
             )
@@ -194,14 +229,7 @@ where
             }
             r
         } else {
-            resolve_post_mutation(
-                &args,
-                anchor_view,
-                geometry.as_ref(),
-                &mut baseline,
-                &mut call,
-            )
-            .await
+            resolve_post_mutation(&args, anchor_view, baseline.as_ref(), &mut call).await
         };
 
         if resolved_anchor.is_error {
@@ -260,7 +288,7 @@ where
                     .or(geometry.as_ref())
                     .filter(|g| {
                         g.desktop_point(pts[0]).is_ok_and(|mapped| {
-                            (mapped[0] - p0[0]).abs() < 0.05 && (mapped[1] - p0[1]).abs() < 0.05
+                            (mapped[0] - p0[0]).abs() < 1e-4 && (mapped[1] - p0[1]).abs() < 1e-4
                         })
                     });
                 let mut map_err = None;
@@ -382,6 +410,7 @@ where
             }
         }
         mutated = true;
+        latest_frame = None;
 
         let step_ok = !act.is_error
             && act.data["dispatch"] == "returned"
