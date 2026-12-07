@@ -24,6 +24,12 @@ pub fn compare_rasters(prev: &Raster, curr: &Raster, channel_tolerance: u8) -> R
             "Decoded RGB raster byte length does not match reported dimensions.",
         ));
     }
+    if curr_total == 0 || prev_total == 0 {
+        return Err(fault(
+            "invalid_image_dimensions",
+            "Visual comparison requires non-empty images with positive width and height.",
+        ));
+    }
     if prev.size != curr.size {
         let total = curr_total.max(prev_total);
         return Ok(VisualDiff {
@@ -31,14 +37,6 @@ pub fn compare_rasters(prev: &Raster, curr: &Raster, channel_tolerance: u8) -> R
             total_pixels: total,
             changed_ratio: 1.0,
             dimensions_changed: true,
-        });
-    }
-    if curr_total == 0 {
-        return Ok(VisualDiff {
-            changed_pixels: 0,
-            total_pixels: 0,
-            changed_ratio: 0.0,
-            dimensions_changed: false,
         });
     }
     let mut changed_pixels = 0usize;
@@ -106,5 +104,22 @@ mod tests {
         let d_resize = compare_rasters(&base, &resized, 8).unwrap();
         assert!(d_resize.dimensions_changed);
         assert_eq!(d_resize.changed_ratio, 1.0);
+    }
+
+    #[test]
+    fn compare_rasters_rejects_zero_area_images_fail_closed() {
+        let empty = Raster {
+            size: [0, 0],
+            rgb: vec![],
+        };
+        let zero_w = Raster {
+            size: [0, 10],
+            rgb: vec![],
+        };
+        let valid = solid(4, 4, [10, 20, 30]);
+        for (a, b) in [(&empty, &empty), (&zero_w, &valid), (&valid, &empty)] {
+            let err = compare_rasters(a, b, 8).expect_err("zero-area raster must fail closed");
+            assert_eq!(err.code, "invalid_image_dimensions");
+        }
     }
 }

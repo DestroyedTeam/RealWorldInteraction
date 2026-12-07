@@ -111,14 +111,17 @@ pub struct MoveWindowArgs {
     pub request_id: String,
     pub display: crate::DisplayTarget,
 }
-/// Explicit lease-scoped native window resize to bounded logical points.
+/// Explicit lease-scoped native window resize to bounded platform-native desktop units
+/// (macOS logical desktop points / Windows PMv2 physical pixels, matching `discover`/`observe`).
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResizeWindowArgs {
     pub target: String,
     pub lease: String,
     pub request_id: String,
+    #[schemars(range(min = 64, max = 16384))]
     pub width: u32,
+    #[schemars(range(min = 64, max = 16384))]
     pub height: u32,
 }
 /// Explicit lease-scoped native window state transition (`minimize`/`maximize`/`restore`).

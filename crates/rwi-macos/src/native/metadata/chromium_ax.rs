@@ -33,7 +33,7 @@ pub(super) enum ChromiumAxMode {
     FlutterApp,
 }
 
-fn is_excluded_name(text: &str) -> bool {
+pub(super) fn is_excluded_name(text: &str) -> bool {
     let lower = text.trim().to_ascii_lowercase();
     lower.contains("wechat")
         || lower.contains("weixin")
@@ -109,7 +109,7 @@ pub(super) fn classify_executable_bundle_path(exec_path: &Path) -> Option<Chromi
     None
 }
 
-fn process_executable_path(pid: u32) -> Option<PathBuf> {
+pub(super) fn process_executable_path(pid: u32) -> Option<PathBuf> {
     if pid == 0 || pid > i32::MAX as u32 {
         return None;
     }

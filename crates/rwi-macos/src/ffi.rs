@@ -196,7 +196,7 @@ pub(crate) fn attribute_is_absent(error: &rwi_core::Fault, name: &str) -> bool {
         })
 }
 
-fn attribute_read_fault(name: &str, code: i32) -> rwi_core::Fault {
+pub(crate) fn attribute_read_fault(name: &str, code: i32) -> rwi_core::Fault {
     let mut error = fault(
         "ax_attribute_unavailable",
         &format!(

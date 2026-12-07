@@ -1,6 +1,18 @@
 //! Model-facing cell summary; no native execution or lease cleanup.
 use serde_json::{Value, json};
 
+/// Copy nested `receipt.{dispatch,dispatch_error}` onto a REPL trace call entry
+/// when top-level keys are absent or null.
+pub(super) fn copy_nested_receipt_fields(call: &mut Value, data: &Value) {
+    for key in ["dispatch", "dispatch_error"] {
+        if call.get(key).is_none_or(Value::is_null)
+            && let Some(v) = data.get("receipt").and_then(|r| r.get(key))
+        {
+            call[key] = v.clone();
+        }
+    }
+}
+
 /// A failed cell is not a rollback. Summarize attempts separately from later
 /// observation/local-JS failures without inventing application acceptance.
 pub(super) fn execution_summary(calls: &[Value], failed: bool, cleanup_failed: bool) -> Value {
@@ -55,4 +67,68 @@ pub(super) fn execution_summary(calls: &[Value], failed: bool, cleanup_failed: b
             "Inspect the error and obtain fresh observation/binding if needed; no automatic input retry."
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn execution_summary_classifies_window_geometry_returned_rejected_and_uncertain() {
+        let mut c1 = json!({
+            "tool": "computer.resize_window",
+            "outcome": "returned",
+            "is_error": false,
+            "native_dispatch_entered": true
+        });
+        copy_nested_receipt_fields(
+            &mut c1,
+            &json!({
+                "receipt": {"dispatch": "returned", "dispatch_error": null},
+                "deduplicated": false
+            }),
+        );
+        let mut c2 = json!({
+            "tool": "computer.window_state",
+            "outcome": "returned",
+            "is_error": true,
+            "code": "window_minimized",
+            "native_dispatch_entered": false
+        });
+        copy_nested_receipt_fields(
+            &mut c2,
+            &json!({
+                "receipt": {
+                    "dispatch": "rejected_before_dispatch",
+                    "dispatch_error": {"code": "window_minimized"}
+                },
+                "deduplicated": false
+            }),
+        );
+        let mut c3 = json!({
+            "tool": "computer.resize_window",
+            "outcome": "returned",
+            "is_error": true,
+            "code": "window_resize_failed",
+            "native_dispatch_entered": true
+        });
+        copy_nested_receipt_fields(
+            &mut c3,
+            &json!({
+                "receipt": {
+                    "dispatch": "uncertain",
+                    "dispatch_error": {"code": "window_resize_failed"}
+                },
+                "deduplicated": false
+            }),
+        );
+        let calls = vec![c1, c2, c3];
+        let summary = execution_summary(&calls, true, false);
+        assert_eq!(summary["mutation_attempts"], 3);
+        assert_eq!(summary["dispatch_returned"], 1);
+        assert_eq!(summary["rejected_before_dispatch"], 1);
+        assert_eq!(summary["dispatch_unconfirmed"], 1);
+        assert_eq!(summary["last_failed_tool"], "computer.resize_window");
+        assert_eq!(summary["last_failed_code"], "window_resize_failed");
+    }
 }

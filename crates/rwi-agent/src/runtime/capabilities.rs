@@ -479,4 +479,7 @@ mod window_local_capability_tests;
 mod explicit_set_text_capability_tests;
 
 #[cfg(test)]
+mod window_geometry_capability_tests;
+
+#[cfg(test)]
 mod windows_tests;

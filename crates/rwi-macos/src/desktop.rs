@@ -209,6 +209,7 @@ impl NativeMacDesktop {
             self.dispatches.clone(),
         )?;
         backend.semantic_only = selected.semantic_only;
+        backend.set_authorized_display(self.authorized_display);
         backend.require_discovered_process(&selected.process_start)?;
         if backend.identity() != self.identity {
             return Err(fault(
@@ -217,6 +218,7 @@ impl NativeMacDesktop {
             ));
         }
         self.check_identity()?;
+        backend.probe_sheet_surface_on_bind(current.owner_name.as_deref())?;
         Ok(backend)
     }
     fn check_identity(&self) -> Result<()> {
@@ -376,7 +378,7 @@ pub(crate) fn native_capabilities(
         "ax_tree":"bounded_partial","ax_tree_budget":{"max_nodes":crate::native::AX_TREE_MAX_NODES,"max_queue":crate::native::AX_TREE_MAX_QUEUE,"max_duration_ms":3000,"max_depth":crate::native::AX_TREE_MAX_DEPTH},"mapping":"exact on-screen window SCK/AX point bounds; finite window-local mapping with active unrotated intersection",
         "pointer_move":{"implemented":true,"event":"mouse_moved","button_transition":false,"activation_requested":false,"cursor_warp_requested":false,"global_fallback":false,"motion_history":"unknown","goal_verification":"independent","scope":"one grounded exact-window point; native prerequisites checked per operation"},
         "pointer_drag":{"implemented":true,"button":"left","coordinate_space":"offset_from_grounded_reference_in_desktop_points","max_waypoints":rwi_core::trajectory::MAX_WAYPOINTS,"max_duration_ms":rwi_core::trajectory::MAX_DURATION_MS,"sample_interval_ms":crate::native::NATIVE_SAMPLE_INTERVAL_MS,"sampling_policy":"bounded interpolation; all requested vertices and times retained","max_lateness_ms":rwi_core::input_trajectory::MAX_LATENESS_MS,"scope":"pinned window; every sample must stay inside the observed frame; background postToPid attempt, no cursor movement or effect acknowledgement"},"pointer_feedback":{"implemented":true},
-        "capture_visual":{"implemented":true,"selected_window_required":true,"source_space":"macos_desktop_points","max_edge":{"minimum":64,"maximum":2048,"default":1024},"capture":"exact_window_ScreenCaptureKit","capture_scope":"exact_window_local","containing_display_required":false,"input_authority":false,"frame_created":false,"ax_walk":false,"retention":"response_only"},"native_roi":{"implemented":false},
+        "capture_visual":{"implemented":true,"selected_window_required":true,"source_space":"macos_desktop_points","max_edge":{"minimum":64,"maximum":2048,"default":1024},"capture":"exact_window_ScreenCaptureKit","capture_scope":"exact_window_local","containing_display_required":false,"input_authority":false,"frame_created":false,"ax_walk":false,"sheet_classification":"bind_time_cached_after_zero_ipc_exclusion","retention":"response_only"},"native_roi":{"implemented":false},
         "live":{"implemented":true,"ownership":"MCP_device_context","source":"explicit_bound_window","automatic_owner_inference":false,"explicit_additional_visual_windows":{"implemented":true,"max_sources":3,"selection":"exact native fingerprint; observation-only; no inferred owner edge","input_authority":false},"presentation":"RWI_Agent_native_panel","max_sessions":4,"default_duration_ms":120000,"max_duration_ms":600000},
         "lifecycle":{"implemented":false},"recovery":"read-only HID + combined session resource state, requiring listen-event preflight and agent idle writer proof",
         "unsupported":["legacy_grant_activation","launch","native owner-chain transition","minimized/hidden window discovery","wholly offscreen input","rotated displays","native ROI","clipboard","unattended unlock"],
@@ -388,7 +390,7 @@ pub(crate) fn native_capabilities(
         "atomicity":"pre/post validation; neither CGEventPost nor property equality proves the business goal"
     });
     capabilities["live"]["host_image_only"] = json!({"implemented":true,"viewer_display_required":false,"requires_host_view_binding":true,"native_overlay":false,"Host_render_attested":false});
-    capabilities["window_geometry"] = json!({"implemented":true,"operations":["resize_window","minimize","maximize","restore"],"api":"AXSize+AXMinimized+AXPosition"});
+    capabilities["window_geometry"] = json!({"implemented":true,"available":false,"coordinate_space":"macos_desktop_points","operations":["resize_window","minimize","maximize","restore"],"api":"AXSize+AXMinimized+AXPosition"});
     capabilities["set_text"] = json!({"implemented":true,"available":false,"platform":"macos",
         "api":"AXUIElementSetAttributeValue","attribute":"AXValue","max_setter_attempts":1,
         "semantics":"entire current ordinary plain CFString replacement; empty clears",

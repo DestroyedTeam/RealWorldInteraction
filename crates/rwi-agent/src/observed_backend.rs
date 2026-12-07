@@ -222,10 +222,10 @@ impl Backend for Observed {
     }
     fn move_window(&mut self, r: &Resolved, d: &DisplayTarget) -> Result<serde_json::Value> {
         let before = self.inner.input_dispatch_count();
-        self.entered.store(true, Ordering::Release);
+        let previous = self.entered.swap(true, Ordering::AcqRel);
         let result = self.inner.move_window(r, d);
         let after = self.inner.input_dispatch_count();
-        if before.is_some_and(|n| n < u64::MAX) && before == after {
+        if !previous && before.is_some_and(|n| n < u64::MAX) && before == after {
             // No native dispatch happened; keep the explicit pre-dispatch proof.
             self.entered.store(false, Ordering::Release);
         }
@@ -233,10 +233,10 @@ impl Backend for Observed {
     }
     fn resize_window(&mut self, size: rwi_core::WindowSize) -> Result<serde_json::Value> {
         let before = self.inner.input_dispatch_count();
-        self.entered.store(true, Ordering::Release);
+        let previous = self.entered.swap(true, Ordering::AcqRel);
         let result = self.inner.resize_window(size);
         let after = self.inner.input_dispatch_count();
-        if before.is_some_and(|n| n < u64::MAX) && before == after {
+        if !previous && before.is_some_and(|n| n < u64::MAX) && before == after {
             self.entered.store(false, Ordering::Release);
         }
         result
@@ -246,10 +246,10 @@ impl Backend for Observed {
         state: rwi_core::WindowStateAction,
     ) -> Result<serde_json::Value> {
         let before = self.inner.input_dispatch_count();
-        self.entered.store(true, Ordering::Release);
+        let previous = self.entered.swap(true, Ordering::AcqRel);
         let result = self.inner.set_window_state(state);
         let after = self.inner.input_dispatch_count();
-        if before.is_some_and(|n| n < u64::MAX) && before == after {
+        if !previous && before.is_some_and(|n| n < u64::MAX) && before == after {
             self.entered.store(false, Ordering::Release);
         }
         result

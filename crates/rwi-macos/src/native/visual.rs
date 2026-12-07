@@ -179,7 +179,7 @@ impl NativeMac {
             text_effect: None,
             pointer_dispatch: None,
             keyboard_dispatch: None,
-            pre_maximize_rect: std::sync::Mutex::new(None),
+            window_geometry: std::sync::Mutex::new(Default::default()),
         }
     }
     /// Independent capture slot for a bounded local viewer; no input capability.
@@ -274,7 +274,7 @@ impl NativeMac {
             before.rect,
             options.max_edge,
             !before.on_screen_inventory_match,
-            self.is_ax_sheet(),
+            self.cached_or_probe_is_ax_sheet()?,
         )?;
         let captured_unix_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)

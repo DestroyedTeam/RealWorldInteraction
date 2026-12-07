@@ -1,92 +1,122 @@
-//! Native macOS `AXSize` resize and `AXMinimized`/maximize/restore window state
-//! management (`RWI-PROP-20261208-003`).
+//! Native macOS `AXSize` resize, sheet classification, and shared window-geometry
+//! safety helpers (`RWI-PROP-20261208-003`, hardened by `AUDIT-20261208-002` B2/B4).
 //!
 //! Strict safety invariants:
-//! - Never activates or steals foreground focus.
-//! - Never enters macOS native FullScreen Space (which detaches CGWindowID visibility).
-//! - Verifies `AXUIElementIsAttributeSettable` before any write and validates display bounds.
-//! - Resolves minimized windows via `_AXUIElementGetWindow` across `AXWindows` so `restore`
-//!   works even after `CGWindowListCopyWindowInfo(onScreenOnly)` drops the minimized window.
+//! - Zero-pre-IPC WeChat/WeCom & executable-path exclusion before any `AXUIElementCreateApplication`.
+//! - Enforces `allow_input`, `AXIsProcessTrusted()`, `console_identity()`, `process_epoch()`,
+//!   `!semantic_only`, and `authorized_display` before every write.
+//! - Resolves bound windows strictly via `_AXUIElementGetWindow == Some(self.window)`.
+//! - Reads real `NSScreen.visibleFrame` work area (notch & Dock aware); never enters native FullScreen Space.
+mod state_ops;
+
+use super::window_geometry_policy::{
+    StatePlan, check_process_allowed_for_geometry, classify_sheet_probe_error, display_for_window,
+    fallback_work_area, plan_window_state, rect_matches_work_area, state_transition_settled,
+    validate_resize_window_state, validate_resize_within_bounds, visible_frame_to_cg_top_left,
+};
 use super::*;
 use core_foundation::{base::TCFType, boolean::CFBoolean, string::CFString};
-use core_graphics::geometry::{CGPoint, CGSize};
+use core_graphics::{
+    display::CGDisplay,
+    geometry::{CGPoint, CGSize},
+};
+use objc2::{
+    msg_send,
+    rc::Retained,
+    runtime::{AnyClass, AnyObject},
+};
+use objc2_foundation::{NSRect, NSString};
 use rwi_core::{WindowSize, WindowStateAction};
 use serde_json::{Value, json};
 
-const MENU_BAR_SAFE_INSET_PT: f64 = 25.0;
 const MAX_AX_WINDOWS_SCAN: usize = 128;
 
-/// Select the unrotated active display owning `rect`: prefers exact full containment,
-/// falling back to the unrotated display with the largest positive intersection area
-/// so windows clipped near the Dock/screen edge can still be resized or maximized.
-pub(super) fn display_for_window(displays: &[Display], rect: Rect) -> Option<&Display> {
-    if let Some(exact) = containing_display(displays, rect) {
-        return Some(exact);
-    }
-    displays
-        .iter()
-        .filter(|d| d.rotation.abs() < 0.01 && d.rect.w > 0.0 && d.rect.h > 0.0)
-        .filter_map(|d| {
-            let ix0 = rect.x.max(d.rect.x);
-            let iy0 = rect.y.max(d.rect.y);
-            let ix1 = (rect.x + rect.w).min(d.rect.x + d.rect.w);
-            let iy1 = (rect.y + rect.h).min(d.rect.y + d.rect.h);
-            let area = (ix1 - ix0).max(0.0) * (iy1 - iy0).max(0.0);
-            (area > 0.0).then_some((area, d))
-        })
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, d)| d)
-}
-
-pub(super) fn validate_resize_within_display(size: WindowSize, display: Rect) -> Result<()> {
-    size.validate()?;
-    if f64::from(size.width) > display.w + 0.5 || f64::from(size.height) > display.h + 0.5 {
-        return Err(fault(
-            "resize_exceeds_display",
-            "Requested window size exceeds its containing display; nothing was resized.",
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn safe_maximize_frame(display: Rect) -> Result<(CGPoint, CGSize)> {
-    let menu_inset = if display.y.abs() < 1.0 {
-        MENU_BAR_SAFE_INSET_PT
-    } else {
-        0.0
-    };
-    let h = (display.h - menu_inset).max(0.0);
-    if display.w < f64::from(rwi_core::window_geometry::MIN_WINDOW_EDGE_PT)
-        || h < f64::from(rwi_core::window_geometry::MIN_WINDOW_EDGE_PT)
-    {
-        return Err(fault(
-            "placement_impossible",
-            "Containing display has insufficient usable area for safe maximize.",
-        ));
-    }
-    Ok((
-        CGPoint::new(display.x, display.y + menu_inset),
-        CGSize::new(display.w, h),
-    ))
+#[derive(Default)]
+pub(in crate::native) struct WindowGeometryState {
+    pub(super) pre_maximize_rect: Option<Rect>,
+    pub(super) sheet_surface: Option<bool>,
+    pub(super) authorized_display: Option<crate::catalog::AuthorizedDisplay>,
 }
 
 pub(super) fn ax_element_is_sheet(element: &Cf) -> bool {
-    crate::capture::sheet_filter::is_sheet_role(
-        element
-            .attr("AXRole")
-            .ok()
-            .and_then(|v| v.string().ok())
-            .as_deref(),
-        element
-            .attr("AXSubrole")
-            .ok()
-            .and_then(|v| v.string().ok())
-            .as_deref(),
-    )
+    ax_element_is_sheet_strict(element).unwrap_or(false)
+}
+
+fn ax_element_is_sheet_strict(element: &Cf) -> Result<bool> {
+    let read_opt = |attr: &str| -> Result<Option<String>> {
+        match element.attr(attr) {
+            Ok(val) => Ok(val.string().ok()),
+            Err(err) if ffi::attribute_is_absent(&err, attr) => Ok(None),
+            Err(err) => Err(err),
+        }
+    };
+    let role = read_opt("AXRole")?;
+    let subrole = read_opt("AXSubrole")?;
+    Ok(crate::capture::sheet_filter::is_sheet_role(
+        role.as_deref(),
+        subrole.as_deref(),
+    ))
 }
 
 fn rect_json(r: Rect) -> Value {
     json!({"x": r.x, "y": r.y, "width": r.w, "height": r.h})
+}
+
+fn read_ax_minimized(window: &Cf) -> Result<bool> {
+    match window.attr("AXMinimized") {
+        Ok(val) => val.boolean().ok_or_else(|| {
+            fault(
+                "window_state_unreadable",
+                "Native AXMinimized attribute was not a boolean.",
+            )
+        }),
+        Err(err) if ffi::attribute_is_absent(&err, "AXMinimized") => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+fn ns_screen_visible_frame_cg(display: &Display) -> Option<Rect> {
+    let screen_class = AnyClass::get(c"NSScreen")?;
+    let primary_height = CGDisplay::main().bounds().size.height;
+    let key = NSString::from_str("NSScreenNumber");
+    unsafe {
+        let screens: Retained<AnyObject> = msg_send![screen_class, screens];
+        let count: usize = msg_send![&*screens, count];
+        for idx in 0..count {
+            let screen: *mut AnyObject = msg_send![&*screens, objectAtIndex: idx];
+            if screen.is_null() {
+                continue;
+            }
+            let desc: *mut AnyObject = msg_send![screen, deviceDescription];
+            if desc.is_null() {
+                continue;
+            }
+            let number: *mut AnyObject = msg_send![desc, objectForKey: &*key];
+            if number.is_null() {
+                continue;
+            }
+            let screen_id: u32 = msg_send![number, unsignedIntValue];
+            if screen_id == display.id {
+                let frame: NSRect = msg_send![screen, visibleFrame];
+                return visible_frame_to_cg_top_left(
+                    primary_height,
+                    frame.origin.x,
+                    frame.origin.y,
+                    frame.size.width,
+                    frame.size.height,
+                    display.rect,
+                );
+            }
+        }
+    }
+    None
+}
+
+fn work_area_for_display(display: &Display) -> Result<Rect> {
+    if let Some(visible) = ns_screen_visible_frame_cg(display) {
+        return Ok(visible);
+    }
+    fallback_work_area(display.rect)
 }
 
 fn set_ax_point(window: &Cf, point: CGPoint) -> Result<()> {
@@ -143,25 +173,87 @@ fn set_ax_minimized(window: &Cf, minimized: bool) -> Result<()> {
 }
 
 impl NativeMac {
-    pub(crate) fn is_ax_sheet(&self) -> bool {
-        let Ok(application) =
-            (unsafe { Cf::owned(ffi::AXUIElementCreateApplication(self.pid as i32)) })
-        else {
-            return false;
-        };
-        unsafe {
-            ffi::AXUIElementSetMessagingTimeout(application.0, 0.25);
+    pub(crate) fn set_authorized_display(
+        &self,
+        authorized: Option<crate::catalog::AuthorizedDisplay>,
+    ) {
+        if let Ok(mut state) = self.window_geometry.lock() {
+            state.authorized_display = authorized;
         }
-        let Ok(rect) = self.window_frame() else {
-            return false;
-        };
-        let Ok(window) = self.resolve_window_element(&application, rect) else {
-            return false;
-        };
-        ax_element_is_sheet(&window)
     }
 
-    fn resolve_ax_window_including_minimized(&self, application: &Cf) -> Result<Cf> {
+    pub(super) fn record_sheet_surface(&self, is_sheet: bool) {
+        if let Ok(mut state) = self.window_geometry.lock() {
+            state.sheet_surface = Some(is_sheet);
+        }
+    }
+
+    fn require_process_not_excluded(&self, owner_name: Option<&str>) -> Result<()> {
+        let exec_path = chromium_ax::process_executable_path(self.pid);
+        let (bundle_id, localized_name) =
+            crate::native::app_icon::process_identity_for_pid(self.pid);
+        check_process_allowed_for_geometry(
+            exec_path.as_deref(),
+            bundle_id.as_deref(),
+            localized_name.as_deref(),
+            owner_name,
+        )
+    }
+
+    fn verify_live_session_and_process(&self) -> Result<()> {
+        if console_identity()? != self.identity || process_epoch(self.pid)? != self.process {
+            return Err(fault(
+                "session_or_process_changed",
+                "Pinned macOS session or process instance changed; rebind explicitly.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn authorize_geometry_mutation(&self, owner_name: Option<&str>) -> Result<()> {
+        self.require_process_not_excluded(owner_name)?;
+        if !self.allow_input {
+            return Err(fault(
+                "input_not_enabled",
+                "Window geometry mutation requires explicit input enablement.",
+            ));
+        }
+        if unsafe { ffi::AXIsProcessTrusted() } == 0 {
+            return Err(fault(
+                "accessibility_permission_missing",
+                "Accessibility permission is required for window geometry management.",
+            ));
+        }
+        if self.semantic_only {
+            return Err(fault(
+                "semantic_action_required",
+                "Window resize and state transitions are not supported on semantic-only surfaces.",
+            ));
+        }
+        self.verify_live_session_and_process()
+    }
+
+    fn check_authorized_display(&self, display: &Display) -> Result<()> {
+        let auth = self
+            .window_geometry
+            .lock()
+            .ok()
+            .and_then(|s| s.authorized_display);
+        if let Some(authorized) = auth {
+            let record = crate::catalog::DisplayRecord::from_native(display);
+            if !authorized.allows(Some(&record)) {
+                return Err(fault(
+                    "unauthorized_display",
+                    "Pinned window is outside the authorized display; nothing was modified.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Strict exact-window AX lookup via `_AXUIElementGetWindow == Some(self.window)`.
+    /// Never uses geometric single-candidate fallback before writes.
+    fn resolve_exact_ax_window(&self, application: &Cf) -> Result<Cf> {
         let windows_val = application.attr("AXWindows")?;
         let ax_windows = unsafe { ffi::array(windows_val.0, MAX_AX_WINDOWS_SCAN)? };
         let mut matched: Option<Cf> = None;
@@ -176,23 +268,101 @@ impl NativeMac {
                 matched = Some(candidate);
             }
         }
-        if let Some(found) = matched {
-            return Ok(found);
+        matched.ok_or_else(|| {
+            fault(
+                "window_binding_ambiguous",
+                "No AXWindow matched exact pinned CGWindowID via _AXUIElementGetWindow; refusing geometric fallback.",
+            )
+        })
+    }
+
+    /// Bind-time authoritative sheet classification after zero-pre-IPC WeChat exclusion.
+    /// Caches definitive `Some(bool)` so subsequent `capture_visual`/`wait_for(visual)`
+    /// polls emit zero AX IPC.
+    pub(crate) fn probe_sheet_surface_on_bind(&self, owner_name: Option<&str>) -> Result<()> {
+        self.require_process_not_excluded(owner_name)?;
+        if self.semantic_only || unsafe { ffi::AXIsProcessTrusted() } == 0 {
+            return Ok(());
         }
-        // Fallback for on-screen dialogs/windows where private window number SPI is unavailable.
-        let expected = self.window_record()?.rect;
-        self.resolve_window_element(application, expected)
+        let Ok(application) =
+            (unsafe { Cf::owned(ffi::AXUIElementCreateApplication(self.pid as i32)) })
+        else {
+            return Ok(());
+        };
+        unsafe {
+            ffi::AXUIElementSetMessagingTimeout(application.0, 0.25);
+        }
+        if let Ok(rect) = self.window_frame()
+            && let Ok(window) = self.resolve_window_element(&application, rect)
+            && let Ok(is_sheet) = ax_element_is_sheet_strict(&window)
+        {
+            self.record_sheet_surface(is_sheet);
+        }
+        Ok(())
+    }
+
+    /// Returns cached bind/observe sheet classification with ZERO AX IPC on warm path.
+    /// On cold path (e.g. direct `NativeMac` without bind probe), runs zero-pre-IPC
+    /// WeChat exclusion first and fails closed on real AX timeouts/errors instead of
+    /// silently degrading an `AXSheet` to parent-window capture.
+    pub(crate) fn cached_or_probe_is_ax_sheet(&self) -> Result<bool> {
+        if let Ok(state) = self.window_geometry.lock()
+            && let Some(cached) = state.sheet_surface
+        {
+            return Ok(cached);
+        }
+        self.require_process_not_excluded(None)?;
+        if unsafe { ffi::AXIsProcessTrusted() } == 0 {
+            return Ok(false);
+        }
+        let application = unsafe { Cf::owned(ffi::AXUIElementCreateApplication(self.pid as i32))? };
+        unsafe {
+            ffi::AXUIElementSetMessagingTimeout(application.0, 0.25);
+        }
+        let rect = self.window_frame()?;
+        match self.resolve_window_element(&application, rect) {
+            Ok(window) => {
+                let is_sheet = ax_element_is_sheet_strict(&window).map_err(|err| {
+                    fault(
+                        "sheet_classification_unavailable",
+                        &format!(
+                            "Unable to read AXRole/AXSubrole before visual capture ({}): refusing silent parent-window fallback.",
+                            err.code
+                        ),
+                    )
+                })?;
+                self.record_sheet_surface(is_sheet);
+                Ok(is_sheet)
+            }
+            Err(err) => {
+                let is_sheet = classify_sheet_probe_error(&err)?;
+                self.record_sheet_surface(is_sheet);
+                Ok(is_sheet)
+            }
+        }
     }
 
     pub(crate) fn resize_window_to(&self, size: WindowSize) -> Result<Value> {
         size.validate()?;
-        if process_epoch(self.pid)? != self.process {
+        self.authorize_geometry_mutation(None)?;
+        let application = unsafe { Cf::owned(ffi::AXUIElementCreateApplication(self.pid as i32))? };
+        unsafe {
+            ffi::AXUIElementSetMessagingTimeout(application.0, 1.0);
+        }
+        let window = self.resolve_exact_ax_window(&application)?;
+        let minimized = read_ax_minimized(&window)?;
+        if minimized {
+            validate_resize_window_state(true, false)?;
+        }
+        let record = self.window_record()?;
+        self.require_process_not_excluded(record.owner_name.as_deref())?;
+        let expected = record.rect;
+        if !ax_rect(&window)?.same(expected) {
             return Err(fault(
-                "window_epoch_changed",
-                "Pinned process changed before resize; nothing was resized.",
+                "window_binding_ambiguous",
+                "Resolved AX window bounds do not match pinned CGWindowID.",
             ));
         }
-        let expected = self.window_record()?.rect;
         let all_displays = displays()?;
         let display = display_for_window(&all_displays, expected).ok_or_else(|| {
             fault(
@@ -200,266 +370,42 @@ impl NativeMac {
                 "Pinned window does not intersect an unrotated active display; nothing was resized.",
             )
         })?;
-        validate_resize_within_display(size, display.rect)?;
-        let application = unsafe { Cf::owned(ffi::AXUIElementCreateApplication(self.pid as i32))? };
-        unsafe {
-            ffi::AXUIElementSetMessagingTimeout(application.0, 1.0);
-        }
-        let window = self.resolve_window_element(&application, expected)?;
-        if !ax_rect(&window)?.same(expected) {
-            return Err(fault(
-                "window_binding_ambiguous",
-                "Resolved AX window bounds do not match pinned CGWindowID.",
-            ));
-        }
+        self.check_authorized_display(display)?;
+        let work_area = work_area_for_display(display)?;
+        let maximized = rect_matches_work_area(expected, work_area);
+        validate_resize_window_state(false, maximized)?;
+        validate_resize_within_bounds(size, work_area)?;
         if !window.attribute_settable("AXSize")? {
             return Err(fault(
                 "window_not_resizable",
                 "Pinned window does not allow native AXSize writes; nothing was resized.",
             ));
         }
+        self.verify_live_session_and_process()?;
         self.dispatches
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         set_ax_size(
             &window,
             CGSize::new(f64::from(size.width), f64::from(size.height)),
         )?;
+        // Clear any stale pre-maximize snapshot after a successful normal resize.
+        if let Ok(mut state) = self.window_geometry.lock() {
+            state.pre_maximize_rect = None;
+        }
         let after = ax_rect(&window).ok();
         Ok(json!({
             "window": self.window_name(),
             "native_api": "AXSize",
+            "coordinate_space": "macos_desktop_points",
             "requested": size,
             "before": rect_json(expected),
             "after": after.map(rect_json),
+            "observed_rectangle": after.map(rect_json),
+            "work_area": rect_json(work_area),
             "display_id": display.id,
             "input_sent": false,
             "activated": false,
             "goal_verified": false
         }))
-    }
-
-    pub(crate) fn apply_window_state(&self, state: WindowStateAction) -> Result<Value> {
-        if process_epoch(self.pid)? != self.process {
-            return Err(fault(
-                "window_epoch_changed",
-                "Pinned process changed before window state update; state unchanged.",
-            ));
-        }
-        let application = unsafe { Cf::owned(ffi::AXUIElementCreateApplication(self.pid as i32))? };
-        unsafe {
-            ffi::AXUIElementSetMessagingTimeout(application.0, 1.0);
-        }
-        match state {
-            WindowStateAction::Minimize => {
-                let window = self.resolve_ax_window_including_minimized(&application)?;
-                if !window.attribute_settable("AXMinimized")? {
-                    return Err(fault(
-                        "window_state_unsupported",
-                        "Pinned window does not allow native AXMinimized writes.",
-                    ));
-                }
-                self.dispatches
-                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                set_ax_minimized(&window, true)?;
-                let minimized_after = window.attr("AXMinimized").ok().and_then(|v| v.boolean());
-                Ok(json!({
-                    "window": self.window_name(),
-                    "requested": "minimize",
-                    "native_api": "AXMinimized",
-                    "minimized_after": minimized_after,
-                    "input_sent": false,
-                    "activated": false,
-                    "goal_verified": false
-                }))
-            }
-            WindowStateAction::Maximize => {
-                let expected = self.window_record()?.rect;
-                let all_displays = displays()?;
-                let display = display_for_window(&all_displays, expected).ok_or_else(|| {
-                    fault(
-                        "display_not_found",
-                        "Pinned window does not intersect an unrotated active display.",
-                    )
-                })?;
-                let (origin, size) = safe_maximize_frame(display.rect)?;
-                let window = self.resolve_window_element(&application, expected)?;
-                if !ax_rect(&window)?.same(expected) {
-                    return Err(fault(
-                        "window_binding_ambiguous",
-                        "Resolved AX window bounds do not match pinned CGWindowID.",
-                    ));
-                }
-                if !window.attribute_settable("AXPosition")?
-                    || !window.attribute_settable("AXSize")?
-                {
-                    return Err(fault(
-                        "window_not_resizable",
-                        "Pinned window does not allow native AXPosition/AXSize writes for maximize.",
-                    ));
-                }
-                if let Ok(mut saved) = self.pre_maximize_rect.lock()
-                    && saved.is_none()
-                {
-                    *saved = Some(expected);
-                }
-                self.dispatches
-                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                set_ax_point(&window, origin)?;
-                set_ax_size(&window, size)?;
-                let after = ax_rect(&window).ok();
-                Ok(json!({
-                    "window": self.window_name(),
-                    "requested": "maximize",
-                    "native_api": "AXPosition+AXSize",
-                    "display_id": display.id,
-                    "before": rect_json(expected),
-                    "after": after.map(rect_json),
-                    "input_sent": false,
-                    "activated": false,
-                    "goal_verified": false
-                }))
-            }
-            WindowStateAction::Restore => {
-                let window = self.resolve_ax_window_including_minimized(&application)?;
-                let was_minimized = window
-                    .attr("AXMinimized")
-                    .ok()
-                    .and_then(|v| v.boolean())
-                    .unwrap_or(false);
-                if was_minimized {
-                    if !window.attribute_settable("AXMinimized")? {
-                        return Err(fault(
-                            "window_state_unsupported",
-                            "Pinned window does not allow clearing AXMinimized.",
-                        ));
-                    }
-                    self.dispatches
-                        .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                    set_ax_minimized(&window, false)?;
-                    let minimized_after = window.attr("AXMinimized").ok().and_then(|v| v.boolean());
-                    return Ok(json!({
-                        "window": self.window_name(),
-                        "requested": "restore",
-                        "native_api": "AXMinimized",
-                        "was_minimized": true,
-                        "minimized_after": minimized_after,
-                        "input_sent": false,
-                        "activated": false,
-                        "goal_verified": false
-                    }));
-                }
-                let saved = self
-                    .pre_maximize_rect
-                    .lock()
-                    .ok()
-                    .and_then(|mut guard| guard.take());
-                if let Some(prev) = saved {
-                    if !window.attribute_settable("AXPosition")?
-                        || !window.attribute_settable("AXSize")?
-                    {
-                        return Err(fault(
-                            "window_not_resizable",
-                            "Pinned window does not allow restoring saved AXPosition/AXSize.",
-                        ));
-                    }
-                    self.dispatches
-                        .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                    set_ax_point(&window, CGPoint::new(prev.x, prev.y))?;
-                    set_ax_size(&window, CGSize::new(prev.w, prev.h))?;
-                    let after = ax_rect(&window).ok();
-                    return Ok(json!({
-                        "window": self.window_name(),
-                        "requested": "restore",
-                        "native_api": "AXPosition+AXSize",
-                        "restored_from_maximize": true,
-                        "after": after.map(rect_json),
-                        "input_sent": false,
-                        "activated": false,
-                        "goal_verified": false
-                    }));
-                }
-                Ok(json!({
-                    "window": self.window_name(),
-                    "requested": "restore",
-                    "native_api": "AXMinimized",
-                    "already_normal": true,
-                    "minimized_after": false,
-                    "input_sent": false,
-                    "activated": false,
-                    "goal_verified": false
-                }))
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resize_bounds_and_safe_maximize_respect_display_geometry() {
-        let primary = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: 1512.0,
-            h: 982.0,
-        };
-        assert!(
-            validate_resize_within_display(
-                WindowSize {
-                    width: 800,
-                    height: 600
-                },
-                primary
-            )
-            .is_ok()
-        );
-        assert_eq!(
-            validate_resize_within_display(
-                WindowSize {
-                    width: 1600,
-                    height: 600
-                },
-                primary
-            )
-            .unwrap_err()
-            .code,
-            "resize_exceeds_display"
-        );
-        let (pt, sz) = safe_maximize_frame(primary).unwrap();
-        assert_eq!(pt.x, 0.0);
-        assert_eq!(pt.y, MENU_BAR_SAFE_INSET_PT);
-        assert_eq!(sz.width, 1512.0);
-        assert_eq!(sz.height, 982.0 - MENU_BAR_SAFE_INSET_PT);
-
-        let secondary = Rect {
-            x: 1512.0,
-            y: -200.0,
-            w: 2560.0,
-            h: 1440.0,
-        };
-        let (pt2, sz2) = safe_maximize_frame(secondary).unwrap();
-        assert_eq!(pt2.x, 1512.0);
-        assert_eq!(pt2.y, -200.0);
-        assert_eq!(sz2.width, 2560.0);
-        assert_eq!(sz2.height, 1440.0);
-
-        // Window extending 15pt past the bottom screen edge still resolves its owning display.
-        let disp_list = vec![Display {
-            id: 1,
-            uuid: None,
-            built_in: true,
-            rect: primary,
-            pixels: [3024, 1964],
-            rotation: 0.0,
-        }];
-        let clipped = Rect {
-            x: 180.0,
-            y: 577.0,
-            w: 640.0,
-            h: 420.0,
-        };
-        assert_eq!(display_for_window(&disp_list, clipped).unwrap().id, 1);
     }
 }

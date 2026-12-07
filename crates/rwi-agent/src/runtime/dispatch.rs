@@ -314,4 +314,7 @@ mod window_local_fence_tests;
 mod explicit_set_text_fence_tests;
 
 #[cfg(test)]
+mod window_geometry_fence_tests;
+
+#[cfg(test)]
 mod device_call_timing_tests;

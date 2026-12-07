@@ -138,6 +138,10 @@ impl Trace {
                 call[key] = v.clone();
             }
         }
+        // Tools returning nested `{"receipt": {"dispatch", "dispatch_error"}}`
+        // (e.g. `computer.resize_window` / `computer.window_state`) must surface
+        // receipt status for REPL execution summaries.
+        summary::copy_nested_receipt_fields(call, &data);
         if tool == "computer.claim"
             && let Some(lease) = data["lease"].as_str()
         {

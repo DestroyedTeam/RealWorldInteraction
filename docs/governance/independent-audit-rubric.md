@@ -1,4 +1,4 @@
-# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.7）
+# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.8）
 
 > 维护者：RWI 长期独立冷静终审官（Track C · Independent Chief Auditor）
 > 核心公理：**“研发侧的自验通过只是待证假说，而非终审事实；一次输入回执永远不等于目标已验证。”**
@@ -40,6 +40,7 @@
   2. `root_element` 局部钻取路径必须与全树观察保持一致的透明包装跳过、错误截断标记（`children_truncated=true`）与 `continue` 兄弟子树保留语义，严禁全树可发现的容器钻取必报 `stale_reference`。
 - **永久教训条款（2026-12-07 `AUDIT-20261207-006` `C3`）— 可选参数跨端生产者实证门禁（Optional-Param Cross-OS Producer Parity Gate）**：凡共享 MCP Schema 宣称某参数可选并依赖设备端观测字段自动推断（如 `computer.batch` `type_text`/`press_key` 省略 `element` 依赖 `focused_element_ids`/`keyboard_focus`），必须在 macOS 与 Windows 双端均有真实生产者产出该字段并通过实机或真实生产者集成测试验证；若仅单端支持，必须在 Schema 与文档中显式标注平台边界，禁止仅凭 Mock 假定双端可用。
 - **永久教训条款（2026-12-07 `AUDIT-20261207-008` `B1`）— 缓存投影增量等价门禁（Cache-Projected Delta Equivalence Gate）**：凡基于适配器原始缓存向调用方输出增量/差分投影（如 `computer.snapshot(diff_from)`），适配器必须在原始缓存外侧持久化调用方真实收到的作用域与投影参数（`target`、`root_element`、`projected_limit`，严禁污染 `computer.result` 原始载荷与 `metadata_sha256`），并在生成增量前严格校验 `target`、`window`/`pid`、非空相等 `scene.binding.native_epoch`、`root_element`（覆盖 Windows/旧版 Agent 无 `adapter_status.root_element` 形态）、`projected_limit == limit` 及无重复/空元素 ID；任一条件不满足必须 fail-closed 回退全量（`full_fallback`），严禁将前次因 `limit` 截断从未交付给调用方的控件静默计入 `unchanged_count` 或在同窗不同 epoch/子树间输出伪增量。
+- **永久教训条款（2026-12-08 `AUDIT-20261208-002` `B1`/`B3`）— 嵌套 `{"receipt":...}` 全消费链同步解包门禁（Nested Receipt Consumer Parity Gate）**：凡在 `rwi-core`/`rwi-agent` 新增返回嵌套 `{"receipt": {"dispatch", "dispatch_error", ...}}` 信封的变更类工具（如 `computer.resize_window` / `computer.window_state` / `computer.set_text` / `focus_element` / `select_window_local`），必须同步穿透全部四条消费链并配对可判别离线单测：① `rwi-agent/src/runtime/dispatch/fence.rs`（`entered == true && dispatch != "returned"` 必置输入域围栏，`rejected_before_dispatch` 不围栏）；② `rwi-mcp/src/gateway/shutdown.rs::mcp_result`（将 `receipt.dispatch_error` 翻转为 `isError: true` 并提升顶层 `code`/`message`）；③ `rwi-mcp/src/gateway/repl/trace.rs` 与 `summary.rs`（正确解包 `dispatch`/`dispatch_error`，避免将成功/前拒误判为 `dispatch_unconfirmed`）；④ `rwi-mcp` 便利层及 `batch` 消费方（禁止手写拍平或虚构字段的伪造 `Receipt` Mock，且 `rejected_before_dispatch` 不得误清空 `Engine` 缓存快照/引用）。
 
 ### Pillar 3 — 安全、身份、租约与不可重放（Safety & Fail-Closed）
 - 主机/访客/会话/席位/桌面/PID/进程启动时间/窗口 epoch 强校验无旁路。
@@ -48,6 +49,9 @@
 - **永久教训条款（2026-12-07 `AUDIT-20261207-004` B3 + `AUDIT-20261207-005` B3）— 红线进程零前置 IPC 排除与锁屏键值存在性 Fail-Closed 门禁**：
   1. 凡涉及微信/企业微信（`wechat`/`weixin`/`wxwork`/`wework`/`wecom`/`微信`/`企业微信`/`企業微信`/`com.tencent.xinWeChat`/`com.tencent.WeWorkMac`）的进程排除判断，必须在向目标 PID 发送**第一条** AX/UIA/Win32 消息（包括 `AXTitle`）之前经只读进程可执行路径 + `bundleIdentifier` 完成 fail-closed 过滤；当路径/进程名不可读（`None`）时必须立即跳过唤醒/探测。
   2. macOS `CGSessionCopyCurrentDictionary()` 安全布尔字段（如 `CGSSessionScreenIsLocked`）须保留键存在性（`!raw.is_null()`）并同时兼容 `CFBoolean` 与无损整数 `CFNumber`；键存在但值类型无法解析时必须严格 fail-closed，严禁静默回退 `"unlocked"`。
+- **永久教训条款（2026-12-08 `AUDIT-20261208-002` `B2`/`B4`）— 双端原生变更器零前置排除、全鉴权、有界收敛与跨端契约诚实门禁**：
+  1. 任何新增原生变更器或只读探测路径（含窗口尺寸/状态管理、`AXSheet` 分类），必须在首个原生 IPC 前执行零前置红线排除（`target_excluded` / `target_identity_unavailable`），变更路径必须完整核验 `allow_input`、OS 权限（`AXIsProcessTrusted`）、实时会话/锁屏与 `process_epoch`、`!semantic_only`、`authorized_display` 及精确句柄匹配（macOS `_AXUIElementGetWindow == Some(self.window)`，禁止几何单候选回退），且回滚状态（如 `pre_maximize_rect`）仅允许在写操作全部成功后提交或清空；`AXSheet` 探测失败/超时必须 fail-closed 禁止静默降级至父窗截屏，并不得在高频只读轮询（`capture_visual` / `wait_for(visual)`）中反复发送 AX IPC。
+  2. 原生异步窗口状态变更（最小化/最大化/恢复）必须具备有界收敛轮询（输出 `settled` 与准确回读状态）、使用真实工作区（macOS `NSScreen.visibleFrame` / Windows `rcWork`，禁止硬编码刘海/任务栏像素）、对齐双端状态机错误码与幂等无派发短回路；共享 Schema 与文档必须诚实标注跨端坐标单位（macOS 逻辑点 vs Windows PMv2 物理像素）与焦点副作用语义（绝不声称 Windows `ShowWindowAsync` 永不改前台）。
 
 ### Pillar 4 — 双端对等性与诚实退化（macOS ↔ Windows Parity）
 - 共享协议字段、别名、长度上限、错误码在 macOS 与 Windows 保持语义一致。
@@ -94,6 +98,7 @@
 
 ## 4. 审查体系演进日志（Rubric Changelog）
 
+- **v1.8（2026-12-08）**：吸收 `AUDIT-20261208-002` 自进化条款：① Pillar 2 新增「嵌套 `{"receipt":...}` 全消费链同步解包门禁」（强制覆盖 `fence.rs`、`shutdown.rs::mcp_result`、`repl/trace.rs`+`summary.rs` 与便利层真实 `Receipt` 单测，`rejected_before_dispatch` 不清缓存）；② Pillar 3 新增「双端原生变更器零前置排除、全鉴权、有界收敛与跨端契约诚实门禁」（零前置微信排除、完整原生鉴权与精确句柄匹配、真实 `NSScreen.visibleFrame`/`rcWork` 工作区、有界收敛轮询、`AXSheet` 探测 fail-closed 且不向高频 `capture_visual` 注入 AX IPC、跨端单位与焦点声明诚实）。
 - **v1.7（2026-12-07）**：吸收 `AUDIT-20261207-008` 自进化条款：① Pillar 2 & 8 新增「缓存投影增量等价门禁」（`diff_from` 必须持久化外侧 `target`/`root_element`/`projected_limit` 且校验非空相等 `native_epoch` 与无重复元素 ID，严禁跨 `limit`/跨子树/跨 epoch 伪增量与静默漏控件）；② Pillar 4 收紧双端虚拟表格可见行裁剪的 `dropped_queue_nodes` 与 `children_truncated` 诚实计账；③ Pillar 5 固化值语义故障谓词（`_` 词边界 + `is_truthy_fault_value`）防误伤预算。
 - **v1.6（2026-12-07）**：吸收 `AUDIT-20261207-006` 全部 2 条自进化提案：① Pillar 2 & 4 追加「可选参数跨端生产者实证门禁」（双端真实产出或显式标注平台边界）；② Pillar 5 & 8 追加「共享故障谓词统一复用与分支可达性回归门禁」（Tier-1 `compact_section_object` 与主守卫统一复用 `is_fault_key`/`has_fault_field`、新增分支修复单测必须保证分支可达与回退必败）。
 - **v1.5（2026-12-07）**：吸收 `AUDIT-20261207-005` 全部 3 条自进化提案并收紧 P5：① Pillar 8 追加防伪 Mock 与时序可判别性门禁（真实嵌套 `{"receipt":...}` 包络 + 数学可判别超时阈值）；② Pillar 3 追加零前置 IPC 排除（含 `WeCom`/`企業微信`/`bundleIdentifier`）与 `CGSSessionScreenIsLocked` 键存在性 fail-closed 门禁；③ Pillar 2 追加 `view_id` 权威窗口身份预校验与全步骤 `latest_frame` 失效一致门禁；④ Pillar 5 收紧 `service_process_status` 精确相等折叠、Windows `pointer_feedback["error"]`/非字符串 `adapter`/多阶故障保护及 `Describe` 本地预检超时不清空连接池。

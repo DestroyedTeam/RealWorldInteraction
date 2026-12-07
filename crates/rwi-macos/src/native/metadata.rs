@@ -7,10 +7,12 @@ mod menubar_extras;
 mod placement;
 mod settled_hit;
 mod window_geometry;
+mod window_geometry_policy;
 mod windows;
 pub(in crate::native) use ax_window::{owning_window, same_owning_window};
 pub(crate) use menubar_extras::menubar_extras_probe;
 use placement::panel_placement_position;
+pub(in crate::native) use window_geometry::WindowGeometryState;
 
 impl NativeMac {
     pub fn new(pid: u32, window: u32, allow_input: bool) -> Result<Self> {
@@ -50,7 +52,7 @@ impl NativeMac {
             text_effect: None,
             pointer_dispatch: None,
             keyboard_dispatch: None,
-            pre_maximize_rect: std::sync::Mutex::new(None),
+            window_geometry: std::sync::Mutex::new(WindowGeometryState::default()),
         })
     }
     pub(crate) fn window_name(&self) -> String {
@@ -189,6 +191,7 @@ impl NativeMac {
             .or_else(|| window.title.clone())
             .unwrap_or_default();
         let is_sheet = window_geometry::ax_element_is_sheet(&focused);
+        self.record_sheet_surface(is_sheet);
         let modal = focused.attr("AXModal").ok().and_then(|v| v.boolean());
         let blocked = self.modal_state(&application, &focused);
         let (layout, mapping_ready) = display_layout(window.rect)?;

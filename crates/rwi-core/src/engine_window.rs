@@ -3,6 +3,14 @@
 use super::*;
 use serde_json::{Value, json};
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct WindowGeometryJournal {
+    fingerprint: String,
+    receipt: Receipt,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window_geometry: Option<Value>,
+}
+
 impl Engine {
     /// Explicitly resize the bound window under an active cooperative lease.
     /// Durable request_id prevents replay; invalidates cached frames/references on desktop `key`.
@@ -69,7 +77,7 @@ impl Engine {
             let mut records = text
                 .split_inclusive('\n')
                 .filter(|s| s.ends_with('\n'))
-                .filter_map(|s| serde_json::from_str::<Journal>(s).ok());
+                .filter_map(|s| serde_json::from_str::<WindowGeometryJournal>(s).ok());
             let first = records.next().ok_or_else(|| {
                 fault(
                     "uncertain_journal",
@@ -82,9 +90,15 @@ impl Engine {
                     "Do not reuse request_id for another window operation.",
                 ));
             }
-            let mut receipt = records.next_back().unwrap_or(first).receipt;
+            let last = records.next_back().unwrap_or(first);
+            let mut receipt = last.receipt;
             receipt.deduplicated = true;
-            return Ok(json!({"receipt": receipt, "deduplicated": true}));
+            return Ok(match last.window_geometry {
+                Some(value) => {
+                    json!({"receipt": receipt, "deduplicated": true, "window_geometry": value})
+                }
+                None => json!({"receipt": receipt, "deduplicated": true}),
+            });
         }
         operation::checkpoint("before_revalidation")?;
         let book = self.leases.shared();
@@ -115,10 +129,11 @@ impl Engine {
             .write(true)
             .create_new(true)
             .open(&path)?;
-        let write = |f: &mut File, r: &Receipt| -> Result<()> {
-            let data = serde_json::to_vec(&Journal {
+        let write = |f: &mut File, r: &Receipt, detail: Option<&Value>| -> Result<()> {
+            let data = serde_json::to_vec(&WindowGeometryJournal {
                 fingerprint: fingerprint.clone(),
                 receipt: r.clone(),
+                window_geometry: detail.cloned(),
             })
             .unwrap();
             f.write_all(&data)?;
@@ -126,7 +141,7 @@ impl Engine {
             f.sync_all()?;
             Ok(())
         };
-        write(&mut file, &receipt)?;
+        write(&mut file, &receipt, None)?;
         #[cfg(unix)]
         File::open(path.parent().unwrap())?.sync_all()?;
         let mut detail = None;
@@ -144,16 +159,18 @@ impl Engine {
                 record_dispatch_failure(&mut receipt, error, dispatch_before, dispatch_after);
             }
         }
-        write(&mut file, &receipt)?;
+        write(&mut file, &receipt, detail.as_ref())?;
         drop(held);
-        let aliases = self
-            .targets
-            .iter()
-            .filter(|(_, t)| t.identity.key() == key)
-            .map(|(n, _)| n.clone())
-            .collect::<Vec<_>>();
-        self.snapshots.retain(|(_, s)| !aliases.contains(&s.target));
-        self.refs.retain(|r| !aliases.contains(&r.target));
+        if receipt.dispatch != "rejected_before_dispatch" {
+            let aliases = self
+                .targets
+                .iter()
+                .filter(|(_, t)| t.identity.key() == key)
+                .map(|(n, _)| n.clone())
+                .collect::<Vec<_>>();
+            self.snapshots.retain(|(_, s)| !aliases.contains(&s.target));
+            self.refs.retain(|r| !aliases.contains(&r.target));
+        }
         Ok(match detail {
             Some(value) => {
                 json!({"receipt": receipt, "deduplicated": false, "window_geometry": value})
@@ -273,6 +290,240 @@ mod tests {
             "capability_unavailable"
         );
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    struct ScriptedWindowBackend {
+        fixture: Fixture,
+        dispatches: u64,
+        resize_calls: usize,
+        state_calls: usize,
+        fail_after_dispatch: bool,
+    }
+
+    impl ScriptedWindowBackend {
+        fn new(fail_after_dispatch: bool) -> Self {
+            Self {
+                fixture: Fixture::default(),
+                dispatches: 0,
+                resize_calls: 0,
+                state_calls: 0,
+                fail_after_dispatch,
+            }
+        }
+    }
+
+    impl Backend for ScriptedWindowBackend {
+        fn identity(&self) -> Identity {
+            self.fixture.identity()
+        }
+        fn capabilities(&self) -> Value {
+            self.fixture.capabilities()
+        }
+        fn observe(&mut self) -> Result<Scene> {
+            self.fixture.observe()
+        }
+        fn act(
+            &mut self,
+            expected: &Binding,
+            target: &Resolved,
+            intent: &Intent,
+            value: Option<&str>,
+        ) -> Result<Option<bool>> {
+            self.fixture.act(expected, target, intent, value)
+        }
+        fn inspect(
+            &mut self,
+            scope: &Scope,
+            predicate: &Predicate,
+            expected: &str,
+        ) -> Result<Oracle> {
+            self.fixture.inspect(scope, predicate, expected)
+        }
+        fn input_dispatch_count(&self) -> Option<u64> {
+            Some(self.dispatches)
+        }
+        fn resize_window(&mut self, size: WindowSize) -> Result<Value> {
+            self.resize_calls += 1;
+            self.dispatches += 1;
+            if self.fail_after_dispatch {
+                return Err(fault(
+                    "window_resize_failed",
+                    "AXSize returned error after dispatch.",
+                ));
+            }
+            Ok(json!({
+                "native_api": "AXSize",
+                "coordinate_space": "macos_desktop_points",
+                "requested": {"width": size.width, "height": size.height},
+                "observed_rectangle": [0.0, 25.0, size.width as f64, size.height as f64]
+            }))
+        }
+        fn set_window_state(&mut self, state: WindowStateAction) -> Result<Value> {
+            self.state_calls += 1;
+            self.dispatches += 1;
+            if self.fail_after_dispatch {
+                return Err(fault(
+                    "window_state_failed",
+                    "AXMinimized returned error after dispatch.",
+                ));
+            }
+            Ok(json!({
+                "native_api": "AXMinimized",
+                "requested": state.as_str(),
+                "dispatched": true,
+                "settled": true
+            }))
+        }
+    }
+
+    #[test]
+    fn rejected_before_dispatch_preserves_snapshots_and_refs() {
+        let dir = std::env::temp_dir().join(format!("rwi-win-geom-keep-{}", Uuid::new_v4()));
+        let mut engine = Engine::new(dir.clone()).unwrap();
+        engine
+            .register(
+                "fixture".into(),
+                Box::new(CountedFixture(Fixture::default())),
+            )
+            .unwrap();
+        let scene = engine.observe("fixture").unwrap();
+        let resolved = engine
+            .resolve("fixture", &scene.frame, Locator::Window)
+            .unwrap();
+        assert!(!engine.snapshots.is_empty());
+        assert!(!engine.refs.is_empty());
+
+        let lease = engine.claim("fixture", 5_000).unwrap();
+        let res = engine
+            .resize_window(
+                "fixture",
+                &lease,
+                "reject-keep-cache-1",
+                WindowSize {
+                    width: 800,
+                    height: 600,
+                },
+            )
+            .unwrap();
+        assert_eq!(res["receipt"]["dispatch"], "rejected_before_dispatch");
+        assert!(
+            engine
+                .snapshots
+                .iter()
+                .any(|(frame, s)| frame == &scene.frame && s.target == "fixture"),
+            "pre-dispatch rejection must not clear cached snapshots"
+        );
+        assert!(
+            engine
+                .refs
+                .iter()
+                .any(|r| r.reference == resolved.reference),
+            "pre-dispatch rejection must not clear cached references"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn returned_dispatch_preserves_window_geometry_in_dedup_and_clears_cache() {
+        let dir = std::env::temp_dir().join(format!("rwi-win-geom-ok-{}", Uuid::new_v4()));
+        let mut engine = Engine::new(dir.clone()).unwrap();
+        engine
+            .register(
+                "fixture".into(),
+                Box::new(ScriptedWindowBackend::new(false)),
+            )
+            .unwrap();
+        let scene = engine.observe("fixture").unwrap();
+        let _ = engine
+            .resolve("fixture", &scene.frame, Locator::Window)
+            .unwrap();
+        let lease = engine.claim("fixture", 5_000).unwrap();
+
+        let first = engine
+            .resize_window(
+                "fixture",
+                &lease,
+                "resize-ok-1",
+                WindowSize {
+                    width: 960,
+                    height: 640,
+                },
+            )
+            .unwrap();
+        assert_eq!(first["receipt"]["dispatch"], "returned");
+        assert_eq!(first["deduplicated"], false);
+        assert_eq!(first["window_geometry"]["native_api"], "AXSize");
+        assert_eq!(first["window_geometry"]["requested"]["width"], 960);
+        assert!(engine.snapshots.is_empty());
+        assert!(engine.refs.is_empty());
+
+        let dup = engine
+            .resize_window(
+                "fixture",
+                &lease,
+                "resize-ok-1",
+                WindowSize {
+                    width: 960,
+                    height: 640,
+                },
+            )
+            .unwrap();
+        assert_eq!(dup["deduplicated"], true);
+        assert_eq!(dup["receipt"]["deduplicated"], true);
+        assert_eq!(dup["receipt"]["dispatch"], "returned");
+        assert_eq!(
+            dup["window_geometry"], first["window_geometry"],
+            "deduplicated replay must preserve window_geometry detail"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn post_dispatch_failure_records_uncertain_clears_cache_and_never_replays() {
+        let dir = std::env::temp_dir().join(format!("rwi-win-geom-unc-{}", Uuid::new_v4()));
+        let mut engine = Engine::new(dir.clone()).unwrap();
+        engine
+            .register("fixture".into(), Box::new(ScriptedWindowBackend::new(true)))
+            .unwrap();
+        let scene = engine.observe("fixture").unwrap();
+        let _ = engine
+            .resolve("fixture", &scene.frame, Locator::Window)
+            .unwrap();
+        let lease = engine.claim("fixture", 5_000).unwrap();
+
+        let first = engine
+            .window_state(
+                "fixture",
+                &lease,
+                "state-unc-1",
+                WindowStateAction::Maximize,
+            )
+            .unwrap();
+        assert_eq!(first["receipt"]["dispatch"], "uncertain");
+        assert_eq!(
+            first["receipt"]["dispatch_error"]["code"],
+            "window_state_failed"
+        );
+        assert!(
+            engine.snapshots.is_empty() && engine.refs.is_empty(),
+            "post-dispatch uncertain failure must invalidate cached snapshots and refs"
+        );
+
+        let dup = engine
+            .window_state(
+                "fixture",
+                &lease,
+                "state-unc-1",
+                WindowStateAction::Maximize,
+            )
+            .unwrap();
+        assert_eq!(dup["deduplicated"], true);
+        assert_eq!(dup["receipt"]["dispatch"], "uncertain");
+        assert_eq!(
+            dup["receipt"]["dispatch_error"]["code"],
+            "window_state_failed"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
