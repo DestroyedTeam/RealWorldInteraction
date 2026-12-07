@@ -503,6 +503,8 @@ pub(super) fn tool<T: JsonSchema>(name: &'static str, description: &'static str)
         "computer.type_text" => "Type into focused control",
         "computer.press_key" => "Press key or shortcut",
         "computer.place_window" => "Move window to display",
+        "computer.resize_window" => "Resize selected window",
+        "computer.window_state" => "Change selected window state",
         "computer.bring_to_front" => "Bring selected window to foreground",
         "computer.drag_between" => "Drag between selected windows",
         _ => "Drag in screenshot",
@@ -523,6 +525,8 @@ pub(super) fn tool<T: JsonSchema>(name: &'static str, description: &'static str)
         "computer.drag_between" => tool.with_title("Drag between selected windows"),
         "computer.scroll" => tool.with_title("Scroll selected surface"),
         "computer.place_window" => tool.with_title("Place selected window"),
+        "computer.resize_window" => tool.with_title("Resize selected window"),
+        "computer.window_state" => tool.with_title("Change selected window state"),
         _ => tool,
     }
 }

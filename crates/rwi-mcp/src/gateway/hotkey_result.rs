@@ -1,8 +1,17 @@
-//! Current hotkey/window-focus error presentation, never historical operation data.
+//! Current nested-receipt error presentation across all non-historical tools.
 use rwi_core::device::DeviceResult;
 
 pub(super) fn promote_current_error(tool: &str, result: &mut DeviceResult) {
-    if !matches!(tool, "computer.hotkey" | "computer.focus_window") {
+    if result.data["historical_lookup"] == true
+        || matches!(
+            tool,
+            "computer.operation"
+                | "computer.cancel"
+                | "computer.targets"
+                | "computer.result"
+                | "computer.lifecycle_receipt"
+        )
+    {
         return;
     }
     let Some(failure) = result
@@ -14,15 +23,18 @@ pub(super) fn promote_current_error(tool: &str, result: &mut DeviceResult) {
     else {
         return;
     };
-    // Older Agents can wrap a current input/focus failure in a successful envelope.
+    // Device agents can wrap a current mutation failure in a successful envelope.
     // Keep the complete original receipt, dispatch/uncertainty and operation ref.
     result.is_error = true;
-    for (destination, source) in [("code", "code"), ("message", "next_step")] {
-        if result.data.get(destination).is_none()
-            && let Some(value) = failure.get(source)
-        {
-            result.data[destination] = value.clone();
-        }
+    if result.data.get("code").is_none()
+        && let Some(value) = failure.get("code")
+    {
+        result.data["code"] = value.clone();
+    }
+    if result.data.get("message").is_none()
+        && let Some(value) = failure.get("next_step").or_else(|| failure.get("message"))
+    {
+        result.data["message"] = value.clone();
     }
 }
 
@@ -80,20 +92,42 @@ mod tests {
     }
 
     #[test]
-    fn f49_successful_history_queries_and_other_tools_keep_their_envelope() {
+    fn f49_successful_history_queries_keep_their_envelope_while_mutations_promote() {
         for tool in [
             "computer.operation",
             "computer.cancel",
             "computer.targets",
-            "computer.live",
-            "computer.act",
-            "browser.session",
+            "computer.result",
+            "computer.lifecycle_receipt",
         ] {
             let data = failure();
             let mut result = DeviceResult::value(data.clone());
             promote_current_error(tool, &mut result);
             assert!(!result.is_error, "{tool}");
             assert_eq!(result.data, data);
+        }
+        let mut historical = failure();
+        historical["historical_lookup"] = json!(true);
+        let mut hist_result = DeviceResult::value(historical.clone());
+        promote_current_error("computer.resize_window", &mut hist_result);
+        assert!(!hist_result.is_error);
+        assert_eq!(hist_result.data, historical);
+
+        for tool in [
+            "computer.hotkey",
+            "computer.focus_window",
+            "computer.resize_window",
+            "computer.window_state",
+            "computer.move_window",
+            "computer.set_text",
+            "computer.focus_element",
+            "computer.select_window_local",
+        ] {
+            let mut result = DeviceResult::value(failure());
+            promote_current_error(tool, &mut result);
+            assert!(result.is_error, "{tool} must promote nested dispatch_error");
+            assert_eq!(result.data["code"], "foreground_changed");
+            assert!(result.data["message"].is_string());
         }
     }
 
@@ -193,7 +227,8 @@ mod tests {
             "computer.operation",
             "computer.cancel",
             "computer.targets",
-            "computer.act",
+            "computer.result",
+            "computer.lifecycle_receipt",
         ] {
             let mut query = DeviceResult::value(data.clone());
             promote_current_error(tool, &mut query);

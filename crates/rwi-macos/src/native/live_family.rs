@@ -346,6 +346,7 @@ impl NativeMac {
             child.window = sheet.id;
             child.allow_input = false;
             child.semantic_only = false;
+            child.record_sheet_surface(true);
             let frame = child.visual_capture(options)?;
             let actual = Rect {
                 x: f64::from(frame.source_rect.x),

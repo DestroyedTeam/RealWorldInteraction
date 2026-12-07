@@ -53,15 +53,16 @@ where
         Some(id) => devices.iter().filter(|d| d["device_id"] == id).collect(),
         None if devices.len() == 1 => devices.iter().collect(),
         None => {
-            // Find the device owning this target from `targets[]` when device_id was not provided.
-            let target_device = inspected.data["targets"]
-                .as_array()
-                .and_then(|rows| rows.iter().find(|row| row["target"] == target))
-                .and_then(|row| row["device_id"].as_str());
-            match target_device {
-                Some(id) => devices.iter().filter(|d| d["device_id"] == id).collect(),
-                None => Vec::new(),
-            }
+            // Match the device owning `target` via real `devices[*].state.targets[*].target`
+            // (the exact production `computer.targets` shape).
+            devices
+                .iter()
+                .filter(|d| {
+                    d["state"]["targets"]
+                        .as_array()
+                        .is_some_and(|rows| rows.iter().any(|row| row["target"] == target))
+                })
+                .collect()
         }
     };
     if matched_devices.len() != 1 {
@@ -189,11 +190,14 @@ mod tests {
             "devices": [{
                 "device_id": "mac-host",
                 "is_error": false,
-                "state": {"platform": "macos", "capabilities": caps}
+                "state": {
+                    "platform": "macos",
+                    "capabilities": caps,
+                    "targets": [{"target": "mac:w7"}]
+                }
             }],
             "targets": [{
                 "target": "mac:w7",
-                "device_id": "mac-host",
                 "capabilities": {
                     "window_selected": true,
                     "window_geometry": {"implemented": implemented, "available": implemented}
@@ -388,5 +392,62 @@ mod tests {
             body["message"],
             "Restore minimized window before maximizing."
         );
+    }
+
+    #[test]
+    fn window_geometry_tools_expose_dedicated_titles_and_schema_bounds() {
+        let resize = resize_window_tool();
+        assert_eq!(resize.title.as_deref(), Some("Resize selected window"));
+        let props = &resize.input_schema["properties"];
+        assert_eq!(props["width"]["minimum"], 64);
+        assert_eq!(props["width"]["maximum"], 16384);
+        assert_eq!(props["height"]["minimum"], 64);
+        assert_eq!(props["height"]["maximum"], 16384);
+
+        let state = window_state_tool();
+        assert_eq!(state.title.as_deref(), Some("Change selected window state"));
+    }
+
+    #[tokio::test]
+    async fn preflight_resolves_target_owner_across_multiple_devices_without_device_id() {
+        let multi = DeviceResult::value(json!({
+            "devices": [
+                {
+                    "device_id": "mac-host",
+                    "is_error": false,
+                    "state": {
+                        "platform": "macos",
+                        "capabilities": [{"id": "computer.resize_window", "implemented": true}],
+                        "targets": [{"target": "mac:w7"}]
+                    }
+                },
+                {
+                    "device_id": "win11-vm",
+                    "is_error": false,
+                    "state": {
+                        "platform": "windows",
+                        "capabilities": [{"id": "computer.observe", "implemented": true}],
+                        "targets": [{"target": "win:w9"}]
+                    }
+                }
+            ],
+            "targets": [
+                {"target": "mac:w7", "capabilities": {"window_geometry": {"implemented": true}}},
+                {"target": "win:w9", "capabilities": {"window_geometry": {"implemented": false}}}
+            ]
+        }));
+        let err = resize_window(
+            ResizeWindowRequest {
+                target: "win:w9".into(),
+                request_id: "rs-multi-1".into(),
+                width: 800,
+                height: 600,
+            },
+            None,
+            |_t, _a, _c| ready(multi.clone()),
+        )
+        .await;
+        assert!(err.is_error);
+        assert_eq!(err.data["code"], "capability_unavailable");
     }
 }

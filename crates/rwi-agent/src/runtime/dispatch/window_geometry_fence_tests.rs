@@ -2,7 +2,13 @@
 fn window_geometry_fences_post_dispatch_uncertainty_and_allows_clean_or_pre_dispatch_reject() {
     use super::*;
 
-    for tool in ["computer.resize_window", "computer.window_state"] {
+    for tool in [
+        "computer.resize_window",
+        "computer.window_state",
+        "computer.hotkey",
+        "computer.focus_window",
+        "computer.move_window",
+    ] {
         // Post-dispatch uncertain failure inside nested receipt (is_error == false)
         // MUST trigger the input domain fence.
         let uncertain = DeviceResult::value(json!({

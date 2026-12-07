@@ -214,9 +214,42 @@ pub(super) fn plan_window_state(
     }
 }
 
+/// Fail-closed display authorization policy (`RWI-TICKET-20261208-009`):
+/// whenever `authorized` is configured, an unverified/absent/rotated display
+/// (`None`) or mismatched display MUST fail closed with `unauthorized_display`.
+pub(super) fn check_authorized_display_policy(
+    authorized: Option<crate::catalog::AuthorizedDisplay>,
+    display: Option<&Display>,
+) -> Result<()> {
+    let Some(auth) = authorized else {
+        return Ok(());
+    };
+    let record = display.map(crate::catalog::DisplayRecord::from_native);
+    if !auth.allows(record.as_ref()) {
+        return Err(fault(
+            "unauthorized_display",
+            "Pinned window display could not be verified within the authorized display; nothing was modified.",
+        ));
+    }
+    Ok(())
+}
+
+/// Fail-closed AX attribute classifier for `AXRole`/`AXSubrole` sheet checks
+/// (`RWI-TICKET-20261208-007`): only explicit attribute absence maps to `Ok(None)`;
+/// real AX IPC errors (e.g. `-25204`) propagate `Err` and are never cached as `false`.
+pub(super) fn classify_sheet_attr_read(
+    attr: &str,
+    read: std::result::Result<Option<String>, rwi_core::Fault>,
+) -> Result<Option<String>> {
+    match read {
+        Ok(val) => Ok(val),
+        Err(err) if crate::ffi::attribute_is_absent(&err, attr) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 pub(super) fn state_transition_settled(
     plan: StatePlan,
-    before_rect: Option<Rect>,
     minimized_after: Option<bool>,
     after_rect: Option<Rect>,
     target_rect: Option<Rect>,
@@ -225,19 +258,11 @@ pub(super) fn state_transition_settled(
         StatePlan::AlreadySatisfied(_) => true,
         StatePlan::DispatchMinimize => minimized_after == Some(true),
         StatePlan::DispatchRestoreMinimized => minimized_after == Some(false),
-        StatePlan::DispatchMaximize => {
-            minimized_after != Some(true)
-                && after_rect.is_some_and(|after| {
-                    target_rect.is_some_and(|t| rect_matches_work_area(after, t))
-                        || before_rect.is_some_and(|before| !after.same(before))
-                })
-        }
-        StatePlan::DispatchRestoreMaximized => {
-            minimized_after != Some(true)
-                && after_rect.is_some_and(|after| {
-                    target_rect.is_some_and(|t| rect_matches_work_area(after, t))
-                        || before_rect.is_some_and(|before| !after.same(before))
-                })
+        StatePlan::DispatchMaximize | StatePlan::DispatchRestoreMaximized => {
+            minimized_after == Some(false)
+                && after_rect
+                    .zip(target_rect)
+                    .is_some_and(|(after, target)| rect_matches_work_area(after, target))
         }
     }
 }
@@ -403,31 +428,61 @@ mod tests {
         };
         assert!(!state_transition_settled(
             StatePlan::DispatchMinimize,
-            Some(before),
             Some(false),
             None,
             None
         ));
         assert!(state_transition_settled(
             StatePlan::DispatchMinimize,
-            Some(before),
             Some(true),
             None,
             None
         ));
+        // 1px drift from `before` (during maximize) or from `work` (during restore),
+        // or unreadable `minimized_after: None`, must NOT settle.
+        let before_nudged = Rect {
+            x: before.x + 1.0,
+            ..before
+        };
+        let work_nudged = Rect {
+            x: work.x + 1.0,
+            ..work
+        };
         assert!(!state_transition_settled(
             StatePlan::DispatchMaximize,
-            Some(before),
             Some(false),
-            Some(before),
+            Some(before_nudged),
+            Some(work)
+        ));
+        assert!(!state_transition_settled(
+            StatePlan::DispatchMaximize,
+            None,
+            Some(work),
             Some(work)
         ));
         assert!(state_transition_settled(
             StatePlan::DispatchMaximize,
-            Some(before),
             Some(false),
             Some(work),
             Some(work)
+        ));
+        assert!(!state_transition_settled(
+            StatePlan::DispatchRestoreMaximized,
+            None,
+            Some(before),
+            Some(before)
+        ));
+        assert!(!state_transition_settled(
+            StatePlan::DispatchRestoreMaximized,
+            Some(false),
+            Some(work_nudged),
+            Some(before)
+        ));
+        assert!(state_transition_settled(
+            StatePlan::DispatchRestoreMaximized,
+            Some(false),
+            Some(before),
+            Some(before)
         ));
     }
 
@@ -485,5 +540,61 @@ mod tests {
         clean_missing.diagnostic =
             Some(Box::new(serde_json::json!({"ax_search_truncated": false})));
         assert!(!classify_sheet_probe_error(&clean_missing).unwrap());
+    }
+
+    #[test]
+    fn authorized_display_policy_fails_closed_when_display_missing_or_mismatched() {
+        let auth = crate::catalog::AuthorizedDisplay {
+            built_in: true,
+            id: Some(1),
+            place_on_bind: false,
+        };
+        let matching = Display {
+            id: 1,
+            uuid: None,
+            built_in: true,
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1800.0,
+                h: 1169.0,
+            },
+            pixels: [3600, 2338],
+            rotation: 0.0,
+        };
+        let other = Display {
+            id: 2,
+            built_in: false,
+            ..matching.clone()
+        };
+        assert_eq!(
+            check_authorized_display_policy(Some(auth), None)
+                .unwrap_err()
+                .code,
+            "unauthorized_display"
+        );
+        assert_eq!(
+            check_authorized_display_policy(Some(auth), Some(&other))
+                .unwrap_err()
+                .code,
+            "unauthorized_display"
+        );
+        assert!(check_authorized_display_policy(Some(auth), Some(&matching)).is_ok());
+        assert!(check_authorized_display_policy(None, None).is_ok());
+    }
+
+    #[test]
+    fn sheet_attr_read_never_turns_ax_timeout_into_false() {
+        let timeout = crate::ffi::attribute_read_fault("AXSubrole", -25204);
+        assert!(classify_sheet_attr_read("AXSubrole", Err(timeout)).is_err());
+        let absent = crate::ffi::attribute_read_fault("AXSubrole", -25212);
+        assert_eq!(
+            classify_sheet_attr_read("AXSubrole", Err(absent)).unwrap(),
+            None
+        );
+        assert_eq!(
+            classify_sheet_attr_read("AXSubrole", Ok(Some("AXSheet".into()))).unwrap(),
+            Some("AXSheet".into())
+        );
     }
 }
