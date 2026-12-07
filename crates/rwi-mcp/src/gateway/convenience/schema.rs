@@ -6,6 +6,11 @@ pub(super) struct SnapshotArgs {
     pub(super) target: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) root_element: Option<String>,
+    /// Optional prior `observation_ref` from the same window to compute a compact
+    /// semantic diff (`added`/`removed`/`changed`), automatically falling back to
+    /// full `elements` if expired, cross-window, or not smaller than full output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) diff_from: Option<String>,
     #[serde(default = "edge")]
     pub(super) max_edge: u32,
     #[serde(default = "limit")]
@@ -161,9 +166,13 @@ pub(super) enum ClickTarget {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ClickArgs {
-    /// One click (default) or one native double-click sequence; never a retry.
+    /// Bounded 1..=3 click sequence (single, double, or triple click); never a retry.
     #[serde(default = "single_click")]
     pub(super) click_count: u8,
+    /// Optional modifier keys held during pointer clicks (`command`/`control`/`alt`/`shift`).
+    /// Mutually exclusive with native AX `action` and experimental `delivery`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) modifiers: Vec<rwi_core::KeyModifier>,
     pub(super) target: String,
     pub(super) request_id: String,
     pub(super) at: ClickTarget,
@@ -270,8 +279,13 @@ pub(super) struct ScrollArgs {
     pub(super) target: String,
     pub(super) request_id: String,
     pub(super) at: ScrollTarget,
+    /// Signed native horizontal units: positive left/right per OS convention.
+    /// macOS pixels +/-2000; Windows wheel units, multiples of 120, +/-1200. Default 0.
+    #[serde(default)]
+    pub(super) delta_x: i32,
     /// Signed native vertical units: positive up, negative down. macOS pixels
-    /// +/-2000; Windows wheel units, multiples of 120, +/-1200. Nonzero only.
+    /// +/-2000; Windows wheel units, multiples of 120, +/-1200. Default 0 (at least one axis nonzero).
+    #[serde(default)]
     pub(super) delta_y: i32,
 }
 #[derive(Deserialize, JsonSchema)]
@@ -355,12 +369,18 @@ pub(super) struct BringToFrontArgs {
 pub(super) fn single_click() -> u8 {
     1
 }
-pub(super) fn click_intent(count: u8, action: bool) -> Result<&'static str, DeviceResult> {
-    match (count, action) {
-        (1, _) => Ok("click"),
-        (2, false) => Ok("double_click"),
+pub(super) fn click_intent(
+    count: u8,
+    action: bool,
+    has_modifiers: bool,
+) -> Result<&'static str, DeviceResult> {
+    match (count, action, has_modifiers) {
+        (1, true, false) => Ok("click"),
+        (1, false, _) => Ok("click"),
+        (2, false, false) => Ok("double_click"),
+        (2, false, true) | (3, false, _) => Ok("click"),
         _ => Err(invalid(
-            "click_count must be 1 or 2; native AX actions cannot be double-clicked.",
+            "click_count must be 1..=3; native AX actions require click_count=1 and no modifiers.",
         )),
     }
 }

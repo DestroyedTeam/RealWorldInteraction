@@ -399,3 +399,69 @@ fn production_move_pointer_route_is_nonactivating_and_guarded() {
         "MovePointer can prepare/activate an app receiver"
     );
 }
+
+#[test]
+fn triple_click_and_modifier_flags_populate_real_cgevent_fields() {
+    let flags =
+        super::modifier_flags(&[rwi_core::KeyModifier::Command, rwi_core::KeyModifier::Shift]);
+    assert!(flags.contains(CGEventFlags::CGEventFlagCommand));
+    assert!(flags.contains(CGEventFlags::CGEventFlagShift));
+    assert!(!flags.contains(CGEventFlags::CGEventFlagControl));
+
+    let mut gesture = MouseGesture::new([40.0, 50.0], CGMouseButton::Left).unwrap();
+    for expected_count in 1..=3 {
+        let (down, up) = gesture
+            .click_pair_with_flags(expected_count, flags)
+            .expect("1..=3 click pair");
+        assert_eq!(
+            integer(&down, EventField::MOUSE_EVENT_CLICK_STATE),
+            expected_count
+        );
+        assert_eq!(
+            integer(&up, EventField::MOUSE_EVENT_CLICK_STATE),
+            expected_count
+        );
+        assert_eq!(down.get_flags(), flags);
+        assert_eq!(up.get_flags(), flags);
+    }
+    let Err(err) = gesture.click_pair_with_flags(4, CGEventFlags::empty()) else {
+        panic!("expected invalid_mouse_click_count for click_count=4");
+    };
+    assert_eq!(err.code, "invalid_mouse_click_count");
+}
+
+#[test]
+fn horizontal_scroll_allocates_two_axis_pixel_cgevent() {
+    let delta = rwi_core::ScrollDelta::parse(Some(r#"{"delta_x":-180,"delta_y":60}"#), 2000)
+        .expect("valid two-axis scroll");
+    let event = CGEvent::new_scroll_event(
+        source().unwrap(),
+        ScrollEventUnit::PIXEL,
+        2,
+        delta.delta_y,
+        delta.delta_x,
+        0,
+    )
+    .expect("two-axis CGEvent");
+    assert_eq!(
+        integer(&event, EventField::SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_1),
+        60
+    );
+    assert_eq!(
+        integer(&event, EventField::SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_2),
+        -180
+    );
+}
+
+#[test]
+fn multi_click_continuation_reads_focus_via_click_count_kind() {
+    use super::super::continuation::Kind;
+    assert!(Kind::for_click_count(&Intent::Click, 3).needs_focus());
+    assert!(Kind::for_click_count(&Intent::Click, 2).needs_focus());
+    assert!(!Kind::for_click_count(&Intent::Click, 1).needs_focus());
+    let input = include_str!("../../input.rs");
+    assert!(
+        input.contains("read_input_batch_for_kind"),
+        "multi-click must pass click-count Kind so AXFocusedUIElement is sampled"
+    );
+}

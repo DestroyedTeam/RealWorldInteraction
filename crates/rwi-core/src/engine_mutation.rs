@@ -182,7 +182,7 @@ impl Engine {
         }
         operation::checkpoint("before_revalidation")?;
         if matches!(intent, Intent::Click)
-            && let Some(options) = ClickDeliveryOptions::from_click_value(value.as_deref())?
+            && let (Some(options), _) = crate::parse_click_value(value.as_deref())?
         {
             // A move route or public/default click cannot authorize this opt-in.
             // Preserve the exact encoded value in the existing durable fingerprint.

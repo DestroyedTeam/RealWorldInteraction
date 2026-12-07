@@ -40,11 +40,19 @@ impl NativeMac {
         }
         let requested_native_action =
             native_action_request(intent, target.native_action.as_deref(), value)?;
-        let click_options = match intent {
-            Intent::Click => rwi_core::ClickDeliveryOptions::from_click_value(value)?,
-            _ => None,
+        let (click_options, click_gesture) = match intent {
+            Intent::Click => rwi_core::parse_click_value(value)?,
+            _ => (None, None),
         };
         let experimental_click = click_options.is_some();
+        let click_count: u8 = if matches!(intent, Intent::DoubleClick) {
+            2
+        } else {
+            click_gesture.as_ref().map_or(1, |g| g.click_count)
+        };
+        let click_flags = click_gesture.as_ref().map_or(CGEventFlags::empty(), |g| {
+            mouse_gesture::modifier_flags(&g.modifiers)
+        });
         let move_options = if matches!(intent, Intent::MovePointer) {
             rwi_core::MovePointerOptions::parse(value)?
         } else {
@@ -103,7 +111,8 @@ impl NativeMac {
         if let Some(action) = requested_native_action {
             return self.dispatch_native_action(expected, target, action);
         }
-        let mut sequence = Sequence::new(intent);
+        let input_kind = Kind::for_click_count(intent, click_count);
+        let mut sequence = Sequence::with_kind(input_kind);
         let counter = self.dispatches.clone();
         let delivery = crate::background::Delivery {
             pid: self.pid,
@@ -125,10 +134,14 @@ impl NativeMac {
         // accessibility press action instead, with the same grounded element
         // validation and no synthetic primer.
         let native_press = matches!(intent, Intent::Click) && self.native_press_required(target)?;
-        if experimental_click && native_press {
+        if (experimental_click || click_gesture.is_some()) && native_press {
             return Err(fault(
-                "experimental_click_pointer_required",
-                "This target requires an advertised native action; experimental pointer delivery cannot substitute AXPress or fall back.",
+                if experimental_click {
+                    "experimental_click_pointer_required"
+                } else {
+                    "pointer_click_required"
+                },
+                "This target requires an advertised native action; pointer delivery or modifier/multi-click cannot substitute AXPress or fall back.",
             ));
         }
         if pointer && !native_press {
@@ -155,8 +168,8 @@ impl NativeMac {
         // canvas. Confirm the exact AX hit before even a background AppKit
         // activation, then repeat the check at dispatch.
         if target.pixel_anchor_used {
-            self.input_anchor_facts(target, Kind::of(intent))?
-                .validate(expected, target, Kind::of(intent))?;
+            self.input_anchor_facts(target, input_kind)?
+                .validate(expected, target, input_kind)?;
         }
         // Pointer input is exactly the requested addressed sequence. Do not
         // manufacture an AppKit application-activated notification first: it
@@ -278,12 +291,8 @@ impl NativeMac {
                         CGMouseButton::Left
                     };
                     let mut gesture = MouseGesture::new(target.point, button)?;
-                    for n in 1..=if matches!(intent, Intent::DoubleClick) {
-                        2
-                    } else {
-                        1
-                    } {
-                        let (press, release) = gesture.click_pair(n)?;
+                    for n in 1..=i64::from(click_count) {
+                        let (press, release) = gesture.click_pair_with_flags(n, click_flags)?;
                         if let Some(options) = &click_options {
                             let pair = crate::background::skylight::prepare_selected_click_pair(
                                 &press,
@@ -301,7 +310,11 @@ impl NativeMac {
                                 target,
                                 &counter,
                                 pair,
-                                |first| self.read_input_batch(first, expected, target, intent),
+                                |first| {
+                                    self.read_input_batch_for_kind(
+                                        first, expected, target, intent, input_kind,
+                                    )
+                                },
                                 |prepared| prepared.post(),
                             )?;
                         } else {
@@ -313,9 +326,18 @@ impl NativeMac {
                                 target,
                                 &counter,
                                 (press, release),
-                                |first| self.read_input_batch(first, expected, target, intent),
+                                |first| {
+                                    self.read_input_batch_for_kind(
+                                        first, expected, target, intent, input_kind,
+                                    )
+                                },
                                 |e| {
-                                    crate::background::prepare_pointer(e, &delivery, target.point);
+                                    crate::background::prepare_pointer_with_flags(
+                                        e,
+                                        &delivery,
+                                        target.point,
+                                        click_flags,
+                                    );
                                     let timing = post_evidence::timed(e, click_started, || {
                                         crate::activity::record_cg_event_post(
                                             crate::activity::PostScope::CombinedOnly,
@@ -368,27 +390,18 @@ impl NativeMac {
                     )?;
                 }
                 Intent::Scroll => {
-                    let distance: i32 = value
-                        .ok_or_else(|| {
-                            fault(
-                                "value_required",
-                                "Scroll value is signed vertical pixels, -2000..2000.",
-                            )
-                        })?
-                        .parse()
-                        .map_err(|_| fault("invalid_scroll", "Expected signed integer pixels."))?;
-                    if !(-2000..=2000).contains(&distance) || distance == 0 {
-                        return Err(fault(
-                            "invalid_scroll",
-                            "Scroll must be nonzero and bounded to +/-2000 pixels.",
-                        ));
-                    }
+                    let delta = rwi_core::ScrollDelta::parse(value, 2000)?;
+                    let (wheel_count, wheel1, wheel2) = if delta.delta_x == 0 {
+                        (1, delta.delta_y, 0)
+                    } else {
+                        (2, delta.delta_y, delta.delta_x)
+                    };
                     let event = CGEvent::new_scroll_event(
                         source()?,
                         ScrollEventUnit::PIXEL,
-                        1,
-                        distance,
-                        0,
+                        wheel_count,
+                        wheel1,
+                        wheel2,
                         0,
                     )
                     .map_err(|_| fault("input_allocation_failed", "No scroll event allocated."))?;
@@ -421,7 +434,7 @@ impl NativeMac {
             );
             dispatch::balanced_sequence_stopped_failure(
                 error,
-                matches!(intent, Intent::DoubleClick | Intent::Text),
+                matches!(intent, Intent::DoubleClick | Intent::Text) || click_count > 1,
                 sequence.completed_pairs(),
                 requested_input_before,
                 requested_input_after,
@@ -502,6 +515,16 @@ impl NativeMac {
         target: &Resolved,
         intent: &Intent,
     ) -> Result<Facts<AxObject>> {
+        self.read_input_batch_for_kind(first, expected, target, intent, Kind::of(intent))
+    }
+    fn read_input_batch_for_kind(
+        &mut self,
+        first: bool,
+        expected: &Binding,
+        target: &Resolved,
+        intent: &Intent,
+        kind: Kind,
+    ) -> Result<Facts<AxObject>> {
         operation::checkpoint("macos_before_input_batch")?;
         let mut scoped = target.clone();
         if first {
@@ -511,11 +534,7 @@ impl NativeMac {
                 || scoped.red_marker_anchor.is_some())
                 && now.binding.as_ref().map(|binding| &binding.content) != Some(&expected.content);
         }
-        self.input_anchor_facts_in_sequence(
-            &scoped,
-            Kind::of(intent),
-            !first && matches!(intent, Intent::Text),
-        )
+        self.input_anchor_facts_in_sequence(&scoped, kind, !first && matches!(intent, Intent::Text))
     }
 }
 mod batch_guard;

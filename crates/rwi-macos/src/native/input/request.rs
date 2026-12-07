@@ -7,13 +7,13 @@ pub(super) fn native_action_request<'a>(
     marked: Option<&'a str>,
     value: Option<&str>,
 ) -> Result<Option<&'a str>> {
-    if marked.is_none()
-        && matches!(intent, Intent::Click)
-        && rwi_core::ClickDeliveryOptions::from_click_value(value)?.is_some()
-    {
-        // Only an explicit parsed pointer route uses JSON. An advertised native
-        // action reference still requires its unchanged matching action string.
-        return Ok(None);
+    if marked.is_none() && matches!(intent, Intent::Click) {
+        let (delivery, gesture) = rwi_core::parse_click_value(value)?;
+        if delivery.is_some() || gesture.is_some() {
+            // Only an explicit parsed pointer route or gesture uses JSON. An
+            // advertised native action reference still requires its matching string.
+            return Ok(None);
+        }
     }
     match (marked, intent, value) {
         (Some(action), Intent::Click, Some(value)) if value == action => Ok(Some(action)),
@@ -67,6 +67,25 @@ mod r92_click_delivery_tests {
             .unwrap_err()
             .code,
             "invalid_input_value"
+        );
+        assert!(
+            native_action_request(
+                &Intent::Click,
+                None,
+                Some(r#"{"click_count":3,"modifiers":["command"]}"#)
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(
+            native_action_request(
+                &Intent::Click,
+                Some("AXPress"),
+                Some(r#"{"click_count":1,"modifiers":["shift"]}"#)
+            )
+            .unwrap_err()
+            .code,
+            "native_action_mismatch"
         );
         assert_eq!(
             require_surface_action(true, &Intent::Click, None)

@@ -174,6 +174,16 @@ impl Cf {
         let value = self.attr("AXChildren")?;
         unsafe { array(value.0, 256) }
     }
+    /// Return the length of a CFArray without materializing or retaining items,
+    /// avoiding `native_array_budget` on large virtualized `AXRows`/`AXChildren`.
+    pub fn array_len(&self) -> Result<usize> {
+        if self.0.is_null() || unsafe { CFGetTypeID(self.0) != CFArrayGetTypeID() } {
+            return Err(fault("native_type_mismatch", "Expected a native array."));
+        }
+        let count = unsafe { CFArrayGetCount(self.0) };
+        usize::try_from(count)
+            .map_err(|_| fault("native_type_mismatch", "Negative native array length."))
+    }
 }
 // Preserve read-failure evidence without reading/logging the attribute's value.
 // This is not an input receipt and must never authorize replay of earlier input.

@@ -21,12 +21,14 @@ fn batch_drag_duration() -> u64 {
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::gateway::convenience) enum BatchAction {
-    /// Click or double-click at delivered-view coordinates.
+    /// Single, double, or triple pointer click (with optional modifiers) at delivered-view coordinates.
     Click {
         x: f64,
         y: f64,
         #[serde(default = "batch_single_click")]
         click_count: u8,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        modifiers: Vec<rwi_core::KeyModifier>,
     },
     /// Drag along 2 points (`from`/`to`) or a 2..=128 point curve (`points`) in delivered-view coordinates.
     Drag {
@@ -41,8 +43,15 @@ pub(in crate::gateway::convenience) enum BatchAction {
     },
     /// Move pointer without button press to delivered-view coordinates.
     Hover { x: f64, y: f64 },
-    /// Vertical scroll at delivered-view coordinates (nonzero native units, +/-2000).
-    Scroll { x: f64, y: f64, delta_y: i32 },
+    /// Vertical and/or horizontal scroll at delivered-view coordinates (nonzero native units, +/-2000).
+    Scroll {
+        x: f64,
+        y: f64,
+        #[serde(default)]
+        delta_x: i32,
+        #[serde(default)]
+        delta_y: i32,
+    },
     /// Type text into an exact or currently focused editable element.
     TypeText {
         text: String,
@@ -158,11 +167,13 @@ pub(super) fn validate_batch(args: &BatchArgs) -> Result<bool, DeviceResult> {
             had_mutation = true;
         }
         match action {
-            BatchAction::Click { x, y, click_count } => {
+            BatchAction::Click {
+                x, y, click_count, ..
+            } => {
                 needs_view = true;
-                if !x.is_finite() || !y.is_finite() || !matches!(click_count, 1 | 2) {
+                if !x.is_finite() || !y.is_finite() || !(1..=3).contains(click_count) {
                     return Err(invalid(
-                        "Batch click requires finite view x/y and click_count 1 or 2.",
+                        "Batch click requires finite view x/y and click_count 1..=3.",
                     ));
                 }
             }
@@ -182,15 +193,19 @@ pub(super) fn validate_batch(args: &BatchArgs) -> Result<bool, DeviceResult> {
                     return Err(invalid("Batch hover requires finite view x/y."));
                 }
             }
-            BatchAction::Scroll { x, y, delta_y } => {
+            BatchAction::Scroll {
+                x,
+                y,
+                delta_x,
+                delta_y,
+            } => {
                 needs_view = true;
                 if !x.is_finite()
                     || !y.is_finite()
-                    || *delta_y == 0
-                    || delta_y.unsigned_abs() > 2000
+                    || rwi_core::ScrollDelta::new(*delta_x, *delta_y, 2000).is_err()
                 {
                     return Err(invalid(
-                        "Batch scroll requires finite view x/y and nonzero delta_y within +/-2000.",
+                        "Batch scroll requires finite view x/y and nonzero delta_x/delta_y within +/-2000.",
                     ));
                 }
             }

@@ -7,11 +7,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod cache;
 pub(super) mod snapshot_summary;
 mod targets;
 mod targets_budget;
 mod targets_summary;
 mod view_geometry;
+use cache::{Entry, ViewEntry};
 pub(in crate::gateway) use view_geometry::ViewGeometry;
 
 const COMPACT_BYTES: usize = 16 * 1024;
@@ -39,21 +41,6 @@ pub(super) struct ResultArgs {
 fn default_limit() -> usize {
     16
 }
-struct Entry {
-    id: String,
-    expires_at: Instant,
-    tool: String,
-    data: Value,
-    bytes: usize,
-    sha: String,
-}
-struct ViewEntry {
-    expires_at: Instant,
-    target: String,
-    view_id: String,
-    geometry: ViewGeometry,
-}
-
 #[derive(Default)]
 pub(super) struct Presentation {
     entries: VecDeque<Entry>,
@@ -142,119 +129,6 @@ impl Presentation {
             TargetsTextProjection::ExactDuplicatesV1 => self.targets_text_projection(result),
             TargetsTextProjection::StructuredSummaryV1 => targets_summary::project(result),
         }
-    }
-
-    /// Retain nested-call metadata without projecting or treating it as native
-    /// execution history. Same explicit adapter-local lifetime as observations.
-    pub fn retain(&mut self, tool: &str, data: Value) -> Option<String> {
-        let (size, sha) = metadata_fingerprint(&data)?;
-        self.make_room(size);
-        // This is an adapter-local lookup token, not a native execution ID.
-        // Keep all UUID entropy while dropping separators from the MCP surface.
-        let id = uuid::Uuid::new_v4().simple().to_string();
-        self.entries.push_back(Entry {
-            id: id.clone(),
-            expires_at: Instant::now() + TTL,
-            tool: tool.into(),
-            data,
-            bytes: size,
-            sha,
-        });
-        Some(id)
-    }
-    fn prune(&mut self) {
-        let now = Instant::now();
-        self.entries.retain(|e| now < e.expires_at);
-        self.views.retain(|v| now < v.expires_at);
-    }
-
-    /// Remember the read-only affine mapping of a delivered view_id for
-    /// multi-waypoint drag/batch geometry checks. Never grants input authority.
-    pub(in crate::gateway) fn remember_view(
-        &mut self,
-        target: &str,
-        view_id: &str,
-        mapping: &Value,
-    ) {
-        self.prune();
-        let Some(geometry) = ViewGeometry::from_mapping(mapping) else {
-            return;
-        };
-        self.views
-            .retain(|v| !(v.target == target && v.view_id == view_id));
-        while self.views.len() >= CACHE_ENTRIES {
-            self.views.pop_front();
-        }
-        self.views.push_back(ViewEntry {
-            expires_at: Instant::now() + TTL,
-            target: target.to_owned(),
-            view_id: view_id.to_owned(),
-            geometry,
-        });
-    }
-
-    pub(in crate::gateway) fn view_geometry(
-        &mut self,
-        target: &str,
-        view_id: &str,
-    ) -> Option<ViewGeometry> {
-        self.prune();
-        self.views
-            .iter()
-            .rev()
-            .find(|v| v.target == target && v.view_id == view_id)
-            .map(|v| v.geometry.clone())
-    }
-    fn make_room(&mut self, incoming_bytes: usize) {
-        debug_assert!(incoming_bytes <= CACHE_BYTES);
-        self.prune();
-        while self.entries.len() >= CACHE_ENTRIES
-            || self.entries.iter().map(|e| e.bytes).sum::<usize>() + incoming_bytes > CACHE_BYTES
-        {
-            self.entries.pop_front();
-        }
-    }
-
-    /// Borrow the retained original rows without capture, RPC or lifetime renewal.
-    #[cfg(test)]
-    pub(super) fn observation_rows(
-        &mut self,
-        reference: &str,
-        frame: &str,
-    ) -> Result<&[Value], DeviceResult> {
-        self.observation_data(reference, frame)?["scene"]["elements"]
-            .as_array()
-            .map(Vec::as_slice)
-            .ok_or_else(|| {
-                error(
-                    "observation_shape_unknown",
-                    "Retained data has no native element array.",
-                )
-            })
-    }
-
-    /// Same original observation/ref/frame/TTL, with no projection or renewal.
-    pub(super) fn observation_data(
-        &mut self,
-        reference: &str,
-        frame: &str,
-    ) -> Result<&Value, DeviceResult> {
-        self.prune();
-        let entry = self.entries.iter().find(|e| e.id == reference)
-            .ok_or_else(|| error("observation_expired", "Retained observation is unavailable; obtain a new snapshot, never replay input."))?;
-        if entry.tool != "computer.observe" || entry.data["frame"] != frame {
-            return Err(error(
-                "observation_frame_mismatch",
-                "Use observation_ref and frame from the same snapshot.",
-            ));
-        }
-        if !entry.data["scene"]["elements"].is_array() {
-            return Err(error(
-                "observation_shape_unknown",
-                "Retained data has no native element array.",
-            ));
-        }
-        Ok(&entry.data)
     }
 
     pub fn project(&mut self, tool: &str, mut result: DeviceResult) -> DeviceResult {
@@ -377,6 +251,7 @@ impl Presentation {
             id,
             expires_at: Instant::now() + TTL,
             tool: tool.into(),
+            target: None,
             data: raw,
             bytes: original_bytes,
             sha,

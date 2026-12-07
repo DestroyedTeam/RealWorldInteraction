@@ -34,7 +34,11 @@ pub(super) enum Kind {
 }
 impl Kind {
     pub(super) fn of(intent: &Intent) -> Self {
+        Self::for_click_count(intent, 1)
+    }
+    pub(super) fn for_click_count(intent: &Intent, click_count: u8) -> Self {
         match intent {
+            Intent::Click if click_count > 1 => Self::DoubleClick,
             Intent::DoubleClick => Self::DoubleClick,
             Intent::Text => Self::Text,
             Intent::KeyChord => Self::Keyboard,
@@ -204,9 +208,13 @@ pub(super) struct Sequence<K> {
     completed_pairs: u64,
 }
 impl<K: PartialEq> Sequence<K> {
+    #[cfg(test)]
     pub(super) fn new(intent: &Intent) -> Self {
+        Self::with_kind(Kind::of(intent))
+    }
+    pub(super) fn with_kind(kind: Kind) -> Self {
         Self {
-            kind: Kind::of(intent),
+            kind,
             anchor: None,
             completed_pairs: 0,
         }

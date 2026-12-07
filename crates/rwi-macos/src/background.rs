@@ -65,7 +65,15 @@ pub(crate) fn window_local(desktop_point: [f64; 2], frame: Rect) -> [f64; 2] {
     [desktop_point[0] - frame.x, desktop_point[1] - frame.y]
 }
 pub(crate) fn prepare_pointer(event: &CGEvent, delivery: &Delivery, desktop_point: [f64; 2]) {
-    stamp(event, delivery, true);
+    prepare_pointer_with_flags(event, delivery, desktop_point, CGEventFlags::empty());
+}
+pub(crate) fn prepare_pointer_with_flags(
+    event: &CGEvent,
+    delivery: &Delivery,
+    desktop_point: [f64; 2],
+    flags: CGEventFlags,
+) {
+    stamp_with_pointer_flags(event, delivery, Some(flags));
     let local = window_local(desktop_point, delivery.frame);
     let _ = ffi::set_window_location(event.as_ptr().cast(), CGPoint::new(local[0], local[1]));
 }
@@ -79,6 +87,13 @@ pub(crate) fn prepare_key(event: &CGEvent, delivery: &Delivery) {
     stamp(event, delivery, false);
 }
 fn stamp(event: &CGEvent, delivery: &Delivery, pointer: bool) {
+    stamp_with_pointer_flags(event, delivery, pointer.then(CGEventFlags::empty));
+}
+fn stamp_with_pointer_flags(
+    event: &CGEvent,
+    delivery: &Delivery,
+    pointer_flags: Option<CGEventFlags>,
+) {
     event.set_integer_value_field(
         EventField::EVENT_TARGET_UNIX_PROCESS_ID,
         i64::from(delivery.pid),
@@ -87,10 +102,10 @@ fn stamp(event: &CGEvent, delivery: &Delivery, pointer: bool) {
     // Field 58 aliases CGEventGetTimestamp on this native runtime. It is not a
     // routing flag: writing 1 corrupted caller timestamps. Keep the event clock
     // intact; exact PID/window fields and window-local coordinates carry routing.
-    if pointer {
-        // Pointer intents currently have no modifier argument. Never inherit
-        // a user's Alt/Command/Shift held in another application.
-        event.set_flags(CGEventFlags::empty());
+    if let Some(flags) = pointer_flags {
+        // Explicitly overwrite with caller-requested flags (empty by default).
+        // Never inherit a user's Alt/Command/Shift held in another application.
+        event.set_flags(flags);
         event.set_integer_value_field(
             EventField::MOUSE_EVENT_WINDOW_UNDER_MOUSE_POINTER,
             i64::from(delivery.window),
@@ -212,5 +227,24 @@ mod tests {
         };
         stamp(&e, &delivery, true);
         assert_eq!(unsafe { CGEventGetTimestamp(e.as_ptr().cast()) }, before);
+    }
+    #[test]
+    fn prepare_pointer_with_flags_sets_only_explicit_modifiers_without_inheriting_stray_flags() {
+        let delivery = Delivery {
+            pid: 514,
+            window: 10656,
+            frame: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 100.0,
+                h: 100.0,
+            },
+        };
+        let e = mouse_event();
+        e.set_flags(CGEventFlags::CGEventFlagControl);
+        let requested = CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagShift;
+        prepare_pointer_with_flags(&e, &delivery, [10.0, 20.0], requested);
+        assert_eq!(e.get_flags(), requested);
+        assert!(!e.get_flags().contains(CGEventFlags::CGEventFlagControl));
     }
 }

@@ -69,7 +69,7 @@ impl Engine {
         }
         operation::checkpoint("checked_action_preconditions")?;
         if matches!(intent, Intent::Click)
-            && let Some(options) = ClickDeliveryOptions::from_click_value(value.as_deref())?
+            && let (Some(options), _) = crate::parse_click_value(value.as_deref())?
         {
             options.require_capability(&self.backend(target)?.capabilities())?;
         }

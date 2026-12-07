@@ -184,6 +184,7 @@ async fn batch_executes_multi_step_sequence_revalidates_geometry_and_takes_one_f
                     x: 10.0,
                     y: 10.0,
                     click_count: 1,
+                    modifiers: vec![],
                 },
                 BatchAction::Wait { ms: 25 },
                 BatchAction::Drag {
@@ -260,16 +261,19 @@ async fn batch_aborts_immediately_if_window_moves_or_resizes_mid_batch() {
                     x: 10.0,
                     y: 10.0,
                     click_count: 1,
+                    modifiers: vec![],
                 },
                 BatchAction::Click {
                     x: 30.0,
                     y: 30.0,
                     click_count: 1,
+                    modifiers: vec![],
                 },
                 BatchAction::Click {
                     x: 40.0,
                     y: 40.0,
                     click_count: 1,
+                    modifiers: vec![],
                 },
             ],
             stop_on_error: false, // Hard-abort MUST ignore stop_on_error=false!
@@ -333,11 +337,13 @@ async fn batch_settles_and_refreshes_once_on_pre_dispatch_surface_change_never_a
                     x: 10.0,
                     y: 10.0,
                     click_count: 1,
+                    modifiers: vec![],
                 },
                 BatchAction::Click {
                     x: 30.0,
                     y: 30.0,
                     click_count: 1,
+                    modifiers: vec![],
                 },
             ],
             stop_on_error: true,
@@ -429,6 +435,7 @@ async fn mixed_click_type_and_key_steps_share_one_lease_and_redact_text() {
                     x: 10.0,
                     y: 10.0,
                     click_count: 1,
+                    modifiers: vec![],
                 },
                 BatchAction::TypeText {
                     text: "SECRET-DO-NOT-RETURN".into(),
