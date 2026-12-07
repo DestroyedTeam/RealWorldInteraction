@@ -5,6 +5,7 @@ mod input;
 mod observation;
 mod target;
 mod value;
+mod walk_ext;
 use crate::desktop::{api, hit_window, rect, window_id};
 pub(crate) use input::InputScope;
 use rwi_core::{
@@ -24,7 +25,7 @@ use windows::{
         System::{
             Com::*,
             Ole::*,
-            Variant::{VT_BOOL, VT_I4},
+            Variant::{VT_BOOL, VT_BSTR, VT_I4},
         },
         UI::Accessibility::*,
     },
@@ -333,6 +334,8 @@ pub struct Walk {
     pub focus_unavailable: Option<String>,
     pub document_state: Option<String>,
     pub document_context_unavailable: Option<String>,
+    pub chromium_uia_wake_attempted: bool,
+    pub skipped_transparent_wrappers: usize,
 }
 
 fn root_window_state(root: &IUIAutomationElement) -> (Option<bool>, Option<String>, Option<bool>) {
@@ -395,123 +398,15 @@ pub(crate) fn root_identity(w: HWND) -> Result<Walk> {
         document_context_unavailable: Some(
             "not read for native-policy pixel hash revalidation".into(),
         ),
+        chromium_uia_wake_attempted: false,
+        skipped_transparent_wrappers: 0,
     })
 }
 pub fn walk(w: HWND, pid: u32, epoch: &str) -> Result<Walk> {
-    use crate::uia_semantics::{UIA_TREE_MAX_DEPTH, UIA_TREE_MAX_DURATION_MS, UIA_TREE_MAX_NODES};
-    use std::collections::VecDeque;
-    let start = Instant::now();
-    let client = Client::new()?;
-    let root = client.root(w)?;
-    let call = native_call("uia_root_identity")?;
-    let root_id = runtime_id(&root)?;
-    let (modal, interaction_state, blocked_by_modal) = root_window_state(&root);
-    drop(call);
-    let (focused, focus_unavailable) = match focus::read(&client, &root) {
-        Ok(sample) => (Some(sample), None),
-        Err(e) if e.code == "operation_cancelled" || e.code == "operation_deadline" => {
-            return Err(e);
-        }
-        Err(e) => (None, Some(e.code)),
-    };
-    let (window_bounds, window_blocked) = root_window_context(w, blocked_by_modal);
-    let mut reader = observation::Reader::new(
-        &client,
-        w,
-        pid,
-        epoch,
-        start,
-        focused.as_ref().map(|f| f.runtime.clone()),
-        window_bounds,
-        window_blocked,
-    );
-    // Exact focus may be deeper than the bounded tree. Observe it first using
-    // the SAME native metadata reader, never invent a container keyboard target.
-    if let Some(focused) = focused {
-        reader.append(&focused.element, None)?;
-    }
-    let mut queue = VecDeque::new();
-    queue.push_back((root, 0usize));
-    let mut truncation = None;
-    let budget = Duration::from_millis(UIA_TREE_MAX_DURATION_MS);
-    while let Some((e, depth)) = queue.pop_front() {
-        checkpoint("uia_walk_node")?;
-        if reader.details.len() >= UIA_TREE_MAX_NODES
-            || reader.elements.len() >= 384
-            || start.elapsed() > budget
-        {
-            truncation = Some(format!(
-                "{UIA_TREE_MAX_NODES} nodes / {UIA_TREE_MAX_DURATION_MS} ms cooperative traversal budget"
-            ));
-            break;
-        }
-        reader.append(&e, Some(depth))?;
-        if depth < UIA_TREE_MAX_DEPTH {
-            let call = native_call("uia_first_child")?;
-            let child = client.related(&e, 0);
-            drop(call);
-            match child {
-                Ok(Some(mut next)) => {
-                    queue.push_back((next.clone(), depth + 1));
-                    let mut siblings_enqueued = 1usize;
-                    while siblings_enqueued < 256
-                        && queue.len() + reader.details.len() < UIA_TREE_MAX_NODES + 64
-                    {
-                        checkpoint("uia_walk_sibling")?;
-                        if start.elapsed() > budget {
-                            truncation = Some(format!(
-                                "{UIA_TREE_MAX_NODES} nodes / {UIA_TREE_MAX_DURATION_MS} ms cooperative traversal budget"
-                            ));
-                            break;
-                        }
-                        let call = native_call("uia_next_sibling")?;
-                        let sibling = client.related(&next, 1);
-                        drop(call);
-                        match sibling {
-                            Ok(Some(s)) => {
-                                queue.push_back((s.clone(), depth + 1));
-                                next = s;
-                                siblings_enqueued += 1;
-                            }
-                            Ok(None) => break,
-                            Err(err) => {
-                                truncation = Some(err.to_string());
-                                break;
-                            }
-                        }
-                    }
-                    if truncation.is_some() {
-                        break;
-                    }
-                }
-                Ok(None) => (),
-                Err(err) => {
-                    truncation = Some(err.to_string());
-                    break;
-                }
-            }
-        } else {
-            truncation = Some(format!(
-                "depth {UIA_TREE_MAX_DEPTH} limit; coverage incomplete"
-            ));
-        }
-    }
-    checkpoint("uia_walk_returned")?;
-    let document_state = reader.documents.finish(truncation.is_none());
-    Ok(Walk {
-        root_runtime_id: root_id,
-        elements: reader.elements,
-        details: reader.details,
-        modal,
-        interaction_state,
-        blocked_by_modal,
-        complete: truncation.is_none(),
-        truncation,
-        elapsed_ms: start.elapsed().as_secs_f64() * 1000.,
-        focus_unavailable,
-        document_state,
-        document_context_unavailable: reader.documents.unavailable,
-    })
+    walk_scoped(w, pid, epoch, None)
+}
+pub fn walk_scoped(w: HWND, pid: u32, epoch: &str, root_element: Option<&str>) -> Result<Walk> {
+    walk_ext::walk_scoped(w, pid, epoch, root_element)
 }
 pub fn value_matches(w: HWND, pid: u32, epoch: &str, wanted: &str, expected: &str) -> Result<bool> {
     use crate::uia_semantics::{UIA_TREE_MAX_DEPTH, UIA_TREE_MAX_DURATION_MS, UIA_TREE_MAX_NODES};

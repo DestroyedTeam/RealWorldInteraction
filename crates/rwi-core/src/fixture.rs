@@ -149,6 +149,7 @@ impl Backend for Fixture {
                     selected: None,
                     value: None,
                     value_truncated: false,
+                    children_truncated: false,
                     description: None,
                 })
                 .collect(),

@@ -4,6 +4,8 @@ use super::*;
 #[serde(deny_unknown_fields)]
 pub(super) struct SnapshotArgs {
     pub(super) target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) root_element: Option<String>,
     #[serde(default = "edge")]
     pub(super) max_edge: u32,
     #[serde(default = "limit")]

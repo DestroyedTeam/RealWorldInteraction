@@ -234,12 +234,17 @@ impl Gateway {
                     Ok(_) => return invalid("Use max_edge 64..2048 and limit 1..128."),
                     Err(error) => return invalid(&error.to_string()),
                 };
-                let observed = call(
-                    "computer.observe",
-                    json!({"target":a.target,"inline_image":false}),
-                    false,
-                )
-                .await;
+                if a.root_element
+                    .as_ref()
+                    .is_some_and(|root| root.trim().is_empty() || root.len() > 512)
+                {
+                    return invalid("root_element must be nonempty and at most 512 bytes.");
+                }
+                let mut observe_args = json!({"target":a.target,"inline_image":false});
+                if let Some(root) = a.root_element.as_ref() {
+                    observe_args["root_element"] = json!(root);
+                }
+                let observed = call("computer.observe", observe_args, false).await;
                 if observed.is_error {
                     if !read_only_ax_visual_candidate(&observed) {
                         return observed;
@@ -252,7 +257,11 @@ impl Gateway {
                         false,
                     )
                     .await;
-                    return degraded_ax_snapshot(&a.target, observed, visual);
+                    let mut degraded = degraded_ax_snapshot(&a.target, observed, visual);
+                    if let Some(root) = a.root_element.as_ref() {
+                        degraded.data["root_element"] = json!(root);
+                    }
+                    return degraded;
                 }
                 let d = &observed.data;
                 let details = self
@@ -299,6 +308,9 @@ impl Gateway {
                 promote_snapshot_occlusion(&mut result.data, d);
                 if let Some(reference) = snapshot_native_details_ref(d, details.as_deref()) {
                     result.data["native_details"] = reference;
+                }
+                if let Some(root) = a.root_element.as_ref() {
+                    result.data["root_element"] = json!(root);
                 }
                 result
             }

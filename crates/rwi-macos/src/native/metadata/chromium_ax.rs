@@ -4,13 +4,21 @@
 use super::super::{Cf, ffi};
 use core_foundation::{base::TCFType, boolean::CFBoolean, string::CFString};
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const MAX_TRACKED_PROCESSES: usize = 256;
+/// Chromium's `BrowserCrApplication` returns `kAXErrorNotImplemented` (`-25208`) from
+/// `AXUIElementSetAttributeValue(..., "AXEnhancedUserInterface", true)` even when the
+/// accessibility bridge activates normally.
+const AX_ERROR_NOT_IMPLEMENTED: i32 = -25208;
+const MAX_ACTIVATION_ATTEMPTS: u8 = 2;
+const COLD_SETTLE_POLL_MS: u64 = 50;
+const COLD_SETTLE_MIN_READBACK_MS: u64 = 150;
+const COLD_SETTLE_MAX_MS: u64 = 1200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChromiumAxMode {
@@ -122,25 +130,79 @@ pub(super) fn classify_chromium_electron_app(app_title: &str) -> Option<Chromium
     None
 }
 
-static ACTIVATED_PIDS: OnceLock<Mutex<HashSet<(u32, String)>>> = OnceLock::new();
-
-fn mark_once(pid: u32, process: &str) -> bool {
-    let cache = ACTIVATED_PIDS.get_or_init(|| Mutex::new(HashSet::new()));
-    let Ok(mut guard) = cache.lock() else {
-        return false;
-    };
-    let key = (pid, process.to_owned());
-    if guard.contains(&key) {
-        return false;
-    }
-    if guard.len() >= MAX_TRACKED_PROCESSES {
-        guard.clear();
-    }
-    guard.insert(key);
-    true
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ActivationEntry {
+    verified: bool,
+    attempts: u8,
 }
 
-/// Enable Chromium/Electron/CEF/Flutter lazy accessibility at most once per `(pid, process)`.
+static ACTIVATED_PIDS: OnceLock<Mutex<HashMap<(u32, String), ActivationEntry>>> = OnceLock::new();
+
+pub(super) fn ax_set_accepted(status: i32) -> bool {
+    status == 0 || status == AX_ERROR_NOT_IMPLEMENTED
+}
+
+fn should_attempt_activation(pid: u32, process: &str) -> bool {
+    let cache = ACTIVATED_PIDS.get_or_init(|| Mutex::new(HashMap::new()));
+    let Ok(guard) = cache.lock() else {
+        return false;
+    };
+    match guard.get(&(pid, process.to_owned())) {
+        Some(entry) => !entry.verified && entry.attempts < MAX_ACTIVATION_ATTEMPTS,
+        None => true,
+    }
+}
+
+fn record_activation_result(pid: u32, process: &str, verified: bool) {
+    let cache = ACTIVATED_PIDS.get_or_init(|| Mutex::new(HashMap::new()));
+    let Ok(mut guard) = cache.lock() else {
+        return;
+    };
+    let key = (pid, process.to_owned());
+    if !guard.contains_key(&key) && guard.len() >= MAX_TRACKED_PROCESSES {
+        guard.clear();
+    }
+    let entry = guard.entry(key).or_default();
+    entry.attempts = entry.attempts.saturating_add(1);
+    if verified {
+        entry.verified = true;
+    }
+}
+
+fn read_ax_bool(application: &Cf, attr: &str) -> Option<bool> {
+    application
+        .attr(attr)
+        .ok()
+        .and_then(|v| unsafe { ffi::boolean(v.0) })
+}
+
+fn readback_active(application: &Cf, mode: ChromiumAxMode) -> bool {
+    let enhanced = read_ax_bool(application, "AXEnhancedUserInterface") == Some(true);
+    let manual = read_ax_bool(application, "AXManualAccessibility") == Some(true);
+    match mode {
+        ChromiumAxMode::ChromiumBrowser => enhanced || manual,
+        ChromiumAxMode::ElectronApp => manual || enhanced,
+        ChromiumAxMode::FlutterApp => enhanced,
+    }
+}
+
+fn window_has_materialized_children(application: &Cf) -> bool {
+    application
+        .attr("AXWindows")
+        .ok()
+        .and_then(|v| unsafe { ffi::array(v.0, 16) }.ok())
+        .is_some_and(|windows| {
+            windows
+                .into_iter()
+                .take(4)
+                .any(|w| w.children().map(|c| c.len() > 1).unwrap_or(false))
+        })
+}
+
+/// Enable Chromium/Electron/CEF/Flutter lazy accessibility per `(pid, process)`.
+/// Already-verified processes return immediately with 0ms wait; cold activations accept both
+/// `kAXErrorSuccess (0)` and Chromium's `kAXErrorNotImplemented (-25208)`, verify via readback,
+/// and poll boundedly before marking verified.
 pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf) {
     let title = application
         .attr("AXTitle")
@@ -156,46 +218,70 @@ pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf) {
     let Some(mode) = mode else {
         return;
     };
-    if !mark_once(pid, process) {
+    if !should_attempt_activation(pid, process) {
+        return;
+    }
+    // Fast path: if accessibility is already active on this process, record verified with 0ms wait.
+    if readback_active(application, mode) {
+        record_activation_result(pid, process, true);
         return;
     }
     let yes = CFBoolean::true_value();
     let manual = CFString::new("AXManualAccessibility");
     let enhanced = CFString::new("AXEnhancedUserInterface");
-    let mut enabled_any = false;
+    let mut accepted_any = false;
     unsafe {
         ffi::AXUIElementSetMessagingTimeout(application.0, 0.25);
         if matches!(
             mode,
             ChromiumAxMode::ChromiumBrowser | ChromiumAxMode::ElectronApp
-        ) && ffi::AXUIElementSetAttributeValue(
-            application.0,
-            manual.as_concrete_TypeRef().cast(),
-            yes.as_concrete_TypeRef().cast(),
-        ) == 0
-        {
-            enabled_any = true;
+        ) {
+            let status = ffi::AXUIElementSetAttributeValue(
+                application.0,
+                manual.as_concrete_TypeRef().cast(),
+                yes.as_concrete_TypeRef().cast(),
+            );
+            if ax_set_accepted(status) {
+                accepted_any = true;
+            }
         }
         if matches!(
             mode,
             ChromiumAxMode::ChromiumBrowser
                 | ChromiumAxMode::ElectronApp
                 | ChromiumAxMode::FlutterApp
-        ) && ffi::AXUIElementSetAttributeValue(
-            application.0,
-            enhanced.as_concrete_TypeRef().cast(),
-            yes.as_concrete_TypeRef().cast(),
-        ) == 0
-        {
-            enabled_any = true;
+        ) {
+            let status = ffi::AXUIElementSetAttributeValue(
+                application.0,
+                enhanced.as_concrete_TypeRef().cast(),
+                yes.as_concrete_TypeRef().cast(),
+            );
+            if ax_set_accepted(status) {
+                accepted_any = true;
+            }
         }
         ffi::AXUIElementSetMessagingTimeout(application.0, 0.05);
     }
-    if enabled_any {
-        // Give the Chromium/Electron/Flutter renderer one short settle beat on first activation
-        // so the initial AX tree populates before the caller's first snapshot walk.
-        std::thread::sleep(Duration::from_millis(120));
+    if !accepted_any {
+        record_activation_result(pid, process, false);
+        return;
     }
+    let start = Instant::now();
+    let mut verified = readback_active(application, mode);
+    while start.elapsed() < Duration::from_millis(COLD_SETTLE_MAX_MS) {
+        if rwi_core::operation::checkpoint("macos_chromium_ax_settle").is_err() {
+            break;
+        }
+        if verified
+            && (window_has_materialized_children(application)
+                || start.elapsed() >= Duration::from_millis(COLD_SETTLE_MIN_READBACK_MS))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(COLD_SETTLE_POLL_MS));
+        verified = readback_active(application, mode);
+    }
+    record_activation_result(pid, process, verified);
 }
 
 #[cfg(test)]
@@ -265,10 +351,27 @@ mod tests {
     }
 
     #[test]
-    fn mark_once_deduplicates_same_pid_epoch_and_allows_new_epoch() {
-        assert!(mark_once(999_001, "999001:100:1"));
-        assert!(!mark_once(999_001, "999001:100:1"));
-        assert!(mark_once(999_001, "999001:200:2"));
+    fn ax_set_accepted_handles_success_and_not_implemented_only() {
+        assert!(ax_set_accepted(0));
+        assert!(ax_set_accepted(AX_ERROR_NOT_IMPLEMENTED));
+        assert!(!ax_set_accepted(-25204));
+        assert!(!ax_set_accepted(-25211));
+    }
+
+    #[test]
+    fn activation_state_retries_unverified_until_bound_and_stops_when_verified() {
+        assert!(should_attempt_activation(999_001, "999001:100:1"));
+        record_activation_result(999_001, "999001:100:1", false);
+        assert!(should_attempt_activation(999_001, "999001:100:1"));
+        record_activation_result(999_001, "999001:100:1", true);
+        assert!(!should_attempt_activation(999_001, "999001:100:1"));
+        // New process epoch starts fresh.
+        assert!(should_attempt_activation(999_001, "999001:200:2"));
+        // Permanently unverified stops after MAX_ACTIVATION_ATTEMPTS.
+        for _ in 0..MAX_ACTIVATION_ATTEMPTS {
+            record_activation_result(999_002, "999002:300:1", false);
+        }
+        assert!(!should_attempt_activation(999_002, "999002:300:1"));
     }
 
     #[test]

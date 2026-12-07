@@ -173,6 +173,11 @@ pub struct Element {
     /// True when `value` was truncated for transport.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub value_truncated: bool,
+    /// True when one or more descendants of this container were omitted by
+    /// bounded depth/queue/node traversal limits; callers can drill down with
+    /// `root_element`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub children_truncated: bool,
     pub point: [f64; 2],
     pub visible: Option<bool>,
     pub occluded: Option<bool>,
@@ -763,11 +768,25 @@ impl Engine {
                 )
             })
     }
-    fn scene(&mut self, target: &str, region: Option<[u32; 4]>) -> Result<Scene> {
+    fn scene(
+        &mut self,
+        target: &str,
+        region: Option<[u32; 4]>,
+        root_element: Option<&str>,
+    ) -> Result<Scene> {
         let expected = self.identity(target)?;
-        let scene = match region {
-            Some(region) => self.backend(target)?.observe_region(region)?,
-            None => self.backend(target)?.observe()?,
+        let scene = match (region, root_element) {
+            (Some(_), Some(_)) => {
+                return Err(fault(
+                    "invalid_arguments",
+                    "Specify either region or root_element, not both.",
+                ));
+            }
+            (Some(region), None) => self.backend(target)?.observe_region(region)?,
+            (None, Some(root_element)) => {
+                self.backend(target)?.observe_root_element(root_element)?
+            }
+            (None, None) => self.backend(target)?.observe()?,
         };
         if scene.identity != expected {
             return Err(fault(

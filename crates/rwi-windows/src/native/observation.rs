@@ -46,7 +46,7 @@ impl NativeWindows {
             )
         })?;
         let target_hwnd = hwnd(&before.window)?;
-        let semantic_read = match semantic_scope {
+        let semantic_read = match &semantic_scope {
             crate::revalidation::Scope::FullTree => uia::walk(target_hwnd, before.pid, epoch),
             crate::revalidation::Scope::RootIdentity => uia::root_identity(target_hwnd),
             crate::revalidation::Scope::TargetElement => uia::revalidate_target(
@@ -60,6 +60,9 @@ impl NativeWindows {
                     )
                 })?,
             ),
+            crate::revalidation::Scope::RootElement(root_id) => {
+                uia::walk_scoped(target_hwnd, before.pid, epoch, Some(root_id))
+            }
         };
         let (mut elements, modal, uia_details) = match semantic_read {
             Ok(walk) => {

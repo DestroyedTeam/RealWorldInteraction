@@ -469,6 +469,14 @@ impl Backend for NativeWindows {
     fn observe(&mut self) -> Result<Scene> {
         self.scene(true, None, crate::revalidation::Scope::FullTree, None)
     }
+    fn observe_root_element(&mut self, root_element: &str) -> Result<Scene> {
+        self.scene(
+            true,
+            None,
+            crate::revalidation::Scope::RootElement(root_element.to_owned()),
+            None,
+        )
+    }
     fn local_pixel_anchor(&self) -> bool {
         true
     }
@@ -489,7 +497,7 @@ impl Backend for NativeWindows {
         let result = self.scene(
             !r.placement_only && r.scope.element.is_none(),
             r.source_region,
-            scope,
+            scope.clone(),
             Some(r),
         );
         self.revalidation_timings

@@ -383,7 +383,7 @@ pub(crate) fn native_capabilities(
         "background_operation":"exact-window observation; process/window-addressed input without system-cursor movement or explicit system-frontmost request; target AppKit active/key/order may change, client-dependent; independently verify effect and receiver state",
         "background_input":{"delivery":"CGEventPostToPid/window-addressed","foreground_transition":"none","native_acknowledgement":false,"application_effect_attested":false,"readback_required":true},
         "interruption_coverage":"per-batch focus, hit-test, layout, session, permissions, lease and cancellation; not a complete global human-input observer",
-        "lock_state":"unknown","live_acceptance":"per_session_status_required",
+        "lock_state":crate::session::current_lock_state(),"secure_event_input_enabled":crate::session::is_secure_event_input_enabled(),"live_acceptance":"per_session_status_required",
         "atomicity":"pre/post validation; neither CGEventPost nor property equality proves the business goal"
     });
     capabilities["live"]["host_image_only"] = json!({"implemented":true,"viewer_display_required":false,"requires_host_view_binding":true,"native_overlay":false,"Host_render_attested":false});

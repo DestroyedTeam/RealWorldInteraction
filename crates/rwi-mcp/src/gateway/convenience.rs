@@ -79,7 +79,7 @@ pub(super) fn tools() -> Vec<Tool> {
         ),
         tool::<BatchArgs>(
             "computer.batch",
-            "Execute a bounded sequential batch (1..=24 actions: click, drag with from/to or multi-point curve, hover, scroll, wait) on ONE bound window target within a single cooperative lease. Every step uses a deterministic durable no-replay request_id ({request_id}:s{i}), re-observes native window identity/bounds/modality before each subsequent coordinate step, aborts immediately if the window moves, resizes, becomes blocked or yields to user_active, releases the lease before an optional single fresh snapshot_after (default true, max_edge default 1280). No replay, activation or goal proof; inspect returned steps and snapshot.",
+            "Execute a bounded sequential batch (1..=24 actions: click, drag with from/to or multi-point curve, hover, scroll, type_text, press_key, set_text, wait) on ONE bound window target within a single cooperative lease. Coordinate actions use view_id; pure semantic/keyboard batches may omit view_id and use optional shared frame or per-step frame. Every step uses a deterministic durable no-replay request_id ({request_id}:s{i}), re-observes native window identity/bounds/modality before each subsequent coordinate step, aborts immediately if the window moves, resizes, becomes blocked or yields to user_active, releases the lease before an optional single fresh snapshot_after (default true, max_edge default 1280). No replay, activation or goal proof; inspect returned steps and snapshot.",
         ),
         tool::<DragBetweenArgs>(
             "computer.drag_between",

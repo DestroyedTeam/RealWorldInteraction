@@ -98,6 +98,7 @@ mod tests {
                 description: None,
                 value: None,
                 value_truncated: false,
+                children_truncated: false,
                 point: [1., 1.],
                 visible: Some(true),
                 occluded: Some(false),

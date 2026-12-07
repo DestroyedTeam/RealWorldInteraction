@@ -119,14 +119,24 @@ impl NativeMac {
     /// Revalidation reads the exact retained target, not unrelated siblings.
     /// Full observations still walk the bounded tree and apply capture guards.
     pub(super) fn metadata_for(&self, target: Option<&Resolved>) -> Result<Metadata> {
-        self.metadata_read(target, true)
+        self.metadata_read(target, true, None)
+    }
+    /// Scoped read-only subtree drill-down rooted at a previously observed
+    /// element on this exact bound window/PID/epoch.
+    pub(super) fn metadata_root_element(&self, root_element: &str) -> Result<Metadata> {
+        self.metadata_read(None, true, Some(root_element))
     }
     /// Snapshot pixels/controls are explicitly non-atomic. The pre-capture
     /// guard needs the native window/context/modal state, not a discarded tree.
     pub(super) fn capture_guard_metadata(&self) -> Result<Metadata> {
-        self.metadata_read(None, false)
+        self.metadata_read(None, false, None)
     }
-    fn metadata_read(&self, target: Option<&Resolved>, include_controls: bool) -> Result<Metadata> {
+    fn metadata_read(
+        &self,
+        target: Option<&Resolved>,
+        include_controls: bool,
+        root_element: Option<&str>,
+    ) -> Result<Metadata> {
         let _call = operation::native_call("macos_ax_metadata")?;
         let identity = console_identity()?;
         if identity != self.identity || process_epoch(self.pid)? != self.process {
@@ -224,14 +234,29 @@ impl NativeMac {
                     }],
                     serde_json::json!({"scope":"exact_target_revalidation","complete":false,"input_authority":false}),
                 )
-            } else {
+            } else if let Some(root_id) = root_element {
+                let scoped_root =
+                    objects::exact_container(&focused, self.pid, root_id, &self.objects)?;
                 ax_tree(
+                    &scoped_root,
                     &focused,
                     &application,
                     window.rect,
                     blocked,
                     &mut diagnostics,
                     &self.objects,
+                    Some(root_id),
+                )?
+            } else {
+                ax_tree(
+                    &focused,
+                    &focused,
+                    &application,
+                    window.rect,
+                    blocked,
+                    &mut diagnostics,
+                    &self.objects,
+                    None,
                 )?
             })
         })?;

@@ -178,6 +178,7 @@ async fn batch_executes_multi_step_sequence_revalidates_geometry_and_takes_one_f
             target: "krita".into(),
             request_id: "batch-1".into(),
             view_id: Some("view-1".into()),
+            frame: None,
             actions: vec![
                 BatchAction::Click {
                     x: 10.0,
@@ -253,6 +254,7 @@ async fn batch_aborts_immediately_if_window_moves_or_resizes_mid_batch() {
             target: "krita".into(),
             request_id: "shift-1".into(),
             view_id: Some("view-1".into()),
+            frame: None,
             actions: vec![
                 BatchAction::Click {
                     x: 10.0,
@@ -325,6 +327,7 @@ async fn batch_settles_and_refreshes_once_on_pre_dispatch_surface_change_never_a
             target: "krita".into(),
             request_id: "settle-1".into(),
             view_id: Some("view-1".into()),
+            frame: None,
             actions: vec![
                 BatchAction::Click {
                     x: 10.0,
@@ -378,4 +381,220 @@ async fn batch_settles_and_refreshes_once_on_pre_dispatch_surface_change_never_a
         &post_dispatch,
         "local_pixel_surface_changed"
     ));
+}
+
+fn semantic_args(actions: Vec<BatchAction>) -> BatchArgs {
+    BatchArgs {
+        target: "editor".into(),
+        request_id: "semantic-batch".into(),
+        view_id: None,
+        frame: None,
+        actions,
+        stop_on_error: true,
+        snapshot_after: false,
+        max_edge: 1280,
+        step_settle_ms: 0,
+    }
+}
+
+#[tokio::test]
+async fn mixed_click_type_and_key_steps_share_one_lease_and_redact_text() {
+    let geom = sample_geometry();
+    let point = geom.desktop_point([10.0, 10.0]).unwrap();
+    let mut replies = VecDeque::from([
+        DeviceResult::value(json!({"lease":"lease-one"})),
+        DeviceResult::value(json!({
+            "reference":"ref-click",
+            "point":point,
+            "scope":{"pid":7,"window":"editor-window"}
+        })),
+        returned_act("semantic-batch:s0"),
+        DeviceResult::value(json!({
+            "frame":"focused-frame",
+            "adapter_status":{"focused_element_ids":["input"]}
+        })),
+        returned_act("semantic-batch:s1"),
+        returned_act("semantic-batch:s2"),
+        DeviceResult::value(json!({"released":true})),
+    ]);
+    let mut calls = Vec::new();
+    let result = execute(
+        BatchArgs {
+            target: "editor".into(),
+            request_id: "semantic-batch".into(),
+            view_id: Some("view-1".into()),
+            frame: None,
+            actions: vec![
+                BatchAction::Click {
+                    x: 10.0,
+                    y: 10.0,
+                    click_count: 1,
+                },
+                BatchAction::TypeText {
+                    text: "SECRET-DO-NOT-RETURN".into(),
+                    element: None,
+                    frame: None,
+                },
+                BatchAction::PressKey {
+                    key: "enter".into(),
+                    element: Some("input".into()),
+                    frame: Some("focused-frame".into()),
+                    preparation: None,
+                },
+            ],
+            stop_on_error: true,
+            snapshot_after: false,
+            max_edge: 1280,
+            step_settle_ms: 0,
+        },
+        Some(geom),
+        |tool, args, cleanup| {
+            calls.push((tool, args, cleanup));
+            ready(replies.pop_front().expect("planned reply"))
+        },
+        |_| ready(true),
+        |_, _, _| {},
+    )
+    .await;
+    assert!(!result.is_error, "{result:?}");
+    assert_eq!(result.data["completed_steps"], 3);
+    assert_eq!(
+        calls.iter().map(|call| call.0).collect::<Vec<_>>(),
+        [
+            "computer.claim",
+            "computer.resolve_view",
+            "computer.act",
+            "computer.observe",
+            "computer.act_checked",
+            "computer.act_checked",
+            "computer.release",
+        ]
+    );
+    let mutation_calls: Vec<_> = calls
+        .iter()
+        .filter(|call| matches!(call.0, "computer.act" | "computer.act_checked"))
+        .collect();
+    assert_eq!(
+        mutation_calls
+            .iter()
+            .map(|call| call.1["request_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "semantic-batch:s0",
+            "semantic-batch:s1",
+            "semantic-batch:s2"
+        ]
+    );
+    assert!(calls.iter().all(|call| call.1["lease"] != "lease-two"));
+    let serialized = serde_json::to_string(&result.data).unwrap();
+    assert!(!serialized.contains("SECRET-DO-NOT-RETURN"));
+    assert!(
+        result.data["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|step| step.get("text").is_none() && step.get("value").is_none())
+    );
+}
+
+#[tokio::test]
+async fn pure_set_text_and_press_key_need_no_view_id() {
+    let mut replies = VecDeque::from([
+        DeviceResult::value(json!({"lease":"lease-semantic"})),
+        DeviceResult::value(json!({"frame":"set-frame"})),
+        returned_act("semantic-batch:s0"),
+        returned_act("semantic-batch:s1"),
+        DeviceResult::value(json!({"released":true})),
+    ]);
+    let result = execute(
+        semantic_args(vec![
+            BatchAction::SetText {
+                element: "input".into(),
+                text: "hello".into(),
+                frame: None,
+            },
+            BatchAction::PressKey {
+                key: "enter".into(),
+                element: Some("input".into()),
+                frame: Some("set-frame".into()),
+                preparation: None,
+            },
+        ]),
+        None,
+        |_, _, _| ready(replies.pop_front().expect("planned reply")),
+        |_| ready(true),
+        |_, _, _| {},
+    )
+    .await;
+    assert!(!result.is_error, "{result:?}");
+    assert_eq!(result.data["completed_steps"], 2);
+    assert!(result.data.get("view_id").is_none());
+}
+
+#[tokio::test]
+async fn stop_on_error_aborts_keyboard_steps_without_replay() {
+    let mut replies = VecDeque::from([
+        DeviceResult::value(json!({"lease":"lease-fail"})),
+        DeviceResult::error("native_rejected", "Do not replay this request."),
+        DeviceResult::value(json!({"released":true})),
+    ]);
+    let mut calls = Vec::new();
+    let result = execute(
+        semantic_args(vec![
+            BatchAction::TypeText {
+                text: "one-shot".into(),
+                element: Some("input".into()),
+                frame: Some("frame".into()),
+            },
+            BatchAction::PressKey {
+                key: "enter".into(),
+                element: Some("input".into()),
+                frame: Some("frame".into()),
+                preparation: None,
+            },
+        ]),
+        None,
+        |tool, args, cleanup| {
+            calls.push((tool, args, cleanup));
+            ready(replies.pop_front().expect("planned reply"))
+        },
+        |_| ready(true),
+        |_, _, _| {},
+    )
+    .await;
+    assert!(result.is_error);
+    assert_eq!(result.data["failed_step"], 0);
+    assert_eq!(result.data["completed_steps"], 0);
+    assert_eq!(
+        calls.iter().map(|call| call.0).collect::<Vec<_>>(),
+        ["computer.claim", "computer.act_checked", "computer.release"]
+    );
+    assert_eq!(calls[1].1["request_id"], "semantic-batch:s0");
+    assert_eq!(result.data["steps"].as_array().unwrap().len(), 1);
+    assert!(result.data["steps"][0].get("text").is_none());
+}
+
+#[test]
+fn semantic_batch_validation_rejects_empty_type_nul_set_text_and_invalid_key() {
+    let cases = [
+        BatchAction::TypeText {
+            text: String::new(),
+            element: None,
+            frame: None,
+        },
+        BatchAction::SetText {
+            element: "input".into(),
+            text: "bad\0text".into(),
+            frame: Some("frame".into()),
+        },
+        BatchAction::PressKey {
+            key: String::new(),
+            element: Some("input".into()),
+            frame: Some("frame".into()),
+            preparation: None,
+        },
+    ];
+    for action in cases {
+        assert!(validate_batch(&semantic_args(vec![action])).is_err());
+    }
 }

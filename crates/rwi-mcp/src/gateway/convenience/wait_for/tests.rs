@@ -441,3 +441,36 @@ async fn window_wait_stops_immediately_on_repeating_cursor_cycle() {
     assert_eq!(res.data["last_observed"]["cursor_cycle_detected"], true);
     assert_eq!(calls, 2);
 }
+
+#[tokio::test]
+async fn window_wait_fails_closed_on_empty_or_non_string_next_cursor() {
+    for bad_cursor in [json!(""), json!(123), json!({"page": 2})] {
+        let bad_page = DeviceResult::value(json!({
+            "catalog_id": "c-bad",
+            "enumeration_complete": true,
+            "next_cursor": bad_cursor,
+            "matching_windows": 0,
+            "windows": []
+        }));
+        let args: WaitForArgs = serde_json::from_value(json!({
+            "target": "mac:inst:desktop",
+            "condition": {"kind": "window", "title_contains": "Missing", "present": false},
+            "timeout_ms": 1000,
+            "poll_interval_ms": 100
+        }))
+        .unwrap();
+        let res = wait_for(
+            args,
+            None,
+            |_, _, _| ready(bad_page.clone()),
+            |_| ready(false),
+        )
+        .await;
+        assert!(
+            res.is_error,
+            "must never match present=false on malformed next_cursor"
+        );
+        assert_eq!(res.data["last_observed"]["invalid_cursor"], true);
+        assert_eq!(res.data["last_observed"]["enumeration_complete"], false);
+    }
+}

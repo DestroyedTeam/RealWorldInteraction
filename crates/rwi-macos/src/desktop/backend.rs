@@ -506,6 +506,9 @@ impl Backend for NativeMacDesktop {
     fn observe(&mut self) -> Result<Scene> {
         self.selected()?.observe()
     }
+    fn observe_root_element(&mut self, root_element: &str) -> Result<Scene> {
+        self.selected()?.observe_root_element(root_element)
+    }
     fn capture_visual(&mut self, options: VisualOptions) -> Result<VisualCapture> {
         self.selected()?.visual_capture(options)
     }
@@ -529,15 +532,13 @@ impl Backend for NativeMacDesktop {
     }
     fn live_view(&mut self, update: LiveViewUpdate) -> Result<Value> {
         self.check_identity()?;
-        self.live
-            .as_ref()
-            .ok_or_else(|| {
-                fault(
-                    "live_not_started",
-                    "Start a preview before publishing visibility.",
-                )
-            })?
-            .view_update(update)
+        let live = self.live.as_ref().ok_or_else(|| {
+            fault(
+                "live_not_started",
+                "Start a preview before publishing visibility.",
+            )
+        })?;
+        live.view_update(update)
     }
     fn live_controller(&self) -> Result<Arc<dyn LiveController>> {
         Ok(Arc::new(DesktopLiveControl {

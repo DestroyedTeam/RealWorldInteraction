@@ -1,5 +1,6 @@
 pub(crate) mod activation;
 pub mod app_icon;
+mod ax_walk;
 mod backend;
 mod coverage;
 mod delegation;
@@ -703,6 +704,7 @@ fn element_description_observed(el: &Cf) -> Result<(AxElement, objects::identity
                 description: ax_description,
                 value: ax_value,
                 value_truncated: ax_value_truncated,
+                children_truncated: false,
             },
             text_class,
             value,
@@ -849,81 +851,7 @@ fn observed_element(
     Ok(e)
 }
 
-fn ax_tree(
-    window: &Cf,
-    application: &Cf,
-    bounds: Rect,
-    blocked: Option<bool>,
-    diagnostics: &mut Vec<serde_json::Value>,
-    objects: &std::sync::Mutex<objects::Objects<objects::Ax>>,
-) -> Result<(Vec<AxElement>, serde_json::Value)> {
-    let start = Instant::now();
-    let mut pending = VecDeque::new();
-    let mut coverage = coverage::Coverage::default();
-    let mut focus_budget = focus_availability::Budget::default();
-    match window.children() {
-        Ok(children) => pending.extend(children.into_iter().map(|child| (child, 1))),
-        Err(_) => coverage.child_reads_failed += 1,
-    }
-    let mut out = Vec::new();
-    while !pending.is_empty() {
-        operation::checkpoint("macos_ax_tree")?;
-        if coverage.visited >= AX_TREE_MAX_NODES {
-            coverage.node_budget_reached = true;
-            break;
-        }
-        if start.elapsed() > Duration::from_millis(3000) {
-            coverage.time_budget_reached = true;
-            break;
-        }
-        let (node, depth) = pending.pop_front().expect("nonempty queue");
-        coverage.visited += 1;
-        coverage.maximum_depth_seen = coverage.maximum_depth_seen.max(depth);
-        match observed_element(
-            &node,
-            window,
-            application,
-            bounds,
-            blocked,
-            diagnostics,
-            objects,
-        ) {
-            Ok(mut e) => {
-                // Observation-only sidecar: at most four classified plain-text probes.
-                // Exact input revalidation does not walk this tree or read this field.
-                e.focus_availability = focus_budget
-                    .observe(e.text_class, || node.attribute_settable_status("AXFocused"));
-                coverage.described += 1;
-                out.push(e);
-            }
-            Err(_) => coverage.descriptions_failed += 1,
-        }
-        if depth >= AX_TREE_MAX_DEPTH {
-            // Preserve the same native read budget; do not add a boundary read
-            // merely to manufacture 'complete'. Descendants are unknown.
-            coverage.unexpanded_depth_nodes += 1;
-            continue;
-        }
-        match node.children() {
-            Ok(children) => {
-                let capacity = AX_TREE_MAX_QUEUE.saturating_sub(pending.len());
-                coverage.dropped_queue_nodes += children.len().saturating_sub(capacity);
-                pending.extend(
-                    children
-                        .into_iter()
-                        .take(capacity)
-                        .map(|child| (child, depth + 1)),
-                );
-            }
-            Err(_) => coverage.child_reads_failed += 1,
-        }
-    }
-    let mut evidence = coverage.evidence(pending.len());
-    if let Some(availability) = focus_availability::project(&out) {
-        evidence["editable_focus_availability"] = availability;
-    }
-    Ok((out, evidence))
-}
+use ax_walk::ax_tree;
 
 #[cfg(test)]
 mod tests;
@@ -944,6 +872,7 @@ mod known_empty_ax_value_tests {
             description: None,
             value,
             value_truncated,
+            children_truncated: false,
             point: [1., 2.],
             visible: None,
             occluded: None,

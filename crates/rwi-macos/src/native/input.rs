@@ -146,6 +146,9 @@ impl NativeMac {
         // event. Otherwise a rejected field has already incremented the effect
         // counter and is correctly (but unnecessarily) reported as uncertain.
         // The sequence still revalidates immediately before every down/up pair.
+        if !pointer {
+            crate::session::require_keyboard_event_input_unlocked()?;
+        }
         let text_witness = self.prepare_text_witness(expected, target, intent, value)?;
         let key_input = self.prepare_key_input(intent, value)?;
         // The local animated-pixel exception is valid only on a native bitmap

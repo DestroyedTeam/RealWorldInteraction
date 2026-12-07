@@ -346,13 +346,11 @@ fn record_with_owner_cache(
     if owner_name
         .as_deref()
         .is_some_and(crate::app_icon::is_application_frame_host_name)
-        && let Some(child_pid) = crate::app_icon::resolve_hosted_uwp_pid_for_hwnd(w.0 as isize, pid)
-        && child_pid != pid
     {
-        let child_created = process_created(child_pid).ok();
-        if let Some(hosted) = lookup_owner(child_pid, child_created, &mut owner_cache) {
-            owner_name = Some(hosted);
-        }
+        // Unresolved ApplicationFrameHost leaves owner_name None so owner_contains fails closed.
+        owner_name = crate::app_icon::resolve_hosted_uwp_core_pid_for_hwnd(w.0 as isize, pid)
+            .filter(|&child_pid| child_pid != pid)
+            .and_then(|cpid| lookup_owner(cpid, process_created(cpid).ok(), &mut owner_cache));
     }
     let dpi = unsafe { GetDpiForWindow(w) };
     Ok(WindowRecord {

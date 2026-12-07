@@ -9,6 +9,7 @@ use std::{
 
 pub(super) mod snapshot_summary;
 mod targets;
+mod targets_budget;
 mod targets_summary;
 mod view_geometry;
 pub(in crate::gateway) use view_geometry::ViewGeometry;
@@ -288,9 +289,6 @@ impl Presentation {
         let mut omitted = Vec::new();
         if tool == "computer.targets" {
             targets::project_known_fields(&mut data, &mut omitted);
-            if bytes(&data) > COMPACT_BYTES {
-                targets::compact_over_budget_experimental_caps(&mut data, &mut omitted);
-            }
         } else {
             let details = &raw["adapter_status"]["native_details"]["uia"]["walk"]["details"];
             for element in data["scene"]["elements"].as_array_mut().unwrap() {
@@ -355,6 +353,10 @@ impl Presentation {
             ]);
         }
         data["presentation"] = json!({"version":"compact_v1","result_ref":id,"source_tool":tool,"metadata_sha256":sha,"original_metadata_bytes":original_bytes,"retention":"adapter-local; up to 300s, earlier eviction under pressure; lost on adapter exit","details_tool":"computer.result","omitted_sections":omitted});
+        if tool == "computer.targets" && bytes(&data) > COMPACT_BYTES {
+            targets::compact_over_budget(&mut data, &mut omitted, COMPACT_BYTES);
+            data["presentation"]["omitted_sections"] = json!(omitted);
+        }
         if tool == "computer.observe" {
             let total = data["scene"]["elements"].as_array().unwrap().len();
             let mut returned = total;

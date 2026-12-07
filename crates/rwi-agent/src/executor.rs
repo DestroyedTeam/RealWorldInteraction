@@ -82,7 +82,11 @@ impl Executor {
             })),
             "computer.observe" => {
                 let a = args!(ObserveArgs);
-                let observation = self.engine.observe_with_region(&a.target, a.region)?;
+                let observation = self.engine.observe_with_options(
+                    &a.target,
+                    a.region,
+                    a.root_element.as_deref(),
+                )?;
                 let mut result = DeviceResult::value(&observation);
                 if a.inline_image
                     && let Some(artifact) = &observation.artifact_id

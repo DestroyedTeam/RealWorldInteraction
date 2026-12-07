@@ -171,7 +171,7 @@ impl BrowserRuntime {
         }
         let p = match &self.policy {
             Ok(p) => p,
-            Err(e) => return error("browser_policy_disabled", e),
+            Err(e) => return error("browser_policy_disabled", policy_disabled_reason(e)),
         };
         let Some(g) = p.grant(principal) else {
             return error(

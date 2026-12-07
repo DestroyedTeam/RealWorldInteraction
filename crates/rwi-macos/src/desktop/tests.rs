@@ -155,7 +155,11 @@ fn capabilities_separate_native_implementation_permissions_and_unsupported_tools
             .iter()
             .all(|item| item != "Pointer feedback")
     );
-    assert_eq!(cap["lock_state"], "unknown");
+    assert!(matches!(
+        cap["lock_state"].as_str(),
+        Some("locked" | "unlocked" | "unknown")
+    ));
+    assert!(cap["secure_event_input_enabled"].is_boolean());
     assert_eq!(cap["hardware_attestation"], false);
     assert_eq!(cap["seat_kind"], "logical_on_console_domain");
     assert_eq!(cap["native_hardware_seat_observed"], false);

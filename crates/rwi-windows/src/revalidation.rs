@@ -23,12 +23,14 @@ pub(crate) fn layout_fingerprint<D: serde::Serialize>(
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Scope {
     FullTree,
     RootIdentity,
     TargetElement,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    RootElement(String),
 }
 impl Scope {
     pub fn for_reference(native_element_policy: bool, has_element: bool) -> Self {
@@ -47,6 +49,7 @@ pub(crate) struct Timings {
     pub full_tree: Measurement,
     pub root_identity: Measurement,
     pub target_element: Measurement,
+    pub root_element: Measurement,
 }
 #[derive(Default, serde::Serialize)]
 pub(crate) struct Measurement {
@@ -62,6 +65,7 @@ impl Timings {
             Scope::FullTree => &mut self.full_tree,
             Scope::RootIdentity => &mut self.root_identity,
             Scope::TargetElement => &mut self.target_element,
+            Scope::RootElement(_) => &mut self.root_element,
         };
         m.calls += 1;
         m.failures += u64::from(!success);
@@ -257,6 +261,7 @@ mod tests {
             selected: None,
             value: None,
             value_truncated: false,
+            children_truncated: false,
             description: None,
         };
         let scope = Scope {

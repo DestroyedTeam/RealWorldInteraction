@@ -21,6 +21,20 @@ fn duplicate_control_description_is_removed_but_distinct_labels_survive() {
 }
 
 #[test]
+fn compact_controls_preserve_only_true_children_truncation() {
+    let rows = vec![
+        json!({"id":"truncated","role":"AXGroup","actions":["AXPress"],"children_truncated":true}),
+        json!({"id":"complete","role":"AXGroup","actions":["AXPress"],"children_truncated":false}),
+        json!({"id":"unknown","role":"AXGroup","actions":["AXPress"]}),
+    ];
+    let (out, total) = compact_controls(&rows, 3);
+    assert_eq!(total, 3);
+    assert_eq!(out[0]["children_truncated"], true);
+    assert!(out[1].get("children_truncated").is_none());
+    assert!(out[2].get("children_truncated").is_none());
+}
+
+#[test]
 fn oversized_control_cannot_return_a_non_advancing_cursor() {
     let rows = vec![json!({"id":"x".repeat(13000),"actions":["AXPress"]})];
     let a = ControlsArgs {

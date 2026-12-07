@@ -10,12 +10,28 @@ impl Engine {
         target: &str,
         region: Option<[u32; 4]>,
     ) -> Result<Observation> {
+        self.observe_with_options(target, region, None)
+    }
+    pub fn observe_with_options(
+        &mut self,
+        target: &str,
+        region: Option<[u32; 4]>,
+        root_element: Option<&str>,
+    ) -> Result<Observation> {
         // Monotonic wall diagnostics only: no new native read or input authority.
         let observation_started = Instant::now();
         let wall_ms = |start: Instant| start.elapsed().as_secs_f64() * 1000.0;
+        if let Some(root) = root_element
+            && (root.trim().is_empty() || root.len() > 512)
+        {
+            return Err(fault(
+                "invalid_arguments",
+                "root_element must be 1..=512 non-blank characters.",
+            ));
+        }
         operation::checkpoint("observe")?;
         let phase = Instant::now();
-        let mut scene = self.scene(target, region)?;
+        let mut scene = self.scene(target, region, root_element)?;
         let scene_ms = wall_ms(phase);
         operation::checkpoint("capture_returned")?;
         let frame = id();

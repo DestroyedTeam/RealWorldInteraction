@@ -11,11 +11,8 @@ fn explicit_native_action_rejects_unmarked_or_mismatched_references_before_input
         assert!(native_action_request(&Intent::DoubleClick, Some(action), Some(action)).is_err());
         assert!(native_action_request(&Intent::KeyChord, Some(action), Some(action)).is_err());
     }
-    assert!(
-        native_action_request(&Intent::Click, None, None)
-            .unwrap()
-            .is_none()
-    );
+    let none = native_action_request(&Intent::Click, None, None).unwrap();
+    assert!(none.is_none());
     assert_eq!(
         native_action_request(&Intent::Click, None, Some("AXShowMenu"))
             .unwrap_err()
@@ -70,6 +67,7 @@ fn grounded() -> (Identity, Binding, Resolved, Scene) {
         selected: None,
         value: None,
         value_truncated: false,
+        children_truncated: false,
         description: None,
     };
     let reference = Resolved {

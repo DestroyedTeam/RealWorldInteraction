@@ -107,6 +107,7 @@ pub(crate) fn post(
                 "Global input requires existing listen authorization for cooperative yield.",
             ));
         }
+        crate::session::require_keyboard_event_input_unlocked()?;
         if crate::activity::seconds_since_hid_input().is_none_or(|s| s < 1.2) {
             return Err(fault(
                 "user_active",

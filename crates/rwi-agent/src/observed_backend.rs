@@ -98,6 +98,9 @@ impl Backend for Observed {
     fn observe_region(&mut self, r: [u32; 4]) -> Result<Scene> {
         self.inner.observe_region(r)
     }
+    fn observe_root_element(&mut self, root_element: &str) -> Result<Scene> {
+        self.inner.observe_root_element(root_element)
+    }
     fn revalidate(&mut self, r: &Resolved) -> Result<Scene> {
         self.inner.revalidate(r)
     }
