@@ -81,6 +81,10 @@ impl ContextFacts {
     }
 }
 
+pub(crate) fn parse_screen_locked(boolean: Option<bool>, numeric: Option<i64>) -> Option<bool> {
+    boolean.or_else(|| numeric.map(|n| n != 0))
+}
+
 pub(crate) fn current_facts() -> Result<ContextFacts> {
     let mut security_session = 0;
     let mut attributes = 0;
@@ -144,7 +148,8 @@ pub(crate) fn current_facts() -> Result<ContextFacts> {
         on_console: unsafe { ffi::boolean(ffi::field(dictionary.0, "kCGSSessionOnConsoleKey")) },
         login_done: unsafe { ffi::boolean(ffi::field(dictionary.0, "kCGSessionLoginDoneKey")) },
         screen_locked: unsafe {
-            ffi::boolean(ffi::field(dictionary.0, "CGSSessionScreenIsLocked"))
+            let raw = ffi::field(dictionary.0, "CGSSessionScreenIsLocked");
+            parse_screen_locked(ffi::boolean(raw), ffi::number(raw))
         },
         host: format!("macos-{}", digest(&host)),
         // Some Apple Silicon systems recompute the sub-second part of
@@ -430,6 +435,19 @@ mod tests {
         locked.screen_locked = Some(true);
         assert_eq!(locked.lock_state_label(), "locked");
         assert_eq!(locked.identity(501).unwrap_err().code, "desktop_locked");
+
+        // CFNumber encoding of CGSSessionScreenIsLocked (1 => locked, 0 => unlocked).
+        assert_eq!(parse_screen_locked(None, Some(1)), Some(true));
+        assert_eq!(parse_screen_locked(None, Some(0)), Some(false));
+        assert_eq!(parse_screen_locked(Some(true), None), Some(true));
+        assert_eq!(parse_screen_locked(None, None), None);
+        let mut cfnum_locked = facts();
+        cfnum_locked.screen_locked = parse_screen_locked(None, Some(1));
+        assert_eq!(cfnum_locked.lock_state_label(), "locked");
+        assert_eq!(
+            cfnum_locked.identity(501).unwrap_err().code,
+            "desktop_locked"
+        );
     }
     #[test]
     fn secure_event_input_guard_fails_closed_when_enabled() {

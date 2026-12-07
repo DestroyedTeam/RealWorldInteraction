@@ -15,6 +15,24 @@ use tokio::{sync::Semaphore, time::Instant};
 
 type Stream = BufReader<tokio_rustls::client::TlsStream<TcpStream>>;
 
+fn remaining_budget(
+    deadline: Option<tokio::time::Instant>,
+    fallback: Duration,
+    timeout_msg: &'static str,
+) -> io::Result<Duration> {
+    match deadline {
+        Some(end) => {
+            let now = tokio::time::Instant::now();
+            if now >= end {
+                Err(invalid(timeout_msg))
+            } else {
+                Ok(end.saturating_duration_since(now).min(fallback))
+            }
+        }
+        None => Ok(fallback),
+    }
+}
+
 fn uses_control_lane(call: &Call) -> bool {
     matches!(
         call,
@@ -247,22 +265,36 @@ impl Client {
         } else {
             &self.shared.work
         };
-        let permit_timeout = if matches!(request.call, Call::Describe) {
-            DESCRIBE_CONNECT_TIMEOUT
-        } else {
-            CONNECT_TIMEOUT
-        };
+        let describe_deadline = matches!(request.call, Call::Describe)
+            .then(|| tokio::time::Instant::now() + DESCRIBE_CONNECT_TIMEOUT);
+        let permit_timeout = remaining_budget(
+            describe_deadline,
+            CONNECT_TIMEOUT,
+            "device_pool_busy_not_sent",
+        )?;
         let _permit = tokio::time::timeout(permit_timeout, lane.permits.acquire())
             .await
             .map_err(|_| invalid("device_pool_busy_not_sent"))?
             .map_err(|_| invalid("device_pool_closed_not_sent"))?;
-        let original = match self.attempt(lane, request, &bytes, false).await {
+        let original = match self
+            .attempt(lane, request, &bytes, false, describe_deadline)
+            .await
+        {
             Ok(reply) => return Ok(reply),
             Err(error) => error,
         };
         if !matches!(request.call, Call::Describe)
             || !original.reused
             || !original.failure.disconnected
+        {
+            return Err(original.failure.error);
+        }
+        if remaining_budget(
+            describe_deadline,
+            DESCRIBE_CONNECT_TIMEOUT,
+            "device_connect_timeout",
+        )
+        .is_err()
         {
             return Err(original.failure.error);
         }
@@ -273,9 +305,9 @@ impl Client {
             .unwrap_or_else(|e| e.into_inner())
             .begin(request, &original.failure.error);
         // No loop and no pool checkout: the single exception must perform a new
-        // authenticated handshake. OpenContext/Execute/etc. never reach here.
+        // authenticated handshake within the same shared Describe deadline.
         let result = self
-            .attempt(lane, request, &bytes, true)
+            .attempt(lane, request, &bytes, true, describe_deadline)
             .await
             .map_err(|error| error.failure.error);
         self.shared
@@ -299,6 +331,7 @@ impl Client {
         request: &Request,
         bytes: &[u8],
         fresh: bool,
+        describe_deadline: Option<tokio::time::Instant>,
     ) -> Result<Reply, AttemptFailure> {
         let (cached, generation) = self.shared.checkout(lane, fresh);
         let reused = cached.is_some();
@@ -308,10 +341,19 @@ impl Client {
                 c
             }
             None => {
-                let timeout = if matches!(request.call, Call::Describe) {
-                    DESCRIBE_CONNECT_TIMEOUT
-                } else {
-                    CONNECT_TIMEOUT
+                let timeout = match remaining_budget(
+                    describe_deadline,
+                    CONNECT_TIMEOUT,
+                    "device_connect_timeout",
+                ) {
+                    Ok(t) => t,
+                    Err(error) => {
+                        self.shared.retire(&generation);
+                        return Err(AttemptFailure {
+                            failure: Failure::other(error),
+                            reused,
+                        });
+                    }
                 };
                 match self.connect_with_timeout(generation.clone(), timeout).await {
                     Ok(c) => c,
@@ -325,7 +367,9 @@ impl Client {
                 }
             }
         };
-        let result = self.exchange(&mut connection, request, bytes).await;
+        let result = self
+            .exchange(&mut connection, request, bytes, describe_deadline)
+            .await;
         match result {
             Ok(reply) => {
                 self.shared
@@ -345,15 +389,17 @@ impl Client {
         connection: &mut Connection,
         request: &Request,
         bytes: &[u8],
+        describe_deadline: Option<tokio::time::Instant>,
     ) -> Result<Reply, Failure> {
         if !self.shared.send_permitted(&connection.generation) {
             return Err(Failure::other(invalid("device_pool_retired_not_sent")));
         }
-        let call_timeout = if matches!(request.call, Call::Describe) {
-            DESCRIBE_CONNECT_TIMEOUT
-        } else {
-            CALL_TIMEOUT
-        };
+        let call_timeout = remaining_budget(
+            describe_deadline,
+            CALL_TIMEOUT,
+            "device_call_timeout_effect_unknown",
+        )
+        .map_err(Failure::other)?;
         tokio::time::timeout(call_timeout, async {
             self.shared.write_started.fetch_add(1, Ordering::Relaxed);
             connection.stream.write_all(bytes).await.map_err(Failure::transport)?;

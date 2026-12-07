@@ -312,3 +312,77 @@ async fn cancelling_the_one_reconnect_keeps_completion_unobserved_and_drops_its_
     release.send(()).unwrap();
     task.await.unwrap();
 }
+
+#[tokio::test]
+async fn stale_keepalive_describe_blackhole_fails_within_shared_describe_deadline() {
+    let (case, listener) = Case::new().await;
+    let tls = keepalive(&case);
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let mut stream = accept(&listener, tls).await;
+        let warm = raw_request(&mut stream).await;
+        write(&mut stream, &reply(warm), RESPONSE_CAP)
+            .await
+            .unwrap();
+        let stalled = raw_request(&mut stream).await;
+        assert_eq!(stalled.id, "stalled-describe");
+        // Hold the socket open without replying until the test completes.
+        let _ = done_rx.await;
+    });
+    let client = case.client();
+    client.call(&request("warm", Call::Describe)).await.unwrap();
+    let started = std::time::Instant::now();
+    let err = client
+        .call(&request("stalled-describe", Call::Describe))
+        .await
+        .unwrap_err();
+    let elapsed = started.elapsed();
+    assert_eq!(err.to_string(), "device_call_timeout_effect_unknown");
+    assert!(
+        elapsed < Duration::from_millis(2400),
+        "blackholed reused Describe must fail within shared 1.5s budget, took {elapsed:?}"
+    );
+    assert!(client.shared.control.idle.lock().unwrap().is_empty());
+    assert_eq!(client.transport_stats().describe_reconnect_attempts, 0);
+    let _ = done_tx.send(());
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn describe_disconnect_then_stalled_reconnect_shares_single_deadline() {
+    let (case, listener) = Case::new().await;
+    let tls = keepalive(&case);
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let mut first = accept(&listener, tls.clone()).await;
+        let warm = raw_request(&mut first).await;
+        write(&mut first, &reply(warm), RESPONSE_CAP).await.unwrap();
+        let query = raw_request(&mut first).await;
+        assert_eq!(query.id, "shared-budget");
+        // Consume ~700ms before disconnecting, leaving ~800ms for reconnect + exchange.
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        first.shutdown().await.unwrap();
+        let mut second = accept(&listener, tls).await;
+        let _retried = raw_request(&mut second).await;
+        let _ = done_rx.await;
+    });
+    let client = case.client();
+    client.call(&request("warm", Call::Describe)).await.unwrap();
+    let started = std::time::Instant::now();
+    let err = client
+        .call(&request("shared-budget", Call::Describe))
+        .await
+        .unwrap_err();
+    let elapsed = started.elapsed();
+    assert!(
+        err.to_string().contains("describe_reconnect_failed"),
+        "expected reconnect failure detail, got: {err}"
+    );
+    assert!(
+        elapsed < Duration::from_millis(2400),
+        "attempt + reconnect must share ONE 1.5s deadline, took {elapsed:?}"
+    );
+    assert_eq!(client.transport_stats().describe_reconnect_attempts, 1);
+    let _ = done_tx.send(());
+    task.await.unwrap();
+}

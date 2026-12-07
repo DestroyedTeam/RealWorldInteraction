@@ -5,20 +5,16 @@ use super::*;
 use crate::gateway::presentation::ViewGeometry;
 use std::time::Duration;
 
+mod grounding;
 mod schema;
 mod text_steps;
+use grounding::{Baseline, resolve_post_mutation};
 use schema::validate_batch;
 pub(super) use schema::{BatchAction, BatchArgs};
 use text_steps::{error_code, hard_abort_code, is_text_step, pre_dispatch_surface_retryable};
 
 const BATCH_LEASE_TTL_MS: u64 = 30_000;
 const PRE_DISPATCH_SETTLE_RETRY_MS: u64 = 180;
-
-struct Baseline {
-    pid: u64,
-    window: String,
-    geometry: ViewGeometry,
-}
 
 pub(super) async fn execute<F, Fut, S, SFut, R>(
     args: BatchArgs,
@@ -38,10 +34,16 @@ where
         return error;
     }
     let coord_steps = args.actions.iter().filter(|a| a.needs_view()).count();
-    if coord_steps > 1 && geometry.is_none() {
+    let text_before_coord = coord_steps > 0
+        && args
+            .actions
+            .iter()
+            .take_while(|a| !a.needs_view())
+            .any(is_text_step);
+    if (coord_steps > 1 || text_before_coord) && geometry.is_none() {
         return DeviceResult::error(
             "batch_view_mapping_unavailable",
-            "Multi-step view batch requires a cached view_id from computer.snapshot or computer.image in this session; take a fresh computer.snapshot first.",
+            "Multi-step or post-text view batch requires a cached view_id from computer.snapshot or computer.image in this session; take a fresh computer.snapshot first.",
         );
     }
     let needs_lease = args.actions.iter().any(|action| action.needs_lease());
@@ -115,8 +117,10 @@ where
                 &mut call,
             )
             .await;
-            mutated = true;
-            latest_frame = None;
+            if outcome.maybe_mutated {
+                mutated = true;
+                latest_frame = None;
+            }
             if text_steps::record(
                 outcome,
                 index,
@@ -190,65 +194,14 @@ where
             }
             r
         } else {
-            let Some(base) = &baseline else {
-                let err = DeviceResult::error(
-                    "batch_view_mapping_unavailable",
-                    "Missing baseline window identity for subsequent batch step.",
-                );
-                failed_step = Some(index);
-                first_error_code.get_or_insert_with(|| error_code(&err));
-                first_error_message.get_or_insert_with(|| {
-                    err.data["message"]
-                        .as_str()
-                        .unwrap_or("Missing baseline.")
-                        .into()
-                });
-                steps.push(json!({"step":index,"kind":kind,"request_id":step_request_id,"ok":false,"code":error_code(&err)}));
-                break;
-            };
-            let observed = call(
-                "computer.observe",
-                json!({"target":args.target,"inline_image":false}),
-                false,
+            resolve_post_mutation(
+                &args,
+                anchor_view,
+                geometry.as_ref(),
+                &mut baseline,
+                &mut call,
             )
-            .await;
-            if observed.is_error {
-                observed
-            } else {
-                let scene = &observed.data["scene"];
-                let same_scope = scene["binding"]["scope"]["pid"].as_u64() == Some(base.pid)
-                    && scene["binding"]["scope"]["window"].as_str() == Some(base.window.as_str());
-                let same_geom = base.geometry.matches_scene(scene);
-                if !same_scope || !same_geom {
-                    DeviceResult::error(
-                        "batch_window_geometry_changed",
-                        "Window identity, size, or position changed mid-batch; aborted before dispatching further input.",
-                    )
-                } else if scene["blocked"] != false {
-                    DeviceResult::error(
-                        "target_blocked",
-                        "Target became blocked or modal mid-batch; aborted before dispatching further input.",
-                    )
-                } else if scene["mutation_ready"] != true {
-                    DeviceResult::error(
-                        "capability_unavailable",
-                        "Target is no longer mutation_ready mid-batch; aborted.",
-                    )
-                } else {
-                    match base.geometry.original_point(anchor_view) {
-                        Ok([ox, oy]) => {
-                            let frame = observed.data["frame"].as_str().unwrap_or("");
-                            call(
-                                "computer.resolve",
-                                json!({"target":args.target,"frame":frame,"locator":{"kind":"pixel","x":ox,"y":oy}}),
-                                false,
-                            )
-                            .await
-                        }
-                        Err(error) => error,
-                    }
-                }
-            }
+            .await
         };
 
         if resolved_anchor.is_error {
@@ -576,5 +529,7 @@ where
     }
 }
 
+#[cfg(test)]
+mod mixed_tests;
 #[cfg(test)]
 mod tests;
