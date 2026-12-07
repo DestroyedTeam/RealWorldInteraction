@@ -8,8 +8,8 @@ use crate::{
     },
     uia_walk::{
         ChromiumWakeHost, ScopedRootHost, UiaWalkHost, WalkOutcome, is_abort_fault,
-        resolve_scoped_root_bfs, run_bounded_uia_walk, run_chromium_uia_wake,
-        run_scoped_walk_sequence,
+        needs_chromium_uia_wake, resolve_scoped_root_bfs, run_bounded_uia_walk,
+        run_chromium_uia_wake, run_scoped_walk_sequence,
     },
 };
 use std::{
@@ -17,9 +17,12 @@ use std::{
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindowThreadProcessId, IsWindow, OBJID_CLIENT, SMTO_ABORTIFHUNG, SMTO_NORMAL,
-    SendMessageTimeoutW, WM_GETOBJECT,
+use windows::{
+    Win32::UI::WindowsAndMessaging::{
+        EnumChildWindows, GetClassNameW, GetWindowThreadProcessId, IsWindow, OBJID_CLIENT,
+        SMTO_ABORTIFHUNG, SMTO_NORMAL, SendMessageTimeoutW, WM_GETOBJECT,
+    },
+    core::BOOL,
 };
 
 static WAKE_PROBED: OnceLock<Mutex<HashSet<(usize, u32, String)>>> = OnceLock::new();
@@ -55,24 +58,86 @@ impl ChromiumWakeHost for NativeWakeHost {
     }
 
     fn send_wm_getobject(&mut self) -> bool {
-        let mut result = 0usize;
-        let sent = unsafe {
-            SendMessageTimeoutW(
-                self.w,
-                WM_GETOBJECT,
-                WPARAM(0),
-                LPARAM(OBJID_CLIENT.0 as isize),
-                SMTO_ABORTIFHUNG | SMTO_NORMAL,
-                250,
-                Some(&mut result),
-            )
-        };
-        sent.0 != 0
+        // Modern Chromium/Edge hosts web content inside a child `Chrome_RenderWidgetHostHWND`
+        // (backed by `LegacyRenderWidgetHostHWND::OnGetObject`) and activates native UIA on
+        // `UiaRootObjectId` (-25) as well as legacy MSAA `OBJID_CLIENT` (-4). Probe `self.w`
+        // and up to 4 same-PID render children after the fail-closed exclusion gate has passed.
+        const UIA_ROOT_OBJECT_ID: isize = -25;
+        let mut targets = vec![self.w];
+        collect_same_pid_chromium_render_children(self.w, self.pid, &mut targets);
+        let mut any_sent = false;
+        for hwnd in targets {
+            for obj_id in [OBJID_CLIENT.0 as isize, UIA_ROOT_OBJECT_ID] {
+                let mut result = 0usize;
+                let sent = unsafe {
+                    SendMessageTimeoutW(
+                        hwnd,
+                        WM_GETOBJECT,
+                        WPARAM(0),
+                        LPARAM(obj_id),
+                        SMTO_ABORTIFHUNG | SMTO_NORMAL,
+                        250,
+                        Some(&mut result),
+                    )
+                };
+                if sent.0 != 0 {
+                    any_sent = true;
+                }
+            }
+        }
+        any_sent
     }
 
     fn sleep(&mut self, duration: Duration) {
         std::thread::sleep(duration);
     }
+}
+
+fn collect_same_pid_chromium_render_children(parent: HWND, expected_pid: u32, out: &mut Vec<HWND>) {
+    struct State<'a> {
+        expected_pid: u32,
+        out: &'a mut Vec<HWND>,
+    }
+    unsafe extern "system" fn enum_child(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let raw = lparam.0 as *mut State<'_>;
+        if raw.is_null() {
+            return BOOL(0);
+        }
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let state = unsafe { &mut *raw };
+            if state.out.len() >= 5 {
+                return BOOL(0);
+            }
+            let mut cpid = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, Some(&mut cpid));
+            }
+            if cpid != state.expected_pid {
+                return BOOL(1);
+            }
+            let mut buf = [0u16; 128];
+            let len = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+            if len > 0 && len < buf.len() {
+                let cls = String::from_utf16_lossy(&buf[..len]);
+                if matches!(
+                    cls.as_str(),
+                    "Chrome_RenderWidgetHostHWND" | "LegacyRenderWidgetHostHWND"
+                ) {
+                    state.out.push(hwnd);
+                }
+            }
+            BOOL(1)
+        }))
+        .unwrap_or(BOOL(0))
+    }
+    let mut state = State { expected_pid, out };
+    let _ = unsafe {
+        EnumChildWindows(
+            Some(parent),
+            Some(enum_child),
+            LPARAM(&mut state as *mut State<'_> as isize),
+        )
+    };
 }
 
 pub(super) fn maybe_wake_chromium_uia(w: HWND, pid: u32, epoch: &str) -> bool {
@@ -313,6 +378,26 @@ fn walk_once<'a>(
     Ok((reader, outcome))
 }
 
+pub(super) fn resolve_element_under_root(
+    client: &Client,
+    window_root: &IUIAutomationElement,
+    w: HWND,
+    pid: u32,
+    epoch: &str,
+    wanted: &str,
+    start: Instant,
+) -> Result<IUIAutomationElement> {
+    let mut host = NativeScopedRootHost {
+        client,
+        window_root,
+        w,
+        pid,
+        epoch,
+        start,
+    };
+    resolve_scoped_root_bfs(window_root.clone(), wanted, &mut host)
+}
+
 pub(super) fn walk_scoped(
     w: HWND,
     pid: u32,
@@ -327,15 +412,8 @@ pub(super) fn walk_scoped(
         window_root.clone(),
         root_element,
         |root, wanted| {
-            let mut host = NativeScopedRootHost {
-                client: &client,
-                window_root: &window_root,
-                w,
-                pid,
-                epoch,
-                start,
-            };
-            resolve_scoped_root_bfs(root, wanted, &mut host)
+            let _ = root;
+            resolve_element_under_root(&client, &window_root, w, pid, epoch, wanted, start)
         },
         || root_window_state(&window_root),
         |traversal_root, state| {
@@ -354,11 +432,11 @@ pub(super) fn walk_scoped(
         },
     )?;
     let mut chromium_uia_wake_attempted = false;
-    let enough_budget_for_wake = start.elapsed() + Duration::from_millis(500)
+    let enough_budget_for_wake = start.elapsed() + Duration::from_millis(600)
         < Duration::from_millis(UIA_TREE_MAX_DURATION_MS);
     if root_element.is_none()
         && outcome.truncation.is_none()
-        && reader.elements.len() <= 2
+        && needs_chromium_uia_wake(&reader.elements)
         && enough_budget_for_wake
         && maybe_wake_chromium_uia(w, pid, epoch)
     {

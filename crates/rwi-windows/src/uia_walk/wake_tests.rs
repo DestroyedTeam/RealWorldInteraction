@@ -235,3 +235,36 @@ fn chromium_wake_handles_invalid_handles_nested_wechat_helpers_and_probe_cap() {
     }
     assert_eq!(probes.lock().unwrap().len(), MAX_WAKE_PROBES);
 }
+
+#[test]
+fn needs_chromium_uia_wake_detects_missing_document_even_with_browser_chrome_controls() {
+    let make_el = |role: &str| rwi_core::Element {
+        id: format!("id-{role}"),
+        name: role.into(),
+        role: Some(role.into()),
+        enabled: Some(true),
+        actions: vec![],
+        point: [10.0, 10.0],
+        visible: Some(true),
+        occluded: Some(false),
+        state_revision: None,
+        selected: None,
+        value: None,
+        value_truncated: false,
+        children_truncated: false,
+        description: None,
+    };
+    // Empty or <= 2 elements -> needs wake.
+    assert!(needs_chromium_uia_wake(&[]));
+    assert!(needs_chromium_uia_wake(&[
+        make_el("UIAWindow"),
+        make_el("UIAPane")
+    ]));
+    // 25 outer Views toolbar elements with NO UIADocument -> still needs wake!
+    let chrome_only: Vec<_> = (0..25).map(|_| make_el("UIAButton")).collect();
+    assert!(needs_chromium_uia_wake(&chrome_only));
+    // Once a UIADocument node is materialized alongside toolbar controls -> no wake needed!
+    let mut with_doc = chrome_only;
+    with_doc.push(make_el("UIADocument"));
+    assert!(!needs_chromium_uia_wake(&with_doc));
+}

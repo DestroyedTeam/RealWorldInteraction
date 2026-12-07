@@ -15,7 +15,7 @@ use std::{
 };
 
 pub(crate) const MAX_WAKE_PROBES: usize = 256;
-pub(crate) const CHROMIUM_WAKE_SETTLE_MS: u64 = 120;
+pub(crate) const CHROMIUM_WAKE_SETTLE_MS: u64 = 200;
 pub(crate) const UIA_TREE_MAX_ELEMENTS: usize = 384;
 pub(crate) const UIA_TREE_MAX_SIBLINGS_PER_NODE: usize = 256;
 pub(crate) const UIA_TREE_QUEUE_HEADROOM: usize = UIA_TREE_MAX_NODES + 64;
@@ -38,6 +38,16 @@ pub(crate) fn budget_message() -> String {
     format!(
         "{UIA_TREE_MAX_NODES} nodes / {UIA_TREE_MAX_DURATION_MS} ms cooperative traversal budget"
     )
+}
+
+/// Returns `true` when an unscoped Chromium/Electron/WebView2 walk appears to have
+/// seen only an empty surface or outer Views browser chrome without a materialized
+/// web content `UIADocument` node.
+pub(crate) fn needs_chromium_uia_wake(elements: &[rwi_core::Element]) -> bool {
+    elements.len() <= 2
+        || !elements
+            .iter()
+            .any(|element| element.role.as_deref() == Some("UIADocument"))
 }
 
 /// Host callbacks for `run_chromium_uia_wake`.

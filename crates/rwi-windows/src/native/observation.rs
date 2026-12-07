@@ -83,7 +83,7 @@ impl NativeWindows {
                     json!({"status":"available","read_scope":semantic_scope,"walk":walk}),
                 )
             }
-            Err(e) if e.code == "operation_cancelled" || e.code == "operation_deadline" => {
+            Err(e) if semantic_scope.propagates_semantic_fault(&e.code) => {
                 return Err(e);
             }
             Err(e) => (vec![], None, json!({"status":"unavailable","error":e})),

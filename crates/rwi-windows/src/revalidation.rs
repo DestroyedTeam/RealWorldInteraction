@@ -42,6 +42,14 @@ impl Scope {
             Self::RootIdentity
         }
     }
+
+    /// Scoped `root_element` drill-down must fail closed (e.g. `stale_reference`
+    /// on cross-window hijack or expired ID) rather than silently returning an
+    /// empty `elements: []` scene. Cancellation and deadline always propagate.
+    pub fn propagates_semantic_fault(&self, code: &str) -> bool {
+        matches!(code, "operation_cancelled" | "operation_deadline")
+            || matches!(self, Self::RootElement(_))
+    }
 }
 
 #[derive(Default, serde::Serialize)]
@@ -78,6 +86,19 @@ impl Timings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_root_element_propagates_stale_reference_instead_of_empty_scene() {
+        let scoped = Scope::RootElement("elem-123".into());
+        assert!(scoped.propagates_semantic_fault("stale_reference"));
+        assert!(scoped.propagates_semantic_fault("uia_unavailable"));
+        assert!(scoped.propagates_semantic_fault("operation_cancelled"));
+        assert!(scoped.propagates_semantic_fault("operation_deadline"));
+
+        assert!(!Scope::FullTree.propagates_semantic_fault("uia_unavailable"));
+        assert!(Scope::FullTree.propagates_semantic_fault("operation_cancelled"));
+        assert!(Scope::FullTree.propagates_semantic_fault("operation_deadline"));
+    }
     #[test]
     fn same_roi_pixels_do_not_hide_outer_window_resize_dpi_or_display_change() {
         use rwi_imaging::Rect;
