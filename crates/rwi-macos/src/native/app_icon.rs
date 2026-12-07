@@ -149,7 +149,7 @@ fn pid_exec_path(pid: u32) -> Option<String> {
             buf.len() as u32,
         )
     };
-    if len <= 0 || (len as usize) > buf.len() {
+    if len <= 0 || (len as usize) >= buf.len() {
         return None;
     }
     String::from_utf8(buf[..len as usize].to_vec()).ok()

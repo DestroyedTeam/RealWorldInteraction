@@ -50,8 +50,14 @@ fn is_fault_key(k: &str) -> bool {
             | "dispatch_error"
             | "reconnect_failure"
             | "original_failure"
-    ) || k.contains("error")
-        || k.contains("fault")
+            | "fault"
+    ) || k.ends_with("_error")
+        || k.ends_with("_errors")
+        || k.ends_with("_error_detail")
+        || k.starts_with("error_")
+        || k.ends_with("_fault")
+        || k.ends_with("_faults")
+        || k.starts_with("fault_")
 }
 
 fn has_fault_field(v: &Value) -> bool {
@@ -218,22 +224,16 @@ fn sync_omitted(data: &mut Value, omitted: &[&'static str]) {
 
 fn compact_section_object(entry: &Value, pointer: String) -> Value {
     let mut compact = Map::new();
-    for keep in [
-        "implemented",
-        "available",
-        "authorized",
-        "enabled",
-        "visible",
-        "last_error",
-        "last_error_detail",
-        "reason",
-        "error",
-        "code",
-    ] {
-        if let Some(v) = entry.get(keep)
-            && !v.is_null()
-        {
-            compact.insert(keep.into(), v.clone());
+    if let Some(obj) = entry.as_object() {
+        for (k, v) in obj {
+            let keep_bool = matches!(
+                k.as_str(),
+                "implemented" | "available" | "authorized" | "enabled" | "visible"
+            );
+            let keep_fault = (!v.is_null() && is_fault_key(k)) || has_fault_field(v);
+            if (keep_bool && !v.is_null()) || keep_fault {
+                compact.insert(k.clone(), v.clone());
+            }
         }
     }
     compact.insert("details_pointer".into(), Value::String(pointer));

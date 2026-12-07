@@ -367,6 +367,17 @@ impl Client {
                 match self.connect_with_timeout(generation.clone(), timeout).await {
                     Ok(c) => c,
                     Err(error) => {
+                        if describe_deadline.is_some()
+                            && error.kind() == io::ErrorKind::Other
+                            && error.to_string() == "device_connect_timeout"
+                        {
+                            return Err(AttemptFailure {
+                                failure: Failure::local_not_sent(invalid(
+                                    "device_connect_timeout_not_sent",
+                                )),
+                                reused,
+                            });
+                        }
                         self.shared.retire(&generation);
                         return Err(AttemptFailure {
                             failure: Failure::other(error),

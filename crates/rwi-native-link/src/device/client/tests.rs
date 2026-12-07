@@ -2,6 +2,7 @@
 use super::*;
 use rwi_core::device::{DeviceResult, OperationRef};
 use tokio::io::AsyncBufReadExt;
+mod describe_deadline;
 mod first_bind;
 mod generations;
 mod reconnect;
