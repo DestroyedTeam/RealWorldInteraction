@@ -98,7 +98,9 @@ pub(super) fn find_visible_hwnd_for_pid(pid: u32) -> Option<isize> {
     }
     unsafe extern "system" fn enum_top(hwnd: HWND, lparam: LPARAM) -> BOOL {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let state = unsafe { &mut *(lparam.0 as *mut Search) };
+            let Some(state) = (unsafe { (lparam.0 as *mut Search).as_mut() }) else {
+                return BOOL(0);
+            };
             if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
                 return BOOL(1);
             }
@@ -158,7 +160,9 @@ pub(super) fn resolve_hosted_uwp_pid(hwnd_raw: isize, host_pid: u32) -> Option<u
     }
     unsafe extern "system" fn enum_top(hwnd: HWND, lparam: LPARAM) -> BOOL {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let state = unsafe { &mut *(lparam.0 as *mut Search) };
+            let Some(state) = (unsafe { (lparam.0 as *mut Search).as_mut() }) else {
+                return BOOL(0);
+            };
             if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
                 return BOOL(1);
             }
@@ -219,7 +223,9 @@ fn find_foreign_child_pid_with_mode(
     }
     unsafe extern "system" fn enum_child(hwnd: HWND, lparam: LPARAM) -> BOOL {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let state = unsafe { &mut *(lparam.0 as *mut ChildSearch) };
+            let Some(state) = (unsafe { (lparam.0 as *mut ChildSearch).as_mut() }) else {
+                return BOOL(0);
+            };
             let mut cpid = 0u32;
             unsafe {
                 GetWindowThreadProcessId(hwnd, Some(&mut cpid));

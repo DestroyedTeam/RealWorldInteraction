@@ -161,6 +161,14 @@ impl ScopedRootHost for EdgeScopedHost<'_> {
         self.tree.is_transparent(*node)
     }
 
+    fn node_role(&mut self, node: &usize) -> Option<String> {
+        Some(self.tree.nodes[*node].role.to_owned())
+    }
+
+    fn node_offscreen(&mut self, _node: &usize) -> Option<bool> {
+        Some(false)
+    }
+
     fn element_id(&mut self, node: &usize) -> Option<String> {
         Some(self.tree.nodes[*node].id.clone())
     }
@@ -278,6 +286,14 @@ impl UiaWalkHost for EdgeWalkHost<'_> {
 
     fn is_transparent(&mut self, node: &usize) -> bool {
         self.tree.is_transparent(*node)
+    }
+
+    fn node_role(&mut self, node: &usize) -> Option<String> {
+        Some(self.tree.nodes[*node].role.to_owned())
+    }
+
+    fn node_offscreen(&mut self, _node: &usize) -> Option<bool> {
+        Some(false)
     }
 
     fn first_child(&mut self, node: &usize) -> Result<Option<usize>> {

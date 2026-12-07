@@ -389,7 +389,9 @@ pub fn windows() -> Result<(Vec<WindowRecord>, bool)> {
     unsafe extern "system" fn cb(w: HWND, p: LPARAM) -> BOOL {
         // All allocation/panic is contained before crossing the ABI boundary.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let l = unsafe { &mut *(p.0 as *mut List) };
+            let Some(l) = (unsafe { (p.0 as *mut List).as_mut() }) else {
+                return BOOL(0);
+            };
             if l.handles.len() == 1024 {
                 l.complete = false;
                 return BOOL(0);
@@ -466,7 +468,9 @@ pub fn displays() -> Result<Vec<Display>> {
     }
     unsafe extern "system" fn cb(m: HMONITOR, _dc: HDC, _r: *mut RECT, p: LPARAM) -> BOOL {
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let l = unsafe { &mut *(p.0 as *mut List) };
+            let Some(l) = (unsafe { (p.0 as *mut List).as_mut() }) else {
+                return BOOL(0);
+            };
             if l.items.len() >= 16 {
                 l.failed = true;
                 return BOOL(0);

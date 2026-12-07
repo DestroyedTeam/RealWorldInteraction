@@ -30,7 +30,7 @@ impl ChromiumWakeHost for MockWakeHost {
         self.is_window
     }
 
-    fn process_identity(&self) -> Option<String> {
+    fn process_identity(&mut self) -> Option<String> {
         self.process_identity.clone()
     }
 

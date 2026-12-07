@@ -63,5 +63,6 @@ pub(crate) fn read(w: HWND, pid: u32, epoch: &str, target: &rwi_core::Resolved) 
         ),
         chromium_uia_wake_attempted: false,
         skipped_transparent_wrappers: 0,
+        offscreen_rows_omitted: 0,
     })
 }

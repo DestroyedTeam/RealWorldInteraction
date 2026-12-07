@@ -129,15 +129,21 @@ fn query_process_name(process: HANDLE) -> Option<String> {
     (!base.is_empty()).then_some(base)
 }
 
-/// Read-only full executable image path lookup for pre-message exclusion checks.
+/// RAII guard holding a read-only `PROCESS_QUERY_LIMITED_INFORMATION` handle
+/// so Windows cannot recycle the verified PID while a wake message is in flight.
+pub(crate) struct PinnedProcessHandle(#[allow(dead_code)] Handle);
+
+/// Read-only full executable image path lookup returning a kernel-pinned process
+/// handle for the duration of pre-message exclusion checks and wake dispatch.
 /// Fails closed (`None`) when access is denied or the PID is unavailable.
-pub(crate) fn process_image_path_for_pid(pid: u32) -> Option<String> {
+pub(crate) fn pinned_process_image_path_for_pid(pid: u32) -> Option<(String, PinnedProcessHandle)> {
     if pid == 0 {
         return None;
     }
     let process =
         Handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?);
-    query_process_image_path(process.0)
+    let path = query_process_image_path(process.0)?;
+    Some((path, PinnedProcessHandle(process)))
 }
 
 /// Lightweight read-only executable basename lookup for window discovery attribution.
