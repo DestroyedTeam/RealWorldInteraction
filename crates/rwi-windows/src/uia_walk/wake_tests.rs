@@ -297,28 +297,74 @@ fn should_adopt_wake_retry_preserves_richer_initial_walk_during_uia_rebuild() {
         make_el("doc-btn", "UIAButton"),
     ];
 
+    let mk_outcome = |offscreen: usize, truncation: Option<&str>| WalkOutcome {
+        truncation: truncation.map(str::to_owned),
+        focus_unavailable: None,
+        skipped_transparent_wrappers: 0,
+        offscreen_rows_omitted: offscreen,
+    };
+    let clean = mk_outcome(0, None);
+    let pruned_42 = mk_outcome(42, Some("offscreen_rows_omitted"));
+    let timed_out = mk_outcome(0, Some(&budget_message()));
+
     // AUDIT-20261207-008 C2 exact regression: initial Chromium walk collected outer chrome
     // plus offscreen_rows_omitted > 0; post-wake retry hit UIA tree rebuild returning only
     // 1 root node without UIADocument -> MUST NOT overwrite initial walk or flip complete=true.
     assert!(!should_adopt_wake_retry(
         &initial_chrome,
-        42,
+        &pruned_42,
         &transient_root,
-        0
+        &clean
     ));
     // Equal element count without UIADocument that silently drops offscreen_rows_omitted -> reject.
     assert!(!should_adopt_wake_retry(
         &initial_chrome,
-        42,
+        &pruned_42,
         &initial_chrome,
-        0
+        &clean
     ));
-    // Materializing UIADocument always wins over a doc-less initial walk even with fewer nodes.
+    // Materializing UIADocument without budget timeout wins over a doc-less initial walk.
     assert!(should_adopt_wake_retry(
         &initial_chrome,
-        42,
+        &pruned_42,
         &materialized_doc,
-        0
+        &clean
+    ));
+    // AUDIT-20261207-009 P3: shared-budget timeout truncation returning fewer nodes than
+    // an untruncated initial walk MUST NOT overwrite initial even if retry saw a bare UIADocument.
+    assert!(!should_adopt_wake_retry(
+        &initial_chrome,
+        &clean,
+        &materialized_doc,
+        &timed_out
+    ));
+    // Equal-length or even larger doc-less retry degraded by budget timeout MUST NOT replace
+    // an untruncated initial walk.
+    assert!(!should_adopt_wake_retry(
+        &initial_chrome,
+        &clean,
+        &initial_chrome,
+        &timed_out
+    ));
+    let timed_out_more_chrome: Vec<_> = (0..8)
+        .map(|i| make_el(&format!("to-exp-{i}"), "UIAButton"))
+        .collect();
+    assert!(!should_adopt_wake_retry(
+        &initial_chrome,
+        &clean,
+        &timed_out_more_chrome,
+        &timed_out
+    ));
+    // Large web page hitting budget ONLY after expanding >= initial elements with UIADocument IS adopted.
+    let mut big_doc_page: Vec<_> = (0..8)
+        .map(|i| make_el(&format!("web-{i}"), "UIAButton"))
+        .collect();
+    big_doc_page.push(make_el("web-doc", "UIADocument"));
+    assert!(should_adopt_wake_retry(
+        &initial_chrome,
+        &clean,
+        &big_doc_page,
+        &timed_out
     ));
     // Strictly richer non-doc retry or equal count preserving offscreen coverage is accepted.
     let expanded_chrome: Vec<_> = (0..8)
@@ -326,34 +372,49 @@ fn should_adopt_wake_retry_preserves_richer_initial_walk_during_uia_rebuild() {
         .collect();
     assert!(should_adopt_wake_retry(
         &initial_chrome,
-        42,
+        &pruned_42,
         &expanded_chrome,
-        0
+        &clean
     ));
     assert!(should_adopt_wake_retry(
         &initial_chrome,
-        42,
+        &pruned_42,
         &initial_chrome,
-        42
+        &pruned_42
     ));
     // Empty initial recovers on non-empty retry; empty retry never replaces initial.
-    assert!(should_adopt_wake_retry(&[], 0, &transient_root, 0));
-    assert!(!should_adopt_wake_retry(&initial_chrome, 0, &[], 0));
-    assert!(!should_adopt_wake_retry(&[], 0, &[], 0));
+    assert!(should_adopt_wake_retry(
+        &[],
+        &clean,
+        &transient_root,
+        &clean
+    ));
+    assert!(!should_adopt_wake_retry(
+        &initial_chrome,
+        &clean,
+        &[],
+        &clean
+    ));
+    assert!(!should_adopt_wake_retry(&[], &clean, &[], &clean));
     // If initial already had UIADocument (<=2 elements), never regress to doc-less or fewer nodes.
     let small_with_doc = vec![make_el("w0", "UIAWindow"), make_el("d0", "UIADocument")];
     let doc_only = vec![make_el("d1", "UIADocument")];
     assert!(!should_adopt_wake_retry(
         &small_with_doc,
-        0,
+        &clean,
         &expanded_chrome,
-        0
+        &clean
     ));
-    assert!(!should_adopt_wake_retry(&small_with_doc, 0, &doc_only, 0));
+    assert!(!should_adopt_wake_retry(
+        &small_with_doc,
+        &clean,
+        &doc_only,
+        &clean
+    ));
     assert!(should_adopt_wake_retry(
         &small_with_doc,
-        0,
+        &clean,
         &materialized_doc,
-        0
+        &clean
     ));
 }

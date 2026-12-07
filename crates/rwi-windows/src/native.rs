@@ -7,6 +7,7 @@ mod selection;
 mod semantic;
 mod service_policy;
 mod visual;
+mod window_ops;
 use crate::{
     InputGrant, WindowRecord, capture, check_relation,
     desktop::{self, DpiScope, hwnd},
@@ -521,6 +522,12 @@ impl Backend for NativeWindows {
         display: &rwi_core::DisplayTarget,
     ) -> Result<Value> {
         self.move_window_impl(reference, display)
+    }
+    fn resize_window(&mut self, size: rwi_core::WindowSize) -> Result<Value> {
+        self.resize_window_impl(size)
+    }
+    fn set_window_state(&mut self, state: rwi_core::WindowStateAction) -> Result<Value> {
+        self.set_window_state_impl(state)
     }
     fn focus_element_preflight(
         &mut self,

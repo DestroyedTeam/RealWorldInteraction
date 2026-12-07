@@ -512,9 +512,9 @@ pub(super) fn walk_scoped(
         )?;
         if should_adopt_wake_retry(
             &reader.elements,
-            outcome.offscreen_rows_omitted,
+            &outcome,
             &retry_reader.elements,
-            retry_outcome.offscreen_rows_omitted,
+            &retry_outcome,
         ) {
             root_runtime_id = retry_runtime_id;
             window_state = retry_window_state;

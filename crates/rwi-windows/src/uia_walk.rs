@@ -58,20 +58,30 @@ pub(crate) fn needs_chromium_uia_wake(elements: &[rwi_core::Element]) -> bool {
     elements.len() <= 2 || !has_uia_document(elements)
 }
 
+fn is_budget_or_error_truncation(truncation: Option<&str>) -> bool {
+    truncation.is_some_and(|reason| reason != "offscreen_rows_omitted")
+}
+
 /// Decides whether a post-wake retry walk should replace the initial walk.
-/// Guards against transient UIA tree-rebuild frames that return fewer elements
-/// or drop `UIADocument` / `offscreen_rows_omitted` coverage after `WM_GETOBJECT`.
+/// Guards against transient UIA tree-rebuild frames and shared-budget timeout
+/// truncations that return fewer elements or drop `UIADocument` /
+/// `offscreen_rows_omitted` coverage after `WM_GETOBJECT`.
 pub(crate) fn should_adopt_wake_retry(
     initial_elements: &[rwi_core::Element],
-    initial_offscreen_rows_omitted: usize,
+    initial_outcome: &WalkOutcome,
     retry_elements: &[rwi_core::Element],
-    retry_offscreen_rows_omitted: usize,
+    retry_outcome: &WalkOutcome,
 ) -> bool {
     if retry_elements.is_empty() {
         return false;
     }
     if initial_elements.is_empty() {
         return true;
+    }
+    let initial_truncated = is_budget_or_error_truncation(initial_outcome.truncation.as_deref());
+    let retry_truncated = is_budget_or_error_truncation(retry_outcome.truncation.as_deref());
+    if !initial_truncated && retry_truncated && retry_elements.len() < initial_elements.len() {
+        return false;
     }
     let initial_has_doc = has_uia_document(initial_elements);
     let retry_has_doc = has_uia_document(retry_elements);
@@ -81,9 +91,12 @@ pub(crate) fn should_adopt_wake_retry(
     if initial_has_doc && !retry_has_doc {
         return false;
     }
+    if retry_truncated && !initial_truncated {
+        return false;
+    }
     retry_elements.len() > initial_elements.len()
         || (retry_elements.len() == initial_elements.len()
-            && retry_offscreen_rows_omitted >= initial_offscreen_rows_omitted)
+            && retry_outcome.offscreen_rows_omitted >= initial_outcome.offscreen_rows_omitted)
 }
 
 /// Host callbacks for `run_chromium_uia_wake`.

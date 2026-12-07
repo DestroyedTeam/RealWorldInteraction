@@ -29,6 +29,7 @@ pub(crate) struct Counters {
     pub uia_actions: u64,
     pub focus_requests: u64,
     pub window_moves: u64,
+    pub window_geometry_ops: u64,
     pub release_cleanup_calls: u64,
     pub release_events_inserted: u64,
     pub last_drag: Option<rwi_core::input_trajectory::DragStats>,
@@ -41,6 +42,7 @@ impl Counters {
             .saturating_add(self.uia_actions)
             .saturating_add(self.focus_requests)
             .saturating_add(self.window_moves)
+            .saturating_add(self.window_geometry_ops)
     }
 }
 

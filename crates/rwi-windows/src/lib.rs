@@ -55,6 +55,8 @@ mod uia_semantics;
 mod uia_walk;
 #[cfg(any(windows, test))]
 mod visual_policy;
+#[cfg(any(windows, test))]
+mod window_geometry_policy;
 #[cfg(windows)]
 pub use native::*;
 

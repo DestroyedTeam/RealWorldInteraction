@@ -203,6 +203,17 @@ impl NativeWindows {
             "route": "win32_SendInput_MOUSEEVENTF_MOVE_ABSOLUTE_VIRTUALDESK",
             "requires_foreground": true,
         });
+        let input_grant_ready = self
+            .input_grant
+            .as_ref()
+            .is_some_and(|g| g.validate(&self.identity, input::now_ms()).is_ok())
+            && self.grant_deadline.is_some_and(|d| Instant::now() < d);
+        caps["window_geometry"] = json!({
+            "implemented": true,
+            "available": self.desktop_policy.as_ref().is_some_and(|p| p.input) || input_grant_ready,
+            "operations": ["resize_window", "minimize", "maximize", "restore"],
+            "coordinate_space": "device_physical_pixels_pmv2",
+        });
         caps["background_first_policy"] = json!({
             "observe_background_capture": "PrintWindow(PW_RENDERFULLCONTENT) -> Windows.Graphics.Capture D3D11/WARP fallback",
             "semantic_background_routes": ["UIAInvoke", "UIAToggle", "UIAExpandCollapse", "UIASelect", "UIAScrollIntoView", "focus_element", "set_text", "select_window_local"],
