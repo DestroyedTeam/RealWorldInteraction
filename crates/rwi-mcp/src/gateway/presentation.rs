@@ -13,6 +13,7 @@ mod targets;
 mod targets_budget;
 mod targets_summary;
 mod view_geometry;
+pub(in crate::gateway) use cache::DiffObservation;
 use cache::{Entry, ViewEntry};
 pub(in crate::gateway) use view_geometry::ViewGeometry;
 
@@ -252,6 +253,8 @@ impl Presentation {
             expires_at: Instant::now() + TTL,
             tool: tool.into(),
             target: None,
+            root_element: None,
+            projected_limit: None,
             data: raw,
             bytes: original_bytes,
             sha,

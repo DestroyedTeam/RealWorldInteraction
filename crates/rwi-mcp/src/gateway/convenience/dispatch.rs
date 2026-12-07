@@ -276,11 +276,9 @@ impl Gateway {
                     return degraded;
                 }
                 let d = &observed.data;
-                let details = self
-                    .presentation
-                    .lock()
-                    .ok()
-                    .and_then(|mut c| c.retain_observation(d.clone(), &a.target));
+                let details = self.presentation.lock().ok().and_then(|mut c| {
+                    c.retain_observation(d.clone(), &a.target, a.root_element.as_deref(), a.limit)
+                });
                 let image = if d["artifact_id"].is_null()
                     && d["scene"]["image_size"] == json!([0, 0])
                 {
@@ -330,6 +328,7 @@ impl Gateway {
                         base_ref,
                         prev_for_diff.as_ref(),
                         &a.target,
+                        a.root_element.as_deref(),
                         d,
                         a.limit,
                     );

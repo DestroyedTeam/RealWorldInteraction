@@ -192,15 +192,16 @@ impl Element {
         self.action_revision(None)
     }
     /// Explicit native semantic actions address an exact object, not a pointer
-    /// hit. Preserve all semantic attributes; only omit pointer hit-test hints.
-    /// Pointer/text/key references retain their complete original revision.
+    /// hit. Preserve all semantic attributes; omit traversal-only `children_truncated`
+    /// (single-element revalidation does not re-walk descendants) and, for explicit
+    /// native actions, pointer hit-test hints (`visible`/`occluded`).
     pub fn action_revision(&self, native_action: Option<&str>) -> String {
-        if native_action.is_none() {
-            return digest(&serde_json::to_vec(self).expect("finite element metadata"));
-        }
         let mut evidence = self.clone();
-        evidence.visible = None;
-        evidence.occluded = None;
+        evidence.children_truncated = false;
+        if native_action.is_some() {
+            evidence.visible = None;
+            evidence.occluded = None;
+        }
         digest(&serde_json::to_vec(&evidence).expect("finite element metadata"))
     }
 }
