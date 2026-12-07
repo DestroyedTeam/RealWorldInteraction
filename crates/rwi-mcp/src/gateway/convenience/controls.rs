@@ -105,10 +105,19 @@ fn eligible_with_candidates(e: &Value, candidates: &BTreeSet<String>) -> bool {
 pub(super) fn control_page(rows: &[Value], args: &ControlsArgs) -> DeviceResult {
     control_page_with_candidates(rows, args, &BTreeSet::new())
 }
+#[cfg(test)]
 pub(super) fn control_page_with_candidates(
     rows: &[Value],
     args: &ControlsArgs,
     candidates: &BTreeSet<String>,
+) -> DeviceResult {
+    control_page_with_candidates_and_complete(rows, args, candidates, json!("unknown"))
+}
+pub(super) fn control_page_with_candidates_and_complete(
+    rows: &[Value],
+    args: &ControlsArgs,
+    candidates: &BTreeSet<String>,
+    native_complete: Value,
 ) -> DeviceResult {
     let query = args.query.to_lowercase();
     let matched: Vec<_> = rows
@@ -141,7 +150,7 @@ pub(super) fn control_page_with_candidates(
     DeviceResult::value(
         json!({"frame":args.frame,"observation_ref":args.observation_ref,
         "query":args.query,"elements":elements,"matches":matched.len(),"next_offset":next,
-        "frame_refreshed":false,"input_sent":false,"native_complete":"unknown"}),
+        "frame_refreshed":false,"input_sent":false,"native_complete":native_complete}),
     )
 }
 

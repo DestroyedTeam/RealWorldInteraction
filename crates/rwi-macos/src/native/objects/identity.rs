@@ -70,6 +70,14 @@ impl Evidence {
             identifier_read,
         }
     }
+    /// True when two observations have identical non-geometry identity and dimensions
+    /// (`w`, `h`), differing only in `(x, y)` origin (e.g. Chromium `AXWebArea` transient offset).
+    pub(crate) fn pure_translation_from(&self, other: &Self) -> bool {
+        self.hashes == other.hashes
+            && (self.rect[2] - other.rect[2]).abs() <= 0.5
+            && (self.rect[3] - other.rect[3]).abs() <= 0.5
+            && self.rect != other.rect
+    }
 }
 #[derive(Clone)]
 pub(crate) struct Snapshot {
@@ -82,7 +90,7 @@ pub(crate) fn changed_fault(before: Option<&Snapshot>, after: Option<&Snapshot>)
         "The retained object's current identity/geometry changed; no substitution.",
     );
     let diff=before.zip(after).and_then(|(a,b)|a.evidence.as_ref().zip(b.evidence.as_ref()).map(|(x,y)| {
-        serde_json::json!({"changed":{"owner_epoch":x.hashes[0]!=y.hashes[0],"identifier":x.hashes[1]!=y.hashes[1],"role":x.hashes[2]!=y.hashes[2],"subrole":x.hashes[3]!=y.hashes[3],"geometry":x.rect!=y.rect,"object_serial":a.serial!=b.serial},
+        serde_json::json!({"changed":{"owner_epoch":x.hashes[0]!=y.hashes[0],"identifier":x.hashes[1]!=y.hashes[1],"role":x.hashes[2]!=y.hashes[2],"subrole":x.hashes[3]!=y.hashes[3],"geometry":x.rect!=y.rect,"object_serial":a.serial!=b.serial,"pure_geometry_shift":x.hashes==y.hashes && x.rect!=y.rect},
             "before":{"bounds":x.rect,"subrole_read":x.subrole_read,"identifier_read":x.identifier_read},
             "after":{"bounds":y.rect,"subrole_read":y.subrole_read,"identifier_read":y.identifier_read}})
     }));

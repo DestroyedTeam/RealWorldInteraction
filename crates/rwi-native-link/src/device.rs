@@ -17,6 +17,7 @@ use tokio_rustls::{TlsAcceptor, TlsConnector};
 pub const REQUEST_CAP: usize = 1024 * 1024;
 pub const RESPONSE_CAP: usize = 32 * 1024 * 1024;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+pub const DESCRIBE_CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(90);
 /// Only peers that negotiate this token may reuse the framed connection.
 const KEEPALIVE_ALPN: &[u8] = b"rcu-device-v2-keepalive-v1";

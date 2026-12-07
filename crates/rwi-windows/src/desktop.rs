@@ -334,12 +334,12 @@ fn record_with_owner_cache(
                         target_created: Option<u64>,
                         cache: &mut Option<&mut OwnerCache>|
      -> Option<String> {
-        match cache.as_deref_mut() {
-            Some(map) => map
-                .entry((target_pid, target_created))
+        match (cache.as_deref_mut(), target_created) {
+            (Some(map), Some(birth)) => map
+                .entry((target_pid, Some(birth)))
                 .or_insert_with(|| integrity::process_name_for_pid(target_pid))
                 .clone(),
-            None => integrity::process_name_for_pid(target_pid),
+            _ => integrity::process_name_for_pid(target_pid),
         }
     };
     let mut owner_name = lookup_owner(pid, created, &mut owner_cache);

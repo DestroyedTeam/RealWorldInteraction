@@ -408,3 +408,36 @@ async fn control_wait_refuses_absence_when_native_coverage_is_incomplete() {
     assert!(result.is_error);
     assert_eq!(result.data["code"], "wait_cancelled");
 }
+
+#[tokio::test]
+async fn window_wait_stops_immediately_on_repeating_cursor_cycle() {
+    let mut calls = 0usize;
+    let looping_page = DeviceResult::value(json!({
+        "catalog_id": "c-loop",
+        "enumeration_complete": true,
+        "next_cursor": "c-loop/8",
+        "matching_windows": 16,
+        "windows": [{"window": "cgwindow:1", "pid": 10, "title": "Other"}]
+    }));
+    let args: WaitForArgs = serde_json::from_value(json!({
+        "target": "mac:inst:desktop",
+        "condition": {"kind": "window", "title_contains": "Missing", "present": false},
+        "timeout_ms": 1000,
+        "poll_interval_ms": 100
+    }))
+    .unwrap();
+    let res = wait_for(
+        args,
+        None,
+        |_, _, _| {
+            calls += 1;
+            ready(looping_page.clone())
+        },
+        |_| ready(false),
+    )
+    .await;
+    assert!(res.is_error);
+    assert_eq!(res.data["code"], "wait_cancelled");
+    assert_eq!(res.data["last_observed"]["cursor_cycle_detected"], true);
+    assert_eq!(calls, 2);
+}

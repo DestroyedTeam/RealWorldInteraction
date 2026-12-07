@@ -220,6 +220,7 @@ fn visibility_unsupported_error() -> DeviceResult {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn poll_window<F, Fut>(
     target: &str,
     pid: Option<u32>,
@@ -227,6 +228,7 @@ async fn poll_window<F, Fut>(
     owner_contains: Option<&str>,
     visible: Option<bool>,
     present: bool,
+    deadline: Instant,
     call: &mut F,
 ) -> PollEval
 where
@@ -244,15 +246,18 @@ where
         query["owner_contains"] = json!(o);
     }
     let mut cursor: Option<String> = None;
-    let mut pages_scanned = 0usize;
-    let mut total_rows_seen = 0usize;
-    let mut all_pages_complete = true;
+    let mut visited_cursors = std::collections::BTreeSet::new();
+    let (mut pages_scanned, mut total_rows_seen, mut all_pages_complete) = (0usize, 0usize, true);
 
     loop {
-        let req = match cursor.as_deref() {
-            Some(c) => json!({"target": target, "cursor": c}),
-            None => query.clone(),
-        };
+        if pages_scanned > 0 && Instant::now() >= deadline {
+            return PollEval::Pending(
+                json!({"matching_windows": total_rows_seen, "pages_scanned": pages_scanned, "pagination_deadline_reached": true, "enumeration_complete": false}),
+            );
+        }
+        let req = cursor
+            .as_deref()
+            .map_or_else(|| query.clone(), |c| json!({"target": target, "cursor": c}));
         let reply = call("computer.discover", req, false).await;
         if reply.is_error {
             return PollEval::Fatal(reply);
@@ -266,70 +271,62 @@ where
             all_pages_complete = false;
         }
         if visible.is_some() {
-            let row_missing_visible = rows
+            let missing_vis = rows
                 .iter()
-                .any(|row| row.get("visible").and_then(Value::as_bool).is_none());
-            let macos_empty_onscreen_only = rows.is_empty()
+                .any(|r| r.get("visible").and_then(Value::as_bool).is_none());
+            let macos_empty = rows.is_empty()
                 && reply.data["native_api"]
                     .as_str()
-                    .is_some_and(|api| api.contains("CGWindowList"));
-            if row_missing_visible || macos_empty_onscreen_only {
+                    .is_some_and(|a| a.contains("CGWindowList"));
+            if missing_vis || macos_empty {
                 return PollEval::Fatal(visibility_unsupported_error());
             }
         }
         let matched = rows.iter().find(|row| {
-            let pid_ok = pid.is_none_or(|want| row["pid"].as_u64() == Some(u64::from(want)));
-            let title_ok =
-                title_contains.is_none_or(|want| contains_ci(row["title"].as_str(), want));
-            let owner_ok = owner_contains.is_none_or(|want| {
-                contains_ci(row["owner_name"].as_str(), want)
-                    || contains_ci(row["bundle_id"].as_str(), want)
-            });
-            let vis_ok = visible.is_none_or(|want| row["visible"].as_bool() == Some(want));
-            pid_ok && title_ok && owner_ok && vis_ok
+            pid.is_none_or(|w| row["pid"].as_u64() == Some(u64::from(w)))
+                && title_contains.is_none_or(|w| contains_ci(row["title"].as_str(), w))
+                && owner_contains.is_none_or(|w| {
+                    contains_ci(row["owner_name"].as_str(), w)
+                        || contains_ci(row["bundle_id"].as_str(), w)
+                })
+                && visible.is_none_or(|w| row["visible"].as_bool() == Some(w))
         });
         if let Some(row) = matched {
             return if present {
-                PollEval::Matched(json!({
-                    "window": row.clone(),
-                    "catalog_id": reply.data["catalog_id"],
-                    "matching_windows": reply.data["matching_windows"]
-                }))
+                PollEval::Matched(
+                    json!({"window": row.clone(), "catalog_id": reply.data["catalog_id"], "matching_windows": reply.data["matching_windows"]}),
+                )
             } else {
-                PollEval::Pending(json!({
-                    "matching_windows": total_rows_seen,
-                    "enumeration_complete": reply.data["enumeration_complete"]
-                }))
+                PollEval::Pending(
+                    json!({"matching_windows": total_rows_seen, "enumeration_complete": reply.data["enumeration_complete"]}),
+                )
             };
         }
-        let next_cursor = reply.data["next_cursor"]
+        if let Some(next) = reply.data["next_cursor"]
             .as_str()
             .filter(|c| !c.is_empty())
-            .map(ToOwned::to_owned);
-        if let Some(next) = next_cursor {
+            .map(ToOwned::to_owned)
+        {
+            if !visited_cursors.insert(next.clone()) {
+                return PollEval::Pending(
+                    json!({"matching_windows": total_rows_seen, "pages_scanned": pages_scanned, "cursor_cycle_detected": true, "enumeration_complete": false}),
+                );
+            }
             if pages_scanned < MAX_WAIT_DISCOVER_PAGES {
                 cursor = Some(next);
                 continue;
             }
-            return PollEval::Pending(json!({
-                "matching_windows": total_rows_seen,
-                "pages_scanned": pages_scanned,
-                "pagination_truncated": true,
-                "enumeration_complete": false
-            }));
+            return PollEval::Pending(
+                json!({"matching_windows": total_rows_seen, "pages_scanned": pages_scanned, "pagination_truncated": true, "enumeration_complete": false}),
+            );
         }
         return match present {
-            false if all_pages_complete => PollEval::Matched(json!({
-                "present": false,
-                "catalog_id": reply.data["catalog_id"],
-                "matching_windows": 0,
-                "pages_scanned": pages_scanned
-            })),
-            _ => PollEval::Pending(json!({
-                "matching_windows": total_rows_seen,
-                "pages_scanned": pages_scanned,
-                "enumeration_complete": all_pages_complete
-            })),
+            false if all_pages_complete => PollEval::Matched(
+                json!({"present": false, "catalog_id": reply.data["catalog_id"], "matching_windows": 0, "pages_scanned": pages_scanned}),
+            ),
+            _ => PollEval::Pending(
+                json!({"matching_windows": total_rows_seen, "pages_scanned": pages_scanned, "enumeration_complete": all_pages_complete}),
+            ),
         };
     }
 }
@@ -500,6 +497,7 @@ where
                     owner_contains.as_deref(),
                     *visible,
                     *present,
+                    deadline,
                     &mut call,
                 )
                 .await

@@ -519,9 +519,9 @@ pub(crate) fn build_discovery_rows(
                 match crate::native::process_epoch(window.pid) {
                     Ok(process) => {
                         let pair = lookup_pid_identity(&mut pid_identities, window.pid, &process);
-                        let (eff_owner, eff_bundle) =
+                        let (eff_owner, _eff_bundle) =
                             effective_app_identity(None, pair.0.as_deref(), pair.1.as_deref());
-                        if eff_owner.is_none() && eff_bundle.is_none() {
+                        if eff_owner.is_none() {
                             missing_owners += 1;
                         }
                         cached = Some((process, pair));

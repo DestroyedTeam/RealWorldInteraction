@@ -154,31 +154,34 @@ pub(super) fn resolve_hosted_uwp_pid(hwnd_raw: isize, host_pid: u32) -> Option<u
         found_pid: u32,
     }
     unsafe extern "system" fn enum_top(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let state = unsafe { &mut *(lparam.0 as *mut Search) };
-        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
-            return BOOL(1);
-        }
-        let mut wpid = 0u32;
-        unsafe {
-            GetWindowThreadProcessId(hwnd, Some(&mut wpid));
-        }
-        if wpid != state.host_pid {
-            return BOOL(1);
-        }
-        let mut cls = [0u16; 64];
-        let n = unsafe { GetClassNameW(hwnd, &mut cls) };
-        let class_name = if n > 0 {
-            String::from_utf16_lossy(&cls[..n as usize])
-        } else {
-            String::new()
-        };
-        if class_name == "ApplicationFrameWindow"
-            && let Some(child_pid) = find_foreign_child_pid(hwnd, state.host_pid)
-        {
-            state.found_pid = child_pid;
-            return BOOL(0);
-        }
-        BOOL(1)
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let state = unsafe { &mut *(lparam.0 as *mut Search) };
+            if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                return BOOL(1);
+            }
+            let mut wpid = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, Some(&mut wpid));
+            }
+            if wpid != state.host_pid {
+                return BOOL(1);
+            }
+            let mut cls = [0u16; 64];
+            let n = unsafe { GetClassNameW(hwnd, &mut cls) };
+            let class_name = if n > 0 {
+                String::from_utf16_lossy(&cls[..n as usize])
+            } else {
+                String::new()
+            };
+            if class_name == "ApplicationFrameWindow"
+                && let Some(child_pid) = find_foreign_child_pid(hwnd, state.host_pid)
+            {
+                state.found_pid = child_pid;
+                return BOOL(0);
+            }
+            BOOL(1)
+        }))
+        .unwrap_or(BOOL(0))
     }
     let mut state = Search {
         host_pid,
@@ -191,23 +194,37 @@ pub(super) fn resolve_hosted_uwp_pid(hwnd_raw: isize, host_pid: u32) -> Option<u
 fn find_foreign_child_pid(parent: HWND, host_pid: u32) -> Option<u32> {
     struct ChildSearch {
         host_pid: u32,
-        found_pid: u32,
+        core_window_pid: u32,
+        fallback_pid: u32,
     }
     unsafe extern "system" fn enum_child(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let state = unsafe { &mut *(lparam.0 as *mut ChildSearch) };
-        let mut cpid = 0u32;
-        unsafe {
-            GetWindowThreadProcessId(hwnd, Some(&mut cpid));
-        }
-        if cpid != 0 && cpid != state.host_pid {
-            state.found_pid = cpid;
-            return BOOL(0);
-        }
-        BOOL(1)
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let state = unsafe { &mut *(lparam.0 as *mut ChildSearch) };
+            let mut cpid = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, Some(&mut cpid));
+            }
+            if cpid != 0 && cpid != state.host_pid {
+                let mut cls = [0u16; 64];
+                let n = unsafe { GetClassNameW(hwnd, &mut cls) };
+                if n > 0
+                    && String::from_utf16_lossy(&cls[..n as usize]) == "Windows.UI.Core.CoreWindow"
+                {
+                    state.core_window_pid = cpid;
+                    return BOOL(0);
+                }
+                if state.fallback_pid == 0 {
+                    state.fallback_pid = cpid;
+                }
+            }
+            BOOL(1)
+        }))
+        .unwrap_or(BOOL(0))
     }
     let mut state = ChildSearch {
         host_pid,
-        found_pid: 0,
+        core_window_pid: 0,
+        fallback_pid: 0,
     };
     let _ = unsafe {
         EnumChildWindows(
@@ -216,7 +233,12 @@ fn find_foreign_child_pid(parent: HWND, host_pid: u32) -> Option<u32> {
             LPARAM(&mut state as *mut ChildSearch as isize),
         )
     };
-    (state.found_pid != 0).then_some(state.found_pid)
+    let chosen = if state.core_window_pid != 0 {
+        state.core_window_pid
+    } else {
+        state.fallback_pid
+    };
+    (chosen != 0).then_some(chosen)
 }
 
 /// Query the Application User Model ID (AUMID) of a packaged MSIX/Store/UWP/WinUI 3 process.

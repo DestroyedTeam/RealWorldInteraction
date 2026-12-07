@@ -228,7 +228,7 @@ impl NativeMacDesktop {
         Ok(())
     }
     fn selected(&mut self) -> Result<&mut NativeMac> {
-        self.selected.as_mut().ok_or_else(||fault("window_selection_required","Discover and explicitly bind an exact CGWindowID/PID/process fingerprint. No foreground window is chosen automatically."))
+        self.selected.as_mut().ok_or_else(||fault("window_selection_required","No window is selected on this desktop target. Call computer.discover then computer.attach_window (preferred) or computer.bind_window with an exact window/PID/epoch. No foreground window is chosen automatically."))
     }
     fn export_live_source_impl(&mut self) -> Result<LiveSourceHandle> {
         self.check_identity()?;

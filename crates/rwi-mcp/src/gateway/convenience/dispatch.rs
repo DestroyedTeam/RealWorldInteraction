@@ -222,10 +222,11 @@ impl Gateway {
                     Err(error) => return error,
                 };
                 let candidates = native_plain_display_candidates(observation);
+                let native_complete = snapshot_native_complete(observation);
                 let rows = observation["scene"]["elements"]
                     .as_array()
                     .expect("validated original observation rows");
-                control_page_with_candidates(rows, &a, &candidates)
+                control_page_with_candidates_and_complete(rows, &a, &candidates, native_complete)
             }
             "computer.snapshot" => {
                 let a = match serde_json::from_value::<SnapshotArgs>(args) {

@@ -32,6 +32,7 @@ const CAPABILITY_PROSE: &[&str] = &[
     "receiver_preparation_scope",
     "authentication_requested_scope",
     "window_creation_time_assurance",
+    "note",
 ];
 
 fn omit_exact_object_duplicate(
@@ -81,6 +82,10 @@ const DOCUMENTED_BRANCHES: &[&str] = &[
     "visual_only_snapshot",
     "window_attachment",
     "window_discovery",
+    "visible_desktop_system",
+    "keyboard_preparation",
+    "permission_model",
+    "permissions",
 ];
 fn native_capability_prose(value: &mut Value) -> bool {
     let Some(object) = value.as_object_mut() else {
@@ -329,4 +334,181 @@ pub(super) fn project_known_fields(data: &mut Value, omitted: &mut Vec<&'static 
     if prose {
         omitted.push("/targets/*/capabilities documented native prose (raw in computer.result)");
     }
+    hoist_active_target_handles(data);
+}
+
+/// Place a compact handle summary under `active_targets` (alphabetically before
+/// `devices` and `targets`) so target handles stay at the very top of compact output.
+pub(super) fn hoist_active_target_handles(data: &mut Value) {
+    let Some(targets) = data.get("targets").and_then(Value::as_array) else {
+        return;
+    };
+    let summary: Vec<Value> = targets
+        .iter()
+        .filter_map(|entry| {
+            let handle = entry.get("target").and_then(Value::as_str)?;
+            let device_id = handle.split(':').next().unwrap_or("");
+            let adapter = entry
+                .get("capabilities")
+                .and_then(|c| c.get("adapter"))
+                .and_then(Value::as_str);
+            Some(serde_json::json!({
+                "device_id": device_id,
+                "target": handle,
+                "adapter": adapter,
+            }))
+        })
+        .collect();
+    if !summary.is_empty()
+        && let Some(obj) = data.as_object_mut()
+    {
+        obj.insert("active_targets".into(), Value::Array(summary));
+    }
+}
+
+/// When a known native targets response still exceeds the 16 KiB presentation budget,
+/// collapse verbose experimental/secondary capability sub-trees and duplicate runtime probes
+/// to `{implemented, available, details_pointer}` while keeping every ID, permission boolean,
+/// device capability status, and full raw payload intact in `computer.result`.
+pub(super) fn compact_over_budget_experimental_caps(
+    data: &mut Value,
+    omitted: &mut Vec<&'static str>,
+) -> bool {
+    let mut compacted = false;
+    if let Some(devices) = data.get_mut("devices").and_then(Value::as_array_mut) {
+        for (didx, device) in devices.iter_mut().enumerate() {
+            let Some(state) = device.get_mut("state").and_then(Value::as_object_mut) else {
+                continue;
+            };
+            if state.get("platform").and_then(Value::as_str) != Some("macos") {
+                continue;
+            }
+            if let Some(rt) = state
+                .get_mut("runtime_status")
+                .and_then(Value::as_object_mut)
+            {
+                if rt.get("console").is_some()
+                    && rt.get("security_session_id").is_some()
+                    && rt.remove("context_probe").is_some()
+                {
+                    compacted = true;
+                }
+                if let Some(pm) = rt
+                    .get_mut("permissions")
+                    .and_then(|p| p.get_mut("permission_model"))
+                    .and_then(Value::as_object_mut)
+                    && pm.get("note").is_some_and(Value::is_string)
+                {
+                    pm.remove("note");
+                    compacted = true;
+                }
+            }
+            let context = state.get("native_context").cloned();
+            if let Some(facts) = state
+                .get_mut("live_desktop_facts")
+                .and_then(Value::as_object_mut)
+            {
+                if context.is_some() && facts.get("identity") == context.as_ref() {
+                    facts.remove("identity");
+                    compacted = true;
+                }
+                if facts.get("scope").is_some_and(Value::is_string) {
+                    facts.remove("scope");
+                    compacted = true;
+                }
+                if let Some(pf) = facts
+                    .get_mut("values")
+                    .and_then(|v| v.get_mut("pointer_feedback"))
+                    .and_then(Value::as_object_mut)
+                    && pf.get("visible").and_then(Value::as_bool) == Some(false)
+                    && pf.get("created").and_then(Value::as_bool) == Some(false)
+                {
+                    let implemented = pf.get("implemented").cloned().unwrap_or(Value::Null);
+                    let installed = pf.get("installed").cloned().unwrap_or(Value::Null);
+                    *pf = serde_json::json!({
+                        "implemented": implemented,
+                        "installed": installed,
+                        "visible": false,
+                        "details_pointer": format!("/devices/{didx}/state/live_desktop_facts/values/pointer_feedback"),
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default();
+                    compacted = true;
+                }
+            }
+        }
+    }
+    let Some(targets) = data.get_mut("targets").and_then(Value::as_array_mut) else {
+        if compacted {
+            omitted.push("/targets/*/capabilities & /devices/*/state secondary sub-details (raw in computer.result)");
+        }
+        return compacted;
+    };
+    for (idx, target) in targets.iter_mut().enumerate() {
+        let Some(caps) = target
+            .get_mut("capabilities")
+            .and_then(Value::as_object_mut)
+        else {
+            continue;
+        };
+        if caps.get("adapter").and_then(Value::as_str) != Some("rust-macos-native") {
+            continue;
+        }
+        if let Some(pm) = caps.get_mut("pointer_move").and_then(Value::as_object_mut) {
+            for branch in [
+                "background_appkit_experimental",
+                "background_appkit_tracking_experimental",
+                "background_cooperative_tracking_experimental",
+                "background_skylight_experimental",
+                "visible_desktop_system",
+                "foreground_system",
+            ] {
+                if let Some(entry) = pm.get_mut(branch)
+                    && entry.is_object()
+                {
+                    let implemented = entry.get("implemented").cloned().unwrap_or(Value::Null);
+                    let available = entry.get("available").cloned().unwrap_or(Value::Null);
+                    *entry = serde_json::json!({
+                        "implemented": implemented,
+                        "available": available,
+                        "details_pointer": format!("/targets/{idx}/capabilities/pointer_move/{branch}"),
+                    });
+                    compacted = true;
+                }
+            }
+        }
+        for section in [
+            "keyboard_preparation",
+            "select_window_local",
+            "focus_element",
+            "local_pixel_grounding",
+            "set_text",
+            "pointer_feedback",
+            "capture_visual",
+            "live",
+        ] {
+            if let Some(entry) = caps.get_mut(section)
+                && entry.is_object()
+            {
+                let mut compact = serde_json::Map::new();
+                if let Some(v) = entry.get("implemented") {
+                    compact.insert("implemented".into(), v.clone());
+                }
+                if let Some(v) = entry.get("available") {
+                    compact.insert("available".into(), v.clone());
+                }
+                compact.insert(
+                    "details_pointer".into(),
+                    Value::String(format!("/targets/{idx}/capabilities/{section}")),
+                );
+                *entry = Value::Object(compact);
+                compacted = true;
+            }
+        }
+    }
+    if compacted {
+        omitted.push("/targets/*/capabilities & /devices/*/state secondary sub-details (raw in computer.result)");
+    }
+    compacted
 }

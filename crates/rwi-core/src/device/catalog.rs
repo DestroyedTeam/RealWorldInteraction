@@ -183,7 +183,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "computer.bind_window",
-            description: "Select an exact recently discovered PID/HWND/process epoch; popup/return transitions require native owner-chain evidence, never similar titles. Invalidates all old frames/references; does not focus or input.",
+            description: "Select an exact recently discovered window/PID/epoch. On macOS only relation='initial' is supported (select popups/menus with a fresh explicit initial selection); Windows also supports native owner-chain owned_popup/return_to_owner transitions. Invalidates old frames/references; does not focus or input.",
             input_schema: serde_json::to_value(schemars::schema_for!(BindArgs)).unwrap(),
             writes: false,
         },

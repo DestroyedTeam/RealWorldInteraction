@@ -77,7 +77,7 @@ impl Gateway {
         let Some(set) = candidates else {
             return Err(DeviceResult::error(
                 "resource_unknown",
-                "Use a returned handle, or explicit device_id for durable operation queries.",
+                "Unknown target or handle. Call computer.targets first and pass an exact targets[*].target handle (not a bare device_id), or pass device_id for durable operation queries.",
             ));
         };
         match set.len() {

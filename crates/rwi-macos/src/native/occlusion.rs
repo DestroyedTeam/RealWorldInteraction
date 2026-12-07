@@ -103,13 +103,18 @@ impl OcclusionSummary {
                 json!(self.system_modal_present),
             );
             if let Some(primary) = self.primary_interruption {
+                let top = self
+                    .occluding_windows
+                    .iter()
+                    .find(|w| w.interruption_class == primary)
+                    .or_else(|| self.occluding_windows.first());
                 object.insert(
                     "interruption".into(),
                     json!({
                         "primary_class": primary,
                         "requires_human_action": primary.requires_human_action(),
                         "recommended_action": primary.recommended_action(),
-                        "top_interrupter": self.occluding_windows.first(),
+                        "top_interrupter": top,
                     }),
                 );
             }
@@ -383,9 +388,20 @@ pub(crate) fn analyze_occlusion(
         let Some(overlap) = overlap else {
             continue;
         };
-        total_occluding_windows += 1;
+        let ratio = ((overlap.w * overlap.h) / target_area).clamp(0.0, 1.0);
         let interruption_class =
             classify_interruption(row, Some(target_pid), Some([overlap.w, overlap.h]));
+        // Ignore negligible (<2% area) corner floating widgets classified as ordinary app
+        // windows (e.g. tray/proxy mini-pills) so they do not spam occlusion alerts; security
+        // and OS/app dialogs remain reported at any size.
+        if matches!(
+            interruption_class,
+            InterruptionClass::OrdinaryAppInterruption
+        ) && ratio < 0.02
+        {
+            continue;
+        }
+        total_occluding_windows += 1;
         let system_modal_likely = !matches!(
             interruption_class,
             InterruptionClass::OrdinaryAppInterruption
@@ -395,7 +411,6 @@ pub(crate) fn analyze_occlusion(
             primary_interruption = Some(interruption_class);
         }
         if occluding_windows.len() < MAX_OCCLUDING_WINDOWS {
-            let ratio = ((overlap.w * overlap.h) / target_area).clamp(0.0, 1.0);
             let overlap_ratio = (ratio * 10_000.0).round() / 10_000.0;
             occluding_windows.push(OccludingWindow {
                 window: format!("cgwindow:{}", row.id),
