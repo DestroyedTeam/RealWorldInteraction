@@ -185,7 +185,7 @@ impl Client {
             last_describe_reconnect: reconnects.last(),
         }
     }
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn connect(&self, generation: Arc<()>) -> io::Result<Connection> {
         self.connect_with_timeout(generation, CONNECT_TIMEOUT).await
     }
