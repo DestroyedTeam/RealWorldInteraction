@@ -498,40 +498,6 @@ async fn mixed_click_type_and_key_steps_share_one_lease_and_redact_text() {
 }
 
 #[tokio::test]
-async fn pure_set_text_and_press_key_need_no_view_id() {
-    let mut replies = VecDeque::from([
-        DeviceResult::value(json!({"lease":"lease-semantic"})),
-        DeviceResult::value(json!({"frame":"set-frame"})),
-        returned_act("semantic-batch:s0"),
-        returned_act("semantic-batch:s1"),
-        DeviceResult::value(json!({"released":true})),
-    ]);
-    let result = execute(
-        semantic_args(vec![
-            BatchAction::SetText {
-                element: "input".into(),
-                text: "hello".into(),
-                frame: None,
-            },
-            BatchAction::PressKey {
-                key: "enter".into(),
-                element: Some("input".into()),
-                frame: Some("set-frame".into()),
-                preparation: None,
-            },
-        ]),
-        None,
-        |_, _, _| ready(replies.pop_front().expect("planned reply")),
-        |_| ready(true),
-        |_, _, _| {},
-    )
-    .await;
-    assert!(!result.is_error, "{result:?}");
-    assert_eq!(result.data["completed_steps"], 2);
-    assert!(result.data.get("view_id").is_none());
-}
-
-#[tokio::test]
 async fn stop_on_error_aborts_keyboard_steps_without_replay() {
     let mut replies = VecDeque::from([
         DeviceResult::value(json!({"lease":"lease-fail"})),

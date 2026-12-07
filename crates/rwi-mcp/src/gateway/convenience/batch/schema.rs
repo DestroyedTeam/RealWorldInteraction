@@ -149,13 +149,13 @@ pub(super) fn validate_batch(args: &BatchArgs) -> Result<bool, DeviceResult> {
     }
     let mut needs_view = false;
     let mut total_time_ms: u64 = 0;
-    let mut coord_count: u64 = 0;
+    let mut had_mutation = false;
     for action in &args.actions {
-        if action.needs_view() {
-            if coord_count > 0 && args.step_settle_ms > 0 {
-                total_time_ms = total_time_ms.saturating_add(args.step_settle_ms);
-            }
-            coord_count += 1;
+        if action.needs_view() && had_mutation && args.step_settle_ms > 0 {
+            total_time_ms = total_time_ms.saturating_add(args.step_settle_ms);
+        }
+        if action.needs_lease() {
+            had_mutation = true;
         }
         match action {
             BatchAction::Click { x, y, click_count } => {

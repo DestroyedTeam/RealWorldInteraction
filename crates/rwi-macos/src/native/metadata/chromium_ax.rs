@@ -40,22 +40,47 @@ fn is_excluded_name(text: &str) -> bool {
         || lower.contains("微信")
         || lower.contains("wxwork")
         || lower.contains("wework")
+        || lower.contains("wecom")
         || lower.contains("企业微信")
+        || lower.contains("企業微信")
 }
 
-/// Fail-closed classification requiring a known executable path so `AXTitle`
-/// can never bypass WeChat/WeWork exclusion when the binary belongs to WeChat
-/// or Enterprise WeChat, or when `proc_pidpath` cannot be verified.
-pub(super) fn classify_process_for_ax(
-    exec_path: Option<&Path>,
-    app_title: &str,
-) -> Option<ChromiumAxMode> {
+/// Zero-AX-IPC pre-exclusion gate: requires a verified executable path and rejects
+/// any WeChat/WeWork/WeCom match across executable path, bundle identifier, or
+/// localized process name BEFORE any AX IPC (including `AXTitle`) is sent.
+pub(super) fn precheck_process_allowed<'a>(
+    exec_path: Option<&'a Path>,
+    bundle_id: Option<&str>,
+    localized_name: Option<&str>,
+) -> Option<&'a Path> {
     let exec_path = exec_path?;
     let path_str = exec_path.to_string_lossy();
-    if is_excluded_name(&path_str) || is_excluded_name(app_title) {
+    if is_excluded_name(&path_str)
+        || bundle_id.is_some_and(is_excluded_name)
+        || localized_name.is_some_and(is_excluded_name)
+    {
         return None;
     }
-    classify_chromium_electron_app(app_title).or_else(|| classify_executable_bundle_path(exec_path))
+    Some(exec_path)
+}
+
+/// Fail-closed classification requiring a verified executable path and checking
+/// executable path, bundle identifier, localized name, and title against the
+/// WeChat/WeWork/WeCom exclusion list before returning a Chromium/Electron/Flutter mode.
+pub(super) fn classify_process_for_ax(
+    exec_path: Option<&Path>,
+    bundle_id: Option<&str>,
+    localized_name: Option<&str>,
+    app_title: &str,
+) -> Option<ChromiumAxMode> {
+    let exec_path = precheck_process_allowed(exec_path, bundle_id, localized_name)?;
+    if is_excluded_name(app_title) {
+        return None;
+    }
+    localized_name
+        .and_then(classify_chromium_electron_app)
+        .or_else(|| classify_chromium_electron_app(app_title))
+        .or_else(|| classify_executable_bundle_path(exec_path))
 }
 
 /// Inspect `<Bundle>.app/Contents/Frameworks` from an executable path without spawning subprocesses.
@@ -90,7 +115,7 @@ fn process_executable_path(pid: u32) -> Option<PathBuf> {
     }
     let mut buf = vec![0u8; 4096];
     let len = unsafe { libc::proc_pidpath(pid as i32, buf.as_mut_ptr().cast(), buf.len() as u32) };
-    if len <= 0 || (len as usize) > buf.len() {
+    if len <= 0 || (len as usize) >= buf.len() {
         return None;
     }
     buf.truncate(len as usize);
@@ -224,20 +249,42 @@ fn window_has_materialized_children(application: &Cf) -> bool {
 /// `kAXErrorSuccess (0)` and Chromium's `kAXErrorNotImplemented (-25208)`, verify via readback,
 /// and poll boundedly before marking verified.
 pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf) {
-    // Always verify the real executable path FIRST (fail-closed if unreadable)
-    // so a window/app title can never bypass the WeChat / WeWork exclusion.
-    let exec_path = process_executable_path(pid);
-    let title = application
-        .attr("AXTitle")
-        .ok()
-        .and_then(|v| v.string().ok())
-        .unwrap_or_default();
-    let Some(mode) = classify_process_for_ax(exec_path.as_deref(), &title) else {
-        return;
-    };
+    // Gate 1 (zero IPC): skip already-verified or attempt-capped processes immediately.
     if !should_attempt_activation(pid, process) {
         return;
     }
+    // Gate 2 (zero AX IPC): verify executable path + NSRunningApplication/NSBundle
+    // identity FIRST and fail closed on unreadable PIDs or any WeChat/WeWork/WeCom match
+    // BEFORE sending even a single `AXTitle` IPC to the target process.
+    let exec_path = process_executable_path(pid);
+    let (localized_name, bundle_id) = crate::native::app_icon::process_identity_for_pid(pid);
+    let Some(verified_exec) = precheck_process_allowed(
+        exec_path.as_deref(),
+        bundle_id.as_deref(),
+        localized_name.as_deref(),
+    ) else {
+        return;
+    };
+    let mode = localized_name
+        .as_deref()
+        .and_then(classify_chromium_electron_app)
+        .or_else(|| classify_executable_bundle_path(verified_exec))
+        .or_else(|| {
+            let title = application
+                .attr("AXTitle")
+                .ok()
+                .and_then(|v| v.string().ok())
+                .unwrap_or_default();
+            classify_process_for_ax(
+                Some(verified_exec),
+                bundle_id.as_deref(),
+                localized_name.as_deref(),
+                &title,
+            )
+        });
+    let Some(mode) = mode else {
+        return;
+    };
     // Fast path: if accessibility is already active on this process, record verified with 0ms wait.
     if readback_active(application, mode) {
         record_activation_result(pid, process, true);
@@ -361,7 +408,9 @@ mod tests {
             "WXWork",
             "WeWork",
             "WeWorkMac",
+            "WeCom",
             "企业微信",
+            "企業微信",
         ] {
             assert_eq!(
                 classify_chromium_electron_app(excluded),
@@ -435,13 +484,54 @@ mod tests {
     }
 
     #[test]
-    fn classify_process_for_ax_is_fail_closed_and_checks_exec_path_before_title() {
+    fn classify_process_for_ax_is_fail_closed_and_checks_exec_path_and_bundle_id_before_title() {
         // Missing executable path (proc_pidpath failed) MUST fail closed even for Chrome title.
-        assert_eq!(classify_process_for_ax(None, "Google Chrome"), None);
-        // Spoofed Chrome/Electron titles on WeChat or WeWork executables MUST be excluded.
+        assert_eq!(
+            classify_process_for_ax(
+                None,
+                Some("com.google.Chrome"),
+                Some("Google Chrome"),
+                "Google Chrome"
+            ),
+            None
+        );
+        assert!(
+            precheck_process_allowed(None, Some("com.google.Chrome"), Some("Google Chrome"))
+                .is_none()
+        );
+        // Spoofed Chrome/Electron titles on WeChat, WeWork, or WeCom executables/bundle IDs MUST be excluded.
         assert_eq!(
             classify_process_for_ax(
                 Some(Path::new("/Applications/WeChat.app/Contents/MacOS/WeChat")),
+                Some("com.tencent.xinWeChat"),
+                Some("WeChat"),
+                "Google Chrome"
+            ),
+            None
+        );
+        assert_eq!(
+            classify_process_for_ax(
+                Some(Path::new("/Applications/WeCom.app/Contents/MacOS/WeCom")),
+                Some("com.tencent.WeWorkMac"),
+                Some("WeCom"),
+                "Google Chrome"
+            ),
+            None
+        );
+        // Bundle ID exclusion alone must block even with an opaque executable path and Chrome title.
+        assert!(
+            precheck_process_allowed(
+                Some(Path::new("/tmp/custom-helper")),
+                Some("com.tencent.WeWorkMac"),
+                Some("Helper"),
+            )
+            .is_none()
+        );
+        assert_eq!(
+            classify_process_for_ax(
+                Some(Path::new("/tmp/custom-helper")),
+                Some("com.tencent.xinWeChat"),
+                Some("Helper"),
                 "Google Chrome"
             ),
             None
@@ -449,27 +539,22 @@ mod tests {
         assert_eq!(
             classify_process_for_ax(
                 Some(Path::new(
-                    "/Applications/企业微信.app/Contents/MacOS/WXWork"
+                    "/Applications/企業微信.app/Contents/MacOS/WXWork"
                 )),
+                None,
+                Some("企業微信"),
                 "Visual Studio Code"
             ),
             None
         );
-        assert_eq!(
-            classify_process_for_ax(
-                Some(Path::new(
-                    "/Applications/WeWork.app/Contents/MacOS/WeWorkMac"
-                )),
-                "Electron"
-            ),
-            None
-        );
-        // Legitimate Chromium executable path + title classifies normally.
+        // Legitimate Chromium executable path + bundle ID + title classifies normally.
         assert_eq!(
             classify_process_for_ax(
                 Some(Path::new(
                     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
                 )),
+                Some("com.google.Chrome"),
+                Some("Google Chrome"),
                 "Google Chrome"
             ),
             Some(ChromiumAxMode::ChromiumBrowser)

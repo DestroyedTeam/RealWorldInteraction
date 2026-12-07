@@ -3,6 +3,14 @@ use crate::ffi::{self, Cf};
 use rwi_core::{Identity, Result, digest, fault};
 use serde_json::{Value, json};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScreenLockObservation {
+    Absent,
+    Unlocked,
+    Locked,
+    Unparseable,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ContextFacts {
     pub uid: u32,
@@ -13,20 +21,24 @@ pub(crate) struct ContextFacts {
     pub console_seat: Option<i64>,
     pub on_console: Option<bool>,
     pub login_done: Option<bool>,
-    pub screen_locked: Option<bool>,
+    pub screen_locked: ScreenLockObservation,
     pub host: String,
     pub boot: String,
 }
 impl ContextFacts {
     pub(crate) fn lock_state_label(&self) -> &'static str {
         match self.screen_locked {
-            Some(true) => "locked",
-            Some(false) => "unlocked",
+            ScreenLockObservation::Locked => "locked",
+            ScreenLockObservation::Unlocked => "unlocked",
             // On macOS (Quartz CGSessionCopyCurrentDictionary), CGSSessionScreenIsLocked is
-            // present as true while locked and omitted when the active on-console session is
-            // unlocked; if the session is not on-console/logged-in, stay honestly "unknown".
-            None if self.on_console == Some(true) && self.login_done == Some(true) => "unlocked",
-            None => "unknown",
+            // present when locked and omitted when the active on-console session is unlocked;
+            // if the key is present with an unrecognized CF type, stay fail-closed ("unknown").
+            ScreenLockObservation::Absent
+                if self.on_console == Some(true) && self.login_done == Some(true) =>
+            {
+                "unlocked"
+            }
+            ScreenLockObservation::Absent | ScreenLockObservation::Unparseable => "unknown",
         }
     }
     pub(crate) fn identity(&self, expected_uid: u32) -> Result<Identity> {
@@ -54,11 +66,20 @@ impl ContextFacts {
                 "No authenticated on-console graphical session; service metadata remains available.",
             ));
         }
-        if self.screen_locked == Some(true) {
-            return Err(fault(
-                "desktop_locked",
-                "macOS screen is locked (CGSSessionScreenIsLocked=true); unattended unlock is unsupported.",
-            ));
+        match self.screen_locked {
+            ScreenLockObservation::Locked => {
+                return Err(fault(
+                    "desktop_locked",
+                    "macOS screen is locked (CGSSessionScreenIsLocked=true); unattended unlock is unsupported.",
+                ));
+            }
+            ScreenLockObservation::Unparseable => {
+                return Err(fault(
+                    "desktop_lock_state_unknown",
+                    "CGSSessionScreenIsLocked was present with an unrecognized CoreFoundation type; failing closed.",
+                ));
+            }
+            ScreenLockObservation::Absent | ScreenLockObservation::Unlocked => {}
         }
         if self.console_uid != i64::from(expected_uid) {
             return Err(fault(
@@ -81,8 +102,36 @@ impl ContextFacts {
     }
 }
 
-pub(crate) fn parse_screen_locked(boolean: Option<bool>, numeric: Option<i64>) -> Option<bool> {
-    boolean.or_else(|| numeric.map(|n| n != 0))
+pub(crate) fn parse_screen_locked_parts(
+    present: bool,
+    boolean: Option<bool>,
+    numeric: Option<i64>,
+) -> ScreenLockObservation {
+    if !present {
+        return ScreenLockObservation::Absent;
+    }
+    if let Some(flag) = boolean {
+        return if flag {
+            ScreenLockObservation::Locked
+        } else {
+            ScreenLockObservation::Unlocked
+        };
+    }
+    if let Some(n) = numeric {
+        return if n != 0 {
+            ScreenLockObservation::Locked
+        } else {
+            ScreenLockObservation::Unlocked
+        };
+    }
+    ScreenLockObservation::Unparseable
+}
+
+pub(crate) unsafe fn parse_screen_locked_ref(raw: ffi::Ref) -> ScreenLockObservation {
+    if raw.is_null() {
+        return ScreenLockObservation::Absent;
+    }
+    unsafe { parse_screen_locked_parts(true, ffi::boolean(raw), ffi::number(raw)) }
 }
 
 pub(crate) fn current_facts() -> Result<ContextFacts> {
@@ -149,7 +198,7 @@ pub(crate) fn current_facts() -> Result<ContextFacts> {
         login_done: unsafe { ffi::boolean(ffi::field(dictionary.0, "kCGSessionLoginDoneKey")) },
         screen_locked: unsafe {
             let raw = ffi::field(dictionary.0, "CGSSessionScreenIsLocked");
-            parse_screen_locked(ffi::boolean(raw), ffi::number(raw))
+            parse_screen_locked_ref(raw)
         },
         host: format!("macos-{}", digest(&host)),
         // Some Apple Silicon systems recompute the sub-second part of
@@ -343,7 +392,7 @@ mod tests {
             console_seat: Some(1),
             on_console: Some(true),
             login_done: Some(true),
-            screen_locked: Some(false),
+            screen_locked: ScreenLockObservation::Unlocked,
             host: "mac-test-host".into(),
             boot: "100:1".into(),
         }
@@ -411,42 +460,81 @@ mod tests {
         assert_eq!(legacy["supports_per_app_targeted_scope"], false);
     }
     #[test]
-    fn screen_lock_state_parses_three_states_and_fails_closed_when_locked() {
+    fn screen_lock_state_parses_real_cf_types_and_fails_closed_on_locked_or_unparseable_key() {
+        use core_foundation::{
+            base::TCFType, boolean::CFBoolean, number::CFNumber, string::CFString,
+        };
+
         let mut unlocked = facts();
-        unlocked.screen_locked = Some(false);
+        unlocked.screen_locked = ScreenLockObservation::Unlocked;
         assert_eq!(unlocked.lock_state_label(), "unlocked");
         assert!(unlocked.identity(501).is_ok());
 
         let mut absent_on_console = facts();
-        absent_on_console.screen_locked = None;
+        absent_on_console.screen_locked = ScreenLockObservation::Absent;
         assert_eq!(absent_on_console.lock_state_label(), "unlocked");
         assert!(absent_on_console.identity(501).is_ok());
 
         let mut off_console = facts();
         off_console.on_console = Some(false);
-        off_console.screen_locked = None;
+        off_console.screen_locked = ScreenLockObservation::Absent;
         assert_eq!(off_console.lock_state_label(), "unknown");
         assert_eq!(
             off_console.identity(501).unwrap_err().code,
             "session_not_interactive"
         );
 
+        // Real CoreFoundation values: NULL (absent), CFBoolean, integer CFNumber,
+        // floating CFNumber (unparseable as lossless i64), and CFString (unparseable).
+        unsafe {
+            assert_eq!(
+                parse_screen_locked_ref(std::ptr::null()),
+                ScreenLockObservation::Absent
+            );
+            let cf_true = CFBoolean::true_value();
+            assert_eq!(
+                parse_screen_locked_ref(cf_true.as_concrete_TypeRef().cast()),
+                ScreenLockObservation::Locked
+            );
+            let cf_false = CFBoolean::false_value();
+            assert_eq!(
+                parse_screen_locked_ref(cf_false.as_concrete_TypeRef().cast()),
+                ScreenLockObservation::Unlocked
+            );
+            let cf_one = CFNumber::from(1i64);
+            assert_eq!(
+                parse_screen_locked_ref(cf_one.as_concrete_TypeRef().cast()),
+                ScreenLockObservation::Locked
+            );
+            let cf_zero = CFNumber::from(0i64);
+            assert_eq!(
+                parse_screen_locked_ref(cf_zero.as_concrete_TypeRef().cast()),
+                ScreenLockObservation::Unlocked
+            );
+            let cf_float = CFNumber::from(1.5f64);
+            assert_eq!(
+                parse_screen_locked_ref(cf_float.as_concrete_TypeRef().cast()),
+                ScreenLockObservation::Unparseable
+            );
+            let cf_str = CFString::new("1");
+            assert_eq!(
+                parse_screen_locked_ref(cf_str.as_concrete_TypeRef().cast()),
+                ScreenLockObservation::Unparseable
+            );
+        }
+
         let mut locked = facts();
-        locked.screen_locked = Some(true);
+        locked.screen_locked = ScreenLockObservation::Locked;
         assert_eq!(locked.lock_state_label(), "locked");
         assert_eq!(locked.identity(501).unwrap_err().code, "desktop_locked");
 
-        // CFNumber encoding of CGSSessionScreenIsLocked (1 => locked, 0 => unlocked).
-        assert_eq!(parse_screen_locked(None, Some(1)), Some(true));
-        assert_eq!(parse_screen_locked(None, Some(0)), Some(false));
-        assert_eq!(parse_screen_locked(Some(true), None), Some(true));
-        assert_eq!(parse_screen_locked(None, None), None);
-        let mut cfnum_locked = facts();
-        cfnum_locked.screen_locked = parse_screen_locked(None, Some(1));
-        assert_eq!(cfnum_locked.lock_state_label(), "locked");
+        // Present-but-unparseable key MUST fail closed (never "unlocked", never Ok(Identity)).
+        let mut unparseable = facts();
+        unparseable.screen_locked = ScreenLockObservation::Unparseable;
+        assert_eq!(unparseable.lock_state_label(), "unknown");
         assert_eq!(
-            cfnum_locked.identity(501).unwrap_err().code,
-            "desktop_locked"
+            unparseable.identity(501).unwrap_err().code,
+            "desktop_lock_state_unknown"
         );
     }
     #[test]

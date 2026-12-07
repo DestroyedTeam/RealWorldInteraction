@@ -34,6 +34,8 @@ pub(super) fn error_code(result: &DeviceResult) -> String {
     result.data["code"]
         .as_str()
         .or_else(|| result.data["dispatch_error"]["code"].as_str())
+        .or_else(|| result.data["receipt"]["dispatch_error"]["code"].as_str())
+        .or_else(|| result.data["receipt"]["code"].as_str())
         .unwrap_or("batch_step_failed")
         .to_owned()
 }
@@ -115,7 +117,7 @@ pub(super) async fn execute<F, Fut>(
     action: &BatchAction,
     step_request_id: &str,
     lease: &str,
-    snapshots_invalidated: bool,
+    mutated: bool,
     latest_frame: &mut Option<String>,
     mut call: F,
 ) -> TextStepOutcome
@@ -129,17 +131,14 @@ where
         BatchAction::SetText { frame, element, .. } => (frame.as_ref(), Some(element), true),
         _ => unreachable!("text step executor received a coordinate action"),
     };
-    let refresh_after_mutation = step_frame.is_none() && snapshots_invalidated;
+    // Prefer an explicit step frame, then the freshest observed frame in this batch,
+    // and only fall back to the pre-batch top-level `args.frame` before any mutation.
     let mut frame = step_frame
         .cloned()
-        .or_else(|| {
-            (!refresh_after_mutation)
-                .then(|| args.frame.clone())
-                .flatten()
-        })
-        .or_else(|| latest_frame.clone());
+        .or_else(|| latest_frame.clone())
+        .or_else(|| (!mutated).then(|| args.frame.clone()).flatten());
     let mut element = step_element.cloned();
-    let needs_observe = frame.is_none() || element.is_none() || refresh_after_mutation;
+    let needs_observe = frame.is_none() || element.is_none();
     if needs_observe {
         let observed = call(
             "computer.observe",
@@ -158,7 +157,7 @@ where
         };
         *latest_frame = Some(observed_frame.to_owned());
         let needs_focused_element = element.is_none();
-        if frame.is_none() || refresh_after_mutation || needs_focused_element {
+        if frame.is_none() || needs_focused_element {
             frame = Some(observed_frame.to_owned());
         }
         if needs_focused_element {
@@ -225,16 +224,29 @@ where
         "computer.act_checked"
     };
     let result = call(tool, payload, false).await;
+    // `computer.set_text` returns a nested `{"receipt": Receipt, ...}` envelope
+    // (`rwi-core/src/set_text_route.rs:234`), whereas `computer.act_checked` is flat.
+    let receipt = if set_text {
+        if result.data["receipt"].is_object() {
+            &result.data["receipt"]
+        } else {
+            &Value::Null
+        }
+    } else {
+        &result.data
+    };
     let ok = !result.is_error
-        && result.data["dispatch"] == "returned"
-        && result.data["dispatch_error"].is_null();
+        && receipt["dispatch"] == "returned"
+        && receipt["dispatch_error"].is_null();
     let code = (!ok).then(|| error_code(&result));
-    let rejected_before_dispatch = result.data["dispatch"] == "rejected_before_dispatch"
-        && result.data["native_dispatch_entered"] == false;
+    let rejected_before_dispatch = (receipt["dispatch"] == "rejected_before_dispatch"
+        || (result.is_error && result.data["dispatch"] == "rejected_before_dispatch"))
+        && receipt.get("native_dispatch_entered") != Some(&json!(true))
+        && result.data.get("native_dispatch_entered") != Some(&json!(true));
     TextStepOutcome {
         ok,
         code,
-        status: result.data["dispatch"].as_str().map(str::to_owned),
+        status: receipt["dispatch"].as_str().map(str::to_owned),
         maybe_mutated: !rejected_before_dispatch,
     }
 }

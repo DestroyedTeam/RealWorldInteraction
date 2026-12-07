@@ -260,3 +260,139 @@ fn borderline_targets_with_omitted_sections_and_locked_device_without_targets_st
         "/devices/0/state/executor_features"
     );
 }
+
+#[test]
+fn preserves_windows_pointer_error_divergent_service_status_and_nested_tier3_faults() {
+    let raw = json!({
+        "devices": [
+            {
+                "device_id": "win11-vm",
+                "adapter_transport": {
+                    "authenticated_connections": 1,
+                    "last_describe_reconnect": {"outcome": "failed", "reconnect_failure": {"message": "tls_reset"}}
+                },
+                "state": {
+                    "platform": "windows",
+                    "runtime_status": {"status": "available", "permissions": {"uia": true}},
+                    "service_process_status": {
+                        "status": "available",
+                        "pid": 7860,
+                        "user_sid": "S-1-5-21-test",
+                        "session_id": 1,
+                        "token_privilege": "medium"
+                    },
+                    "capabilities": [
+                        {
+                            "id": "computer.act",
+                            "implemented": true,
+                            "authorized": true,
+                            "available": true,
+                            "reason": {"code": "structured_non_string_reason"}
+                        }
+                    ],
+                    "live_desktop_facts": {
+                        "values": {
+                            "pointer_feedback": {
+                                "implemented": true,
+                                "visible": false,
+                                "error": "win32_presenter_init_failed"
+                            }
+                        }
+                    },
+                    "recent_operations": [{"id": "op1", "blob": "r".repeat(16_500)}]
+                }
+            },
+            {
+                "device_id": "mac-divergent",
+                "state": {
+                    "platform": "macos",
+                    "runtime_status": {"status": "available", "lock_state": "unlocked", "secure_event_input_enabled": false},
+                    "service_process_status": {"status": "available", "lock_state": "locked", "secure_event_input_enabled": true}
+                }
+            },
+            {
+                "device_id": "future-nonstring-adapter",
+                "state": {
+                    "platform": "windows",
+                    "recent_operations": [{"id": "keep-me", "blob": "k".repeat(400)}]
+                }
+            }
+        ],
+        "targets": [
+            {
+                "target": "win11-vm:inst:desktop",
+                "capabilities": {
+                    "adapter": "rust-windows-native",
+                    "pointer_move": {
+                        "foreground_system": {
+                            "implemented": true,
+                            "last_error": "sendinput_blocked",
+                            "padding": "z".repeat(4000)
+                        }
+                    },
+                    "custom_policy": {
+                        "error": "policy_fault_must_survive_tier3",
+                        "padding": "w".repeat(1200)
+                    },
+                    "huge_benign": {"padding": "q".repeat(14_000)}
+                }
+            },
+            {
+                "target": "mac-divergent:inst:desktop",
+                "capabilities": {"adapter": "rust-macos-native"}
+            },
+            {
+                "target": "future-nonstring-adapter:inst:desktop",
+                "capabilities": {
+                    "adapter": {"name": "future-v2"},
+                    "custom_block": {"keep": true}
+                }
+            }
+        ]
+    });
+    let out = Presentation::default()
+        .project("computer.targets", DeviceResult::value(&raw))
+        .data;
+    assert_eq!(
+        out["devices"][0]["state"]["live_desktop_facts"]["values"]["pointer_feedback"]["error"],
+        "win32_presenter_init_failed"
+    );
+    assert_eq!(
+        out["devices"][0]["state"]["service_process_status"]["pid"],
+        7860
+    );
+    assert_eq!(
+        out["devices"][0]["state"]["service_process_status"]["token_privilege"],
+        "medium"
+    );
+    assert_eq!(
+        out["devices"][1]["state"]["service_process_status"]["lock_state"],
+        "locked"
+    );
+    assert_eq!(
+        out["devices"][0]["adapter_transport"]["last_describe_reconnect"]["outcome"],
+        "failed"
+    );
+    assert!(
+        serde_json::to_string(&out["devices"][0]["state"]["capabilities"])
+            .unwrap()
+            .contains("structured_non_string_reason")
+    );
+    assert_eq!(
+        out["targets"][0]["capabilities"]["pointer_move"]["foreground_system"]["last_error"],
+        "sendinput_blocked"
+    );
+    assert_eq!(
+        out["targets"][0]["capabilities"]["custom_policy"]["error"],
+        "policy_fault_must_survive_tier3"
+    );
+    assert!(
+        out["devices"][2]["state"]
+            .get("recent_operations")
+            .is_some()
+    );
+    assert_eq!(
+        out["targets"][2]["capabilities"]["custom_block"]["keep"],
+        true
+    );
+}

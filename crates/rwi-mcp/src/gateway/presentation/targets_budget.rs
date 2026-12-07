@@ -1,9 +1,79 @@
 //! Progressive cross-platform (macOS + Windows) compaction applied ONLY when
 //! `computer.targets` (including `presentation`) exceeds the 16 KiB budget.
 //! Never touches unknown/future adapters, and preserves every ID, permission
-//! boolean, fault/error field (`last_error`, `last_error_detail`, `reason`),
-//! capability status, and full raw payload in `computer.result`.
+//! boolean, fault/error field (`error`, `last_error`, `last_error_detail`,
+//! `reason`, `code`), divergent `service_process_status`, capability status,
+//! and full raw payload in `computer.result`.
 use serde_json::{Map, Value, json};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AdapterKind {
+    Unspecified,
+    KnownNative,
+    Unknown,
+}
+
+fn classify_adapter(v: Option<&Value>) -> AdapterKind {
+    match v {
+        None | Some(Value::Null) => AdapterKind::Unspecified,
+        Some(Value::String(s))
+            if matches!(s.as_str(), "rust-macos-native" | "rust-windows-native") =>
+        {
+            AdapterKind::KnownNative
+        }
+        // Any unknown string OR non-string JSON value (number/bool/object/array) is unknown.
+        Some(_) => AdapterKind::Unknown,
+    }
+}
+
+fn has_unknown_adapter(v: &Value) -> bool {
+    match v {
+        Value::Object(map) => {
+            if classify_adapter(map.get("adapter")) == AdapterKind::Unknown {
+                return true;
+            }
+            map.values().any(has_unknown_adapter)
+        }
+        Value::Array(arr) => arr.iter().any(has_unknown_adapter),
+        _ => false,
+    }
+}
+
+fn is_fault_key(k: &str) -> bool {
+    matches!(
+        k,
+        "error"
+            | "last_error"
+            | "last_error_detail"
+            | "reason"
+            | "code"
+            | "dispatch_error"
+            | "reconnect_failure"
+            | "original_failure"
+    ) || k.contains("error")
+        || k.contains("fault")
+}
+
+fn has_fault_field(v: &Value) -> bool {
+    match v {
+        Value::Object(map) => {
+            for (k, val) in map {
+                if !val.is_null() && is_fault_key(k) {
+                    return true;
+                }
+                if k == "outcome" && val.as_str() == Some("failed") {
+                    return true;
+                }
+                if has_fault_field(val) {
+                    return true;
+                }
+            }
+            false
+        }
+        Value::Array(arr) => arr.iter().any(has_fault_field),
+        _ => false,
+    }
+}
 
 fn json_bytes(v: &Value) -> usize {
     serde_json::to_vec(v).map_or(usize::MAX, |b| b.len())
@@ -16,10 +86,11 @@ fn windows_device_ids(data: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|d| {
             let id = d.get("device_id").and_then(Value::as_str)?;
-            let plat = d
-                .get("state")
-                .and_then(|s| s.get("platform"))
-                .and_then(Value::as_str)?;
+            let state = d.get("state")?;
+            if has_unknown_adapter(state) {
+                return None;
+            }
+            let plat = state.get("platform").and_then(Value::as_str)?;
             (plat == "windows").then(|| id.to_owned())
         })
         .collect()
@@ -29,11 +100,10 @@ fn target_is_known_native(target: &Value, win_devices: &[String]) -> bool {
     let Some(caps) = target.get("capabilities") else {
         return false;
     };
-    match caps.get("adapter").and_then(Value::as_str) {
-        Some("rust-macos-native" | "rust-windows-native") => true,
-        // Never touch unknown or future adapters.
-        Some(_) => false,
-        None => {
+    match classify_adapter(caps.get("adapter")) {
+        AdapterKind::KnownNative => true,
+        AdapterKind::Unknown => false,
+        AdapterKind::Unspecified => {
             caps.get("platform").and_then(Value::as_str) == Some("windows")
                 || target
                     .get("target")
@@ -60,6 +130,7 @@ fn known_native_device_ids(data: &Value, win_devices: &[String]) -> Vec<String> 
         })
         .collect();
     let mut matched = Vec::new();
+    let mut blocked_unknown = Vec::new();
     let mut devices_with_targets = Vec::new();
     for target in data
         .get("targets")
@@ -80,12 +151,24 @@ fn known_native_device_ids(data: &Value, win_devices: &[String]) -> Vec<String> 
         if !devices_with_targets.contains(dev) {
             devices_with_targets.push(dev.clone());
         }
+        if target
+            .get("capabilities")
+            .is_some_and(|c| classify_adapter(c.get("adapter")) == AdapterKind::Unknown)
+        {
+            if !blocked_unknown.contains(dev) {
+                blocked_unknown.push(dev.clone());
+            }
+            continue;
+        }
         if target_is_known_native(target, win_devices) && !matched.contains(dev) {
             matched.push(dev.clone());
         }
     }
+    matched.retain(|d| !blocked_unknown.contains(d));
     // Locked or unavailable native devices have no `targets[]` entries yet still
-    // carry full `devices[*].state`; compact them unless an unknown adapter is declared.
+    // carry full `devices[*].state`; compact them only when platform is macos/windows,
+    // no unknown adapter is declared anywhere in `state`, and `service == "healthy"`
+    // or standard native state keys are present.
     for dev_obj in data
         .get("devices")
         .and_then(Value::as_array)
@@ -95,56 +178,36 @@ fn known_native_device_ids(data: &Value, win_devices: &[String]) -> Vec<String> 
         let Some(id) = dev_obj.get("device_id").and_then(Value::as_str) else {
             continue;
         };
-        if matched.iter().any(|m| m == id) || devices_with_targets.iter().any(|d| d == id) {
+        if matched.iter().any(|m| m == id)
+            || blocked_unknown.iter().any(|b| b == id)
+            || devices_with_targets.iter().any(|d| d == id)
+        {
             continue;
         }
-        let Some(state) = dev_obj.get("state").and_then(Value::as_object) else {
+        let Some(state) = dev_obj.get("state") else {
+            continue;
+        };
+        let Some(state_obj) = state.as_object() else {
             continue;
         };
         let known_platform = matches!(
-            state.get("platform").and_then(Value::as_str),
+            state_obj.get("platform").and_then(Value::as_str),
             Some("macos" | "windows")
         );
-        let adapter_ok = matches!(
-            state.get("adapter").and_then(Value::as_str),
-            None | Some("rust-macos-native" | "rust-windows-native")
-        );
-        if known_platform && adapter_ok {
+        let explicitly_known_or_native_shape = classify_adapter(state_obj.get("adapter"))
+            == AdapterKind::KnownNative
+            || (!has_unknown_adapter(state)
+                && state_obj
+                    .get("runtime_status")
+                    .and_then(|r| r.get("permissions"))
+                    .is_some_and(Value::is_object))
+            || (!has_unknown_adapter(state)
+                && state_obj.get("availability").and_then(Value::as_str) == Some("unavailable"));
+        if known_platform && !has_unknown_adapter(state) && explicitly_known_or_native_shape {
             matched.push(id.to_owned());
         }
     }
     matched
-}
-
-fn service_process_status_collapsible(service: &Value, runtime: Option<&Value>) -> bool {
-    if runtime == Some(service) {
-        return true;
-    }
-    let Some(obj) = service.as_object() else {
-        return false;
-    };
-    let status_ok = obj
-        .get("status")
-        .and_then(Value::as_str)
-        .is_none_or(|s| s == "available");
-    let availability_ok = obj
-        .get("availability")
-        .and_then(Value::as_str)
-        .is_none_or(|s| s == "available");
-    let running_ok = obj
-        .get("running")
-        .and_then(Value::as_bool)
-        .is_none_or(|b| b);
-    let no_faults = [
-        "error",
-        "last_error",
-        "last_error_detail",
-        "reason",
-        "dispatch_error",
-    ]
-    .iter()
-    .all(|k| obj.get(*k).is_none_or(Value::is_null));
-    status_ok && availability_ok && running_ok && no_faults
 }
 
 fn sync_omitted(data: &mut Value, omitted: &[&'static str]) {
@@ -165,6 +228,7 @@ fn compact_section_object(entry: &Value, pointer: String) -> Value {
         "last_error_detail",
         "reason",
         "error",
+        "code",
     ] {
         if let Some(v) = entry.get(keep)
             && !v.is_null()
@@ -178,8 +242,9 @@ fn compact_section_object(entry: &Value, pointer: String) -> Value {
 
 fn collapse_idle_pointer_feedback(pf: &mut Map<String, Value>, pointer: String) -> bool {
     if pf.get("visible").and_then(Value::as_bool) == Some(false)
-        && pf.get("last_error").is_none_or(Value::is_null)
-        && pf.get("last_error_detail").is_none_or(Value::is_null)
+        && !pf
+            .iter()
+            .any(|(k, v)| (!v.is_null() && is_fault_key(k)) || has_fault_field(v))
     {
         let mut next = Map::new();
         for keep in ["implemented", "installed", "created", "visible"] {
@@ -214,9 +279,9 @@ pub(super) fn compact_over_budget(
             if !is_known_dev {
                 continue;
             }
-            if dev_obj
-                .get("adapter_transport")
-                .is_some_and(Value::is_object)
+            if let Some(transport) = dev_obj.get("adapter_transport")
+                && transport.is_object()
+                && !has_fault_field(transport)
             {
                 dev_obj.remove("adapter_transport");
                 compacted = true;
@@ -228,10 +293,13 @@ pub(super) fn compact_over_budget(
                 state.remove("recent_operations");
                 compacted = true;
             }
+            // Collapse `service_process_status` ONLY when it is an exact duplicate of
+            // `runtime_status` — preserving both Windows-only process/token fields
+            // (`pid`, `user_sid`, `session_id`, `token_privilege`) and any macOS
+            // security/TCC/lock/fault divergence.
             if let Some(service) = state.get("service_process_status")
                 && service.is_object()
-                && state.get("runtime_status").is_some_and(Value::is_object)
-                && service_process_status_collapsible(service, state.get("runtime_status"))
+                && state.get("runtime_status") == Some(service)
             {
                 state.insert(
                     "service_process_status".into(),
@@ -250,6 +318,7 @@ pub(super) fn compact_over_budget(
                 }
                 if rt.get("console").is_some()
                     && rt.get("security_session_id").is_some()
+                    && rt.get("context_probe").is_some_and(|p| !has_fault_field(p))
                     && rt.remove("context_probe").is_some()
                 {
                     compacted = true;
@@ -373,7 +442,10 @@ pub(super) fn compact_over_budget(
                 let Some(state) = device.get_mut("state").and_then(Value::as_object_mut) else {
                     continue;
                 };
-                if state.get("executor_features").is_some_and(Value::is_object) {
+                if state
+                    .get("executor_features")
+                    .is_some_and(|ef| ef.is_object() && !has_fault_field(ef))
+                {
                     state.insert(
                         "executor_features".into(),
                         json!({"details_pointer": format!("/devices/{didx}/state/executor_features")}),
@@ -389,18 +461,28 @@ pub(super) fn compact_over_budget(
                             item.get("implemented").and_then(Value::as_bool) == Some(true);
                         let auth_ok = item.get("authorized").and_then(Value::as_bool) == Some(true);
                         let avail = item.get("available").and_then(Value::as_bool);
-                        let reason = item.get("reason").and_then(Value::as_str);
+                        let reason_val = item.get("reason");
+                        let reason_absent = reason_val.is_none_or(Value::is_null);
+                        let extra_fault = item.as_object().is_some_and(|obj| {
+                            obj.iter().any(|(k, v)| {
+                                k != "reason"
+                                    && ((!v.is_null() && is_fault_key(k)) || has_fault_field(v))
+                            })
+                        });
                         if impl_ok
                             && auth_ok
                             && avail == Some(true)
-                            && reason.is_none()
+                            && reason_absent
+                            && !extra_fault
                             && let Some(id) = item.get("id").and_then(Value::as_str)
                         {
                             ready_ids.push(Value::String(id.to_owned()));
                         } else if impl_ok
                             && auth_ok
                             && avail == Some(false)
-                            && reason == Some("selected_window_required")
+                            && reason_val.and_then(Value::as_str)
+                                == Some("selected_window_required")
+                            && !extra_fault
                             && let Some(id) = item.get("id").and_then(Value::as_str)
                         {
                             window_req_ids.push(Value::String(id.to_owned()));
@@ -458,11 +540,8 @@ pub(super) fn compact_over_budget(
                             | "window_selected"
                             | "unsupported"
                             | "foreground_diagnostics"
-                    ) || k.contains("error")
-                        || k.contains("fault")
-                        || k.contains("reason")
-                        || v.get("last_error").is_some_and(|e| !e.is_null())
-                        || v.get("last_error_detail").is_some_and(|e| !e.is_null())
+                    ) || is_fault_key(k)
+                        || has_fault_field(v)
                 });
                 if caps.len() != before {
                     caps.insert(

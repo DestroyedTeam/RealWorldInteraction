@@ -125,12 +125,21 @@ pub struct TransportStats {
 struct Failure {
     error: io::Error,
     disconnected: bool,
+    local_not_sent: bool,
 }
 impl Failure {
     fn other(error: io::Error) -> Self {
         Self {
             error,
             disconnected: false,
+            local_not_sent: false,
+        }
+    }
+    fn local_not_sent(error: io::Error) -> Self {
+        Self {
+            error,
+            disconnected: false,
+            local_not_sent: true,
         }
     }
     fn transport(error: io::Error) -> Self {
@@ -146,6 +155,7 @@ impl Failure {
         Self {
             error,
             disconnected,
+            local_not_sent: false,
         }
     }
 }
@@ -344,13 +354,12 @@ impl Client {
                 let timeout = match remaining_budget(
                     describe_deadline,
                     CONNECT_TIMEOUT,
-                    "device_connect_timeout",
+                    "device_connect_timeout_not_sent",
                 ) {
                     Ok(t) => t,
                     Err(error) => {
-                        self.shared.retire(&generation);
                         return Err(AttemptFailure {
-                            failure: Failure::other(error),
+                            failure: Failure::local_not_sent(error),
                             reused,
                         });
                     }
@@ -379,7 +388,9 @@ impl Client {
                 Ok(reply)
             }
             Err(failure) => {
-                self.shared.retire(&connection.generation);
+                if !failure.local_not_sent {
+                    self.shared.retire(&connection.generation);
+                }
                 Err(AttemptFailure { failure, reused })
             }
         }
@@ -397,15 +408,15 @@ impl Client {
         let call_timeout = remaining_budget(
             describe_deadline,
             CALL_TIMEOUT,
-            "device_call_timeout_effect_unknown",
+            "device_call_timeout_not_sent",
         )
-        .map_err(Failure::other)?;
+        .map_err(Failure::local_not_sent)?;
         tokio::time::timeout(call_timeout, async {
             self.shared.write_started.fetch_add(1, Ordering::Relaxed);
             connection.stream.write_all(bytes).await.map_err(Failure::transport)?;
             connection.stream.flush().await.map_err(Failure::transport)?;
             let raw = response::read(&mut connection.stream).await?
-                .ok_or_else(|| Failure { error: invalid("device_response_lost"), disconnected: true })?;
+                .ok_or_else(|| Failure { error: invalid("device_response_lost"), disconnected: true, local_not_sent: false })?;
             let reply: Reply = serde_json::from_slice(&raw)
                 .map_err(|error| Failure::other(error.into()))?;
             if reply.version != PROTOCOL_VERSION {
