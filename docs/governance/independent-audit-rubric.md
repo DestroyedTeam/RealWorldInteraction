@@ -1,4 +1,4 @@
-# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.1）
+# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.2）
 
 > 维护者：RWI 长期独立冷静终审官（Track C · Independent Chief Auditor）
 > 核心公理：**“研发侧的自验通过只是待证假说，而非终审事实；一次输入回执永远不等于目标已验证。”**
@@ -30,7 +30,11 @@
 - **永久教训条款（源自 2026-12-07 `AUDIT-20261207-001`）— 下游 `wait_for` 契约同源与分页完备性门禁**：
   1. 凡修改 `discover` / `observe` 过滤参数或行字段并接入 `wait_for`，上下游大小写折叠必须统一为 Unicode `to_lowercase()`，且过滤真值源与输出行字段严格一致；
   2. `present=false` 缺席判定必须严格要求全分页扫完（`next_cursor == null`）且 `enumeration_complete == true` / `native_complete == true`，**严禁使用 `!= false`**；
-  3. 平台未提供字段（如 macOS 无 `visible`）必须显式 fail-closed 报错（`capability_unavailable`），绝不可恒假误报缺席。
+  3. 平台未提供字段（如 macOS 无 `visible`）必须显式 fail-closed 报错（`capability_unavailable`），绝不可恒假误报缺席；多页游标轮询须在页间检查截止时间并防游标死循环。
+- **永久教训条款（2026-12-07 `AUDIT-20261207-002` + Track A）— Schema 诚实度、上下文菜单与语义/几何解耦门禁**：
+  1. 共享 Schema 枚举（如 `bind_window(relation="owned_popup")`）须与双端能力对齐或明确标注平台边界；macOS 上下文菜单（`AXShowMenu` → `AXMenu`）纳入跨工具回归覆盖。
+  2. 控件语义身份（`object_serial`）须与纯几何位移（`Rect`）解耦，杜绝纯坐标位移误报 `object_serial:true`。
+  3. 下游缓存工具（如 `computer.controls`）须透传真实 `native_complete` 严禁硬编码 `"unknown"`；遮挡摘要 `primary_class` 必须与 `top_interrupter.interruption_class` 一致；默认关闭的可选能力（如 `browser.*`）禁止透出原始 OS `ENOENT`。
 
 ### Pillar 3 — 安全、身份、租约与不可重放（Safety & Fail-Closed）
 - 主机/访客/会话/席位/桌面/PID/进程启动时间/窗口 epoch 强校验无旁路。
@@ -41,12 +45,13 @@
 - 共享协议字段、别名、长度上限、错误码在 macOS 与 Windows 保持语义一致。
 - 任一平台暂不支持的能力或部分缺失数据（如无权限/受保护进程缺少 `owner_name`）必须诚实报告（如 `enumeration_complete: false`），绝不静默伪造或夸大覆盖率。
 - 检查 `cargo xwin clippy --target aarch64-pc-windows-msvc` 与 GitHub Actions 双端（`macos-latest` + `windows-latest`）均全绿。
-- **永久教训条款（2026-12-07）**：宿主机 `rwi-mcp` 扩展 `TargetArgs` 等请求字段时须明确评估旧版远端 Agent 混部行为并推进双端同步；Windows 应用归属须穿透 UWP `ApplicationFrameHost.exe` 托管进程并处理 `ERROR_INSUFFICIENT_BUFFER`。
+- **永久教训条款（2026-12-07）**：宿主机 `rwi-mcp` 扩展 `TargetArgs` 等请求字段时须明确评估旧版远端 Agent 混部行为并推进双端同步；Windows 应用归属须穿透 UWP `ApplicationFrameHost.exe`（优先 `Windows.UI.Core.CoreWindow`）、处理 `ERROR_INSUFFICIENT_BUFFER`，且所有 `extern "system"` 枚举回调必须包裹 `std::panic::catch_unwind`。
 
 ### Pillar 5 — 性能、延迟与 Token 负载纪律（Perf & Payload Budget）
 - 分页响应严格受控（如 `discover` `<= 12,288 B`）、图标内联严格受控（`<= 4096 chars`）。
 - 热路径无无界遍历、无不必要图像光栅化、无缓存无限增长（必须有界 LRU/上限）。
 - 与上一基线相比，核心工具（`discover`/`attach_window`/`bind_window`/`snapshot`）无明显延迟退化。
+- **永久教训条款（2026-12-07 Track A `007`）**：`computer.targets` 默认紧凑输出须严守 `<= 16 KiB` 且关键句柄（`active_targets` / `targets[*].target`）位于载荷前部；未过滤 `computer.targets({})` 遇离线副设备须快速失败（`<= 1.5s` 建连超时），不得恒定阻塞 5 秒拖累首跳。
 
 ### Pillar 6 — 生产二进制与部署一致性（Production Artifact Attestation）
 - 核对本机已部署 `~/Library/Application Support/RealWorldInteraction/client-v1/bin/rwi-mcp` 与 `RWI Agent.app/Contents/MacOS/rwi-agent` 是否与 `origin/main` 声明部署版本一致、无陈旧落后。
@@ -80,5 +85,6 @@
 
 ## 4. 审查体系演进日志（Rubric Changelog）
 
+- **v1.2（2026-12-07）**：吸收 `AUDIT-20261207-002` + Track A 实战遥测全部 4 条永久门禁条款（Schema 诚实度与 `AXMenu`、语义 `object_serial` 与 `Rect` 解耦、`computer.targets` `<= 16 KiB` 与句柄前置 + 1.5s 离线快败、`controls.native_complete`/遮挡自洽/去原始 `ENOENT`、多页轮询截止时间与 Win32 FFI `catch_unwind`）。
 - **v1.1（2026-12-07）**：吸收首份独立终审 `AUDIT-20261207-001` 全部 3 条自进化提案：新增 Pillar 2 `wait_for` Unicode/全分页/严苛 `== true`/缺失字段 fail-closed 与生产禁派生 `PartialEq` 门禁；新增 Pillar 4/6 混部协议与 Windows UWP/长路径归属门禁；新增 Pillar 7/8 子会话环境变量隔离单测与状态文档死链核验门禁。
 - **v1.0（2026-12-07）**：建立 8 维独立终审体系；纳入 `2026-12-06 9c1acd1` 逃逸事故教训，强制要求所有窗口发现/元数据结构改动必须跑通 `discover → attach_window → detach_window → bind_window → observe` 全链回归。
