@@ -20,6 +20,7 @@ mod snapshot_diff;
 mod snapshots;
 mod wait_for;
 mod window_local;
+mod window_manage;
 use batch::*;
 use bring_to_front::*;
 use click::*;
@@ -37,6 +38,7 @@ use snapshot_diff::*;
 use snapshots::*;
 use wait_for::*;
 use window_local::*;
+use window_manage::*;
 
 pub(super) fn tools() -> Vec<Tool> {
     vec![
@@ -97,6 +99,8 @@ pub(super) fn tools() -> Vec<Tool> {
         ),
         press_hotkey_tool(),
         wait_for_tool(),
+        resize_window_tool(),
+        window_state_tool(),
     ]
 }
 pub(super) fn handles(name: &str) -> bool {
@@ -119,6 +123,8 @@ pub(super) fn handles(name: &str) -> bool {
             | "computer.press_hotkey"
             | "computer.wait_for"
             | "computer.place_window"
+            | "computer.resize_window"
+            | "computer.window_state"
             | "computer.bring_to_front"
     )
 }

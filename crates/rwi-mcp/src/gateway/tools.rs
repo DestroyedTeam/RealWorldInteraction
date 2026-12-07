@@ -8,7 +8,11 @@ pub(super) fn advertised_tools(ui_supported: bool) -> Vec<Tool> {
         .filter(|d| {
             !matches!(
                 d.name,
-                "computer.focus_element" | "computer.select_window_local" | "computer.set_text"
+                "computer.focus_element"
+                    | "computer.select_window_local"
+                    | "computer.set_text"
+                    | "computer.resize_window"
+                    | "computer.window_state"
             )
         })
         .map(|mut d| {

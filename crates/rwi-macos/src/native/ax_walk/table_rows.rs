@@ -15,6 +15,24 @@ pub(super) struct TableChildren {
     pub children: Vec<Cf>,
     pub offscreen_rows_omitted: usize,
     pub dropped_children: usize,
+    pub read_errors: usize,
+}
+
+/// Distinguish normal AX attribute absence (`-25205`/`-25212`) from genuine AX
+/// read failures (e.g. `-25204` timeout) so partial reads fail closed honestly.
+pub(super) fn classify_attr_result<T>(
+    res: Result<T>,
+    attr: &str,
+    read_errors: &mut usize,
+) -> Option<T> {
+    match res {
+        Ok(v) => Some(v),
+        Err(ref err) if ffi::attribute_is_absent(err, attr) => None,
+        Err(_) => {
+            *read_errors += 1;
+            None
+        }
+    }
 }
 
 pub(super) fn is_virtual_row_container(role: Option<&str>) -> bool {
@@ -88,11 +106,25 @@ pub(super) fn read_table_or_outline_children(
         return None;
     }
     let visible_count = visible_rows.len();
-    let total_rows = node.attr("AXRows").ok().and_then(|v| v.array_len().ok());
+    let mut read_errors = 0usize;
+    let total_rows = classify_attr_result(node.attr("AXRows"), "AXRows", &mut read_errors)
+        .and_then(|v| match v.array_len() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                read_errors += 1;
+                None
+            }
+        });
     let total_children = if total_rows.is_none() {
-        node.attr("AXChildren")
-            .ok()
-            .and_then(|v| v.array_len().ok())
+        classify_attr_result(node.attr("AXChildren"), "AXChildren", &mut read_errors).and_then(
+            |v| match v.array_len() {
+                Ok(n) => Some(n),
+                Err(_) => {
+                    read_errors += 1;
+                    None
+                }
+            },
+        )
     } else {
         None
     };
@@ -101,10 +133,13 @@ pub(super) fn read_table_or_outline_children(
     // materialization of a >256-entry `AXChildren` array.
     let mut structural: Vec<Cf> = Vec::new();
     let mut dropped_children = 0usize;
-    if let Ok(header) = node.attr("AXHeader") {
+    if let Some(header) = classify_attr_result(node.attr("AXHeader"), "AXHeader", &mut read_errors)
+    {
         structural.push(header);
     }
-    if let Ok(cols_val) = node.attr("AXColumns") {
+    if let Some(cols_val) =
+        classify_attr_result(node.attr("AXColumns"), "AXColumns", &mut read_errors)
+    {
         match unsafe { ffi::array(cols_val.0, TABLE_CHILDREN_CAP) } {
             Ok(cols) => structural.extend(cols),
             Err(_) => {
@@ -129,6 +164,7 @@ pub(super) fn read_table_or_outline_children(
         children,
         offscreen_rows_omitted,
         dropped_children,
+        read_errors,
     })
 }
 
@@ -192,5 +228,27 @@ mod tests {
             panic!("expected native_array_budget for 500-item CFArray");
         };
         assert_eq!(err.code, "native_array_budget");
+    }
+
+    #[test]
+    fn classify_attr_result_counts_real_ax_errors_but_not_normal_absence() {
+        let mut errors = 0usize;
+        let mut absent = rwi_core::fault("ax_attribute_unavailable", "unsupported");
+        absent.diagnostic = Some(Box::new(serde_json::json!({
+            "api": "AXUIElementCopyAttributeValue",
+            "attribute": "AXHeader",
+            "ax_error": -25205
+        })));
+        assert!(classify_attr_result::<()>(Err(absent), "AXHeader", &mut errors).is_none());
+        assert_eq!(errors, 0);
+
+        let mut timeout = rwi_core::fault("ax_attribute_unavailable", "cannot complete");
+        timeout.diagnostic = Some(Box::new(serde_json::json!({
+            "api": "AXUIElementCopyAttributeValue",
+            "attribute": "AXRows",
+            "ax_error": -25204
+        })));
+        assert!(classify_attr_result::<()>(Err(timeout), "AXRows", &mut errors).is_none());
+        assert_eq!(errors, 1);
     }
 }

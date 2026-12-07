@@ -319,3 +319,24 @@ fn windows_uia_controls_survive_snapshot_and_controls_query_without_scroll_noise
         json!(["UIAToggle", "UIAScrollIntoView"])
     );
 }
+
+#[test]
+fn ax_interactive_role_admits_actionless_swiftui_link_while_excluding_passive_and_unprobed_text_roles()
+ {
+    let rows = vec![
+        // SwiftUI inline Text link: no AXActions and often AXEnabled=false.
+        json!({"id":"swiftui-link","name":"Open Docs","role":"AXLink","actions":[],"enabled":false,"point":[40.0,20.0],"visible":true,"occluded":false}),
+        // Actionless AXTab / AXCheckBox still qualify.
+        json!({"id":"tab-general","name":"General","role":"AXTab","actions":[],"enabled":true,"point":[80.0,20.0],"visible":true,"occluded":false}),
+        // Passive roles must NOT qualify without actions.
+        json!({"id":"label-1","name":"Heading","role":"AXStaticText","actions":[],"enabled":true,"point":[40.0,50.0],"visible":true,"occluded":false}),
+        json!({"id":"group-1","name":"Container","role":"AXGroup","actions":[],"enabled":true,"point":[40.0,80.0],"visible":true,"occluded":false}),
+        json!({"id":"img-1","name":"Banner","role":"AXImage","actions":[],"enabled":true,"point":[40.0,110.0],"visible":true,"occluded":false}),
+        // Unprobed AXTextField must stay excluded unless admitted via native_plain_display_candidates.
+        json!({"id":"secret-field","name":"Password","role":"AXTextField","actions":[],"enabled":true,"point":[40.0,140.0],"visible":true,"occluded":false}),
+    ];
+    let (snapshot, total) = compact_controls(&rows, 64);
+    assert_eq!(total, 2);
+    let ids: Vec<_> = snapshot.iter().filter_map(|e| e["id"].as_str()).collect();
+    assert_eq!(ids, vec!["swiftui-link", "tab-general"]);
+}

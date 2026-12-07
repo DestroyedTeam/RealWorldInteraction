@@ -9,6 +9,7 @@ use crate::{
 use rwi_core::*;
 mod backend;
 mod visible_desktop_capability;
+mod window_ops;
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
@@ -387,6 +388,7 @@ pub(crate) fn native_capabilities(
         "atomicity":"pre/post validation; neither CGEventPost nor property equality proves the business goal"
     });
     capabilities["live"]["host_image_only"] = json!({"implemented":true,"viewer_display_required":false,"requires_host_view_binding":true,"native_overlay":false,"Host_render_attested":false});
+    capabilities["window_geometry"] = json!({"implemented":true,"operations":["resize_window","minimize","maximize","restore"],"api":"AXSize+AXMinimized+AXPosition"});
     capabilities["set_text"] = json!({"implemented":true,"available":false,"platform":"macos",
         "api":"AXUIElementSetAttributeValue","attribute":"AXValue","max_setter_attempts":1,
         "semantics":"entire current ordinary plain CFString replacement; empty clears",

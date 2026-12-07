@@ -73,6 +73,7 @@ pub struct NativeMac {
     text_effect: Option<rwi_core::text_effect::TextEffect>,
     pointer_dispatch: Option<rwi_core::pointer_dispatch::PointerDispatch>,
     keyboard_dispatch: Option<rwi_core::post_evidence::KeyboardDispatch>,
+    pre_maximize_rect: std::sync::Mutex<Option<Rect>>,
 }
 #[derive(Clone)]
 struct AxElement {
@@ -123,6 +124,7 @@ struct Metadata {
     modal: Option<bool>,
     blocked: Option<bool>,
     mapping_ready: bool,
+    is_sheet: bool,
     coverage: serde_json::Value,
 }
 #[derive(Clone)]

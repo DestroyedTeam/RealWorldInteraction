@@ -7,21 +7,26 @@ use std::time::Duration;
 
 mod grounding;
 mod schema;
+mod snapshot_after;
 mod text_steps;
 use grounding::{Baseline, prevalidate_view_baseline, resolve_post_mutation};
 use schema::validate_batch;
 pub(super) use schema::{BatchAction, BatchArgs};
+#[cfg(test)]
+use snapshot_after::ViewOnlyHook;
+use snapshot_after::{BatchPresentation, capture_snapshot_after};
 use text_steps::{error_code, hard_abort_code, is_text_step, pre_dispatch_surface_retryable};
 
 const BATCH_LEASE_TTL_MS: u64 = 30_000;
 const PRE_DISPATCH_SETTLE_RETRY_MS: u64 = 180;
 
+#[cfg(test)]
 pub(super) async fn execute<F, Fut, S, SFut, R>(
     args: BatchArgs,
     geometry: Option<ViewGeometry>,
-    mut call: F,
-    mut sleep: S,
-    mut on_snapshot_view: R,
+    call: F,
+    sleep: S,
+    on_snapshot_view: R,
 ) -> DeviceResult
 where
     F: FnMut(&'static str, Value, bool) -> Fut,
@@ -30,9 +35,31 @@ where
     SFut: Future<Output = bool>,
     R: FnMut(&str, &str, &Value),
 {
+    let mut hook = ViewOnlyHook(on_snapshot_view);
+    execute_with_presentation(args, geometry, call, sleep, &mut hook).await
+}
+
+pub(super) async fn execute_with_presentation<F, Fut, S, SFut, P>(
+    args: BatchArgs,
+    geometry: Option<ViewGeometry>,
+    mut call: F,
+    mut sleep: S,
+    presentation: &mut P,
+) -> DeviceResult
+where
+    F: FnMut(&'static str, Value, bool) -> Fut,
+    Fut: Future<Output = DeviceResult>,
+    S: FnMut(Duration) -> SFut,
+    SFut: Future<Output = bool>,
+    P: BatchPresentation,
+{
     if let Err(error) = validate_batch(&args) {
         return error;
     }
+    let prev_for_diff = args
+        .diff_from
+        .as_deref()
+        .and_then(|base| presentation.observation_for_diff(base));
     let coord_steps = args.actions.iter().filter(|a| a.needs_view()).count();
     let text_before_coord = coord_steps > 0
         && args
@@ -498,53 +525,11 @@ where
         }
     }
 
-    let mut final_images = Vec::new();
-    let mut snapshot_value = Value::Null;
-    if args.snapshot_after && !cancelled {
-        let obs = call(
-            "computer.observe",
-            json!({"target":args.target,"inline_image":false}),
-            false,
-        )
-        .await;
-        if !obs.is_error {
-            let d = &obs.data;
-            let img = if d["artifact_id"].is_null() && d["scene"]["image_size"] == json!([0, 0]) {
-                DeviceResult::value(
-                    json!({"view_id":null,"mapping":null,"input_reference_available":false}),
-                )
-            } else {
-                call(
-                    "computer.image",
-                    json!({"target":args.target,"frame":d["frame"],"artifact_id":d["artifact_id"],"max_edge":args.max_edge}),
-                    false,
-                )
-                .await
-            };
-            if !img.is_error {
-                let (view_id, input_ref) = snapshot_input_view(&d["scene"], &img.data);
-                if let Some(vid) = view_id.as_str() {
-                    on_snapshot_view(&args.target, vid, &img.data["mapping"]);
-                }
-                let mut snap = json!({
-                    "frame": d["frame"],
-                    "view_id": view_id,
-                    "window": snapshot_window(d),
-                    "mapping": img.data["mapping"],
-                    "input_reference_available": input_ref,
-                    "blocked": d["scene"]["blocked"],
-                    "mutation_ready": snapshot_mutation_ready(d),
-                });
-                promote_snapshot_occlusion(&mut snap, d);
-                snapshot_value = snap;
-                final_images = img.images;
-            } else {
-                snapshot_value = json!({"error": img.data});
-            }
-        } else {
-            snapshot_value = json!({"error": obs.data});
-        }
-    }
+    let (snapshot_value, final_images) = if args.snapshot_after && !cancelled {
+        capture_snapshot_after(&args, prev_for_diff.as_ref(), &mut call, presentation).await
+    } else {
+        (Value::Null, Vec::new())
+    };
 
     let is_error = failed_step.is_some();
     let mut data = json!({

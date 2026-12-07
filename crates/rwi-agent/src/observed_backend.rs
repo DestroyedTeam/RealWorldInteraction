@@ -231,6 +231,29 @@ impl Backend for Observed {
         }
         result
     }
+    fn resize_window(&mut self, size: rwi_core::WindowSize) -> Result<serde_json::Value> {
+        let before = self.inner.input_dispatch_count();
+        self.entered.store(true, Ordering::Release);
+        let result = self.inner.resize_window(size);
+        let after = self.inner.input_dispatch_count();
+        if before.is_some_and(|n| n < u64::MAX) && before == after {
+            self.entered.store(false, Ordering::Release);
+        }
+        result
+    }
+    fn set_window_state(
+        &mut self,
+        state: rwi_core::WindowStateAction,
+    ) -> Result<serde_json::Value> {
+        let before = self.inner.input_dispatch_count();
+        self.entered.store(true, Ordering::Release);
+        let result = self.inner.set_window_state(state);
+        let after = self.inner.input_dispatch_count();
+        if before.is_some_and(|n| n < u64::MAX) && before == after {
+            self.entered.store(false, Ordering::Release);
+        }
+        result
+    }
     fn lifecycle_grant(&self) -> Result<lifecycle::LifecycleGrant> {
         self.inner.lifecycle_grant()
     }

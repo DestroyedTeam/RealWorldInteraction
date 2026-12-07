@@ -162,6 +162,8 @@ pub(super) fn is_window_op(tool: &str) -> bool {
             | "computer.select_window_local"
             | "computer.move_window"
             | "computer.place_window"
+            | "computer.resize_window"
+            | "computer.window_state"
             | "computer.bring_to_front"
             | "computer.activate_window"
             | "computer.wait_for"

@@ -198,6 +198,8 @@ async fn batch_executes_multi_step_sequence_revalidates_geometry_and_takes_one_f
             snapshot_after: true,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         Some(geom),
         |tool, args, cleanup| {
@@ -280,6 +282,8 @@ async fn batch_aborts_immediately_if_window_moves_or_resizes_mid_batch() {
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         Some(geom),
         |_, _, _| ready(replies.pop_front().expect("planned reply")),
@@ -350,6 +354,8 @@ async fn batch_settles_and_refreshes_once_on_pre_dispatch_surface_change_never_a
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 50,
+            diff_from: None,
+            snapshot_limit: None,
         },
         Some(geom),
         |tool, args, _| {
@@ -400,6 +406,8 @@ fn semantic_args(actions: Vec<BatchAction>) -> BatchArgs {
         snapshot_after: false,
         max_edge: 1280,
         step_settle_ms: 0,
+        diff_from: None,
+        snapshot_limit: None,
     }
 }
 
@@ -453,6 +461,8 @@ async fn mixed_click_type_and_key_steps_share_one_lease_and_redact_text() {
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         Some(geom),
         |tool, args, cleanup| {

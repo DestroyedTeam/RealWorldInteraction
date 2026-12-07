@@ -129,6 +129,8 @@ async fn text_first_mixed_batch_prevalidates_view_id_and_completes_coordinate_st
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         Some(geom),
         |tool, args, cleanup| {
@@ -198,6 +200,8 @@ async fn text_first_mixed_batch_catches_same_size_window_switch_via_view_id_base
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         Some(geom),
         |_, _, _| ready(replies.pop_front().expect("planned reply")),
@@ -242,6 +246,8 @@ async fn nested_set_text_policy_rejection_extracts_code_hard_aborts_and_preserve
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         None,
         |tool, args, cleanup| {
@@ -294,6 +300,8 @@ async fn nested_set_text_policy_rejection_extracts_code_hard_aborts_and_preserve
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         None,
         |tool, args, cleanup| {
@@ -387,6 +395,8 @@ async fn latest_frame_beats_stale_args_frame_and_coordinate_step_clears_latest_f
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         Some(geom),
         |tool, args, cleanup| {
@@ -442,6 +452,8 @@ async fn pure_set_text_and_press_key_need_no_view_id_with_nested_receipt() {
             snapshot_after: false,
             max_edge: 1280,
             step_settle_ms: 0,
+            diff_from: None,
+            snapshot_limit: None,
         },
         None,
         |_, _, _| ready(replies.pop_front().expect("planned reply")),

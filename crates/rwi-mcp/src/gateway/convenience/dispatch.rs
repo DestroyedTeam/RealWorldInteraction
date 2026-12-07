@@ -141,6 +141,26 @@ impl Gateway {
                 };
                 place_window(args, call).await
             }
+            "computer.resize_window" => {
+                let args = match serde_json::from_value::<
+                    rwi_core::window_geometry::ResizeWindowRequest,
+                >(args)
+                {
+                    Ok(args) => args,
+                    Err(error) => return invalid(&error.to_string()),
+                };
+                resize_window(args, call).await
+            }
+            "computer.window_state" => {
+                let args = match serde_json::from_value::<
+                    rwi_core::window_geometry::WindowStateRequest,
+                >(args)
+                {
+                    Ok(args) => args,
+                    Err(error) => return invalid(&error.to_string()),
+                };
+                window_state(args, call).await
+            }
             "computer.bring_to_front" => {
                 let args = match serde_json::from_value::<BringToFrontArgs>(args) {
                     Ok(args) => args,
@@ -426,13 +446,8 @@ impl Gateway {
                         }
                     }
                 };
-                let presentation = self.presentation.clone();
-                execute(a, geometry, call, sleep, move |target, vid, mapping| {
-                    if let Ok(mut cache) = presentation.lock() {
-                        cache.remember_view(target, vid, mapping);
-                    }
-                })
-                .await
+                let mut presentation = self.presentation.clone();
+                execute_with_presentation(a, geometry, call, sleep, &mut presentation).await
             }
             "computer.drag_between" => {
                 let a: DragBetweenArgs = match serde_json::from_value(args) {

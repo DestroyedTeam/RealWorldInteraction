@@ -2,9 +2,11 @@
 use rwi_core::{Result, fault, operation::checkpoint};
 use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Write};
+mod compare;
 mod icon;
 mod sampling;
 mod visual;
+pub use compare::{VisualDiff, compare_rasters};
 pub use icon::{compact_icon_png, encode_rgba_icon};
 pub use visual::{encode_visual_rgb, resize_visual_rgb};
 

@@ -81,6 +81,8 @@ impl Runtime {
                                     || semantic_focus_native_implemented(&native_capabilities))
                                 && (tool.name != "computer.select_window_local"
                                     || window_local_native_implemented(&native_capabilities))
+                                && (!is_window_geometry_tool(tool.name)
+                                    || window_geometry_native_implemented(&native_capabilities))
                         } else if platform == "windows" {
                             windows_tool_implemented(tool.name)
                                 && (tool.name != "computer.set_text"
@@ -89,12 +91,16 @@ impl Runtime {
                                     || semantic_focus_native_implemented(&native_capabilities))
                                 && (tool.name != "computer.select_window_local"
                                     || window_local_native_implemented(&native_capabilities))
+                                && (!is_window_geometry_tool(tool.name)
+                                    || window_geometry_native_implemented(&native_capabilities))
                         } else {
                             !native_desktop_only
                                 && !native_lifecycle
                                 && !matches!(
                                     tool.name,
                                     "computer.move_window"
+                                        | "computer.resize_window"
+                                        | "computer.window_state"
                                         | "computer.focus_window"
                                         | "computer.focus_element"
                                         | "computer.set_text"
@@ -268,6 +274,8 @@ fn macos_tool_implemented(tool: &str) -> bool {
             | "computer.resolve_view"
             | "computer.recover_input"
             | "computer.move_window"
+            | "computer.resize_window"
+            | "computer.window_state"
             | "computer.focus_window"
             | "computer.focus_element"
             | "computer.set_text"
@@ -309,6 +317,14 @@ fn window_local_native_implemented(caps: &serde_json::Value) -> bool {
     caps["select_window_local"]["implemented"] == true
 }
 
+fn is_window_geometry_tool(tool: &str) -> bool {
+    matches!(tool, "computer.resize_window" | "computer.window_state")
+}
+
+fn window_geometry_native_implemented(caps: &serde_json::Value) -> bool {
+    caps["window_geometry"]["implemented"] == true
+}
+
 fn macos_prerequisite(tool: &str, caps: &serde_json::Value) -> Option<&'static str> {
     let permissions = &caps["permissions"];
     if matches!(
@@ -318,6 +334,8 @@ fn macos_prerequisite(tool: &str, caps: &serde_json::Value) -> Option<&'static s
             | "computer.act_checked"
             | "computer.verify"
             | "computer.move_window"
+            | "computer.resize_window"
+            | "computer.window_state"
             | "computer.focus_window"
             | "computer.focus_element"
             | "computer.set_text"
@@ -367,6 +385,8 @@ fn macos_prerequisite(tool: &str, caps: &serde_json::Value) -> Option<&'static s
             | "computer.act_checked"
             | "computer.verify"
             | "computer.move_window"
+            | "computer.resize_window"
+            | "computer.window_state"
             | "computer.focus_window"
             | "computer.focus_element"
             | "computer.set_text"
@@ -407,6 +427,8 @@ fn windows_tool_implemented(tool: &str) -> bool {
             | "computer.resolve_view"
             | "computer.recover_input"
             | "computer.move_window"
+            | "computer.resize_window"
+            | "computer.window_state"
             | "computer.focus_window"
             | "computer.focus_element"
             | "computer.select_window_local"
@@ -434,6 +456,8 @@ fn windows_prerequisite(tool: &str, caps: &serde_json::Value) -> Option<&'static
         | "computer.act_checked"
         | "computer.verify"
         | "computer.move_window"
+        | "computer.resize_window"
+        | "computer.window_state"
         | "computer.focus_window"
         | "computer.focus_element"
         | "computer.select_window_local"

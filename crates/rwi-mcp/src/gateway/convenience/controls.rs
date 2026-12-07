@@ -66,6 +66,30 @@ pub(super) fn eligible_control(e: &Value) -> bool {
         .is_some_and(|a| a.iter().any(qualifying_action))
         || !e["control_type"].is_null()
         || e["role"].as_str().is_some_and(uia_interactive_role)
+        || e["role"].as_str().is_some_and(ax_interactive_role)
+}
+
+/// Interactive macOS AX roles that remain eligible in `snapshot`/`controls` even
+/// when an app (e.g. SwiftUI inline `AXLink`) omits `AXActions` or reports
+/// `AXEnabled=false`. Intentionally excludes `AXTextField`/`AXTextArea`/`AXComboBox`
+/// (which stay gated through `native_plain_display_candidates` to protect secure/
+/// unknown text fields) and passive container/label roles (`AXStaticText`, `AXGroup`, `AXImage`).
+fn ax_interactive_role(role: &str) -> bool {
+    matches!(
+        role,
+        "AXLink"
+            | "AXButton"
+            | "AXCheckBox"
+            | "AXRadioButton"
+            | "AXPopUpButton"
+            | "AXMenuButton"
+            | "AXSlider"
+            | "AXMenuItem"
+            | "AXTab"
+            | "AXDisclosureTriangle"
+            | "AXIncrementor"
+            | "AXColorWell"
+    )
 }
 
 fn uia_interactive_role(role: &str) -> bool {

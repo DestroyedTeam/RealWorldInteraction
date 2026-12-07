@@ -78,6 +78,22 @@ pub trait Backend: Send {
             "Native window move is not implemented on this platform; nothing was moved.",
         ))
     }
+    /// Explicit window resize to bounded logical dimensions on its containing display.
+    /// Backends without it fail closed; nothing is resized.
+    fn resize_window(&mut self, _size: crate::WindowSize) -> Result<serde_json::Value> {
+        Err(fault(
+            "capability_unavailable",
+            "Native window resize is not implemented on this platform; nothing was resized.",
+        ))
+    }
+    /// Explicit window state transition (`minimize`, `maximize`, `restore`).
+    /// Backends without it fail closed; window state is unchanged.
+    fn set_window_state(&mut self, _state: crate::WindowStateAction) -> Result<serde_json::Value> {
+        Err(fault(
+            "capability_unavailable",
+            "Native window state management is not implemented on this platform; state unchanged.",
+        ))
+    }
     /// Read-only exact-object focus eligibility. Native facts are trusted backend
     /// values, never Deserialize/model-supplied custody or a cached sidecar.
     fn focus_element_preflight(

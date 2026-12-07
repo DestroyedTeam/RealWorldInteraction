@@ -1,5 +1,6 @@
 //! One compiled tool catalog for adapter and agent; never loaded from a test fixture.
 mod browser;
+mod window_tools;
 use super::api::*;
 use serde_json::Value;
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -212,6 +213,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
             writes: false,
         },
     ]);
+    tools.extend(window_tools::window_geometry_definitions());
     tools
 }
 pub fn validate(tool: &str, args: &Value) -> Result<(), serde_json::Error> {
@@ -323,6 +325,14 @@ pub fn validate(tool: &str, args: &Value) -> Result<(), serde_json::Error> {
         }
         "computer.move_window" => {
             let _: crate::device::api::MoveWindowArgs = serde_json::from_value(args.clone())?;
+            Ok(())
+        }
+        "computer.resize_window" => {
+            let _: crate::device::api::ResizeWindowArgs = serde_json::from_value(args.clone())?;
+            Ok(())
+        }
+        "computer.window_state" => {
+            let _: crate::device::api::WindowStateArgs = serde_json::from_value(args.clone())?;
             Ok(())
         }
         "computer.focus_window" => {

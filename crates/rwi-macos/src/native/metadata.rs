@@ -6,6 +6,7 @@ mod exact_relay;
 mod menubar_extras;
 mod placement;
 mod settled_hit;
+mod window_geometry;
 mod windows;
 pub(in crate::native) use ax_window::{owning_window, same_owning_window};
 pub(crate) use menubar_extras::menubar_extras_probe;
@@ -49,6 +50,7 @@ impl NativeMac {
             text_effect: None,
             pointer_dispatch: None,
             keyboard_dispatch: None,
+            pre_maximize_rect: std::sync::Mutex::new(None),
         })
     }
     pub(crate) fn window_name(&self) -> String {
@@ -186,6 +188,7 @@ impl NativeMac {
             .and_then(|v| v.string().ok())
             .or_else(|| window.title.clone())
             .unwrap_or_default();
+        let is_sheet = window_geometry::ax_element_is_sheet(&focused);
         let modal = focused.attr("AXModal").ok().and_then(|v| v.boolean());
         let blocked = self.modal_state(&application, &focused);
         let (layout, mapping_ready) = display_layout(window.rect)?;
@@ -310,6 +313,7 @@ impl NativeMac {
             modal,
             blocked,
             mapping_ready,
+            is_sheet,
             coverage,
         })
     }
