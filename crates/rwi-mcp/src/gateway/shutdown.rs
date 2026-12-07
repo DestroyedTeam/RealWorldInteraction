@@ -5,18 +5,32 @@ use rwi_core::device::DeviceResult;
 use serde_json::Value;
 
 pub(super) fn mcp_result(mut result: DeviceResult) -> CallToolResult {
-    // Older native agents can report a failed dispatch in a successful envelope.
-    // Surface the error without rewriting native uncertainty/effect evidence.
-    if let Some(failure) = result.data.get("dispatch_error").cloned()
+    // Native agents can report a failed dispatch either at top level or nested
+    // inside `receipt.dispatch_error` (e.g. window geometry & semantic tools).
+    // Surface the error without rewriting native uncertainty/effect evidence,
+    // while preserving read-only `computer.operation` historical lookups.
+    let nested_failure = if result.data["historical_lookup"] == true {
+        None
+    } else {
+        result
+            .data
+            .get("dispatch_error")
+            .or_else(|| result.data.pointer("/receipt/dispatch_error"))
+            .cloned()
+    };
+    if let Some(failure) = nested_failure
         && failure.is_object()
     {
         result.is_error = true;
-        for (key, source) in [("code", "code"), ("message", "next_step")] {
-            if result.data.get(key).is_none()
-                && let Some(value) = failure.get(source)
-            {
-                result.data[key] = value.clone();
-            }
+        if result.data.get("code").is_none()
+            && let Some(value) = failure.get("code")
+        {
+            result.data["code"] = value.clone();
+        }
+        if result.data.get("message").is_none()
+            && let Some(value) = failure.get("next_step").or_else(|| failure.get("message"))
+        {
+            result.data["message"] = value.clone();
         }
     }
     portable_numbers(&mut result.data);
@@ -54,6 +68,79 @@ fn closed_state_survives_without_receivers() {
     drop(receiver);
     drop(Stop(sender.clone()));
     assert!(*sender.subscribe().borrow());
+}
+
+#[cfg(test)]
+#[test]
+fn mcp_result_surfaces_nested_receipt_dispatch_error_as_is_error() {
+    use serde_json::json;
+
+    for (dispatch, code, next_step) in [
+        (
+            "rejected_before_dispatch",
+            "resize_exceeds_display",
+            "Pick dimensions inside the containing display work area.",
+        ),
+        (
+            "uncertain",
+            "window_state_failed",
+            "Inspect window state before taking further action.",
+        ),
+    ] {
+        let nested = DeviceResult::value(json!({
+            "receipt": {
+                "request_id": "req-nested-1",
+                "frame": "resize_window",
+                "scope": {"window": "mac:w7", "pid": 0, "element": null},
+                "dispatch": dispatch,
+                "dispatch_error": {"code": code, "next_step": next_step},
+                "goal_verified": false,
+                "replay": "forbidden",
+                "deduplicated": false
+            },
+            "deduplicated": false
+        }));
+        let reply = mcp_result(nested);
+        assert_eq!(
+            reply.is_error,
+            Some(true),
+            "nested receipt dispatch_error ({dispatch}) must set is_error=true"
+        );
+        let body = reply.structured_content.expect("structured body");
+        assert_eq!(body["code"], code);
+        assert_eq!(body["message"], next_step);
+        assert_eq!(body["receipt"]["dispatch"], dispatch);
+    }
+
+    let clean = DeviceResult::value(json!({
+        "receipt": {
+            "request_id": "req-nested-ok",
+            "frame": "resize_window",
+            "scope": {"window": "mac:w7", "pid": 0, "element": null},
+            "dispatch": "returned",
+            "dispatch_error": null,
+            "goal_verified": false,
+            "replay": "forbidden",
+            "deduplicated": false
+        },
+        "deduplicated": false,
+        "window_geometry": {"native_api": "AXSize"}
+    }));
+    let ok_reply = mcp_result(clean);
+    assert_eq!(ok_reply.is_error, Some(false));
+
+    // Read-only `computer.operation` historical lookups carrying a past receipt's
+    // `dispatch_error` must stay `is_error == Some(false)`.
+    let historical = DeviceResult::value(json!({
+        "historical_lookup": true,
+        "receipt": {
+            "request_id": "req-past-1",
+            "dispatch": "rejected_before_dispatch",
+            "dispatch_error": {"code": "window_minimized", "next_step": "Restore first."}
+        }
+    }));
+    let hist_reply = mcp_result(historical);
+    assert_eq!(hist_reply.is_error, Some(false));
 }
 
 #[cfg(all(test, unix))]

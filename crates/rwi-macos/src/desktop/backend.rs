@@ -68,6 +68,14 @@ impl Backend for NativeMacDesktop {
                     .is_some_and(|selected| !selected.semantic_only)
                 && unsafe { crate::ffi::AXIsProcessTrusted() } != 0
         );
+        caps["window_geometry"]["available"] = json!(
+            self.allow_input
+                && self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|selected| !selected.semantic_only)
+                && unsafe { crate::ffi::AXIsProcessTrusted() } != 0
+        );
         apply_selected_click_capabilities(
             &mut caps,
             self.allow_input,

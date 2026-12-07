@@ -11,7 +11,11 @@ pub(super) fn needs_execution_input_fence(
 ) -> bool {
     if !matches!(
         tool,
-        "computer.focus_element" | "computer.select_window_local" | "computer.set_text"
+        "computer.focus_element"
+            | "computer.select_window_local"
+            | "computer.set_text"
+            | "computer.resize_window"
+            | "computer.window_state"
     ) {
         return needs_input_fence(writes, entered, resources_released, result);
     }

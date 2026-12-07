@@ -91,6 +91,9 @@ impl Backend for NativeMac {
         caps["select_window_local"]["available"] = serde_json::json!(
             self.allow_input && !self.semantic_only && unsafe { ffi::AXIsProcessTrusted() } != 0
         );
+        caps["window_geometry"]["available"] = serde_json::json!(
+            self.allow_input && !self.semantic_only && unsafe { ffi::AXIsProcessTrusted() } != 0
+        );
         // The legacy pinned constructor does not gain dynamic catalog operations.
         caps["window_discovery"]["implemented"] = serde_json::json!(false);
         caps["pointer_feedback"] = crate::overlay::status_json();

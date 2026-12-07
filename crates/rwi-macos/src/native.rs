@@ -73,7 +73,7 @@ pub struct NativeMac {
     text_effect: Option<rwi_core::text_effect::TextEffect>,
     pointer_dispatch: Option<rwi_core::pointer_dispatch::PointerDispatch>,
     keyboard_dispatch: Option<rwi_core::post_evidence::KeyboardDispatch>,
-    pre_maximize_rect: std::sync::Mutex<Option<Rect>>,
+    window_geometry: std::sync::Mutex<metadata::WindowGeometryState>,
 }
 #[derive(Clone)]
 struct AxElement {

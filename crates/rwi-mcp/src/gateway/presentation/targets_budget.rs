@@ -403,6 +403,7 @@ pub(super) fn compact_over_budget(
                 "revalidation_timings",
                 "window_discovery",
                 "window_attachment",
+                "window_geometry",
                 "semantic_dialog_discovery",
                 "semantic_object_identity",
                 "visual_only_snapshot",

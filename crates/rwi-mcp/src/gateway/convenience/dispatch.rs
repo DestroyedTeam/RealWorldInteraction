@@ -149,7 +149,13 @@ impl Gateway {
                     Ok(args) => args,
                     Err(error) => return invalid(&error.to_string()),
                 };
-                resize_window(args, call).await
+                let device_id = match self
+                    .route_id("computer.resize_window", &json!({"target": args.target}))
+                {
+                    Ok(device_id) => Some(device_id),
+                    Err(error) => return error,
+                };
+                resize_window(args, device_id, call).await
             }
             "computer.window_state" => {
                 let args = match serde_json::from_value::<
@@ -159,7 +165,12 @@ impl Gateway {
                     Ok(args) => args,
                     Err(error) => return invalid(&error.to_string()),
                 };
-                window_state(args, call).await
+                let device_id =
+                    match self.route_id("computer.window_state", &json!({"target": args.target})) {
+                        Ok(device_id) => Some(device_id),
+                        Err(error) => return error,
+                    };
+                window_state(args, device_id, call).await
             }
             "computer.bring_to_front" => {
                 let args = match serde_json::from_value::<BringToFrontArgs>(args) {

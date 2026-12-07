@@ -338,4 +338,134 @@ mod tests {
             10
         );
     }
+
+    #[tokio::test]
+    async fn batch_diff_from_falls_back_on_epoch_root_and_duplicate_id_and_propagates_errors() {
+        let mut cache = Presentation::default();
+        let rows: Vec<Value> = (0..6)
+            .map(|i| mk_btn(i, &format!("Item {i}"), "v1"))
+            .collect();
+        let base_ref = cache
+            .retain_observation(mk_obs("f0", "ep-1", rows.clone()), "mac:w7", None, 64)
+            .expect("retained base");
+        let scoped_ref = cache
+            .retain_observation(
+                mk_obs("f0s", "ep-1", rows.clone()),
+                "mac:w7",
+                Some("panel-alpha"),
+                64,
+            )
+            .expect("retained scoped");
+
+        let make_args = |req: &str, diff_from: Option<String>| BatchArgs {
+            target: "mac:w7".into(),
+            request_id: req.into(),
+            view_id: None,
+            frame: None,
+            actions: vec![BatchAction::Wait { ms: 10 }],
+            stop_on_error: true,
+            snapshot_after: true,
+            max_edge: 1280,
+            step_settle_ms: 0,
+            diff_from,
+            snapshot_limit: Some(64),
+        };
+
+        // 1. window_epoch_changed -> full_fallback
+        let mut r_epoch = VecDeque::from([DeviceResult::value(mk_obs("f1", "ep-2", rows.clone()))]);
+        let out_epoch = execute_with_presentation(
+            make_args("batch-ep-1", Some(base_ref.clone())),
+            None,
+            |_t, _a, _c| ready(r_epoch.pop_front().expect("reply")),
+            |_d| ready(true),
+            &mut cache,
+        )
+        .await;
+        assert!(!out_epoch.is_error);
+        assert_eq!(out_epoch.data["snapshot"]["diff"]["mode"], "full_fallback");
+        assert_eq!(
+            out_epoch.data["snapshot"]["diff"]["fallback_reason"],
+            "window_epoch_changed"
+        );
+
+        // 2. root_element_changed (cached scoped panel vs full-window batch observe) -> full_fallback
+        let mut r_root = VecDeque::from([DeviceResult::value(mk_obs("f2", "ep-1", rows.clone()))]);
+        let out_root = execute_with_presentation(
+            make_args("batch-root-1", Some(scoped_ref)),
+            None,
+            |_t, _a, _c| ready(r_root.pop_front().expect("reply")),
+            |_d| ready(true),
+            &mut cache,
+        )
+        .await;
+        assert!(!out_root.is_error);
+        assert_eq!(out_root.data["snapshot"]["diff"]["mode"], "full_fallback");
+        assert_eq!(
+            out_root.data["snapshot"]["diff"]["fallback_reason"],
+            "root_element_changed"
+        );
+
+        // 3. Duplicate element IDs -> unstable_element_ids full_fallback
+        let dup_rows = vec![
+            mk_btn(1, "Dup A", "v1"),
+            mk_btn(1, "Dup B", "v2"),
+            mk_btn(2, "C", "v3"),
+        ];
+        let mut r_dup = VecDeque::from([DeviceResult::value(mk_obs("f3", "ep-1", dup_rows))]);
+        let out_dup = execute_with_presentation(
+            make_args("batch-dup-1", Some(base_ref)),
+            None,
+            |_t, _a, _c| ready(r_dup.pop_front().expect("reply")),
+            |_d| ready(true),
+            &mut cache,
+        )
+        .await;
+        assert!(!out_dup.is_error);
+        assert_eq!(out_dup.data["snapshot"]["diff"]["mode"], "full_fallback");
+        assert_eq!(
+            out_dup.data["snapshot"]["diff"]["fallback_reason"],
+            "unstable_element_ids"
+        );
+
+        // 4. observe failure surfaced in snapshot.error without crashing batch
+        let mut r_obs_err = VecDeque::from([DeviceResult::error(
+            "window_not_found",
+            "Rebind target window.",
+        )]);
+        let out_obs_err = execute_with_presentation(
+            make_args("batch-obs-err", None),
+            None,
+            |_t, _a, _c| ready(r_obs_err.pop_front().expect("reply")),
+            |_d| ready(true),
+            &mut cache,
+        )
+        .await;
+        assert!(!out_obs_err.is_error);
+        assert_eq!(
+            out_obs_err.data["snapshot"]["error"]["code"],
+            "window_not_found"
+        );
+
+        // 5. image failure surfaced cleanly in snapshot.error while retaining observation_ref
+        let mut obs_with_art = mk_obs("f4", "ep-1", rows);
+        obs_with_art["artifact_id"] = json!("art-4");
+        let mut r_img_err = VecDeque::from([
+            DeviceResult::value(obs_with_art),
+            DeviceResult::error("artifact_expired", "Re-observe target."),
+        ]);
+        let out_img_err = execute_with_presentation(
+            make_args("batch-img-err", None),
+            None,
+            |_t, _a, _c| ready(r_img_err.pop_front().expect("reply")),
+            |_d| ready(true),
+            &mut cache,
+        )
+        .await;
+        assert!(!out_img_err.is_error);
+        assert_eq!(
+            out_img_err.data["snapshot"]["error"]["code"],
+            "artifact_expired"
+        );
+        assert!(out_img_err.data["snapshot"]["observation_ref"].is_string());
+    }
 }

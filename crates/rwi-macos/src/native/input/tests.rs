@@ -190,7 +190,7 @@ fn unsupported_source_region_is_rejected_before_any_native_read_or_capture() {
         text_effect: None,
         pointer_dispatch: None,
         keyboard_dispatch: None,
-        pre_maximize_rect: std::sync::Mutex::new(None),
+        window_geometry: std::sync::Mutex::new(Default::default()),
     };
     reference.source_region = Some([1, 2, 3, 4]);
     assert_eq!(
