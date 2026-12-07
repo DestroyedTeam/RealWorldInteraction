@@ -1,4 +1,4 @@
-# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.3）
+# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.4）
 
 > 维护者：RWI 长期独立冷静终审官（Track C · Independent Chief Auditor）
 > 核心公理：**“研发侧的自验通过只是待证假说，而非终审事实；一次输入回执永远不等于目标已验证。”**
@@ -29,17 +29,23 @@
 - 重点审查派生 `PartialEq` / `Eq` / `Hash` / `Serialize` 是否因新增展示/富化字段破坏权威身份比对或缓存键；已区分权威字段与富化字段的结构体（如 `WindowRecord`）**禁止在生产代码保留 `#[derive(PartialEq)]`**（`#[cfg_attr(test, derive(PartialEq))]` 除外）。
 - **永久教训条款（源自 2026-12-07 `AUDIT-20261207-001`）— 下游 `wait_for` 契约同源与分页完备性门禁**：
   1. 凡修改 `discover` / `observe` 过滤参数或行字段并接入 `wait_for`，上下游大小写折叠必须统一为 Unicode `to_lowercase()`，且过滤真值源与输出行字段严格一致；
-  2. `present=false` 缺席判定必须严格要求全分页扫完（`next_cursor` 严格为 JSON `null` 或缺省，空串 `""` 及非字符串均 fail-closed）且 `enumeration_complete == true` / `native_complete == true`，**严禁使用 `!= false`**；
+  2. `present=false` 缺席判定必须严格要求全分页扫完（`next_cursor` 严格为 JSON `null` 或缺省，空串 `""`、纯空白串 `"   "` 及非字符串均 fail-closed）且 `enumeration_complete == true` / `native_complete == true`，**严禁使用 `!= false`**；
   3. 平台未提供字段（如 macOS 无 `visible`）必须显式 fail-closed 报错（`capability_unavailable`），绝不可恒假误报缺席；多页游标轮询须在页间检查截止时间并防游标死循环。
 - **永久教训条款（2026-12-07 `AUDIT-20261207-002` + Track A）— Schema 诚实度、上下文菜单与语义/几何解耦门禁**：
   1. 共享 Schema 枚举（如 `bind_window(relation="owned_popup")`）须与双端能力对齐或明确标注平台边界；macOS 上下文菜单（`AXShowMenu` → `AXMenu`）纳入跨工具回归覆盖。
   2. 控件语义身份（`object_serial`）须与纯几何位移（`Rect`）解耦，杜绝纯坐标位移误报 `object_serial:true`。
   3. 下游缓存工具（如 `computer.controls`）须透传真实 `native_complete` 严禁硬编码 `"unknown"`；遮挡摘要 `primary_class` 必须与 `top_interrupter.interruption_class` 一致（即使高危弹窗位于 `MAX_OCCLUDING_WINDOWS` 截断位之后）；默认关闭的可选能力（`browser.*` 的 `capability()` 与 `call()`）均禁止透出原始 OS `ENOENT`。
+- **永久教训条款（2026-12-07 `AUDIT-20261207-004` B2 & B4）— 多模态 `batch` 双向顺序与局部 `root_element` 透明跳过同源门禁**：
+  1. 混合 `computer.batch` 必须双向覆盖「坐标→文本」与「文本→坐标」离线回归单测；先文本变更后再坐标步须先 `observe` 校验几何与窗口身份未变并建立基线；拉取新焦点元素时严禁混用旧 `args.frame`，`hard_abort_code` 必须包含 `window_epoch_changed`。
+  2. `root_element` 局部钻取路径必须与全树观察保持一致的透明包装跳过、错误截断标记（`children_truncated=true`）与 `continue` 兄弟子树保留语义，严禁全树可发现的容器钻取必报 `stale_reference`。
 
 ### Pillar 3 — 安全、身份、租约与不可重放（Safety & Fail-Closed）
 - 主机/访客/会话/席位/桌面/PID/进程启动时间/窗口 epoch 强校验无旁路。
 - 重连、超时、取消绝不重放输入；未知模态/遮挡/敏感密码框严格 fail-closed。
-- 绝对红线核查：代码、测试、验收产物中**0 接触微信**（`WeChat.app` / `WeChat.exe` / `Weixin.exe` / `企业微信`）。
+- 绝对红线核查：代码、测试、验收产物中**0 接触微信**（`WeChat.app` / `WeChat.exe` / `Weixin.exe` / `WXWork` / `WeWork` / `企业微信`）。
+- **永久教训条款（2026-12-07 `AUDIT-20261207-004` B3）— 红线进程排除与锁屏探测严格 Fail-Closed 门禁**：
+  1. 凡涉及微信/企业微信（`wechat`/`weixin`/`wxwork`/`wework`/`微信`/`企业微信`）的进程排除判断，当进程名/可执行路径/Bundle ID 不可读（`None`）时必须 **fail-closed 跳过唤醒/探测**，且必须先校验进程真实可执行路径/Bundle ID 再允许任何基于窗口标题的启发式分类。
+  2. macOS `CGSessionCopyCurrentDictionary()` 安全布尔字段（如 `CGSSessionScreenIsLocked`）须同时兼容 `CFBoolean` 与非零 `CFNumber`，严禁因类型不匹配静默回退 `"unlocked"`。
 
 ### Pillar 4 — 双端对等性与诚实退化（macOS ↔ Windows Parity）
 - 共享协议字段、别名、长度上限、错误码在 macOS 与 Windows 保持语义一致。
@@ -51,7 +57,7 @@
 - 分页响应严格受控（如 `discover` `<= 12,288 B`）、图标内联严格受控（`<= 4096 chars`）。
 - 热路径无无界遍历、无不必要图像光栅化、无缓存无限增长（必须有界 LRU/上限）。
 - 与上一基线相比，核心工具（`discover`/`attach_window`/`bind_window`/`snapshot`）无明显延迟退化。
-- **永久教训条款（2026-12-07 Track A `007` + `AUDIT-20261207-003`）**：`computer.targets` 16 KiB 预算判定必须计入 `presentation` 包装体积并覆盖 macOS + Windows 双端同时在线场景，且压缩过程绝不抹除 `last_error` / `last_error_detail` / `reason` 等故障字段、`active_targets[*].device_id` 须从权威设备列表匹配支持含 `:` 的合法 ID；`Call::Describe` 须对 permit、建连与收发全链路设短超时（`<= 1.5s`）防陈旧 keepalive 连接回退 90s 卡死。
+- **永久教训条款（2026-12-07 Track A `007` + `AUDIT-20261207-003` + `AUDIT-20261207-004` B1）**：`computer.targets` 16 KiB 预算判定必须计入 `presentation`（含动态写回的 `omitted_sections`）包装体积并覆盖 macOS + Windows 双端在线及无 `targets[]` 的锁屏/不可用原生设备；压缩过程绝不抹除 `last_error` / `last_error_detail` / `reason` 等故障字段，仅在 `service_process_status` 与 `runtime_status` 相等或确认健康无故障时才可折叠；`active_targets[*].device_id` 须从权威设备列表匹配支持含 `:` 的合法 ID；`Call::Describe` 须对 permit、建连、收发与单次断连重连共享单一总截止时间（`<= 1.5s`）并附离线快败单测。
 
 ### Pillar 6 — 生产二进制与部署一致性（Production Artifact Attestation）
 - 核对本机已部署 `~/Library/Application Support/RealWorldInteraction/client-v1/bin/rwi-mcp` 与 `RWI Agent.app/Contents/MacOS/rwi-agent` 是否与 `origin/main` 声明部署版本一致、无陈旧落后。
@@ -70,6 +76,7 @@
 - 所有涉及截图的交付须通过 `PIL.Image.verify()` + `load()`（`BAD=0`），且实际图像内容与文字结论逐一对应。
 - 复核 [implementation-status.md](../product/implementation-status.md) 近期段落的全部相对文件链接是否真实存在（零死链），以及描述是否存在夸大、过期 SHA-256 或未闭环声明。
 - **永久教训条款（2026-12-07）— 子会话环境变量隔离单测门禁**：任何依赖进程环境变量切换特性的离线单测必须在测试内显式隔离宿主环境，确保在 `T3CODE_THREAD_ID="thread:delegated-task:test"` 下 `cargo test --workspace --locked --offline` 100% 确定性通过。
+- **永久教训条款（2026-12-07 `AUDIT-20261207-003` 补齐）— 行为修复强制匹配离线回归单测门禁（Zero-Test-Fix Ban）**：任何安全边界加固、契约缺陷修复、超时/预算收口或跨工具回归修复，必须同步提交可离线确定性复现原缺陷与验证修复结果的专门单元测试；禁止仅有生产代码改动而无对应回归单测（Zero-Test-Fix）的合入。
 
 ---
 
@@ -85,7 +92,8 @@
 
 ## 4. 审查体系演进日志（Rubric Changelog）
 
-- **v1.3（2026-12-07）**：吸收 `AUDIT-20261207-003` 全部 3 条永久门禁条款（`computer.targets` 计入 `presentation` 体积的跨端双机 16 KiB 压缩 + 故障字段保护 + 含冒号 `device_id` + `Call::Describe` 全链路 1.5s 快败；遮挡 `primary_interrupter` 免受 Top-5 截断 + `browser.session::call()` 统一脱敏 + `wait_for` 严苛 JSON `null` 终页；Windows 全量 `extern "system"` `catch_unwind` + 未解析 `ApplicationFrameHost` 诚实降完备性）。
+- **v1.4（2026-12-07）**：吸收 `AUDIT-20261207-004` 全部 3 条自进化提案并补齐 v1.3 正文遗漏：① Pillar 8 正式写入「行为修复强制匹配离线回归单测门禁（Zero-Test-Fix Ban）」；② Pillar 3 新增红线进程（微信/企业微信）路径优先 fail-closed 与 macOS `CGSSessionScreenIsLocked` `CFBoolean`/`CFNumber` 双兼容门禁；③ Pillar 2 新增多模态 `batch` 双向顺序/焦点帧配对/`window_epoch_changed` 硬中止/纯空白游标拒止与 `root_element` 透明跳过同源门禁；④ Pillar 5 收紧 `service_process_status` 故障保护、`omitted_sections` 预算闭环、无 `targets[]` 原生设备压缩与 `Call::Describe` 单一共享 `<= 1.5s` 总截止时间。
+- **v1.3（2026-12-07）**：吸收 `AUDIT-20261207-003` 永久门禁条款（`computer.targets` 计入 `presentation` 体积的跨端双机 16 KiB 压缩 + 故障字段保护 + 含冒号 `device_id` + `Call::Describe` 1.5s 快败；遮挡 `primary_interrupter` 免受 Top-5 截断 + `browser.session::call()` 统一脱敏 + `wait_for` 严苛 JSON `null` 终页；Windows 全量 `extern "system"` `catch_unwind` + 未解析 `ApplicationFrameHost` 诚实降完备性；Zero-Test-Fix Ban 正文条款于 v1.4 补齐）。
 - **v1.2（2026-12-07）**：吸收 `AUDIT-20261207-002` + Track A 实战遥测全部 4 条永久门禁条款（Schema 诚实度与 `AXMenu`、语义 `object_serial` 与 `Rect` 解耦、`computer.targets` `<= 16 KiB` 与句柄前置 + 1.5s 离线快败、`controls.native_complete`/遮挡自洽/去原始 `ENOENT`、多页轮询截止时间与 Win32 FFI `catch_unwind`）。
 - **v1.1（2026-12-07）**：吸收首份独立终审 `AUDIT-20261207-001` 全部 3 条自进化提案：新增 Pillar 2 `wait_for` Unicode/全分页/严苛 `== true`/缺失字段 fail-closed 与生产禁派生 `PartialEq` 门禁；新增 Pillar 4/6 混部协议与 Windows UWP/长路径归属门禁；新增 Pillar 7/8 子会话环境变量隔离单测与状态文档死链核验门禁。
 - **v1.0（2026-12-07）**：建立 8 维独立终审体系；纳入 `2026-12-06 9c1acd1` 逃逸事故教训，强制要求所有窗口发现/元数据结构改动必须跑通 `discover → attach_window → detach_window → bind_window → observe` 全链回归。
