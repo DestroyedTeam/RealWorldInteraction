@@ -426,6 +426,7 @@ fn classified(class: TextClass) -> AxElement {
             selected: None,
             value: None,
             value_truncated: false,
+            children_truncated: false,
         },
         text_class: class,
         value: Some("secret".into()),

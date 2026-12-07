@@ -255,6 +255,14 @@ pub trait Backend: Send {
             "Native ROI capture is not implemented by this adapter; a derived image tile is a separate operation.",
         ))
     }
+    /// Observe a bounded accessibility subtree rooted at a previously observed
+    /// element belonging to the exact same bound window/PID/epoch.
+    fn observe_root_element(&mut self, _root_element: &str) -> Result<Scene> {
+        Err(fault(
+            "capability_unavailable",
+            "Scoped root_element subtree observation is not implemented by this adapter.",
+        ))
+    }
     fn discover(&mut self) -> Result<serde_json::Value> {
         Err(fault(
             "capability_unavailable",

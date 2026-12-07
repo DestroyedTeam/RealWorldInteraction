@@ -13,10 +13,22 @@ pub(crate) struct ContextFacts {
     pub console_seat: Option<i64>,
     pub on_console: Option<bool>,
     pub login_done: Option<bool>,
+    pub screen_locked: Option<bool>,
     pub host: String,
     pub boot: String,
 }
 impl ContextFacts {
+    pub(crate) fn lock_state_label(&self) -> &'static str {
+        match self.screen_locked {
+            Some(true) => "locked",
+            Some(false) => "unlocked",
+            // On macOS (Quartz CGSessionCopyCurrentDictionary), CGSSessionScreenIsLocked is
+            // present as true while locked and omitted when the active on-console session is
+            // unlocked; if the session is not on-console/logged-in, stay honestly "unknown".
+            None if self.on_console == Some(true) && self.login_done == Some(true) => "unlocked",
+            None => "unknown",
+        }
+    }
     pub(crate) fn identity(&self, expected_uid: u32) -> Result<Identity> {
         if self.uid != expected_uid || self.euid != expected_uid {
             return Err(fault(
@@ -40,6 +52,12 @@ impl ContextFacts {
             return Err(fault(
                 "session_not_interactive",
                 "No authenticated on-console graphical session; service metadata remains available.",
+            ));
+        }
+        if self.screen_locked == Some(true) {
+            return Err(fault(
+                "desktop_locked",
+                "macOS screen is locked (CGSSessionScreenIsLocked=true); unattended unlock is unsupported.",
             ));
         }
         if self.console_uid != i64::from(expected_uid) {
@@ -125,6 +143,9 @@ pub(crate) fn current_facts() -> Result<ContextFacts> {
             .filter(|value| (0..=i64::from(u32::MAX)).contains(value)),
         on_console: unsafe { ffi::boolean(ffi::field(dictionary.0, "kCGSSessionOnConsoleKey")) },
         login_done: unsafe { ffi::boolean(ffi::field(dictionary.0, "kCGSessionLoginDoneKey")) },
+        screen_locked: unsafe {
+            ffi::boolean(ffi::field(dictionary.0, "CGSSessionScreenIsLocked"))
+        },
         host: format!("macos-{}", digest(&host)),
         // Some Apple Silicon systems recompute the sub-second part of
         // `kern.boottime` after time-sync/sleep adjustments, so an identity that
@@ -141,6 +162,26 @@ pub(crate) fn console_identity() -> Result<Identity> {
 }
 pub(crate) fn identity_for_uid(uid: u32) -> Result<Identity> {
     current_facts()?.identity(uid)
+}
+pub(crate) fn current_lock_state() -> &'static str {
+    current_facts()
+        .map(|facts| facts.lock_state_label())
+        .unwrap_or("unknown")
+}
+pub(crate) fn is_secure_event_input_enabled() -> bool {
+    unsafe { ffi::IsSecureEventInputEnabled() != 0 }
+}
+pub(crate) fn require_keyboard_event_input_unlocked() -> Result<()> {
+    check_secure_event_input(is_secure_event_input_enabled())
+}
+pub(crate) fn check_secure_event_input(enabled: bool) -> Result<()> {
+    if enabled {
+        return Err(fault(
+            "secure_event_input_active",
+            "macOS Secure Event Input is currently enabled (e.g. password field or Terminal Secure Keyboard Entry); synthetic keyboard events would be silently dropped.",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn macos_product_version() -> Option<String> {
@@ -225,6 +266,7 @@ fn context_probe() -> Value {
                 ("console_set", "kCGSSessionConsoleSetKey"),
                 ("on_console", "kCGSSessionOnConsoleKey"),
                 ("login_done", "kCGSessionLoginDoneKey"),
+                ("screen_locked", "CGSSessionScreenIsLocked"),
             ] {
                 let value = unsafe { ffi::field(dictionary.0, key) };
                 let number = unsafe { ffi::number(value) };
@@ -242,6 +284,11 @@ fn context_probe() -> Value {
 /// No window enumeration, AX content, image capture, input or service startup.
 pub fn process_status(expected_uid: u32) -> Value {
     let facts = current_facts();
+    let lock_state = facts
+        .as_ref()
+        .map(ContextFacts::lock_state_label)
+        .unwrap_or("unknown");
+    let secure_event_input_enabled = is_secure_event_input_enabled();
     let mut status = json!({
         "platform":"macos","pid":std::process::id(),
         "uid":unsafe { libc::getuid() },"euid":unsafe { libc::geteuid() },
@@ -249,7 +296,7 @@ pub fn process_status(expected_uid: u32) -> Value {
         "context_probe":context_probe(),
         "evidence":"native_api_observed","hardware_attestation":false,
         "seat_kind":"logical_on_console_domain","native_console_set_id":null,"native_hardware_seat_observed":false,
-        "lock_state":"unknown","guest_identity":"unknown",
+        "lock_state":lock_state,"secure_event_input_enabled":secure_event_input_enabled,"guest_identity":"unknown",
         "screen_captured":false,"input_sent":false,"window_list_read":false
     });
     match facts {
@@ -291,6 +338,7 @@ mod tests {
             console_seat: Some(1),
             on_console: Some(true),
             login_done: Some(true),
+            screen_locked: Some(false),
             host: "mac-test-host".into(),
             boot: "100:1".into(),
         }
@@ -356,5 +404,39 @@ mod tests {
         let legacy = permission_model_for_version(Some("26.1"));
         assert_eq!(legacy["schema"], "macos_legacy_global_tcc");
         assert_eq!(legacy["supports_per_app_targeted_scope"], false);
+    }
+    #[test]
+    fn screen_lock_state_parses_three_states_and_fails_closed_when_locked() {
+        let mut unlocked = facts();
+        unlocked.screen_locked = Some(false);
+        assert_eq!(unlocked.lock_state_label(), "unlocked");
+        assert!(unlocked.identity(501).is_ok());
+
+        let mut absent_on_console = facts();
+        absent_on_console.screen_locked = None;
+        assert_eq!(absent_on_console.lock_state_label(), "unlocked");
+        assert!(absent_on_console.identity(501).is_ok());
+
+        let mut off_console = facts();
+        off_console.on_console = Some(false);
+        off_console.screen_locked = None;
+        assert_eq!(off_console.lock_state_label(), "unknown");
+        assert_eq!(
+            off_console.identity(501).unwrap_err().code,
+            "session_not_interactive"
+        );
+
+        let mut locked = facts();
+        locked.screen_locked = Some(true);
+        assert_eq!(locked.lock_state_label(), "locked");
+        assert_eq!(locked.identity(501).unwrap_err().code, "desktop_locked");
+    }
+    #[test]
+    fn secure_event_input_guard_fails_closed_when_enabled() {
+        assert!(check_secure_event_input(false).is_ok());
+        assert_eq!(
+            check_secure_event_input(true).unwrap_err().code,
+            "secure_event_input_active"
+        );
     }
 }

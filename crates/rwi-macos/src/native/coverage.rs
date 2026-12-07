@@ -10,6 +10,7 @@ pub(super) struct Coverage {
     pub descriptions_failed: usize,
     pub node_budget_reached: bool,
     pub time_budget_reached: bool,
+    pub skipped_transparent_wrappers: usize,
 }
 
 impl Coverage {
@@ -32,6 +33,7 @@ impl Coverage {
             "scope":"selected_window_AXChildren_at_read_time",
             "complete":reasons.is_empty(), "reasons":reasons,
             "visited_nodes":self.visited, "described_nodes":self.described,
+            "skipped_transparent_wrappers":self.skipped_transparent_wrappers,
             "maximum_depth_seen":self.maximum_depth_seen,
             "unexpanded_depth_nodes":self.unexpanded_depth_nodes,
             "dropped_queue_nodes":self.dropped_queue_nodes, "pending_nodes":remaining,

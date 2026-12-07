@@ -1,0 +1,410 @@
+//! Progressive cross-platform (macOS + Windows) compaction applied ONLY when
+//! `computer.targets` (including `presentation`) exceeds the 16 KiB budget.
+//! Never touches unknown/future adapters, and preserves every ID, permission
+//! boolean, fault/error field (`last_error`, `last_error_detail`, `reason`),
+//! capability status, and full raw payload in `computer.result`.
+use serde_json::{Map, Value, json};
+
+fn json_bytes(v: &Value) -> usize {
+    serde_json::to_vec(v).map_or(usize::MAX, |b| b.len())
+}
+
+fn windows_device_ids(data: &Value) -> Vec<String> {
+    data.get("devices")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let id = d.get("device_id").and_then(Value::as_str)?;
+            let plat = d
+                .get("state")
+                .and_then(|s| s.get("platform"))
+                .and_then(Value::as_str)?;
+            (plat == "windows").then(|| id.to_owned())
+        })
+        .collect()
+}
+
+fn target_is_known_native(target: &Value, win_devices: &[String]) -> bool {
+    let Some(caps) = target.get("capabilities") else {
+        return false;
+    };
+    match caps.get("adapter").and_then(Value::as_str) {
+        Some("rust-macos-native" | "rust-windows-native") => true,
+        // Never touch unknown or future adapters.
+        Some(_) => false,
+        None => {
+            caps.get("platform").and_then(Value::as_str) == Some("windows")
+                || target
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .is_some_and(|handle| {
+                        win_devices.iter().any(|dev| {
+                            handle.starts_with(dev.as_str()) && handle[dev.len()..].starts_with(':')
+                        })
+                    })
+        }
+    }
+}
+
+fn known_native_device_ids(data: &Value, win_devices: &[String]) -> Vec<String> {
+    let all_devs: Vec<String> = data
+        .get("devices")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            d.get("device_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+    let mut matched = Vec::new();
+    for target in data
+        .get("targets")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if !target_is_known_native(target, win_devices) {
+            continue;
+        }
+        let Some(handle) = target.get("target").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(dev) = all_devs
+            .iter()
+            .filter(|d| handle.starts_with(d.as_str()) && handle[d.len()..].starts_with(':'))
+            .max_by_key(|d| d.len())
+            && !matched.contains(dev)
+        {
+            matched.push(dev.clone());
+        }
+    }
+    matched
+}
+
+fn compact_section_object(entry: &Value, pointer: String) -> Value {
+    let mut compact = Map::new();
+    for keep in [
+        "implemented",
+        "available",
+        "authorized",
+        "enabled",
+        "visible",
+        "last_error",
+        "last_error_detail",
+        "reason",
+        "error",
+    ] {
+        if let Some(v) = entry.get(keep)
+            && !v.is_null()
+        {
+            compact.insert(keep.into(), v.clone());
+        }
+    }
+    compact.insert("details_pointer".into(), Value::String(pointer));
+    Value::Object(compact)
+}
+
+fn collapse_idle_pointer_feedback(pf: &mut Map<String, Value>, pointer: String) -> bool {
+    if pf.get("visible").and_then(Value::as_bool) == Some(false)
+        && pf.get("last_error").is_none_or(Value::is_null)
+        && pf.get("last_error_detail").is_none_or(Value::is_null)
+    {
+        let mut next = Map::new();
+        for keep in ["implemented", "installed", "created", "visible"] {
+            if let Some(v) = pf.get(keep) {
+                next.insert(keep.into(), v.clone());
+            }
+        }
+        next.insert("details_pointer".into(), Value::String(pointer));
+        *pf = next;
+        return true;
+    }
+    false
+}
+
+pub(super) fn compact_over_budget(
+    data: &mut Value,
+    omitted: &mut Vec<&'static str>,
+    budget: usize,
+) {
+    let win_devices = windows_device_ids(data);
+    let known_native_devs = known_native_device_ids(data, &win_devices);
+    let mut compacted = false;
+    if let Some(devices) = data.get_mut("devices").and_then(Value::as_array_mut) {
+        for (didx, device) in devices.iter_mut().enumerate() {
+            let Some(dev_obj) = device.as_object_mut() else {
+                continue;
+            };
+            let is_known_dev = dev_obj
+                .get("device_id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| known_native_devs.iter().any(|d| d == id));
+            if !is_known_dev {
+                continue;
+            }
+            if dev_obj
+                .get("adapter_transport")
+                .is_some_and(Value::is_object)
+            {
+                dev_obj.remove("adapter_transport");
+                compacted = true;
+            }
+            let Some(state) = dev_obj.get_mut("state").and_then(Value::as_object_mut) else {
+                continue;
+            };
+            if state.get("recent_operations").is_some_and(Value::is_array) {
+                state.remove("recent_operations");
+                compacted = true;
+            }
+            if state
+                .get("service_process_status")
+                .is_some_and(Value::is_object)
+                && state.get("runtime_status").is_some_and(Value::is_object)
+            {
+                state.insert(
+                    "service_process_status".into(),
+                    json!({"details_pointer": format!("/devices/{didx}/state/service_process_status")}),
+                );
+                compacted = true;
+            }
+            let context = state.get("native_context").cloned();
+            if let Some(rt) = state
+                .get_mut("runtime_status")
+                .and_then(Value::as_object_mut)
+            {
+                if context.is_some() && rt.get("native_context") == context.as_ref() {
+                    rt.remove("native_context");
+                    compacted = true;
+                }
+                if rt.get("console").is_some()
+                    && rt.get("security_session_id").is_some()
+                    && rt.remove("context_probe").is_some()
+                {
+                    compacted = true;
+                }
+                if let Some(pm) = rt
+                    .get_mut("permissions")
+                    .and_then(|p| p.get_mut("permission_model"))
+                    .and_then(Value::as_object_mut)
+                    && pm.get("note").is_some_and(Value::is_string)
+                {
+                    pm.remove("note");
+                    compacted = true;
+                }
+            }
+            if let Some(facts) = state
+                .get_mut("live_desktop_facts")
+                .and_then(Value::as_object_mut)
+            {
+                if context.is_some() && facts.get("identity") == context.as_ref() {
+                    facts.remove("identity");
+                    compacted = true;
+                }
+                if facts.get("scope").is_some_and(Value::is_string) {
+                    facts.remove("scope");
+                    compacted = true;
+                }
+                if let Some(pf) = facts
+                    .get_mut("values")
+                    .and_then(|v| v.get_mut("pointer_feedback"))
+                    .and_then(Value::as_object_mut)
+                {
+                    compacted |= collapse_idle_pointer_feedback(
+                        pf,
+                        format!("/devices/{didx}/state/live_desktop_facts/values/pointer_feedback"),
+                    );
+                }
+            }
+        }
+    }
+    if let Some(targets) = data.get_mut("targets").and_then(Value::as_array_mut) {
+        for (idx, target) in targets.iter_mut().enumerate() {
+            if !target_is_known_native(target, &win_devices) {
+                continue;
+            }
+            let Some(caps) = target
+                .get_mut("capabilities")
+                .and_then(Value::as_object_mut)
+            else {
+                continue;
+            };
+            if let Some(pm) = caps.get_mut("pointer_move").and_then(Value::as_object_mut) {
+                for branch in [
+                    "background_appkit_experimental",
+                    "background_appkit_tracking_experimental",
+                    "background_cooperative_tracking_experimental",
+                    "background_skylight_experimental",
+                    "visible_desktop_system",
+                    "foreground_system",
+                ] {
+                    if let Some(entry) = pm.get_mut(branch)
+                        && entry.is_object()
+                    {
+                        *entry = compact_section_object(
+                            entry,
+                            format!("/targets/{idx}/capabilities/pointer_move/{branch}"),
+                        );
+                        compacted = true;
+                    }
+                }
+            }
+            for section in [
+                "keyboard_preparation",
+                "select_window_local",
+                "focus_element",
+                "local_pixel_grounding",
+                "set_text",
+                "pointer_feedback",
+                "capture_visual",
+                "live",
+                "pointer_drag",
+                "paired_pointer_drag",
+                "background_input",
+                "background_first_policy",
+                "foreground_keyboard",
+                "input_contract",
+                "input_dispatch",
+                "revalidation_timings",
+                "window_discovery",
+                "window_attachment",
+                "semantic_dialog_discovery",
+                "semantic_object_identity",
+                "visual_only_snapshot",
+            ] {
+                if let Some(entry) = caps.get_mut(section)
+                    && entry.is_object()
+                {
+                    *entry = compact_section_object(
+                        entry,
+                        format!("/targets/{idx}/capabilities/{section}"),
+                    );
+                    compacted = true;
+                }
+            }
+        }
+    }
+    if compacted {
+        omitted.push("/targets/*/capabilities & /devices/*/state secondary sub-details (raw in computer.result)");
+    }
+    if json_bytes(data) > budget {
+        let mut compacted_caps = false;
+        if let Some(devices) = data.get_mut("devices").and_then(Value::as_array_mut) {
+            for (didx, device) in devices.iter_mut().enumerate() {
+                let is_known_dev = device
+                    .get("device_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| known_native_devs.iter().any(|d| d == id));
+                if !is_known_dev {
+                    continue;
+                }
+                let Some(state) = device.get_mut("state").and_then(Value::as_object_mut) else {
+                    continue;
+                };
+                if state.get("executor_features").is_some_and(Value::is_object) {
+                    state.insert(
+                        "executor_features".into(),
+                        json!({"details_pointer": format!("/devices/{didx}/state/executor_features")}),
+                    );
+                    compacted_caps = true;
+                }
+                if let Some(arr) = state.get("capabilities").and_then(Value::as_array) {
+                    let mut ready_ids = Vec::new();
+                    let mut window_req_ids = Vec::new();
+                    let mut non_ready = Vec::new();
+                    for item in arr {
+                        let impl_ok =
+                            item.get("implemented").and_then(Value::as_bool) == Some(true);
+                        let auth_ok = item.get("authorized").and_then(Value::as_bool) == Some(true);
+                        let avail = item.get("available").and_then(Value::as_bool);
+                        let reason = item.get("reason").and_then(Value::as_str);
+                        if impl_ok
+                            && auth_ok
+                            && avail == Some(true)
+                            && reason.is_none()
+                            && let Some(id) = item.get("id").and_then(Value::as_str)
+                        {
+                            ready_ids.push(Value::String(id.to_owned()));
+                        } else if impl_ok
+                            && auth_ok
+                            && avail == Some(false)
+                            && reason == Some("selected_window_required")
+                            && let Some(id) = item.get("id").and_then(Value::as_str)
+                        {
+                            window_req_ids.push(Value::String(id.to_owned()));
+                        } else {
+                            non_ready.push(item.clone());
+                        }
+                    }
+                    if !ready_ids.is_empty() || !window_req_ids.is_empty() {
+                        state.insert(
+                            "capabilities".into(),
+                            json!({
+                                "available_tools": ready_ids,
+                                "selected_window_required_tools": window_req_ids,
+                                "restricted_or_unavailable": non_ready,
+                                "details_pointer": format!("/devices/{didx}/state/capabilities"),
+                            }),
+                        );
+                        compacted_caps = true;
+                    }
+                }
+            }
+        }
+        if compacted_caps {
+            omitted.push(
+                "/devices/*/state/{capabilities,executor_features} uniform rows summarized (raw in computer.result)",
+            );
+        }
+    }
+    if json_bytes(data) > budget {
+        let mut trimmed_extra = false;
+        if let Some(targets) = data.get_mut("targets").and_then(Value::as_array_mut) {
+            for (idx, target) in targets.iter_mut().enumerate() {
+                if !target_is_known_native(target, &win_devices) {
+                    continue;
+                }
+                let Some(caps) = target
+                    .get_mut("capabilities")
+                    .and_then(Value::as_object_mut)
+                else {
+                    continue;
+                };
+                let before = caps.len();
+                caps.retain(|k, v| {
+                    matches!(
+                        k.as_str(),
+                        "adapter"
+                            | "platform"
+                            | "permissions"
+                            | "control_channels"
+                            | "current_foreground"
+                            | "lock_state"
+                            | "secure_event_input_enabled"
+                            | "input_opt_in"
+                            | "window_selected"
+                            | "unsupported"
+                            | "foreground_diagnostics"
+                    ) || k.contains("error")
+                        || k.contains("fault")
+                        || k.contains("reason")
+                        || v.get("last_error").is_some_and(|e| !e.is_null())
+                        || v.get("last_error_detail").is_some_and(|e| !e.is_null())
+                });
+                if caps.len() != before {
+                    caps.insert(
+                        "details_pointer".into(),
+                        Value::String(format!("/targets/{idx}/capabilities")),
+                    );
+                    trimmed_extra = true;
+                }
+            }
+        }
+        if trimmed_extra {
+            omitted
+                .push("/targets/*/capabilities secondary policy detail (raw in computer.result)");
+        }
+    }
+}

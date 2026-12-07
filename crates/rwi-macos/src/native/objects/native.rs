@@ -179,3 +179,69 @@ pub(in crate::native) fn exact(
     }
     Ok(element)
 }
+
+/// Revalidate a previously observed container `root_element` for read-only
+/// scoped subtree drill-down on the exact same bound window/PID/epoch.
+/// Fails closed with `stale_reference` on any expiry, hidden state, or window/epoch mismatch.
+pub(in crate::native) fn exact_container(
+    root: &Cf,
+    pid: u32,
+    id: &str,
+    objects: &Mutex<Objects<Ax>>,
+) -> Result<Cf> {
+    operation::checkpoint("macos_scoped_root_lookup")?;
+    let stale = |detail: &str| {
+        fault(
+            "stale_reference",
+            &format!(
+                "root_element is expired, hidden, or does not belong to this bound window/epoch: {detail}"
+            ),
+        )
+    };
+    let element = {
+        let registry = objects.lock().map_err(|_| stale("registry unavailable"))?;
+        let original = registry
+            .get(&Ax::copy(root).map_err(|e| stale(&e.next_step))?, id)
+            .map_err(|e| stale(&e.next_step))?;
+        original.0.retained()
+    };
+    if unsafe { ffi::AXUIElementSetMessagingTimeout(element.0, 0.05) } != 0 {
+        return Err(stale("probe timeout configuration failed"));
+    }
+    let owner = element.pid().map_err(|e| stale(&e.next_step))?;
+    let epoch =
+        delegation::validate_hosted_descendant(pid, owner).map_err(|e| stale(&e.next_step))?;
+    if element.attr("AXHidden").ok().and_then(|v| v.boolean()) == Some(true) {
+        return Err(stale("element is hidden"));
+    }
+    let start = Instant::now();
+    let checkpoint = || {
+        operation::checkpoint("macos_scoped_root_ancestry")?;
+        if start.elapsed() >= Duration::from_millis(500) {
+            return Err(stale("ancestry budget exceeded"));
+        }
+        Ok(())
+    };
+    let same_window = element
+        .attr("AXWindow")
+        .ok()
+        .is_some_and(|w| unsafe { ffi::CFEqual(w.0, root.0) != 0 });
+    if !same_window {
+        require_ancestor(
+            Ax::copy(&element).map_err(|e| stale(&e.next_step))?,
+            &Ax::copy(root).map_err(|e| stale(&e.next_step))?,
+            |node| {
+                let parent = node.0.attr("AXParent")?;
+                delegation::validate_hosted_descendant(pid, parent.pid()?)?;
+                Ax::copy(&parent)
+            },
+            checkpoint,
+        )
+        .map_err(|e| stale(&e.next_step))?;
+    }
+    checkpoint()?;
+    if crate::native::process_epoch(owner).map_err(|e| stale(&e.next_step))? != epoch {
+        return Err(stale("provider process epoch changed"));
+    }
+    Ok(element)
+}

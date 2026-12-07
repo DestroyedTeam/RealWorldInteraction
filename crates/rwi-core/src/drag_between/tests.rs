@@ -112,6 +112,7 @@ fn scene(id: u32, point: [f64; 2]) -> Scene {
             description: None,
             value: None,
             value_truncated: false,
+            children_truncated: false,
             point,
             visible: Some(true),
             occluded: Some(false),

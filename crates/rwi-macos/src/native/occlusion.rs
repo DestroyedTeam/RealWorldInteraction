@@ -80,6 +80,7 @@ pub(crate) struct OcclusionSummary {
     pub total_occluding_windows: usize,
     pub system_modal_present: bool,
     pub primary_interruption: Option<InterruptionClass>,
+    pub primary_interrupter: Option<OccludingWindow>,
     pub owned_popups: Vec<OwnedPopup>,
 }
 
@@ -104,9 +105,13 @@ impl OcclusionSummary {
             );
             if let Some(primary) = self.primary_interruption {
                 let top = self
-                    .occluding_windows
-                    .iter()
-                    .find(|w| w.interruption_class == primary)
+                    .primary_interrupter
+                    .as_ref()
+                    .or_else(|| {
+                        self.occluding_windows
+                            .iter()
+                            .find(|w| w.interruption_class == primary)
+                    })
                     .or_else(|| self.occluding_windows.first());
                 object.insert(
                     "interruption".into(),
@@ -362,6 +367,7 @@ pub(crate) fn analyze_occlusion(
     let mut total_occluding_windows = 0usize;
     let mut system_modal_present = false;
     let mut primary_interruption: Option<InterruptionClass> = None;
+    let mut primary_interrupter: Option<OccludingWindow> = None;
     for row in &rows[..target_index] {
         if is_ignored_chrome(row, self_pid) {
             continue;
@@ -407,25 +413,34 @@ pub(crate) fn analyze_occlusion(
             InterruptionClass::OrdinaryAppInterruption
         );
         system_modal_present |= system_modal_likely;
+        let overlap_ratio = (ratio * 10_000.0).round() / 10_000.0;
+        let occluding = OccludingWindow {
+            window: format!("cgwindow:{}", row.id),
+            pid: row.pid,
+            owner_name: row.owner_name.clone(),
+            title: row.title.clone(),
+            layer: row.layer,
+            same_pid: row.pid == target_pid,
+            bounds: [row.rect.x, row.rect.y, row.rect.w, row.rect.h],
+            overlap_bounds: [overlap.x, overlap.y, overlap.w, overlap.h],
+            overlap_ratio,
+            system_modal_likely,
+            interruption_class,
+            requires_human_action: interruption_class.requires_human_action(),
+        };
         if primary_interruption.is_none_or(|cur| interruption_class.rank() > cur.rank()) {
             primary_interruption = Some(interruption_class);
+            primary_interrupter = Some(occluding.clone());
         }
         if occluding_windows.len() < MAX_OCCLUDING_WINDOWS {
-            let overlap_ratio = (ratio * 10_000.0).round() / 10_000.0;
-            occluding_windows.push(OccludingWindow {
-                window: format!("cgwindow:{}", row.id),
-                pid: row.pid,
-                owner_name: row.owner_name.clone(),
-                title: row.title.clone(),
-                layer: row.layer,
-                same_pid: row.pid == target_pid,
-                bounds: [row.rect.x, row.rect.y, row.rect.w, row.rect.h],
-                overlap_bounds: [overlap.x, overlap.y, overlap.w, overlap.h],
-                overlap_ratio,
-                system_modal_likely,
-                interruption_class,
-                requires_human_action: interruption_class.requires_human_action(),
-            });
+            occluding_windows.push(occluding);
+        } else if let Some((min_idx, min_entry)) = occluding_windows
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, w)| w.interruption_class.rank())
+            && occluding.interruption_class.rank() > min_entry.interruption_class.rank()
+        {
+            occluding_windows[min_idx] = occluding;
         }
     }
     Some(OcclusionSummary {
@@ -434,6 +449,7 @@ pub(crate) fn analyze_occlusion(
         total_occluding_windows,
         system_modal_present,
         primary_interruption,
+        primary_interrupter,
         owned_popups,
     })
 }

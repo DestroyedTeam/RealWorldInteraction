@@ -247,7 +247,12 @@ impl Client {
         } else {
             &self.shared.work
         };
-        let _permit = tokio::time::timeout(CONNECT_TIMEOUT, lane.permits.acquire())
+        let permit_timeout = if matches!(request.call, Call::Describe) {
+            DESCRIBE_CONNECT_TIMEOUT
+        } else {
+            CONNECT_TIMEOUT
+        };
+        let _permit = tokio::time::timeout(permit_timeout, lane.permits.acquire())
             .await
             .map_err(|_| invalid("device_pool_busy_not_sent"))?
             .map_err(|_| invalid("device_pool_closed_not_sent"))?;
@@ -344,7 +349,12 @@ impl Client {
         if !self.shared.send_permitted(&connection.generation) {
             return Err(Failure::other(invalid("device_pool_retired_not_sent")));
         }
-        tokio::time::timeout(CALL_TIMEOUT, async {
+        let call_timeout = if matches!(request.call, Call::Describe) {
+            DESCRIBE_CONNECT_TIMEOUT
+        } else {
+            CALL_TIMEOUT
+        };
+        tokio::time::timeout(call_timeout, async {
             self.shared.write_started.fetch_add(1, Ordering::Relaxed);
             connection.stream.write_all(bytes).await.map_err(Failure::transport)?;
             connection.stream.flush().await.map_err(Failure::transport)?;

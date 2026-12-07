@@ -43,6 +43,31 @@ pub(in crate::gateway::convenience) enum BatchAction {
     Hover { x: f64, y: f64 },
     /// Vertical scroll at delivered-view coordinates (nonzero native units, +/-2000).
     Scroll { x: f64, y: f64, delta_y: i32 },
+    /// Type text into an exact or currently focused editable element.
+    TypeText {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        element: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<String>,
+    },
+    /// Press one key or shortcut on an exact or currently focused element.
+    PressKey {
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        element: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preparation: Option<rwi_core::KeyPreparation>,
+    },
+    /// Replace the entire value of one exact editable element.
+    SetText {
+        element: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<String>,
+    },
     /// Bounded cancellation-aware pause between steps (1..=2000 ms).
     Wait { ms: u64 },
 }
@@ -57,6 +82,9 @@ pub(in crate::gateway::convenience) struct BatchArgs {
     /// Delivered view_id from computer.snapshot (required whenever any step uses view coordinates).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::gateway::convenience) view_id: Option<String>,
+    /// Shared semantic frame for text/key steps; coordinate steps still use view_id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::gateway::convenience) frame: Option<String>,
     /// Ordered bounded sequence of 1..=24 actions on this exact window.
     pub(in crate::gateway::convenience) actions: Vec<BatchAction>,
     /// Abort remaining steps after the first step failure (default true).
@@ -81,10 +109,19 @@ impl BatchAction {
             Self::Drag { .. } => "drag",
             Self::Hover { .. } => "hover",
             Self::Scroll { .. } => "scroll",
+            Self::TypeText { .. } => "type_text",
+            Self::PressKey { .. } => "press_key",
+            Self::SetText { .. } => "set_text",
             Self::Wait { .. } => "wait",
         }
     }
     pub(super) fn needs_view(&self) -> bool {
+        matches!(
+            self,
+            Self::Click { .. } | Self::Drag { .. } | Self::Hover { .. } | Self::Scroll { .. }
+        )
+    }
+    pub(super) fn needs_lease(&self) -> bool {
         !matches!(self, Self::Wait { .. })
     }
 }
@@ -104,6 +141,11 @@ pub(super) fn validate_batch(args: &BatchArgs) -> Result<bool, DeviceResult> {
     }
     if args.step_settle_ms > MAX_BATCH_WAIT_MS {
         return Err(invalid("step_settle_ms must be 0..=2000."));
+    }
+    if !valid_optional_bound(&args.frame) {
+        return Err(invalid(
+            "frame must be nonempty and at most 512 bytes when supplied.",
+        ));
     }
     let mut needs_view = false;
     let mut total_time_ms: u64 = 0;
@@ -152,6 +194,63 @@ pub(super) fn validate_batch(args: &BatchArgs) -> Result<bool, DeviceResult> {
                     ));
                 }
             }
+            BatchAction::TypeText {
+                text,
+                element,
+                frame,
+            } => {
+                if text.is_empty() || text.len() > 4096 {
+                    return Err(invalid("type_text must contain 1..=4096 UTF-8 bytes."));
+                }
+                if !valid_optional_bound(element) || !valid_optional_bound(frame) {
+                    return Err(invalid(
+                        "type_text element/frame must be nonempty and at most 512 bytes.",
+                    ));
+                }
+            }
+            BatchAction::PressKey {
+                key,
+                element,
+                frame,
+                preparation,
+            } => {
+                if key.is_empty() || key.len() > 128 || key.contains('\0') {
+                    return Err(invalid(
+                        "press_key key must contain 1..=128 bytes without NUL.",
+                    ));
+                }
+                let encoded = rwi_core::KeyChordPayload::encode(key.clone(), *preparation)
+                    .map_err(|e| invalid(&e.to_string()))?;
+                if encoded.len() > 512
+                    || !valid_optional_bound(element)
+                    || !valid_optional_bound(frame)
+                {
+                    return Err(invalid(
+                        "press_key key envelope must be at most 512 bytes and element/frame must be bounded.",
+                    ));
+                }
+            }
+            BatchAction::SetText {
+                element,
+                text,
+                frame,
+            } => {
+                if element.trim().is_empty() || element.len() > 512 {
+                    return Err(invalid(
+                        "set_text element must be nonempty and at most 512 bytes.",
+                    ));
+                }
+                if text.len() > 4096 || text.contains('\0') {
+                    return Err(invalid(
+                        "set_text must contain 0..=4096 UTF-8 bytes without NUL.",
+                    ));
+                }
+                if !valid_optional_bound(frame) {
+                    return Err(invalid(
+                        "set_text frame must be nonempty and at most 512 bytes.",
+                    ));
+                }
+            }
             BatchAction::Wait { ms } => {
                 if !(1..=MAX_BATCH_WAIT_MS).contains(ms) {
                     return Err(invalid("Batch wait ms must be 1..=2000."));
@@ -171,4 +270,10 @@ pub(super) fn validate_batch(args: &BatchArgs) -> Result<bool, DeviceResult> {
         ));
     }
     Ok(needs_view)
+}
+
+fn valid_optional_bound(value: &Option<String>) -> bool {
+    value
+        .as_ref()
+        .is_none_or(|value| !value.trim().is_empty() && value.len() <= 512)
 }

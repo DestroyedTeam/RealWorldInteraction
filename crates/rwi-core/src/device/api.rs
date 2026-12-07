@@ -18,6 +18,10 @@ pub struct ObserveArgs {
     #[serde(default, rename = "correlation_id", alias = "operation_id")]
     pub operation_id: Option<String>,
     pub region: Option<[u32; 4]>,
+    /// Optional previously observed element ID on this exact bound window to
+    /// use as the bounded AX/UIA subtree root (drill-down).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_element: Option<String>,
 }
 fn yes() -> bool {
     true

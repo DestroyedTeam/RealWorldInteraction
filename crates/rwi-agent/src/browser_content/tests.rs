@@ -381,3 +381,27 @@ async fn f14_browser_unknown_startup_cleanup_retains_capacity_and_never_replays(
     assert_eq!(r.sessions.lock().unwrap().len(), 2);
     assert_eq!(starts.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn browser_session_call_sanitizes_missing_policy_os_errors() {
+    let t = tempfile::tempdir().unwrap();
+    let r = runtime(
+        t.path(),
+        None,
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let p = principal(false);
+    let reply = r.call(&p, create("missing-pol")).await;
+    assert!(reply.is_error);
+    assert_eq!(reply.data["code"], "browser_policy_disabled");
+    let msg = reply.data["message"].as_str().unwrap_or("");
+    assert!(
+        !msg.contains("os error 2"),
+        "must not leak raw ENOENT: {msg}"
+    );
+    assert!(
+        !msg.contains("No such file or directory"),
+        "must not leak raw OS text: {msg}"
+    );
+}

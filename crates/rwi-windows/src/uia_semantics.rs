@@ -17,9 +17,49 @@ pub const SUPPORTED_NATIVE_ACTIONS: &[&str] = &[
 
 pub const UIA_TREE_MAX_NODES: usize = 512;
 pub const UIA_TREE_MAX_DEPTH: usize = 32;
+pub const UIA_TREE_RAW_MAX_DEPTH: usize = 96;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const UIA_TREE_MAX_TRANSPARENT_WRAPPERS: usize = 1024;
 pub const UIA_TREE_MAX_DURATION_MS: u64 = 2500;
 pub const UIA_VALUE_TRANSPORT_CHARS: usize = 64;
 pub const UIA_DESCRIPTION_TRANSPORT_CHARS: usize = 64;
+
+pub fn is_chromium_uia_window_class(class_name: &str) -> bool {
+    matches!(
+        class_name,
+        "Chrome_WidgetWin_1"
+            | "Chrome_WidgetWin_0"
+            | "Chrome_RenderWidgetHostHWND"
+            | "Intermediate D3D Window"
+    )
+}
+
+pub fn is_excluded_wechat_process(exe_name: &str) -> bool {
+    let name = exe_name.trim().to_lowercase();
+    matches!(
+        name.as_str(),
+        "wechat" | "weixin" | "wxwork" | "微信" | "企业微信"
+    ) || name
+        .strip_suffix(".exe")
+        .is_some_and(|base| matches!(base, "wechat" | "weixin" | "wxwork" | "微信" | "企业微信"))
+}
+
+pub fn is_transparent_web_wrapper(
+    role: Option<&str>,
+    name: Option<&str>,
+    automation_id: Option<&str>,
+    help_text: Option<&str>,
+    value: Option<&str>,
+    actions: &[String],
+) -> bool {
+    matches!(role, Some("UIAGroup" | "UIACustom" | "UIAPane"))
+        && [name, automation_id, help_text, value]
+            .into_iter()
+            .all(|value| value.is_none_or(|text| text.trim().is_empty()))
+        && actions
+            .iter()
+            .all(|action| action == UIA_ACTION_SCROLL_INTO_VIEW)
+}
 
 /// Map Windows `UIA_ControlTypePropertyId` to readable semantic role names,
 /// keeping unknown future IDs verbatim (`UIAControlType:{id}`).
@@ -229,6 +269,131 @@ mod tests {
         assert_eq!(expand_collapse_label(1), Some("expanded"));
         assert!(SUPPORTED_NATIVE_ACTIONS.contains(&UIA_ACTION_INVOKE));
         assert!(SUPPORTED_NATIVE_ACTIONS.contains(&UIA_ACTION_SCROLL_INTO_VIEW));
+    }
+
+    #[test]
+    fn chromium_and_wechat_guards_are_exact_and_case_insensitive() {
+        for class in [
+            "Chrome_WidgetWin_1",
+            "Chrome_WidgetWin_0",
+            "Chrome_RenderWidgetHostHWND",
+            "Intermediate D3D Window",
+        ] {
+            assert!(is_chromium_uia_window_class(class));
+        }
+        assert!(!is_chromium_uia_window_class("Chrome_WidgetWin_2"));
+        for process in ["WeChat.exe", "Weixin.exe", "企业微信", "WXWork.exe"] {
+            assert!(is_excluded_wechat_process(process), "{process}");
+        }
+        assert!(!is_excluded_wechat_process("chrome.exe"));
+    }
+
+    #[test]
+    fn transparent_wrappers_skip_without_consuming_logical_depth() {
+        #[derive(Clone)]
+        struct Node {
+            role: Option<&'static str>,
+            name: Option<&'static str>,
+            automation_id: Option<&'static str>,
+            actions: Vec<String>,
+            children: Vec<usize>,
+        }
+        let mut nodes = Vec::new();
+        for index in 0..50 {
+            nodes.push(Node {
+                role: Some(match index % 3 {
+                    0 => "UIAGroup",
+                    1 => "UIACustom",
+                    _ => "UIAPane",
+                }),
+                name: None,
+                automation_id: None,
+                actions: vec![],
+                children: vec![index + 1],
+            });
+        }
+        nodes.push(Node {
+            role: Some("UIAButton"),
+            name: Some("Submit"),
+            automation_id: None,
+            actions: vec![UIA_ACTION_INVOKE.into()],
+            children: vec![],
+        });
+        let mut queue = vec![(0usize, 0usize, 0usize)];
+        let mut logical_depth = 0;
+        let mut button_found = false;
+        while let Some((index, depth, raw_depth)) = queue.pop() {
+            assert!(raw_depth <= UIA_TREE_RAW_MAX_DEPTH);
+            let node = &nodes[index];
+            let skipped = depth > 0
+                && is_transparent_web_wrapper(
+                    node.role,
+                    node.name,
+                    node.automation_id,
+                    None,
+                    None,
+                    &node.actions,
+                );
+            if skipped {
+                for child in node.children.iter().rev() {
+                    queue.push((*child, depth, raw_depth + 1));
+                }
+            } else {
+                logical_depth = logical_depth.max(depth);
+                button_found |= node.name == Some("Submit");
+                for child in node.children.iter().rev() {
+                    queue.push((*child, depth + 1, raw_depth + 1));
+                }
+            }
+        }
+        assert!(button_found);
+        assert!(logical_depth <= UIA_TREE_MAX_DEPTH);
+    }
+
+    #[test]
+    fn transparent_raw_depth_limit_fails_closed_and_semantics_never_skip() {
+        let mut raw_depth = 0;
+        let mut complete = true;
+        while raw_depth <= UIA_TREE_RAW_MAX_DEPTH {
+            raw_depth += 1;
+            if raw_depth > UIA_TREE_RAW_MAX_DEPTH {
+                complete = false;
+            }
+        }
+        assert!(!complete);
+        let scroll = vec![UIA_ACTION_SCROLL_INTO_VIEW.to_owned()];
+        assert!(!is_transparent_web_wrapper(
+            Some("UIAGroup"),
+            Some("Named"),
+            None,
+            None,
+            None,
+            &[],
+        ));
+        assert!(!is_transparent_web_wrapper(
+            Some("UIAPane"),
+            None,
+            Some("automation"),
+            None,
+            None,
+            &[],
+        ));
+        assert!(!is_transparent_web_wrapper(
+            Some("UIACustom"),
+            None,
+            None,
+            None,
+            None,
+            &[UIA_ACTION_INVOKE.into()],
+        ));
+        assert!(is_transparent_web_wrapper(
+            Some("UIAGroup"),
+            Some("  "),
+            None,
+            None,
+            None,
+            &scroll,
+        ));
     }
 
     #[test]

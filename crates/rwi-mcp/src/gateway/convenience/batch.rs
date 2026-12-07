@@ -6,39 +6,13 @@ use crate::gateway::presentation::ViewGeometry;
 use std::time::Duration;
 
 mod schema;
+mod text_steps;
 use schema::validate_batch;
 pub(super) use schema::{BatchAction, BatchArgs};
+use text_steps::{error_code, hard_abort_code, is_text_step, pre_dispatch_surface_retryable};
 
 const BATCH_LEASE_TTL_MS: u64 = 30_000;
 const PRE_DISPATCH_SETTLE_RETRY_MS: u64 = 180;
-
-fn pre_dispatch_surface_retryable(result: &DeviceResult, code: &str) -> bool {
-    matches!(code, "local_pixel_surface_changed" | "stale_reference")
-        && result.data["dispatch"] == "rejected_before_dispatch"
-        && result.data["native_dispatch_entered"] == false
-}
-
-fn hard_abort_code(code: &str) -> bool {
-    matches!(
-        code,
-        "user_active"
-            | "operation_cancelled"
-            | "input_domain_fenced"
-            | "batch_window_geometry_changed"
-            | "lease_expired"
-            | "session_mismatch"
-            | "session_or_process_changed"
-            | "target_blocked"
-    )
-}
-
-fn error_code(result: &DeviceResult) -> String {
-    result.data["code"]
-        .as_str()
-        .or_else(|| result.data["dispatch_error"]["code"].as_str())
-        .unwrap_or("batch_step_failed")
-        .to_owned()
-}
 
 struct Baseline {
     pid: u64,
@@ -60,10 +34,9 @@ where
     SFut: Future<Output = bool>,
     R: FnMut(&str, &str, &Value),
 {
-    let needs_view = match validate_batch(&args) {
-        Ok(v) => v,
-        Err(error) => return error,
-    };
+    if let Err(error) = validate_batch(&args) {
+        return error;
+    }
     let coord_steps = args.actions.iter().filter(|a| a.needs_view()).count();
     if coord_steps > 1 && geometry.is_none() {
         return DeviceResult::error(
@@ -71,7 +44,8 @@ where
             "Multi-step view batch requires a cached view_id from computer.snapshot or computer.image in this session; take a fresh computer.snapshot first.",
         );
     }
-    let (lease, lease_coordination) = if needs_view {
+    let needs_lease = args.actions.iter().any(|action| action.needs_lease());
+    let (lease, lease_coordination) = if needs_lease {
         let claim = call(
             "computer.claim",
             json!({"target":args.target,"ttl_ms":BATCH_LEASE_TTL_MS,"wait_ms":8000}),
@@ -109,6 +83,7 @@ where
     let mut cancelled = false;
     let mut mutated = false;
     let mut baseline: Option<Baseline> = None;
+    let mut latest_frame: Option<String> = None;
 
     for (index, action) in args.actions.iter().enumerate() {
         let step_request_id = format!("{}:s{index}", args.request_id);
@@ -129,6 +104,36 @@ where
             continue;
         }
 
+        if is_text_step(action) {
+            let outcome = text_steps::execute(
+                &args,
+                action,
+                &step_request_id,
+                lease.as_deref().expect("validated lease"),
+                mutated && latest_frame.is_none(),
+                &mut latest_frame,
+                &mut call,
+            )
+            .await;
+            mutated = true;
+            latest_frame = None;
+            if text_steps::record(
+                outcome,
+                index,
+                kind,
+                &step_request_id,
+                args.stop_on_error,
+                &mut completed_steps,
+                &mut failed_step,
+                &mut first_error_code,
+                &mut first_error_message,
+                &mut steps,
+            ) {
+                break;
+            }
+            continue;
+        }
+
         let view_id = args.view_id.as_deref().expect("validated view_id");
         let anchor_view = match action {
             BatchAction::Click { x, y, .. }
@@ -142,6 +147,9 @@ where
             } => {
                 extract_drag_points(*from, *to, points.clone(), *duration_ms).expect("validated")[0]
             }
+            BatchAction::TypeText { .. }
+            | BatchAction::PressKey { .. }
+            | BatchAction::SetText { .. } => unreachable!(),
             BatchAction::Wait { .. } => unreachable!(),
         };
 
@@ -346,6 +354,9 @@ where
                     }
                 }
             }
+            BatchAction::TypeText { .. }
+            | BatchAction::PressKey { .. }
+            | BatchAction::SetText { .. } => unreachable!(),
             BatchAction::Wait { .. } => unreachable!(),
         };
 

@@ -214,7 +214,7 @@ impl NativeWindows {
         }
         let started = Instant::now();
         let scope = crate::revalidation::Scope::RootIdentity;
-        let result = self.scene(false, None, scope, Some(reference));
+        let result = self.scene(false, None, scope.clone(), Some(reference));
         self.revalidation_timings
             .record(scope, started.elapsed(), result.is_ok());
         result

@@ -18,6 +18,7 @@ fn scenes() -> (Scene, Scene, Resolved) {
         description: None,
         value: Some("fixture".into()),
         value_truncated: false,
+        children_truncated: false,
         point: [10., 20.],
         visible: Some(true),
         occluded: Some(false),

@@ -302,23 +302,27 @@ where
                 )
             };
         }
-        if let Some(next) = reply.data["next_cursor"]
-            .as_str()
-            .filter(|c| !c.is_empty())
-            .map(ToOwned::to_owned)
-        {
-            if !visited_cursors.insert(next.clone()) {
+        match reply.data.get("next_cursor") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(next)) if !next.is_empty() => {
+                if !visited_cursors.insert(next.clone()) {
+                    return PollEval::Pending(
+                        json!({"matching_windows": total_rows_seen, "pages_scanned": pages_scanned, "cursor_cycle_detected": true, "enumeration_complete": false}),
+                    );
+                }
+                if pages_scanned < MAX_WAIT_DISCOVER_PAGES {
+                    cursor = Some(next.clone());
+                    continue;
+                }
                 return PollEval::Pending(
-                    json!({"matching_windows": total_rows_seen, "pages_scanned": pages_scanned, "cursor_cycle_detected": true, "enumeration_complete": false}),
+                    json!({"matching_windows": total_rows_seen, "pages_scanned": pages_scanned, "pagination_truncated": true, "enumeration_complete": false}),
                 );
             }
-            if pages_scanned < MAX_WAIT_DISCOVER_PAGES {
-                cursor = Some(next);
-                continue;
+            Some(_) => {
+                return PollEval::Pending(
+                    json!({"matching_windows": total_rows_seen, "pages_scanned": pages_scanned, "invalid_cursor": true, "enumeration_complete": false}),
+                );
             }
-            return PollEval::Pending(
-                json!({"matching_windows": total_rows_seen, "pages_scanned": pages_scanned, "pagination_truncated": true, "enumeration_complete": false}),
-            );
         }
         return match present {
             false if all_pages_complete => PollEval::Matched(

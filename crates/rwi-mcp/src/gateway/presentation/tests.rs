@@ -472,6 +472,7 @@ fn f16_malformed_known_presentation_values_pass_through_without_alias() {
     assert!(cache.targets_text_projection(&unknown).is_none());
 }
 
+mod targets_budget;
 mod targets_compact;
 
 #[test]

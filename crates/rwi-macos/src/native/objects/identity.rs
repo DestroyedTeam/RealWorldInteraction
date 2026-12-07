@@ -90,7 +90,7 @@ pub(crate) fn changed_fault(before: Option<&Snapshot>, after: Option<&Snapshot>)
         "The retained object's current identity/geometry changed; no substitution.",
     );
     let diff=before.zip(after).and_then(|(a,b)|a.evidence.as_ref().zip(b.evidence.as_ref()).map(|(x,y)| {
-        serde_json::json!({"changed":{"owner_epoch":x.hashes[0]!=y.hashes[0],"identifier":x.hashes[1]!=y.hashes[1],"role":x.hashes[2]!=y.hashes[2],"subrole":x.hashes[3]!=y.hashes[3],"geometry":x.rect!=y.rect,"object_serial":a.serial!=b.serial,"pure_geometry_shift":x.hashes==y.hashes && x.rect!=y.rect},
+        serde_json::json!({"changed":{"owner_epoch":x.hashes[0]!=y.hashes[0],"identifier":x.hashes[1]!=y.hashes[1],"role":x.hashes[2]!=y.hashes[2],"subrole":x.hashes[3]!=y.hashes[3],"geometry":x.rect!=y.rect,"object_serial":a.serial!=b.serial,"pure_translation":y.pure_translation_from(x),"pure_geometry_shift":x.hashes==y.hashes && x.rect!=y.rect},
             "before":{"bounds":x.rect,"subrole_read":x.subrole_read,"identifier_read":x.identifier_read},
             "after":{"bounds":y.rect,"subrole_read":y.subrole_read,"identifier_read":y.identifier_read}})
     }));

@@ -394,3 +394,59 @@ fn classifies_powerbox_save_panel_same_pid_sheets_and_osascript_alerts() {
         InterruptionClass::ProtectedSecurityModal
     );
 }
+
+#[test]
+fn sixth_security_modal_beyond_cap_still_wins_top_interrupter() {
+    let target = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 1000.0,
+        h: 800.0,
+    };
+    let overlap = Rect {
+        x: 100.0,
+        y: 100.0,
+        w: 400.0,
+        h: 300.0,
+    };
+    let mut rows = Vec::new();
+    for i in 0..5u32 {
+        rows.push(row(
+            100 + i,
+            200 + i,
+            Some("OrdinaryApp"),
+            Some("Doc"),
+            0,
+            overlap,
+        ));
+    }
+    // 6th occluding window (past MAX_OCCLUDING_WINDOWS=5) is a ProtectedSecurityModal.
+    rows.push(row(
+        999,
+        888,
+        Some("SecurityAgent"),
+        Some("Touch ID or Password"),
+        8,
+        overlap,
+    ));
+    rows.push(row(500, 500, Some("TargetApp"), Some("Main"), 0, target));
+    let summary = analyze_occlusion(500, 500, target, &rows, 1).unwrap();
+    assert_eq!(
+        summary.primary_interruption,
+        Some(InterruptionClass::ProtectedSecurityModal)
+    );
+    let mut out = json!({});
+    summary.apply_to(&mut out);
+    assert_eq!(
+        out["interruption"]["primary_class"],
+        "protected_security_modal"
+    );
+    assert_eq!(
+        out["interruption"]["top_interrupter"]["interruption_class"],
+        "protected_security_modal"
+    );
+    assert_eq!(
+        out["interruption"]["top_interrupter"]["window"],
+        "cgwindow:999"
+    );
+}

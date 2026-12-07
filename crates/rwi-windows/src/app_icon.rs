@@ -233,8 +233,8 @@ pub(crate) fn is_application_frame_host_name(name: &str) -> bool {
 }
 
 #[cfg(windows)]
-pub(crate) fn resolve_hosted_uwp_pid_for_hwnd(hwnd_raw: isize, host_pid: u32) -> Option<u32> {
-    shell::resolve_hosted_uwp_pid(hwnd_raw, host_pid)
+pub(crate) fn resolve_hosted_uwp_core_pid_for_hwnd(hwnd_raw: isize, host_pid: u32) -> Option<u32> {
+    shell::resolve_hosted_uwp_core_pid(hwnd_raw, host_pid)
 }
 
 #[cfg(not(windows))]

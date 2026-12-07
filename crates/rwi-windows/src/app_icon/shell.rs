@@ -97,25 +97,28 @@ pub(super) fn find_visible_hwnd_for_pid(pid: u32) -> Option<isize> {
         found: isize,
     }
     unsafe extern "system" fn enum_top(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let state = unsafe { &mut *(lparam.0 as *mut Search) };
-        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
-            return BOOL(1);
-        }
-        let mut wpid = 0u32;
-        unsafe {
-            GetWindowThreadProcessId(hwnd, Some(&mut wpid));
-        }
-        if wpid == state.pid {
-            let mut rc = RECT::default();
-            if unsafe { GetWindowRect(hwnd, &mut rc) }.is_ok()
-                && (rc.right - rc.left) >= 16
-                && (rc.bottom - rc.top) >= 16
-            {
-                state.found = hwnd.0 as isize;
-                return BOOL(0);
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let state = unsafe { &mut *(lparam.0 as *mut Search) };
+            if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                return BOOL(1);
             }
-        }
-        BOOL(1)
+            let mut wpid = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, Some(&mut wpid));
+            }
+            if wpid == state.pid {
+                let mut rc = RECT::default();
+                if unsafe { GetWindowRect(hwnd, &mut rc) }.is_ok()
+                    && (rc.right - rc.left) >= 16
+                    && (rc.bottom - rc.top) >= 16
+                {
+                    state.found = hwnd.0 as isize;
+                    return BOOL(0);
+                }
+            }
+            BOOL(1)
+        }))
+        .unwrap_or(BOOL(0))
     }
     let mut state = Search { pid, found: 0 };
     let _ = unsafe { EnumWindows(Some(enum_top), LPARAM(&mut state as *mut Search as isize)) };
@@ -191,7 +194,24 @@ pub(super) fn resolve_hosted_uwp_pid(hwnd_raw: isize, host_pid: u32) -> Option<u
     (state.found_pid != 0).then_some(state.found_pid)
 }
 
+/// Authoritative hosted UWP CoreWindow child PID for discovery attribution.
+/// Never falls back to arbitrary IME/broker child windows.
+pub(super) fn resolve_hosted_uwp_core_pid(hwnd_raw: isize, host_pid: u32) -> Option<u32> {
+    if hwnd_raw == 0 || host_pid == 0 {
+        return None;
+    }
+    find_foreign_child_pid_with_mode(HWND(hwnd_raw as *mut std::ffi::c_void), host_pid, true)
+}
+
 fn find_foreign_child_pid(parent: HWND, host_pid: u32) -> Option<u32> {
+    find_foreign_child_pid_with_mode(parent, host_pid, false)
+}
+
+fn find_foreign_child_pid_with_mode(
+    parent: HWND,
+    host_pid: u32,
+    core_window_only: bool,
+) -> Option<u32> {
     struct ChildSearch {
         host_pid: u32,
         core_window_pid: u32,
@@ -235,6 +255,8 @@ fn find_foreign_child_pid(parent: HWND, host_pid: u32) -> Option<u32> {
     };
     let chosen = if state.core_window_pid != 0 {
         state.core_window_pid
+    } else if core_window_only {
+        0
     } else {
         state.fallback_pid
     };

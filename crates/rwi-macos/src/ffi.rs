@@ -51,6 +51,12 @@ unsafe extern "C" {
     /// Create-rule CFUUIDRef for one currently active CGDirectDisplayID.
     pub fn CGDisplayCreateUUIDFromDisplayID(display: u32) -> Ref;
 }
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    /// Returns nonzero when macOS Secure Event Input is active (e.g. password field or
+    /// Terminal Secure Keyboard Entry), during which synthetic keyboard events are blocked.
+    pub fn IsSecureEventInputEnabled() -> u8;
+}
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     pub fn CFRelease(value: Ref);

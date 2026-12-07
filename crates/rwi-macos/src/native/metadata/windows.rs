@@ -451,14 +451,12 @@ impl NativeMac {
         let mut child_geometric = Vec::new();
         let mut dialog_candidates = Vec::new();
         let mut pending = VecDeque::new();
-        for window in &windows {
-            pending.push_back((window.retained(), 0usize));
+        // Prioritize AXFocusedUIElement and dialog/menu AXChildren of the application
+        // BEFORE deep AXWindows expansion so an open AXMenu/popup is never starved by
+        // the 192-node traversal cap on large main windows.
+        if let Ok(focused_el) = application.attr("AXFocusedUIElement") {
+            pending.push_back((focused_el, 0usize));
         }
-        if let Ok(extras) = application.attr("AXExtrasMenuBar") {
-            pending.push_back((extras, 0usize));
-        }
-        // Context menus opened via AXShowMenu often appear as direct AXChildren of
-        // the AXApplication or under AXFocusedUIElement rather than inside AXWindows.
         if let Ok(app_children_val) = application.attr("AXChildren")
             && let Ok(app_children) = (unsafe { ffi::array(app_children_val.0, 64) })
         {
@@ -468,8 +466,11 @@ impl NativeMac {
                 }
             }
         }
-        if let Ok(focused_el) = application.attr("AXFocusedUIElement") {
-            pending.push_back((focused_el, 0usize));
+        if let Ok(extras) = application.attr("AXExtrasMenuBar") {
+            pending.push_back((extras, 0usize));
+        }
+        for window in &windows {
+            pending.push_back((window.retained(), 0usize));
         }
         let search_start = Instant::now();
         let mut searched = 0usize;

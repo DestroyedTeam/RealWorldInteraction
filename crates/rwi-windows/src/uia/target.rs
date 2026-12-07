@@ -61,5 +61,7 @@ pub(crate) fn read(w: HWND, pid: u32, epoch: &str, target: &rwi_core::Resolved) 
         document_context_unavailable: Some(
             "native-element policy; not a whole-document proof".into(),
         ),
+        chromium_uia_wake_attempted: false,
+        skipped_transparent_wrappers: 0,
     })
 }

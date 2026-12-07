@@ -89,7 +89,11 @@ impl<'a> Reader<'a> {
             details: vec![],
         }
     }
-    pub(super) fn append(&mut self, e: &IUIAutomationElement, depth: Option<usize>) -> Result<()> {
+    pub(super) fn append(
+        &mut self,
+        e: &IUIAutomationElement,
+        depth: Option<usize>,
+    ) -> Result<Option<usize>> {
         let (client, w, pid, epoch, start) =
             (self.client, self.w, self.pid, self.epoch, self.start);
         let call = native_call("uia_node_metadata")?;
@@ -291,11 +295,29 @@ impl<'a> Reader<'a> {
                     selected,
                     value: transport_value,
                     value_truncated,
+                    children_truncated: false,
                     description: help_text.clone(),
                 });
             }
             self.details.push(serde_json::json!({"element_id":id,"value_revision":value_revision,"classification_error":classification_error,"runtime_id":rid,"provider_pid":ep,"scope_source":"bounded control-view tree plus prioritized exact focus proven under HWND root; provider PID need not equal HWND owner PID; re-prove ancestry on input/value use","control_type":control,"actions":actions,"selected":selected,"automation_id":automation_id,"rect_physical":bounds,"enabled":enabled,"offscreen":offscreen,"password":pass,"keyboard_focus":focus,"cached_keyboard_focus":cached_focus,"focus_source":"GetFocusedElementBuildCache + runtime ID + native root ancestry; cached flags are diagnostic only","depth":depth,"occlusion_scope":"center WindowFromPoint plus UIA ElementFromPoint and at most 8 native ancestor comparisons; no whole-surface claim"}));
         }
-        Ok(())
+        Ok(self
+            .elements
+            .iter()
+            .position(|element| Some(element.id.as_str()) == id.as_deref()))
+    }
+    pub(super) fn mark_children_truncated(&mut self, idx: usize) {
+        let Some(element) = self.elements.get_mut(idx) else {
+            return;
+        };
+        element.children_truncated = true;
+        let id = element.id.clone();
+        if let Some(detail) = self
+            .details
+            .iter_mut()
+            .find(|detail| detail["element_id"].as_str() == Some(id.as_str()))
+        {
+            detail["children_truncated"] = serde_json::Value::Bool(true);
+        }
     }
 }

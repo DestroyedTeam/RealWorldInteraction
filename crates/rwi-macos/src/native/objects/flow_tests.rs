@@ -51,6 +51,7 @@ fn element(state: &mut State, object: u64) -> Element {
         description: None,
         value: None,
         value_truncated: false,
+        children_truncated: false,
     }
 }
 fn scene(elements: Vec<Element>) -> Scene {

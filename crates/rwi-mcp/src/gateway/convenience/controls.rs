@@ -252,6 +252,7 @@ fn compact_controls_in_order_with_candidates(
             "selected",
             "visible",
             "occluded",
+            "children_truncated",
         ] {
             if let Some(v) = e.get(key)
                 && !v.is_null()
@@ -286,6 +287,9 @@ fn compact_controls_in_order_with_candidates(
             if row.get(key).and_then(Value::as_bool) == Some(redundant) {
                 row.remove(key);
             }
+        }
+        if row.get("children_truncated").and_then(Value::as_bool) != Some(true) {
+            row.remove("children_truncated");
         }
         if e["id"].as_str().is_some_and(|id| candidates.contains(id)) {
             row.insert(
