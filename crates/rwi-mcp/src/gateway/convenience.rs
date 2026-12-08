@@ -75,7 +75,7 @@ pub(super) fn tools() -> Vec<Tool> {
         ),
         tool::<KeyArgs>(
             "computer.press_key",
-            "Send one physical key or shortcut to the exact currently focused native element (target/frame/element). Stable request_id. Physical keys: a-z, 0-9, backspace, enter/return, tab, space, escape/esc, delete/del, insert/ins (Windows), home, end, page_up/page_down, up/down/left/right, f1..f20, plus; modifiers: cmd/ctrl/shift/alt/win (e.g. escape, cmd+s, ctrl+s, page_down). Optional preparation=target_key_window_record248_experimental is macOS-only opt-in; old peers refuse. No automatic element focus, shell, global fallback or retry; snapshot afterward.",
+            "Send one physical key or shortcut to the exact currently focused native element (target/frame/element). Stable request_id. Physical keys: a-z, 0-9, backspace, enter/return, tab, space, escape/esc, delete/del, insert/ins (Windows), home, end, page_up/page_down, up/down/left/right, f1..f20 (f21..f24 Windows), plus (keypad); modifiers: cmd/ctrl/shift/alt/win (Windows) (e.g. escape, cmd+s, ctrl+s, page_down). Optional preparation=target_key_window_record248_experimental is macOS-only opt-in; old peers refuse. No automatic element focus, shell, global fallback or retry; snapshot afterward.",
         ),
         tool::<DragArgs>(
             "computer.drag",
@@ -91,7 +91,7 @@ pub(super) fn tools() -> Vec<Tool> {
         ),
         tool::<ScrollArgs>(
             "computer.scroll",
-            "Scroll once at one exact snapshot element or delivered-view coordinate. Signed native delta_y (vertical: positive up/negative down) and optional delta_x (horizontal: positive right/negative left); at least one nonzero. Bounds: macOS pixels +/-2000, Windows wheel units multiples of 120 +/-1200 (not cross-platform pixel conversion). Short lease, native guards and release handled internally; no JS, activation, fallback, replay or automatic screenshot. Read back application state afterward.",
+            "Scroll once at one exact snapshot element or delivered-view coordinate. Signed native delta_y (vertical: positive up/negative down) and optional delta_x (horizontal: macOS negative scrolls right / positive scrolls left via CGEvent wheel2; Windows positive scrolls right / negative scrolls left via MOUSEEVENTF_HWHEEL); at least one nonzero. Bounds: macOS pixels +/-2000, Windows wheel units multiples of 120 +/-1200 (not cross-platform pixel conversion). Short lease, native guards and release handled internally; no JS, activation, fallback, replay or automatic screenshot. Read back application state afterward.",
         ),
         tool::<PlaceWindowArgs>(
             "computer.place_window",

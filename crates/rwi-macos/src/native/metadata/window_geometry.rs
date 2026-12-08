@@ -259,6 +259,11 @@ impl NativeMac {
         let ax_windows = unsafe { ffi::array(windows_val.0, MAX_AX_WINDOWS_SCAN)? };
         let mut matched: Option<Cf> = None;
         for candidate in ax_windows {
+            // AXUIElementSetMessagingTimeout does not inherit from application to child refs;
+            // bound every candidate probe before querying `_AXUIElementGetWindow` (`C1`).
+            unsafe {
+                ffi::AXUIElementSetMessagingTimeout(candidate.0, 1.0);
+            }
             if ffi::window_number_for_ax_element(&candidate) == Some(self.window) {
                 if matched.is_some() {
                     return Err(fault(
@@ -269,17 +274,12 @@ impl NativeMac {
                 matched = Some(candidate);
             }
         }
-        let window = matched.ok_or_else(|| {
+        matched.ok_or_else(|| {
             fault(
                 "window_binding_ambiguous",
                 "No AXWindow matched exact pinned CGWindowID via _AXUIElementGetWindow; refusing geometric fallback.",
             )
-        })?;
-        // AXUIElementSetMessagingTimeout does not inherit from application to child window refs.
-        unsafe {
-            ffi::AXUIElementSetMessagingTimeout(window.0, 1.0);
-        }
-        Ok(window)
+        })
     }
 
     /// Bind-time authoritative sheet classification after zero-pre-IPC WeChat exclusion.

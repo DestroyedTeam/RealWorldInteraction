@@ -359,8 +359,8 @@ pub struct HotkeyArgs {
     pub request_id: String,
     /// One physical key/chord (e.g. cmd+tab, ctrl+s, page_down); never text or a shell command.
     /// Keys: a-z, 0-9, backspace, enter/return, tab, space, escape/esc, delete/del,
-    /// insert/ins (Windows), home, end, page_up/page_down, up/down/left/right, f1..f20, plus;
-    /// modifiers: cmd/ctrl/shift/alt/win.
+    /// insert/ins (Windows), home, end, page_up/page_down, up/down/left/right,
+    /// f1..f20 (f21..f24 Windows), plus (keypad); modifiers: cmd/ctrl/shift/alt/win (Windows).
     pub key: String,
     pub expected_foreground: crate::ForegroundState,
 }

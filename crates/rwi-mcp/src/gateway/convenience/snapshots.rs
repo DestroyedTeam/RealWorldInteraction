@@ -31,79 +31,83 @@ pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value)
         &observed["adapter_status"],
         &observed["adapter_status"]["native_details"],
     ];
-    let modal_present = layers.iter().any(|layer| {
+    let priority = |cls: &str| -> u8 {
+        match cls {
+            "protected_security_modal" => 5,
+            "elevated_uipi_modal" => 4,
+            "dismissible_os_dialog" => 3,
+            "app_popup_overlay" => 2,
+            _ => 1,
+        }
+    };
+    let rank_fields = |v: &Value, cls_key: &str| -> (u8, u8) {
+        let cls = v[cls_key].as_str().unwrap_or("ordinary_app_interruption");
+        let human = v["requires_human_action"].as_bool().unwrap_or(matches!(
+            cls,
+            "protected_security_modal" | "elevated_uipi_modal"
+        ));
+        (u8::from(human), priority(cls))
+    };
+    if layers.iter().any(|layer| {
         layer["system_modal_present"] == true
             || layer["occluding_windows"]
                 .as_array()
                 .is_some_and(|rows| rows.iter().any(|r| r["system_modal_likely"] == true))
-    });
-    if modal_present {
+    }) {
         snapshot["system_modal_present"] = json!(true);
     }
-    if let Some(interruption) = layers
+    // Monotonic cross-layer escalation (`RWI-TICKET-20261209-005`): never let a benign layer
+    // shadow a higher-severity `interruption` or `occluding_windows[*]` human-action modal.
+    let mut best_interruption: Option<Value> = layers
         .iter()
-        .find_map(|layer| layer.get("interruption").filter(|v| v.is_object()))
-    {
-        snapshot["interruption"] = interruption.clone();
+        .filter_map(|l| l.get("interruption").filter(|v| v.is_object()))
+        .max_by_key(|v| rank_fields(v, "primary_class"))
+        .cloned();
+    let occluded_source = layers.into_iter().find(|l| l["window_occluded"] == true);
+    if let Some(source) = occluded_source {
+        snapshot["window_occluded"] = json!(true);
+        if let Some(windows) = source.get("occluding_windows").filter(|v| v.is_array()) {
+            snapshot["occluding_windows"] = windows.clone();
+        }
     }
-    let Some(source) = layers
-        .into_iter()
-        .find(|layer| layer["window_occluded"] == true)
-    else {
-        return;
-    };
-    snapshot["window_occluded"] = json!(true);
-    if let Some(windows) = source.get("occluding_windows").filter(|v| v.is_array()) {
-        snapshot["occluding_windows"] = windows.clone();
-    }
-    if snapshot.get("interruption").is_none()
-        && let Some(rows) = source["occluding_windows"].as_array()
-        && !rows.is_empty()
+    if let Some(top) = layers
+        .iter()
+        .filter_map(|l| l["occluding_windows"].as_array())
+        .flatten()
+        .max_by_key(|r| rank_fields(r, "interruption_class"))
     {
-        let priority = |cls: &str| -> u8 {
-            match cls {
-                "protected_security_modal" => 5,
-                "elevated_uipi_modal" => 4,
-                "dismissible_os_dialog" => 3,
-                "app_popup_overlay" => 2,
-                _ => 1,
-            }
-        };
-        let top = rows
-            .iter()
-            .max_by_key(|r| {
-                priority(
-                    r["interruption_class"]
-                        .as_str()
-                        .unwrap_or("ordinary_app_interruption"),
-                )
-            })
-            .unwrap_or(&rows[0]);
-        let primary_class = top["interruption_class"]
-            .as_str()
-            .unwrap_or("ordinary_app_interruption");
-        let requires_human = top["requires_human_action"].as_bool().unwrap_or(matches!(
-            primary_class,
-            "protected_security_modal" | "elevated_uipi_modal"
-        ));
-        let recommended = top["recommended_action"]
-            .as_str()
-            .unwrap_or(match primary_class {
-                "protected_security_modal" => "escalate_to_human_and_wait",
-                "elevated_uipi_modal" => "escalate_to_human_or_run_elevated",
-                "dismissible_os_dialog" => "inspect_or_dismiss_dialog",
-                "app_popup_overlay" => "inspect_close_or_dismiss_app_popup",
-                _ => "inspect_dismiss_or_reclaim_foreground",
+        let (human_flag, _) = rank_fields(top, "interruption_class");
+        if occluded_source.is_some() || human_flag == 1 {
+            let primary_class = top["interruption_class"]
+                .as_str()
+                .unwrap_or("ordinary_app_interruption");
+            let recommended = top["recommended_action"]
+                .as_str()
+                .unwrap_or(match primary_class {
+                    "protected_security_modal" => "escalate_to_human_and_wait",
+                    "elevated_uipi_modal" => "escalate_to_human_or_run_elevated",
+                    "dismissible_os_dialog" => "inspect_or_dismiss_dialog",
+                    "app_popup_overlay" => "inspect_close_or_dismiss_app_popup",
+                    _ => "inspect_dismiss_or_reclaim_foreground",
+                });
+            let synthesized = json!({
+                "primary_class": primary_class,
+                "popup_subtype": top["popup_subtype"],
+                "requires_human_action": human_flag == 1,
+                "uipi_blocked": top["uipi_blocked"],
+                "capture_protected": top["capture_protected"],
+                "recommended_action": recommended,
+                "top_interrupter": top,
             });
-        snapshot["interruption"] = json!({
-            "primary_class": primary_class,
-            "popup_subtype": top["popup_subtype"],
-            "requires_human_action": requires_human,
-            "uipi_blocked": top["uipi_blocked"],
-            "capture_protected": top["capture_protected"],
-            "recommended_action": recommended,
-            "top_interrupter": top,
-        });
+            if best_interruption.as_ref().is_none_or(|cur| {
+                rank_fields(&synthesized, "primary_class") > rank_fields(cur, "primary_class")
+            }) {
+                best_interruption = Some(synthesized);
+            }
+        }
+    }
+    if let Some(interruption) = best_interruption {
+        snapshot["interruption"] = interruption;
     }
 }
 

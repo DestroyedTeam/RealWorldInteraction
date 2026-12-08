@@ -13,11 +13,26 @@ use super::*;
 pub(super) const AX_WEB_MAX_PASSIVE_TEXT_NODES: usize = 64;
 
 /// True only when `AXUIElementCopyActionNames` succeeded or reported that the element
-/// legitimately exposes no actions (`kAXErrorActionUnsupported = -25205`,
-/// `kAXErrorNoValue = -25212`). Real AX IPC errors (e.g. `-25204` timeout) return false
-/// so callers fail closed instead of treating an unreadable control as actionless.
+/// legitimately exposes no actions (`kAXErrorActionUnsupported = -25206`,
+/// `kAXErrorNoValue = -25212`). Real AX IPC errors (e.g. `-25204` timeout) and
+/// `kAXErrorAttributeUnsupported = -25205` (which is not an action-list absence code
+/// per Apple SDK `AXError.h`) return false so callers fail closed instead of treating
+/// an unreadable control as actionless.
 pub(in crate::native) fn classify_action_names_status(status: i32) -> bool {
-    matches!(status, 0 | -25205 | -25212)
+    matches!(status, 0 | -25206 | -25212)
+}
+
+/// Strictly decode every row returned by `AXUIElementCopyActionNames`.
+/// Any non-`CFString` or decode failure fails closed to `(Vec::new(), false)` so
+/// malformed action arrays can never silently drop interactive actions and mark a
+/// control as passive/actionless (`RWI-TICKET-20261209-003`).
+pub(in crate::native) fn decode_action_name_rows<E>(
+    rows: impl IntoIterator<Item = std::result::Result<String, E>>,
+) -> (Vec<String>, bool) {
+    match rows.into_iter().collect::<std::result::Result<Vec<_>, _>>() {
+        Ok(decoded) => (decoded, true),
+        Err(_) => (Vec::new(), false),
+    }
 }
 
 /// Bounded native action-name readback (`<= 12` names) plus `actions_known` indicator (`P3-001`).
@@ -30,15 +45,13 @@ pub(crate) fn action_names_checked(el: &Cf) -> (Vec<String>, bool) {
                 return (Vec::new(), true);
             }
             match Cf::owned(names).and_then(|array| ffi::array(array.0, 12)) {
-                Ok(rows) => (
-                    rows.iter()
-                        .filter_map(|row| row.string().ok())
-                        .collect::<Vec<_>>(),
-                    true,
-                ),
+                Ok(rows) => decode_action_name_rows(rows.iter().map(|row| row.string())),
                 Err(_) => (Vec::new(), false),
             }
         } else {
+            if !names.is_null() {
+                let _ = Cf::owned(names);
+            }
             (Vec::new(), classify_action_names_status(status))
         }
     }
@@ -222,9 +235,28 @@ mod tests {
             false
         ));
         assert!(classify_action_names_status(0));
-        assert!(classify_action_names_status(-25205));
+        // kAXErrorActionUnsupported = -25206 and kAXErrorNoValue = -25212 are valid absence codes.
+        assert!(classify_action_names_status(-25206));
         assert!(classify_action_names_status(-25212));
+        // kAXErrorAttributeUnsupported = -25205 and kAXErrorCannotComplete = -25204 must fail closed.
+        assert!(!classify_action_names_status(-25205));
         assert!(!classify_action_names_status(-25204));
+        // Malformed / non-CFString action rows must fail closed instead of silently dropping entries.
+        assert_eq!(
+            decode_action_name_rows::<&str>([Ok("AXScrollToVisible".into()), Ok("AXPress".into())]),
+            (vec!["AXScrollToVisible".into(), "AXPress".into()], true)
+        );
+        assert_eq!(
+            decode_action_name_rows([Ok("AXScrollToVisible".into()), Err("non_cfstring")]),
+            (Vec::<String>::new(), false)
+        );
+        let (bad_actions, bad_known) = decode_action_name_rows([Err("non_cfstring")]);
+        assert!(!is_passive_static_text(
+            Some("AXStaticText"),
+            &bad_actions,
+            bad_known,
+            false
+        ));
         // Focused static text keeps hit-testing and is never pruned.
         assert!(!is_passive_static_text(
             Some("AXStaticText"),

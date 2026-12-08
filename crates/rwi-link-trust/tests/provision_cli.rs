@@ -11,8 +11,16 @@ fn provisioning_binary() -> std::path::PathBuf {
     if configured.exists() {
         return configured.to_owned();
     }
-    let fallback =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/rwi-link-provision");
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            configured
+                .parent()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf)
+        })
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
+    let fallback = target_dir.join("debug/rwi-link-provision");
     if !fallback.exists() {
         let status = Command::new("cargo")
             .args([
@@ -23,7 +31,9 @@ fn provisioning_binary() -> std::path::PathBuf {
                 "rwi-link-provision",
                 "--locked",
                 "--offline",
+                "--target-dir",
             ])
+            .arg(&target_dir)
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .status()
             .expect("build provisioning binary");

@@ -9,7 +9,16 @@ fn renewal_binary() -> PathBuf {
     if configured.exists() {
         return configured.to_owned();
     }
-    let fallback = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/rwi-link-renew");
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            configured
+                .parent()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf)
+        })
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
+    let fallback = target_dir.join("debug/rwi-link-renew");
     if !fallback.exists() {
         let status = Command::new("cargo")
             .args([
@@ -20,7 +29,9 @@ fn renewal_binary() -> PathBuf {
                 "rwi-link-renew",
                 "--locked",
                 "--offline",
+                "--target-dir",
             ])
+            .arg(&target_dir)
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .status()
             .expect("build renewal binary");
