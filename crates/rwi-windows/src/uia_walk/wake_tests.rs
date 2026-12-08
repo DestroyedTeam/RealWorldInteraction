@@ -1,5 +1,6 @@
 use super::*;
 use std::cell::Cell;
+use std::sync::Mutex;
 
 struct MockWakeHost {
     is_window: bool,
@@ -302,6 +303,7 @@ fn should_adopt_wake_retry_preserves_richer_initial_walk_during_uia_rebuild() {
         focus_unavailable: None,
         skipped_transparent_wrappers: 0,
         offscreen_rows_omitted: offscreen,
+        passive_text_nodes_omitted: 0,
     };
     let clean = mk_outcome(0, None);
     let pruned_42 = mk_outcome(42, Some("offscreen_rows_omitted"));

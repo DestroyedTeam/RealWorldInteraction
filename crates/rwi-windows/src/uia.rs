@@ -5,6 +5,7 @@ mod input;
 mod observation;
 mod target;
 mod value;
+mod wake_host;
 mod walk_ext;
 use crate::desktop::{api, hit_window, rect, window_id};
 pub(crate) use input::InputScope;
@@ -171,6 +172,12 @@ impl Client {
             cache,
             walker,
             _apartment: apartment,
+        })
+    }
+    pub(super) fn set_transaction_timeout(&self, timeout_ms: u32) -> Result<()> {
+        let v2: IUIAutomation2 = api("uia_timeout_control_unavailable", self.automation.cast())?;
+        api("uia_timeout_control_unavailable", unsafe {
+            v2.SetTransactionTimeout(timeout_ms.max(1))
         })
     }
     fn root(&self, w: HWND) -> Result<IUIAutomationElement> {
@@ -342,6 +349,7 @@ pub struct Walk {
     pub chromium_uia_wake_attempted: bool,
     pub skipped_transparent_wrappers: usize,
     pub offscreen_rows_omitted: usize,
+    pub passive_text_nodes_omitted: usize,
 }
 
 fn root_window_state(root: &IUIAutomationElement) -> (Option<bool>, Option<String>, Option<bool>) {
@@ -408,6 +416,7 @@ pub(crate) fn root_identity(w: HWND) -> Result<Walk> {
         chromium_uia_wake_attempted: false,
         skipped_transparent_wrappers: 0,
         offscreen_rows_omitted: 0,
+        passive_text_nodes_omitted: 0,
     })
 }
 pub fn walk(w: HWND, pid: u32, epoch: &str) -> Result<Walk> {
