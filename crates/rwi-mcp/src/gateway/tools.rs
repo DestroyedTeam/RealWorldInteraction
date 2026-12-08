@@ -99,7 +99,7 @@ fn compact_description(name: &str) -> Option<&'static str> {
             "Semantically focus one exact plain editable element (target/frame/element, stable request_id). Never clicks, activates windows, or falls back to keyboard; read back focus separately.",
         ),
         "computer.wait_for" => Some(
-            "Read-only polling for window_present, control_present, text_present, visual_changed, or unblocked (fails closed on unknown/modal/occlusion unless allow_ordinary_occlusion=true). No input, lease, or focus.",
+            "Read-only polling for window, foreground, control, visual (changed/settled), or unblocked (fails closed on unknown/modal/occlusion unless allow_ordinary_occlusion=true). No input, lease, or focus.",
         ),
         "computer.js" => Some(
             "Run bounded async JS in an owned Rust/QuickJS worker (serial, max 64 calls / 60s). Available: rwi (alias rcu), state.* (persists across cells; locals do not), emit(data), emitImage(reply.media[i]). rwi.call(tool,args) accepts native catalog tools (e.g. computer.act/observe/resolve_view) and computer.result only—call MCP convenience tools directly. rwi.window(exactTarget) provides bind, activate, snapshot, summary, observe, elementsPage, captureVisual, and withInput. Await every call; no Node/shell/fs/net. Errors/reset discard JS state and are NOT rollbacks—never replay; inspect receipts.",
@@ -296,6 +296,14 @@ mod surface_tests {
         assert!(compact_scroll.contains("macOS negative scrolls right"));
         assert!(compact_scroll.contains("Windows positive scrolls right"));
         assert!(!compact_scroll.contains("horizontal: positive right/negative left"));
+        let compact_wait = find_compact("computer.wait_for");
+        for kind in ["window", "foreground", "control", "visual", "unblocked"] {
+            assert!(
+                compact_wait.contains(kind),
+                "compact computer.wait_for missing kind {kind}"
+            );
+        }
+        assert!(!compact_wait.contains("text_present"));
     }
 
     #[test]

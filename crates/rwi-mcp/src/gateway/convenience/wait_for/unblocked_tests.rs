@@ -243,6 +243,29 @@ async fn unblocked_wait_monotonically_escalates_conflicting_layers_and_occluding
         }
     }));
 
+    // 4. Combined escalation (`P3-006`): layer 0 carries an ordinary interruption
+    //    (requires_human_action=false) while layer 1's occluding_windows[*] carries an
+    //    elevated human-action modal -> synthesized interruption must override layer 0.
+    let ordinary_int_vs_human_row = DeviceResult::value(json!({
+        "frame": "f-int-vs-human-row",
+        "scene": {"blocked": false},
+        "adapter_status": {
+            "window_occluded": false,
+            "observation_consistency": {
+                "window_occluded": false,
+                "interruption": {
+                    "primary_class": "app_popup_overlay",
+                    "requires_human_action": false
+                }
+            },
+            "occluding_windows": [{
+                "owner_name": "consent.exe",
+                "interruption_class": "elevated_uipi_modal",
+                "requires_human_action": true
+            }]
+        }
+    }));
+
     // Strict mode rejects conflicting window_occluded=false vs true.
     let strict_args: WaitForArgs = serde_json::from_value(json!({
         "target": "mac:inst:window",
@@ -262,7 +285,11 @@ async fn unblocked_wait_monotonically_escalates_conflicting_layers_and_occluding
     assert_eq!(r1.data["last_observed"]["window_occluded"], true);
 
     // Even with allow_ordinary_occlusion=true, higher-severity interruption and occluding_windows human rows stay blocked.
-    for case in [conflicting_interruption, unoccluded_human_row] {
+    for case in [
+        conflicting_interruption,
+        unoccluded_human_row,
+        ordinary_int_vs_human_row,
+    ] {
         let args: WaitForArgs = serde_json::from_value(json!({
             "target": "mac:inst:window",
             "condition": {"kind": "unblocked", "allow_ordinary_occlusion": true},
@@ -281,5 +308,11 @@ async fn unblocked_wait_monotonically_escalates_conflicting_layers_and_occluding
             "expected requires_human_action=true for {:?}",
             case.data["frame"]
         );
+        if case.data["frame"] == "f-int-vs-human-row" {
+            assert_eq!(
+                res.data["last_observed"]["interruption"]["primary_class"],
+                "elevated_uipi_modal"
+            );
+        }
     }
 }

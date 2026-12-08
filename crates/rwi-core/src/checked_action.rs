@@ -132,6 +132,27 @@ impl Engine {
                 // actions; native revalidation preserves provider/window identity.
                 Some(action)
             }
+            (Intent::Scroll, _) => {
+                // Bind `UIAScroll` only when BOTH the backend capability and the unique
+                // retained element advertise it (`RWI-PROP-20261209-002`). Otherwise keep
+                // `None` so macOS `CGEvent` scroll and Windows foreground pixel scroll stay
+                // unchanged.
+                let caps = self.backend(target)?.capabilities();
+                let backend_advertises = caps["native_semantic_actions"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(NATIVE_SCROLL_ACTION)));
+                let mut matching = before.elements.iter().filter(|e| e.id == element);
+                let element_advertises = match (matching.next(), matching.next()) {
+                    (Some(e), None) => e.actions.iter().any(|a| a == NATIVE_SCROLL_ACTION),
+                    _ => false,
+                };
+                if backend_advertises && element_advertises {
+                    ScrollDelta::parse(value.as_deref(), 2000)?;
+                    Some(NATIVE_SCROLL_ACTION)
+                } else {
+                    None
+                }
+            }
             _ => None,
         };
         let old = self.resolve_action(

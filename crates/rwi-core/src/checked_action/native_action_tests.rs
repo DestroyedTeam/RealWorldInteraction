@@ -300,3 +300,285 @@ fn native_actions_are_explicit_capability_gated_and_never_pointer_references() {
         }
     }
 }
+
+struct ScrollPatternFixture {
+    base: Fixture,
+    backend_advertises: bool,
+    element_advertises: bool,
+    disabled: bool,
+    drop_action_on_revalidate: bool,
+    reads: usize,
+    seen_native_actions: std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
+}
+
+impl Backend for ScrollPatternFixture {
+    fn identity(&self) -> Identity {
+        self.base.identity()
+    }
+    fn capabilities(&self) -> serde_json::Value {
+        serde_json::json!({
+            "checked_context_policy": "native_element",
+            "native_semantic_actions": if self.backend_advertises { vec![NATIVE_SCROLL_ACTION] } else { vec![] }
+        })
+    }
+    fn observe(&mut self) -> Result<Scene> {
+        self.reads += 1;
+        let mut s = self.base.observe()?;
+        for e in &mut s.elements {
+            // Simulate an occluded background window whose visibility flips across reads.
+            e.visible = Some(self.reads.is_multiple_of(2));
+            e.occluded = Some(!self.reads.is_multiple_of(2));
+            e.enabled = Some(!self.disabled);
+            e.actions =
+                if self.element_advertises && !(self.drop_action_on_revalidate && self.reads > 1) {
+                    vec![NATIVE_SCROLL_ACTION.into()]
+                } else {
+                    vec![]
+                };
+        }
+        Ok(s)
+    }
+    fn act(
+        &mut self,
+        b: &Binding,
+        r: &Resolved,
+        i: &Intent,
+        v: Option<&str>,
+    ) -> Result<Option<bool>> {
+        self.seen_native_actions
+            .lock()
+            .unwrap()
+            .push(r.native_action.clone());
+        self.base.act(b, r, i, v)
+    }
+    fn inspect(&mut self, s: &Scope, p: &Predicate, e: &str) -> Result<Oracle> {
+        self.base.inspect(s, p, e)
+    }
+}
+
+#[test]
+fn uia_scroll_native_action_binds_occluded_elements_and_forbids_cross_intent_substitution() {
+    // 1. Both backend and element advertise UIAScroll: occluded element scrolls cleanly
+    //    (vertical scalar + horizontal JSON), ignores pointer visibility/occlusion drift,
+    //    and deduplicates without replay.
+    for delta in ["-120", r#"{"delta_x":120,"delta_y":-240}"#] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = Engine::new(dir.path().into()).unwrap();
+        let f = Fixture::default();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        engine
+            .register(
+                "win".into(),
+                Box::new(ScrollPatternFixture {
+                    base: f.clone(),
+                    backend_advertises: true,
+                    element_advertises: true,
+                    disabled: false,
+                    drop_action_on_revalidate: false,
+                    reads: 0,
+                    seen_native_actions: seen.clone(),
+                }),
+            )
+            .unwrap();
+        let frame = engine.observe("win").unwrap().frame;
+        let lease = engine.claim("win", 60000).unwrap();
+        let receipt = engine
+            .act_checked(CheckedAction {
+                target: "win",
+                frame: &frame,
+                element: "Input",
+                lease: &lease,
+                request: "scroll-bg",
+                intent: Intent::Scroll,
+                value: Some(delta.into()),
+            })
+            .unwrap();
+        assert_eq!(receipt.dispatch, "returned");
+        assert!(!receipt.goal_verified);
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            &[Some(NATIVE_SCROLL_ACTION.to_owned())]
+        );
+        // Same request_id deduplicates without replaying native scroll.
+        assert!(
+            engine
+                .act_checked(CheckedAction {
+                    target: "win",
+                    frame: &frame,
+                    element: "Input",
+                    lease: &lease,
+                    request: "scroll-bg",
+                    intent: Intent::Scroll,
+                    value: Some(delta.into()),
+                })
+                .unwrap()
+                .deduplicated
+        );
+        assert_eq!(f.0.lock().unwrap().calls, 1);
+
+        // Intent::Click with value "UIAScroll" must always fail closed.
+        assert_eq!(
+            engine
+                .act_checked(CheckedAction {
+                    target: "win",
+                    frame: &frame,
+                    element: "Input",
+                    lease: &lease,
+                    request: "click-with-uia-scroll",
+                    intent: Intent::Click,
+                    value: Some(NATIVE_SCROLL_ACTION.into()),
+                })
+                .unwrap_err()
+                .code,
+            "native_action_mismatch"
+        );
+
+        // Invalid ScrollDelta payloads must fail before dispatch.
+        for (bad_req, bad_val, expected_code) in [
+            ("bad-none", None, "value_required"),
+            ("bad-zero", Some("0"), "invalid_scroll"),
+            (
+                "bad-action-str",
+                Some(NATIVE_SCROLL_ACTION),
+                "invalid_scroll",
+            ),
+            ("bad-range", Some("2001"), "invalid_scroll"),
+        ] {
+            assert_eq!(
+                engine
+                    .act_checked(CheckedAction {
+                        target: "win",
+                        frame: &frame,
+                        element: "Input",
+                        lease: &lease,
+                        request: bad_req,
+                        intent: Intent::Scroll,
+                        value: bad_val.map(str::to_owned),
+                    })
+                    .unwrap_err()
+                    .code,
+                expected_code,
+                "{bad_req}"
+            );
+        }
+
+        // Direct act() cross-intent substitution on a UIAScroll reference must fail closed.
+        let latest = engine.observe("win").unwrap().frame;
+        let scroll_ref = engine
+            .resolve_action(
+                "win",
+                &latest,
+                Locator::Element { id: "Input".into() },
+                Some(NATIVE_SCROLL_ACTION),
+            )
+            .unwrap();
+        assert_eq!(
+            engine
+                .act(
+                    "win",
+                    &scroll_ref.reference,
+                    &lease,
+                    "sub-click",
+                    Intent::Click,
+                    Some(NATIVE_SCROLL_ACTION.into()),
+                )
+                .unwrap_err()
+                .code,
+            "native_action_mismatch"
+        );
+        assert_eq!(
+            engine
+                .act(
+                    "win",
+                    &scroll_ref.reference,
+                    &lease,
+                    "sub-text",
+                    Intent::Text,
+                    Some("hi".into()),
+                )
+                .unwrap_err()
+                .code,
+            "native_action_mismatch"
+        );
+        assert_eq!(
+            engine
+                .act(
+                    "win",
+                    &scroll_ref.reference,
+                    &lease,
+                    "sub-bad-delta",
+                    Intent::Scroll,
+                    Some("0".into()),
+                )
+                .unwrap_err()
+                .code,
+            "invalid_scroll"
+        );
+        assert_eq!(f.0.lock().unwrap().calls, 1);
+    }
+
+    // 2. Guard matrix: missing backend cap, missing element action, disabled element,
+    //    or action dropped before revalidate must fail closed with zero dispatch.
+    for (backend_adv, elem_adv, disabled, drop_reval, expected_code) in [
+        (false, true, false, false, "visibility_unknown"),
+        (true, false, false, false, "visibility_unknown"),
+        (true, true, true, false, "element_disabled"),
+        (true, true, false, true, "checked_precondition_changed"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = Engine::new(dir.path().into()).unwrap();
+        let f = Fixture::default();
+        engine
+            .register(
+                "win".into(),
+                Box::new(ScrollPatternFixture {
+                    base: f.clone(),
+                    backend_advertises: backend_adv,
+                    element_advertises: elem_adv,
+                    disabled,
+                    drop_action_on_revalidate: drop_reval,
+                    reads: 0,
+                    seen_native_actions: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+                }),
+            )
+            .unwrap();
+        let frame = engine.observe("win").unwrap().frame;
+        let lease = engine.claim("win", 60000).unwrap();
+        let err = engine
+            .act_checked(CheckedAction {
+                target: "win",
+                frame: &frame,
+                element: "Input",
+                lease: &lease,
+                request: "guard-case",
+                intent: Intent::Scroll,
+                value: Some("-120".into()),
+            })
+            .unwrap_err();
+        assert_eq!(err.code, expected_code);
+        assert_eq!(f.0.lock().unwrap().calls, 0);
+    }
+
+    // 3. Visible pointer-only backend (macOS / non-ScrollPattern Windows) keeps native_action=None.
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = Engine::new(dir.path().into()).unwrap();
+    let f = Fixture::default();
+    engine
+        .register("mac".into(), Box::new(VisiblePointerOnly(f.clone())))
+        .unwrap();
+    let frame = engine.observe("mac").unwrap().frame;
+    let lease = engine.claim("mac", 60000).unwrap();
+    let receipt = engine
+        .act_checked(CheckedAction {
+            target: "mac",
+            frame: &frame,
+            element: "Input",
+            lease: &lease,
+            request: "ptr-scroll",
+            intent: Intent::Scroll,
+            value: Some("-120".into()),
+        })
+        .unwrap();
+    assert_eq!(receipt.dispatch, "returned");
+    assert_eq!(f.0.lock().unwrap().calls, 1);
+}
