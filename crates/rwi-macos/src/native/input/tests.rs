@@ -25,7 +25,6 @@ fn explicit_native_action_rejects_unmarked_or_mismatched_references_before_input
             .is_err()
     );
 }
-
 #[test]
 fn semantic_surfaces_cannot_use_pixels_keys_or_implicit_clicks() {
     assert!(require_surface_action(true, &Intent::Click, Some("AXPress")).is_ok());
@@ -65,6 +64,8 @@ fn grounded() -> (Identity, Binding, Resolved, Scene) {
         occluded: Some(false),
         state_revision: Some("classified-value-revision".into()),
         selected: None,
+        expanded: None,
+        focused: None,
         value: None,
         value_truncated: false,
         children_truncated: false,
@@ -455,7 +456,6 @@ fn final_native_batch_pixel_failure_preserves_comparator_reason_and_limits() {
     assert_eq!(diagnostic["stage"], "macos_first_input_batch");
     assert!(diagnostic.get("dispatch_evidence").is_none());
 }
-
 #[test]
 fn final_native_batch_pixel_match_does_not_bypass_readiness_or_blocked_guards() {
     let (identity, binding, reference, scene) = grounded_pixel_raster();
@@ -471,7 +471,6 @@ fn final_native_batch_pixel_match_does_not_bypass_readiness_or_blocked_guards() 
         assert!(diagnostic.get("local_pixel_anchor").is_none());
     }
 }
-
 #[test]
 fn final_native_batch_pixel_identity_change_skips_comparison_without_new_authority() {
     let (identity, binding, reference, mut now) = grounded_pixel_raster();
@@ -488,7 +487,6 @@ fn final_native_batch_pixel_identity_change_skips_comparison_without_new_authori
     assert!(diagnostic.get("red_marker_cluster_anchor").is_none());
     assert!(diagnostic.get("dispatch_evidence").is_none());
 }
-
 #[test]
 fn pointer_delivery_policy_never_prepares_application_receiver() {
     use rwi_core::trajectory::{DragPath, Waypoint};
@@ -542,7 +540,6 @@ fn pointer_delivery_policy_never_prepares_application_receiver() {
         ));
     }
 }
-
 #[test]
 fn ordinary_standard_window_keeps_pointer_click_independent_of_main_window() {
     for _is_main in [true, false] {

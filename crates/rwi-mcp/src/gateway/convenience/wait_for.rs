@@ -7,7 +7,7 @@ mod polls;
 mod schema;
 mod visual;
 
-use polls::{eval_control, eval_foreground, poll_window};
+use polls::{eval_control, eval_foreground, eval_unblocked, poll_window};
 pub(super) use schema::{
     VisualWaitMode, WaitCondition, WaitForArgs, validate_wait_for, wait_for_tool,
 };
@@ -43,6 +43,7 @@ where
         WaitCondition::Foreground { .. } => "foreground",
         WaitCondition::Control { .. } => "control",
         WaitCondition::Visual { .. } => "visual",
+        WaitCondition::Unblocked { .. } => "unblocked",
     };
     let mut visual_state = VisualWaitState::default();
     let mut polls: u64 = 0;
@@ -127,6 +128,17 @@ where
                     Instant::now(),
                 )
             }
+            WaitCondition::Unblocked {
+                allow_ordinary_occlusion,
+            } => {
+                let reply = call(
+                    "computer.observe",
+                    json!({"target": args.target.as_deref().unwrap_or(""), "inline_image": false}),
+                    false,
+                )
+                .await;
+                eval_unblocked(reply, *allow_ordinary_occlusion)
+            }
         };
         let last_observed = match eval {
             PollEval::Matched(matched) => {
@@ -182,3 +194,5 @@ where
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unblocked_tests;

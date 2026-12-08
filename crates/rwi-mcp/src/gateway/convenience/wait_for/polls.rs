@@ -252,3 +252,39 @@ pub(super) fn eval_control(
         })),
     }
 }
+
+pub(super) fn eval_unblocked(reply: DeviceResult, allow_ordinary_occlusion: bool) -> PollEval {
+    if reply.is_error {
+        return PollEval::Fatal(reply);
+    }
+    let blocked = reply.data["scene"]["blocked"].as_bool();
+    let mut summary = json!({});
+    super::super::snapshots::promote_snapshot_occlusion(&mut summary, &reply.data);
+    let window_occluded = summary["window_occluded"].as_bool() == Some(true);
+    let system_modal_present = summary["system_modal_present"].as_bool() == Some(true);
+    let requires_human_action =
+        summary["interruption"]["requires_human_action"].as_bool() == Some(true);
+    let unblocked = blocked == Some(false)
+        && !system_modal_present
+        && !requires_human_action
+        && (allow_ordinary_occlusion || !window_occluded);
+    let mut evidence = json!({
+        "frame": reply.data["frame"],
+        "blocked": reply.data["scene"]["blocked"],
+        "window_occluded": window_occluded,
+        "system_modal_present": system_modal_present,
+        "requires_human_action": requires_human_action,
+        "allow_ordinary_occlusion": allow_ordinary_occlusion
+    });
+    if let Some(interruption) = summary.get("interruption") {
+        evidence["interruption"] = interruption.clone();
+    }
+    if let Some(occluding) = summary.get("occluding_windows") {
+        evidence["occluding_windows"] = occluding.clone();
+    }
+    if unblocked {
+        PollEval::Matched(evidence)
+    } else {
+        PollEval::Pending(evidence)
+    }
+}

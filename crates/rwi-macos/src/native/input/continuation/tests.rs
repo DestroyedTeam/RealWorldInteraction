@@ -106,6 +106,8 @@ impl Fake {
                 occluded: Some(false),
                 state_revision: Some(digest(self.value.as_bytes())),
                 selected: None,
+                expanded: None,
+                focused: None,
                 value: None,
                 value_truncated: false,
                 children_truncated: false,

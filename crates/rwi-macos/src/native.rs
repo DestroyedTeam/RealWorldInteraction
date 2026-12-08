@@ -687,6 +687,26 @@ fn element_description_observed(el: &Cf) -> Result<(AxElement, objects::identity
     } else {
         None
     };
+    let ax_expanded = if matches!(
+        role.as_str(),
+        "AXDisclosureTriangle"
+            | "AXRow"
+            | "AXPopUpButton"
+            | "AXComboBox"
+            | "AXMenuButton"
+            | "AXOutline"
+    ) {
+        el.attr("AXExpanded")
+            .ok()
+            .and_then(|v| v.boolean())
+            .or_else(|| {
+                matches!(role.as_str(), "AXRow" | "AXOutline")
+                    .then(|| el.attr("AXDisclosing").ok().and_then(|v| v.boolean()))
+                    .flatten()
+            })
+    } else {
+        None
+    };
     let (ax_value, ax_value_truncated) = bounded_observed_ax_value(value.as_deref());
     Ok((
         AxElement {
@@ -703,6 +723,8 @@ fn element_description_observed(el: &Cf) -> Result<(AxElement, objects::identity
                     format!("{text_class:?}:{value:?}:{enabled:?}").as_bytes(),
                 )),
                 selected: ax_selected,
+                expanded: ax_expanded,
+                focused: None,
                 description: ax_description,
                 value: ax_value,
                 value_truncated: ax_value_truncated,
@@ -798,10 +820,62 @@ fn observed_element(
     diagnostics: &mut Vec<serde_json::Value>,
     objects: &std::sync::Mutex<objects::Objects<objects::Ax>>,
 ) -> Result<AxElement> {
+    observed_element_inner(
+        node,
+        window,
+        application,
+        bounds,
+        blocked,
+        false,
+        diagnostics,
+        objects,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn observed_element_for_walk(
+    node: &Cf,
+    window: &Cf,
+    application: &Cf,
+    bounds: Rect,
+    blocked: Option<bool>,
+    is_focused: bool,
+    diagnostics: &mut Vec<serde_json::Value>,
+    objects: &std::sync::Mutex<objects::Objects<objects::Ax>>,
+) -> Result<AxElement> {
+    observed_element_inner(
+        node,
+        window,
+        application,
+        bounds,
+        blocked,
+        !is_focused,
+        diagnostics,
+        objects,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn observed_element_inner(
+    node: &Cf,
+    window: &Cf,
+    application: &Cf,
+    bounds: Rect,
+    blocked: Option<bool>,
+    allow_passive_hit_skip: bool,
+    diagnostics: &mut Vec<serde_json::Value>,
+    objects: &std::sync::Mutex<objects::Objects<objects::Ax>>,
+) -> Result<AxElement> {
     let mut e = objects::describe(node, window, objects)?;
     let point = e.element.point;
     let inside = bounds.contains(point);
-    let matches = if inside && blocked == Some(false) {
+    let skip_hit = allow_passive_hit_skip
+        && ax_walk::passive_text::is_passive_static_text(
+            e.element.role.as_deref(),
+            &e.element.actions,
+            false,
+        );
+    let matches = if inside && blocked == Some(false) && !skip_hit {
         let probe = hit_test(application, point);
         let hit_ax_error = probe.as_ref().err().and_then(|error| {
             error
@@ -871,6 +945,8 @@ mod known_empty_ax_value_tests {
             actions: vec![],
             enabled: None,
             selected: None,
+            expanded: None,
+            focused: None,
             description: None,
             value,
             value_truncated,

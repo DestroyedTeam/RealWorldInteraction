@@ -1,17 +1,19 @@
 //! Current nested-receipt error presentation across all non-historical tools.
 use rwi_core::device::DeviceResult;
 
+pub(super) fn is_readonly_query_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "computer.operation"
+            | "computer.cancel"
+            | "computer.targets"
+            | "computer.result"
+            | "computer.lifecycle_receipt"
+    )
+}
+
 pub(super) fn promote_current_error(tool: &str, result: &mut DeviceResult) {
-    if result.data["historical_lookup"] == true
-        || matches!(
-            tool,
-            "computer.operation"
-                | "computer.cancel"
-                | "computer.targets"
-                | "computer.result"
-                | "computer.lifecycle_receipt"
-        )
-    {
+    if result.data["historical_lookup"] == true || is_readonly_query_tool(tool) {
         return;
     }
     let Some(failure) = result

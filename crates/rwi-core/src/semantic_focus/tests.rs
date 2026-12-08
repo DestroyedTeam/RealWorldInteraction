@@ -15,6 +15,8 @@ fn scenes() -> (Scene, Scene, Resolved) {
         actions: vec![],
         enabled: Some(true),
         selected: None,
+        expanded: None,
+        focused: None,
         description: None,
         value: Some("fixture".into()),
         value_truncated: false,

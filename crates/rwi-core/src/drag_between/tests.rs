@@ -109,6 +109,8 @@ fn scene(id: u32, point: [f64; 2]) -> Scene {
             actions: vec![],
             enabled: Some(true),
             selected: None,
+            expanded: None,
+            focused: None,
             description: None,
             value: None,
             value_truncated: false,

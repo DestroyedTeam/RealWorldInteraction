@@ -26,7 +26,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "computer.set_text",
-            description: "Explicitly replace the entire writable CFString AXValue of one exact ordinary nonsecure macOS AXTextField/AXTextArea. Plain UTF-8 text (empty clears), original frame, stable request_id and internal lease. One guarded public AXValue setter, no focus/activation/keys/clipboard/append/automatic fallback/replay. Separate full AX value readback is not DOM, composition or keyboard goal. Unsupported/secure/unknown/specialized roles refuse.",
+            description: "Explicitly replace the entire writable text value of one exact ordinary nonsecure editable control (macOS AXValue on AXTextField/AXTextArea or Windows UIA ValuePattern on ordinary non-password editable controls). Plain UTF-8 text (empty clears), original frame, stable request_id and internal lease. One guarded native value setter, no focus/activation/keys/clipboard/append/automatic fallback/replay. Separate full value readback is not DOM, composition or keyboard goal. Unsupported/secure/unknown/specialized roles refuse.",
             input_schema: serde_json::to_value(schemars::schema_for!(SetTextArgs)).unwrap(),
             writes: true,
         },

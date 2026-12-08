@@ -41,8 +41,8 @@ pub(in crate::gateway::convenience) enum VisualWaitMode {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::gateway::convenience) struct WaitForArgs {
-    /// Target handle required for window (`computer.discover`), control (`computer.observe`),
-    /// and visual (`computer.capture_visual`) waits; optional for foreground waits.
+    /// Target handle required for window (`computer.discover`), control/unblocked
+    /// (`computer.observe`), and visual (`computer.capture_visual`) waits; optional for foreground waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::gateway::convenience) target: Option<String>,
     /// Optional device_id for foreground waits (`computer.targets`).
@@ -114,16 +114,27 @@ pub(in crate::gateway::convenience) enum WaitCondition {
         #[serde(default = "default_visual_max_edge")]
         max_edge: u32,
     },
+    /// Poll read-only `computer.observe(inline_image=false)` on a selected window target
+    /// until the window is positively unblocked (`scene.blocked == false`), no system modal
+    /// or `requires_human_action` interruption is active, and (unless `allow_ordinary_occlusion=true`)
+    /// `window_occluded` is false. Fails closed when `scene.blocked` is null/unknown.
+    Unblocked {
+        /// When true, allows ordinary non-modal overlapping windows (`window_occluded=true`
+        /// without `system_modal_present` or `requires_human_action`) while still refusing
+        /// `blocked != false`, system modals, and human-action security prompts.
+        #[serde(default)]
+        allow_ordinary_occlusion: bool,
+    },
 }
 
 pub(in crate::gateway::convenience) fn wait_for_tool() -> Tool {
     let schema = input_schema::<WaitForArgs>();
     Tool::new(
         "computer.wait_for",
-        "Read-only bounded wait until a native window, foreground identity, control, or visual pixel change/settle condition matches (or timeout_ms expires). Polls existing read-only tools (computer.discover, computer.targets, computer.observe with inline_image=false, or computer.capture_visual with feedback=exclude) without acquiring leases, activating windows, sending input, or returning intermediate PNG frames. Supports timeout_ms 100..30000 (default 5000) and poll_interval_ms 50..2000 (default 250). Returns matched evidence on success or wait_condition_timeout with the last observed state; never grants input authority or replays actions.",
+        "Read-only bounded wait until a native window, foreground identity, control, visual pixel change/settle, or unblocked condition matches (or timeout_ms expires). Polls existing read-only tools (computer.discover, computer.targets, computer.observe with inline_image=false, or computer.capture_visual with feedback=exclude) without acquiring leases, activating windows, sending input, or returning intermediate PNG frames. Supports timeout_ms 100..30000 (default 5000) and poll_interval_ms 50..2000 (default 250). Returns matched evidence on success or wait_condition_timeout with the last observed state; never grants input authority or replays actions.",
         Arc::new(schema.as_object().unwrap().clone()),
     )
-    .with_title("Wait for window, focus, control, or visual state")
+    .with_title("Wait for window, focus, control, visual, or unblocked state")
     .with_annotations(ToolAnnotations::new().read_only(true))
 }
 
@@ -259,6 +270,13 @@ pub(in crate::gateway::convenience) fn validate_wait_for(
             }
             if !(64..=2048).contains(max_edge) {
                 return Err(invalid("max_edge must be 64..=2048."));
+            }
+        }
+        WaitCondition::Unblocked { .. } => {
+            if args.target.is_none() || args.device_id.is_some() {
+                return Err(invalid(
+                    "unblocked wait requires selected window target and does not accept device_id.",
+                ));
             }
         }
     }

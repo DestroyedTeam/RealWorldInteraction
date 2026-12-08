@@ -95,6 +95,8 @@ mod tests {
                 actions: vec![],
                 enabled: Some(true),
                 selected: None,
+                expanded: None,
+                focused: None,
                 description: None,
                 value: None,
                 value_truncated: false,

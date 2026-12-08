@@ -230,24 +230,61 @@ pub fn sanitize_typed_text(raw: &str, sensitive_hint: Option<&str>) -> (String, 
     (preview, false)
 }
 
-/// Format hotkey chords such as `"cmd+shift+s"` or `"ctrl+h"` into uppercase keycap tokens.
+/// Format hotkey chords such as `"cmd+shift+s"`, `"cmd++"`, or `"ctrl+page_down"`
+/// into uppercase keycap tokens aligned with `rwi_core::key_names`.
 pub fn parse_hotkey_keycaps(chord: &str) -> Vec<String> {
-    chord
-        .split('+')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .take(MAX_KEYCAPS)
+    let trimmed = chord.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut parts: Vec<&str> = if trimmed == "+" {
+        vec!["+"]
+    } else if let Some(rest) = trimmed.strip_suffix("++") {
+        let mut v: Vec<&str> = rest
+            .split('+')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        v.push("+");
+        v
+    } else {
+        trimmed
+            .split('+')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    parts.truncate(MAX_KEYCAPS);
+    parts
+        .into_iter()
         .map(|part| match part.to_ascii_lowercase().as_str() {
             "command" | "meta" | "super" | "cmd" => "CMD".into(),
+            "win" | "windows" => "WIN".into(),
             "control" | "ctrl" => "CTRL".into(),
-            "option" | "alt" => "ALT".into(),
+            "option" | "opt" | "alt" => "ALT".into(),
             "shift" => "SHFT".into(),
-            "return" | "enter" => "RET".into(),
+            "return" | "enter" | "ret" => "RET".into(),
             "escape" | "esc" => "ESC".into(),
-            "backspace" | "delete" => "DEL".into(),
-            "space" => "SPC".into(),
-            "pageup" => "PGUP".into(),
-            "pagedown" => "PGDN".into(),
+            "backspace" | "bksp" => "BKSP".into(),
+            "delete" | "del" | "forwarddelete" | "forward_delete" | "forward-delete" => {
+                "DEL".into()
+            }
+            "insert" | "ins" => "INS".into(),
+            "space" | "spacebar" | "spc" => "SPC".into(),
+            "pageup" | "page_up" | "page-up" | "pgup" | "pg_up" => "PGUP".into(),
+            "pagedown" | "page_down" | "page-down" | "pgdn" | "pg_dn" | "pgdown" | "pg_down" => {
+                "PGDN".into()
+            }
+            "left" | "arrowleft" | "arrow_left" | "arrow-left" => "LEFT".into(),
+            "right" | "arrowright" | "arrow_right" | "arrow-right" => "RIGHT".into(),
+            "up" | "arrowup" | "arrow_up" | "arrow-up" => "UP".into(),
+            "down" | "arrowdown" | "arrow_down" | "arrow-down" => "DOWN".into(),
+            "+" | "plus" | "add" | "kp_add" | "keypad_plus" | "keypadplus" | "numpad_add"
+            | "numpadadd" => "+".into(),
+            "-" | "minus" | "hyphen" => "-".into(),
+            "=" | "equal" | "equals" => "=".into(),
+            "[" | "leftbracket" | "left_bracket" | "left-bracket" | "lbracket" => "[".into(),
+            "]" | "rightbracket" | "right_bracket" | "right-bracket" | "rbracket" => "]".into(),
             other => other
                 .chars()
                 .take(6)
@@ -391,6 +428,14 @@ mod tests {
         );
         assert_eq!(parse_hotkey_keycaps("ctrl+h"), vec!["CTRL", "H"]);
         assert_eq!(parse_hotkey_keycaps("return"), vec!["RET"]);
+        assert_eq!(parse_hotkey_keycaps("cmd++"), vec!["CMD", "+"]);
+        assert_eq!(parse_hotkey_keycaps("cmd+page_down"), vec!["CMD", "PGDN"]);
+        assert_eq!(
+            parse_hotkey_keycaps("ctrl+arrow_left"),
+            vec!["CTRL", "LEFT"]
+        );
+        assert_eq!(parse_hotkey_keycaps("alt+del"), vec!["ALT", "DEL"]);
+        assert_eq!(parse_hotkey_keycaps("ins"), vec!["INS"]);
     }
 
     #[test]

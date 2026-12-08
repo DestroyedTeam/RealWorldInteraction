@@ -23,7 +23,9 @@ mod progress;
 mod repl;
 mod routing;
 mod shutdown;
-use shutdown::{mcp_result, mcp_result_with_text_projection};
+#[cfg(test)]
+use shutdown::mcp_result_with_text_projection;
+use shutdown::{mcp_result, mcp_result_for_tool, mcp_result_with_text_projection_for_tool};
 mod tool_surface;
 mod tools;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, model::*, service::RequestContext};
@@ -472,7 +474,7 @@ impl Gateway {
                 },
                 Err(e) => DeviceResult::error("invalid_arguments", &e.to_string()),
             };
-            return Ok(mcp_result(result));
+            return Ok(mcp_result_for_tool("computer.result", result));
         }
         let _permit = if invocation::browser_control_request(p.name.as_ref(), p.arguments.as_ref())
             || matches!(
