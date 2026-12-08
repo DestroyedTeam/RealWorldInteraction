@@ -399,7 +399,7 @@ pub(crate) fn state_transition_settled(
 ) -> bool {
     let geometry_updated = match (before_rect, after_rect) {
         (Some(before), Some(after)) => after != before,
-        _ => true,
+        _ => false,
     };
     match action {
         WindowStateAction::Minimize => minimized,
@@ -408,5 +408,7 @@ pub(crate) fn state_transition_settled(
     }
 }
 
+#[cfg(test)]
+mod attestation_tests;
 #[cfg(test)]
 mod tests;

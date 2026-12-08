@@ -112,18 +112,35 @@ pub(super) fn notify_win32_edit_value_changed(e: &IUIAutomationElement, pid: u32
     notify_win32_text_hwnd_changed(HWND(raw.0), pid);
 }
 
-fn read_hwnd_text_once(edit_hwnd: HWND, pid: u32, expected: &str) -> TextValueRead {
-    if !is_win32_text_class(edit_hwnd, pid) {
-        return TextValueRead {
-            native_status: -1,
-            cf_string: None,
-            matches_requested: None,
-            utf8_bytes: None,
-            sha256: None,
-        };
+fn unknown_text_read() -> TextValueRead {
+    TextValueRead {
+        native_status: -1,
+        cf_string: None,
+        matches_requested: None,
+        utf8_bytes: None,
+        sha256: None,
     }
+}
+
+fn read_hwnd_text_once(
+    edit_hwnd: HWND,
+    pid: u32,
+    expected: &str,
+    budget: Duration,
+) -> TextValueRead {
+    if !is_win32_text_class(edit_hwnd, pid) {
+        return unknown_text_read();
+    }
+    let deadline = Instant::now() + budget;
+    let Some(len_rem) = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+    else {
+        return unknown_text_read();
+    };
     let flags = SMTO_ABORTIFHUNG | SMTO_BLOCK;
     let mut char_len = 0usize;
+    let len_timeout_ms = (len_rem.as_millis() as u32).clamp(1, 500);
     let len_res = unsafe {
         SendMessageTimeoutW(
             edit_hwnd,
@@ -131,21 +148,22 @@ fn read_hwnd_text_once(edit_hwnd: HWND, pid: u32, expected: &str) -> TextValueRe
             WPARAM(0),
             LPARAM(0),
             flags,
-            500,
+            len_timeout_ms,
             Some(&mut char_len),
         )
     };
     if len_res.0 == 0 || char_len > 16_384 {
-        return TextValueRead {
-            native_status: -1,
-            cf_string: None,
-            matches_requested: None,
-            utf8_bytes: None,
-            sha256: None,
-        };
+        return unknown_text_read();
     }
+    let Some(get_rem) = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+    else {
+        return unknown_text_read();
+    };
     let mut buf = vec![0u16; char_len + 1];
     let mut copied = 0usize;
+    let get_timeout_ms = (get_rem.as_millis() as u32).clamp(1, 500);
     let get_res = unsafe {
         SendMessageTimeoutW(
             edit_hwnd,
@@ -153,7 +171,7 @@ fn read_hwnd_text_once(edit_hwnd: HWND, pid: u32, expected: &str) -> TextValueRe
             WPARAM(buf.len()),
             LPARAM(buf.as_mut_ptr() as isize),
             flags,
-            500,
+            get_timeout_ms,
             Some(&mut copied),
         )
     };
@@ -201,48 +219,73 @@ pub(super) fn set_hwnd_text_execute(
     let before_count = counters.total_dispatches();
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     wide.push(0);
-    let _call = native_call("win32_wm_settext")?;
-    counters.uia_actions += 1;
-    let after_count = counters.total_dispatches();
-    let mut msg_result = 0usize;
-    let send_ok = unsafe {
-        SendMessageTimeoutW(
-            text_hwnd,
-            WM_SETTEXT,
-            WPARAM(0),
-            LPARAM(wide.as_ptr() as isize),
-            SMTO_ABORTIFHUNG | SMTO_BLOCK,
-            1000,
-            Some(&mut msg_result),
-        )
-    };
-    if send_ok.0 == 0 || msg_result == 0 {
-        let mut error = fault(
-            "set_text_unconfirmed",
-            "Win32 WM_SETTEXT failed or timed out; reobserve without replaying.",
-        );
-        error.diagnostic = Some(Box::new(serde_json::json!({
-            "version": 1,
-            "operation_kind": "set_text",
-            "native_setter_attempts": 1,
-            "native_dispatch_counter_known": true,
-            "api": "SendMessageTimeoutW(WM_SETTEXT)",
-            "attribute": "WM_SETTEXT",
-            "native_setter_attempted": true,
-            "native_status": -1,
-            "native_dispatch_count_before": before_count,
-            "native_dispatch_count_after": after_count,
-            "held_input_resources": false,
-            "replay_allowed": false,
-        })));
-        return Err(error);
+    {
+        let _call = native_call("win32_wm_settext")?;
+        counters.uia_actions += 1;
+        let after_count = counters.total_dispatches();
+        let mut msg_result = 0usize;
+        let send_ok = unsafe {
+            SendMessageTimeoutW(
+                text_hwnd,
+                WM_SETTEXT,
+                WPARAM(0),
+                LPARAM(wide.as_ptr() as isize),
+                SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                1000,
+                Some(&mut msg_result),
+            )
+        };
+        if send_ok.0 == 0 || msg_result == 0 {
+            let mut error = fault(
+                "set_text_unconfirmed",
+                "Win32 WM_SETTEXT failed or timed out; reobserve without replaying.",
+            );
+            error.diagnostic = Some(Box::new(serde_json::json!({
+                "version": 1,
+                "operation_kind": "set_text",
+                "native_setter_attempts": 1,
+                "native_dispatch_counter_known": true,
+                "api": "SendMessageTimeoutW(WM_SETTEXT)",
+                "attribute": "WM_SETTEXT",
+                "native_setter_attempted": true,
+                "native_status": -1,
+                "native_dispatch_count_before": before_count,
+                "native_dispatch_count_after": after_count,
+                "held_input_resources": false,
+                "replay_allowed": false,
+            })));
+            return Err(error);
+        }
+        notify_win32_text_hwnd_changed(text_hwnd, pid);
     }
-    notify_win32_text_hwnd_changed(text_hwnd, pid);
-    let first = read_hwnd_text_once(text_hwnd, pid, text);
-    let second = read_hwnd_text_once(text_hwnd, pid, text);
-    let context_verified = client.under_root(root, e).is_ok()
-        && element_id(w, pid, epoch, &runtime_id(e).unwrap_or_default()) == wanted;
-    Ok(SetTextReadback {
+    let setter_returned = Instant::now();
+    let initial_budget = Duration::from_millis(500);
+    let pre_ok = super::text_focus::verify_windows_text_context(
+        client,
+        root,
+        e,
+        w,
+        pid,
+        epoch,
+        wanted,
+        Some(text_hwnd),
+    )
+    .is_ok();
+    let first = read_hwnd_text_once(text_hwnd, pid, text, initial_budget);
+    let second = read_hwnd_text_once(text_hwnd, pid, text, initial_budget);
+    let post_ok = super::text_focus::verify_windows_text_context(
+        client,
+        root,
+        e,
+        w,
+        pid,
+        epoch,
+        wanted,
+        Some(text_hwnd),
+    )
+    .is_ok();
+    let context_verified = pre_ok && post_ok;
+    let mut raw = SetTextReadback {
         setter_attempts: 1,
         setter_status: 0,
         first,
@@ -250,5 +293,19 @@ pub(super) fn set_hwnd_text_execute(
         context_verified,
         focus_readback: None,
         settlement: None,
-    })
+    };
+    raw.settlement = super::text_focus::run_windows_set_text_settlement(
+        client,
+        root,
+        e,
+        w,
+        pid,
+        epoch,
+        wanted,
+        Some(text_hwnd),
+        &raw,
+        setter_returned,
+        |budget| read_hwnd_text_once(text_hwnd, pid, text, budget),
+    )?;
+    Ok(raw)
 }

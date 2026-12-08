@@ -1,10 +1,14 @@
 //! Shared native node metadata/revision reader; no UIA mutation or cached authority.
 use super::*;
-use crate::uia_semantics::{
-    HitMatch, UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL_INTO_VIEW,
-    UIA_ACTION_SELECT, UIA_ACTION_TOGGLE, UIA_DESCRIPTION_TRANSPORT_CHARS,
-    UIA_VALUE_TRANSPORT_CHARS, bounded_transport_text, control_type_role, expand_collapse_label,
-    resolve_same_window_occlusion, runtime_id_host_hwnd, toggle_state_label,
+use crate::{
+    uia_semantics::{
+        HitMatch, UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL_INTO_VIEW,
+        UIA_ACTION_SELECT, UIA_ACTION_TOGGLE, UIA_DESCRIPTION_TRANSPORT_CHARS,
+        UIA_VALUE_TRANSPORT_CHARS, bounded_transport_text, control_type_role,
+        expand_collapse_label, resolve_same_window_occlusion, runtime_id_host_hwnd,
+        toggle_state_label,
+    },
+    uia_walk::{passive_text_occluded, skip_hit_test_for_passive_text},
 };
 
 fn cached_bool(e: &IUIAutomationElement, prop: UIA_PROPERTY_ID) -> Option<bool> {
@@ -25,8 +29,9 @@ fn cached_i32(e: &IUIAutomationElement, prop: UIA_PROPERTY_ID) -> Option<i32> {
     }
 }
 
-fn cached_actions(e: &IUIAutomationElement) -> Vec<String> {
+fn cached_actions_checked(e: &IUIAutomationElement) -> (Vec<String>, bool) {
     let mut actions = Vec::new();
+    let mut non_scroll_known = true;
     for (prop, name) in [
         (UIA_IsInvokePatternAvailablePropertyId, UIA_ACTION_INVOKE),
         (UIA_IsTogglePatternAvailablePropertyId, UIA_ACTION_TOGGLE),
@@ -38,16 +43,17 @@ fn cached_actions(e: &IUIAutomationElement) -> Vec<String> {
             UIA_IsSelectionItemPatternAvailablePropertyId,
             UIA_ACTION_SELECT,
         ),
-        (
-            UIA_IsScrollItemPatternAvailablePropertyId,
-            UIA_ACTION_SCROLL_INTO_VIEW,
-        ),
     ] {
-        if cached_bool(e, prop) == Some(true) {
-            actions.push(name.into());
+        match cached_bool(e, prop) {
+            Some(true) => actions.push(name.into()),
+            Some(false) => {}
+            None => non_scroll_known = false,
         }
     }
-    actions
+    if cached_bool(e, UIA_IsScrollItemPatternAvailablePropertyId) == Some(true) {
+        actions.push(UIA_ACTION_SCROLL_INTO_VIEW.into());
+    }
+    (actions, non_scroll_known)
 }
 
 pub(super) struct Reader<'a> {
@@ -92,6 +98,13 @@ impl<'a> Reader<'a> {
     pub(super) fn set_focus(&mut self, runtime: Vec<i32>) {
         self.projection.set_focus(runtime);
     }
+    pub(super) fn is_focused_element(&self, e: &IUIAutomationElement) -> bool {
+        unsafe { e.CachedHasKeyboardFocus() }
+            .ok()
+            .map(|b| b.as_bool())
+            == Some(true)
+            || self.projection.focused(runtime_id(e).ok().as_ref()) == Some(true)
+    }
     pub(super) fn append(
         &mut self,
         e: &IUIAutomationElement,
@@ -132,10 +145,10 @@ impl<'a> Reader<'a> {
                 None
             };
         let control = unsafe { e.CachedControlType() }.ok().map(|x| x.0);
-        let actions = if pass == Some(false) {
-            cached_actions(e)
+        let (actions, actions_known) = if pass == Some(false) {
+            cached_actions_checked(e)
         } else {
-            vec![]
+            (vec![], false)
         };
         let selection_selected = cached_bool(e, UIA_SelectionItemIsSelectedPropertyId);
         let toggle_state =
@@ -202,31 +215,49 @@ impl<'a> Reader<'a> {
                     transport_value = Some(label.into());
                 }
             }
+            let role = control.map(control_type_role);
+            let skipped_passive_text_hit_test = skip_hit_test_for_passive_text(
+                depth,
+                role.as_deref(),
+                focus == Some(true),
+                cached_focus,
+                pass,
+                actions_known,
+                &actions,
+            );
             if let (Some(id), Some(bounds)) = (&id, bounds) {
                 let point = [
                     f64::from(bounds.x) + f64::from(bounds.width) / 2.,
                     f64::from(bounds.y) + f64::from(bounds.height) / 2.,
                 ];
-                let inside_window = self.window_bounds.is_some_and(|wb| {
+                let inside_window = self.window_bounds.map(|wb| {
                     point[0] >= f64::from(wb.x)
                         && point[0] < f64::from(wb.x) + f64::from(wb.width)
                         && point[1] >= f64::from(wb.y)
                         && point[1] < f64::from(wb.y) + f64::from(wb.height)
                 });
-                let occluded = match hit_window(point) {
-                    Some(h) if h != window_id(w) => {
-                        if self.window_blocked || offscreen == Some(true) || !inside_window {
-                            Some(true)
-                        } else if offscreen == Some(false) {
-                            Some(false)
-                        } else {
-                            None
+                let occluded = if skipped_passive_text_hit_test {
+                    passive_text_occluded(self.window_blocked, offscreen, inside_window)
+                } else {
+                    match hit_window(point) {
+                        Some(h) if h != window_id(w) => {
+                            if self.window_blocked
+                                || offscreen == Some(true)
+                                || inside_window != Some(true)
+                            {
+                                Some(true)
+                            } else if offscreen == Some(false) {
+                                Some(false)
+                            } else {
+                                None
+                            }
                         }
-                    }
-                    Some(_) => {
-                        let hit_match = client.hit_matches(e, point, start)?;
-                        let xaml_island_fallthrough =
-                            if matches!(hit_match, HitMatch::OtherElement | HitMatch::Unknown) {
+                        Some(_) => {
+                            let hit_match = client.hit_matches(e, point, start)?;
+                            let xaml_island_fallthrough = if matches!(
+                                hit_match,
+                                HitMatch::OtherElement | HitMatch::Unknown
+                            ) {
                                 let elem_hwnd = unsafe { e.CachedNativeWindowHandle() }
                                     .ok()
                                     .filter(|h| !h.0.is_null())
@@ -242,15 +273,16 @@ impl<'a> Reader<'a> {
                             } else {
                                 false
                             };
-                        resolve_same_window_occlusion(
-                            hit_match,
-                            xaml_island_fallthrough,
-                            self.window_blocked,
-                            offscreen,
-                            inside_window,
-                        )
+                            resolve_same_window_occlusion(
+                                hit_match,
+                                xaml_island_fallthrough,
+                                self.window_blocked,
+                                offscreen,
+                                inside_window == Some(true),
+                            )
+                        }
+                        None => None,
                     }
-                    None => None,
                 };
                 let visible = if classification_error.is_some() {
                     None
@@ -288,7 +320,7 @@ impl<'a> Reader<'a> {
                 self.elements.push(Element {
                     id: id.clone(),
                     name: name.clone().unwrap_or_default(),
-                    role: control.map(control_type_role),
+                    role,
                     enabled,
                     actions: actions.clone(),
                     point,
@@ -304,7 +336,7 @@ impl<'a> Reader<'a> {
                     description: help_text.clone(),
                 });
             }
-            self.details.push(serde_json::json!({"element_id":id,"value_revision":value_revision,"classification_error":classification_error,"runtime_id":rid,"provider_pid":ep,"scope_source":"bounded control-view tree plus prioritized exact focus proven under HWND root; provider PID need not equal HWND owner PID; re-prove ancestry on input/value use","control_type":control,"actions":actions,"selected":selected,"automation_id":automation_id,"rect_physical":bounds,"enabled":enabled,"offscreen":offscreen,"password":pass,"keyboard_focus":focus,"cached_keyboard_focus":cached_focus,"focus_source":"GetFocusedElementBuildCache + runtime ID + native root ancestry; cached flags are diagnostic only","depth":depth,"occlusion_scope":"center WindowFromPoint plus UIA ElementFromPoint and at most 8 native ancestor comparisons; no whole-surface claim"}));
+            self.details.push(serde_json::json!({"element_id":id,"value_revision":value_revision,"classification_error":classification_error,"runtime_id":rid,"provider_pid":ep,"scope_source":"bounded control-view tree plus prioritized exact focus proven under HWND root; provider PID need not equal HWND owner PID; re-prove ancestry on input/value use","control_type":control,"actions":actions,"selected":selected,"automation_id":automation_id,"rect_physical":bounds,"enabled":enabled,"offscreen":offscreen,"password":pass,"keyboard_focus":focus,"cached_keyboard_focus":cached_focus,"focus_source":"GetFocusedElementBuildCache + runtime ID + native root ancestry; cached flags are diagnostic only","depth":depth,"occlusion_scope": if skipped_passive_text_hit_test { "skipped for passive UIAText leaf during tree walk; occluded is true only when window_blocked/offscreen/outside-window, otherwise null; targeted revalidation still hit-tests" } else { "center WindowFromPoint plus UIA ElementFromPoint and at most 8 native ancestor comparisons; no whole-surface claim" }}));
         }
         Ok(self
             .elements
