@@ -66,6 +66,7 @@ pub(super) fn eligible_control(e: &Value) -> bool {
         .is_some_and(|a| a.iter().any(qualifying_action))
         || !e["control_type"].is_null()
         || e["role"].as_str().is_some_and(uia_interactive_role)
+        || uia_scrollable_container(e)
         || e["role"].as_str().is_some_and(ax_interactive_role)
 }
 
@@ -113,13 +114,28 @@ fn uia_interactive_role(role: &str) -> bool {
     )
 }
 
+/// Windows native scroll-container roles (`RWI-TICKET-20261209-008`) that qualify for
+/// `computer.snapshot` / `computer.controls` projection ONLY when they explicitly
+/// advertise `"UIAScroll"` (i.e. implement `IUIAutomationScrollPattern`).
+/// Decorative leaf/wrapper roles (`UIAImage`, `UIAText`, `UIAPane`) and non-scrollable
+/// containers advertising only `UIAScrollIntoView` (or no actions) stay excluded from
+/// crowding the 12 KiB display budget.
+fn uia_scrollable_container(e: &Value) -> bool {
+    e["role"]
+        .as_str()
+        .is_some_and(|role| matches!(role, "UIAList" | "UIADataGrid" | "UIATree" | "UIATable"))
+        && e["actions"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("UIAScroll")))
+}
+
 /// Actions that qualify an element as an interactive control in `computer.snapshot`
 /// and `computer.controls`. Accepts all macOS `AX*` actions and primary Windows `UIA*`
 /// actions (`UIAInvoke`, `UIAToggle`, `UIASelect`, `UIAExpandCollapse`), while excluding
 /// passive `UIAScrollIntoView`-only / `UIAScroll`-only decorative labels/images/panes
 /// from crowding real controls out of the 12 KiB display budget (`RWI-PROP-20261209-002`).
 /// (`standard_action` retains `UIAScrollIntoView` and `UIAScroll` on any already-qualified
-/// Windows control such as `UIADocument` or interactive controls.)
+/// Windows control such as `UIADocument`, `uia_scrollable_container`, or interactive controls.)
 fn qualifying_action(value: &Value) -> bool {
     standard_action(value) && !matches!(value.as_str(), Some("UIAScrollIntoView" | "UIAScroll"))
 }
