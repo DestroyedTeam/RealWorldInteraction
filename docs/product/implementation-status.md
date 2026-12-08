@@ -1,3 +1,14 @@
+<!-- RWI_AUDIT_20261209_003_C1_UIA_SCROLL_CONTAINERS -->
+## [`AUDIT-20261209-003` C1 条件收口（`RWI-TICKET-20261209-008` + Rubric v1.12）· Mac `rwi-mcp` 生产已原子部署并复验 PASS] Windows 原生滚动容器角色（`UIAList`/`UIADataGrid`/`UIATree`/`UIATable`）通告 `"UIAScroll"` 准入投影与 12 KiB 装饰噪声预算守卫（2026-12-09，branch `fix/audit-20261209-003-c1-uia-scroll-containers`）
+
+- **职责边界（零修改 `crates/rwi-windows/`）**：基于 `origin/main` `bb12b25`（PR #30，`AUDIT-20261209-003 APPROVE_WITH_CONDITIONS`）彻底收口共享层条件 **C1（`RWI-TICKET-20261209-008`）** 与 [independent-audit-rubric.md](../governance/independent-audit-rubric.md) **v1.12** 升级（`RWI-PROP-20261209-002` 的 Mac + 共享层侧 100% 闭环，仅余 Windows 侧 C2 待 Win 端合流 `IUIAutomationScrollPattern`）。
+- **核心落地与离线单测（全仓非债务文件 `<= 600` 行）**：
+  1. **`RWI-TICKET-20261209-008`（`rwi-mcp/src/gateway/convenience/{controls.rs, tests/controls.rs}`）**：新增 `uia_scrollable_container` 准入谓词，使通告 `"UIAScroll"` 的 Windows 原生滚动容器角色（`UIAList`/`UIADataGrid`/`UIATree`/`UIATable`，不依赖生产 `Element` 不存在的 `control_type` 字段）通过 `eligible_control` 投影并在 `snapshot`/`controls` 保留 `"UIAScroll"`；未通告 `"UIAScroll"` 的静态容器及 80 项装饰性 `UIAImage`/`UIAText`/`UIAPane`（含 `["UIAScroll","UIAScrollIntoView"]`）仍严格过滤以守住 12 KiB 显示预算；新增 `uia_scrollable_containers_qualify_with_uia_scroll_without_breaking_12_kib_budget` 覆盖 `compact_controls`、`control_page` 与 `< 12 KiB` 断言。
+  2. **Rubric v1.12（[independent-audit-rubric.md](../governance/independent-audit-rubric.md)）**：Pillar 2 正式写入「容器级原生动作（`UIAScroll`）与子项装饰动作（`UIAScrollIntoView`）投影资格区分门禁」。
+- **6/6 双端离线门禁与 Mac 生产复验（PASS · 严格 0 微信接触 · 0 VM 唤醒）**：
+  - 6/6 离线门禁全绿：`fmt` PASS、`check_architecture.py` `0` 违规、macOS & Windows ARM64 `xwin clippy -D warnings` `0` 告警、`T3CODE_THREAD_ID="thread:delegated-task:test" cargo test --workspace --locked --offline` **`1,828 passed, 0 failed, 11 ignored`**、`live_ui.test.mjs` **`68/68 passed`**。
+  - Mac 生产核验：`rwi-mcp` 已原子部署（SHA-256 `9b2cddb79aba0f758f9bc62a992cd0520a8b31ab122e4e7dc802fe365117da47`），`agent-mac-v1/RWI Agent.app` 维持已验签名版本（SHA-256 `2754733fd77da278da43191b55c7eb6faf54ef6cb5586e03cf75ab0bbe38a8de`，`codesign --verify --strict --deep` PASS，launchd `PID 54747`，`stderr 0 B`）；实机复验 `tools/list` 全量 `55 tools / 91,617 B` vs compact `24 tools / 37,222 B <= 40 KiB`，`computer.targets({"device_id":"mac-host"})` `13,992 B <= 16 KiB`、`unlocked`、4/4 macOS 27.3 TCC 全 `true`、`input_domain_fenced=false`。
+
 <!-- RWI_WAVE8_MAC_SHARED_UIA_SCROLL_CONTRACT_AND_P3 -->
 ## [Wave 8 Mac + 共享层闭环（`RWI-PROP-20261209-002` `UIAScroll` 共享契约与噪声预算守卫 + `AUDIT-20261209-002` 全部 3 项非阻断 P3）· Mac 生产已原子重部署并完成 macOS 27.3 实机复验 PASS · 共享契约已向 Win 端就绪] `Intent::Scroll` 原生 `"UIAScroll"` 后台语义滚动绑定与跨意图防替换、`controls.rs` 滚动噪声过滤、`windows.rs` relay 超时加固与 compact `wait_for` 契约对齐（2026-12-09，branch `feat/wave8-mac-shared-uia-scroll-contract-and-p3`）
 

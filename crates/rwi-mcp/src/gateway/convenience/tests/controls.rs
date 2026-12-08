@@ -393,3 +393,59 @@ fn uia_scroll_is_retained_on_qualified_controls_without_admitting_decorative_noi
     assert_eq!(page.data["matches"], 1);
     assert_eq!(page.data["elements"][0]["actions"], json!(["UIAScroll"]));
 }
+
+#[test]
+fn uia_scrollable_containers_qualify_with_uia_scroll_without_breaking_12_kib_budget() {
+    let mut rows = vec![
+        // Real Windows scroll containers without `control_type` field (production Element shape),
+        // including occluded / unnamed Explorer & WinUI3/WPF lists, grids, trees, and tables.
+        json!({"id":"explorer-list","name":"Items View","role":"UIAList","actions":["UIAScroll"],"point":[400.0,300.0],"enabled":true,"visible":false,"occluded":true}),
+        json!({"id":"explorer-grid","name":"","role":"UIADataGrid","actions":["UIAScroll","UIAScrollIntoView"],"point":[420.0,320.0],"enabled":true,"visible":false,"occluded":true}),
+        json!({"id":"nav-tree","name":"Navigation Pane","role":"UIATree","actions":["UIAScroll"],"point":[120.0,300.0],"enabled":true,"visible":false,"occluded":true}),
+        json!({"id":"wpf-table","name":"Results Table","role":"UIATable","actions":["UIAScroll"],"point":[500.0,400.0],"enabled":true,"visible":true,"occluded":false}),
+        // Non-scrollable containers (no UIAScroll) must NOT be admitted.
+        json!({"id":"static-list","name":"Static List","role":"UIAList","actions":[],"point":[100.0,100.0],"enabled":true,"visible":true,"occluded":false}),
+        json!({"id":"scrollinto-tree","name":"Child Tree","role":"UIATree","actions":["UIAScrollIntoView"],"point":[110.0,110.0],"enabled":true,"visible":true,"occluded":false}),
+    ];
+    // Flood with 80 decorative UIAImage/UIAText/UIAPane nodes exposing UIAScroll + UIAScrollIntoView.
+    for i in 0..80 {
+        let role = match i % 3 {
+            0 => "UIAImage",
+            1 => "UIAText",
+            _ => "UIAPane",
+        };
+        rows.insert(
+            0,
+            json!({"id":format!("dec-{i}"),"name":format!("Noise {i}"),"role":role,"actions":["UIAScroll","UIAScrollIntoView"],"point":[40.0,40.0],"enabled":true,"visible":true,"occluded":false}),
+        );
+    }
+
+    let (snapshot, total) = compact_controls(&rows, 64);
+    assert_eq!(total, 4);
+    let ids: Vec<_> = snapshot.iter().filter_map(|e| e["id"].as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["explorer-list", "explorer-grid", "nav-tree", "wpf-table"]
+    );
+    assert!(serde_json::to_vec(&snapshot).unwrap().len() < 12 * 1024);
+    assert_eq!(snapshot[0]["actions"], json!(["UIAScroll"]));
+    assert_eq!(
+        snapshot[1]["actions"],
+        json!(["UIAScroll", "UIAScrollIntoView"])
+    );
+
+    let page = control_page(
+        &rows,
+        &ControlsArgs {
+            observation_ref: "obs".into(),
+            frame: "frame".into(),
+            query: "tree".into(),
+            offset: 0,
+            limit: 16,
+        },
+    );
+    assert!(!page.is_error);
+    assert_eq!(page.data["matches"], 1);
+    assert_eq!(page.data["elements"][0]["id"], "nav-tree");
+    assert_eq!(page.data["elements"][0]["actions"], json!(["UIAScroll"]));
+}
