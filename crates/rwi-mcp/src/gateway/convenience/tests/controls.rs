@@ -357,3 +357,39 @@ fn expanded_preserves_false_and_true_while_focused_is_sparse_and_diffable() {
     assert!(compact[2].get("expanded").is_none());
     assert!(compact[2].get("focused").is_none());
 }
+
+#[test]
+fn uia_scroll_is_retained_on_qualified_controls_without_admitting_decorative_noise() {
+    let rows = vec![
+        // Decorative nodes exposing only UIAScroll / UIAScrollIntoView must NOT crowd budget.
+        json!({"id":"img-scroll","name":"","role":"UIAImage","actions":["UIAScroll"],"point":[50.0,50.0],"enabled":true,"visible":true,"occluded":false}),
+        json!({"id":"txt-scroll","name":"Paragraph","role":"UIAText","actions":["UIAScroll","UIAScrollIntoView"],"point":[60.0,60.0],"enabled":true,"visible":true,"occluded":false}),
+        json!({"id":"pane-scroll","name":"Wrapper","role":"UIAPane","actions":["UIAScroll"],"point":[70.0,70.0],"enabled":true,"visible":true,"occluded":false}),
+        // Qualified UIADocument (Chromium/Edge/Electron/WebView2) retains UIAScroll.
+        json!({"id":"edge-doc","name":"Web Page","role":"UIADocument","actions":["UIAScroll"],"point":[400.0,300.0],"enabled":true,"visible":false,"occluded":true}),
+        // Qualified custom widget with primary action retains both primary action and UIAScroll.
+        json!({"id":"custom-list","name":"Feed","role":"UIACustom","actions":["UIAInvoke","UIAScroll","UIAScrollIntoView"],"point":[400.0,500.0],"enabled":true,"visible":true,"occluded":false}),
+    ];
+    let (snapshot, total) = compact_controls(&rows, 64);
+    assert_eq!(total, 2);
+    let ids: Vec<_> = snapshot.iter().filter_map(|e| e["id"].as_str()).collect();
+    assert_eq!(ids, vec!["edge-doc", "custom-list"]);
+    assert_eq!(snapshot[0]["actions"], json!(["UIAScroll"]));
+    assert_eq!(
+        snapshot[1]["actions"],
+        json!(["UIAInvoke", "UIAScroll", "UIAScrollIntoView"])
+    );
+    let page = control_page(
+        &rows,
+        &ControlsArgs {
+            observation_ref: "obs".into(),
+            frame: "frame".into(),
+            query: "web".into(),
+            offset: 0,
+            limit: 16,
+        },
+    );
+    assert!(!page.is_error);
+    assert_eq!(page.data["matches"], 1);
+    assert_eq!(page.data["elements"][0]["actions"], json!(["UIAScroll"]));
+}

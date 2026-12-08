@@ -116,11 +116,12 @@ fn uia_interactive_role(role: &str) -> bool {
 /// Actions that qualify an element as an interactive control in `computer.snapshot`
 /// and `computer.controls`. Accepts all macOS `AX*` actions and primary Windows `UIA*`
 /// actions (`UIAInvoke`, `UIAToggle`, `UIASelect`, `UIAExpandCollapse`), while excluding
-/// passive `UIAScrollIntoView`-only labels/images/panes from crowding real controls out
-/// of the 12 KiB display budget. (`standard_action` retains `UIAScrollIntoView` on any
-/// already-qualified Windows control.)
+/// passive `UIAScrollIntoView`-only / `UIAScroll`-only decorative labels/images/panes
+/// from crowding real controls out of the 12 KiB display budget (`RWI-PROP-20261209-002`).
+/// (`standard_action` retains `UIAScrollIntoView` and `UIAScroll` on any already-qualified
+/// Windows control such as `UIADocument` or interactive controls.)
 fn qualifying_action(value: &Value) -> bool {
-    standard_action(value) && value.as_str() != Some("UIAScrollIntoView")
+    standard_action(value) && !matches!(value.as_str(), Some("UIAScrollIntoView" | "UIAScroll"))
 }
 fn eligible_with_candidates(e: &Value, candidates: &BTreeSet<String>) -> bool {
     eligible_control(e) || e["id"].as_str().is_some_and(|id| candidates.contains(id))
@@ -183,7 +184,12 @@ pub(super) fn standard_action(value: &Value) -> bool {
         (s.starts_with("AX") && s.bytes().all(|c| c.is_ascii_alphanumeric()))
             || matches!(
                 s,
-                "UIAInvoke" | "UIAToggle" | "UIAExpandCollapse" | "UIASelect" | "UIAScrollIntoView"
+                "UIAInvoke"
+                    | "UIAToggle"
+                    | "UIAExpandCollapse"
+                    | "UIASelect"
+                    | "UIAScrollIntoView"
+                    | "UIAScroll"
             )
     })
 }

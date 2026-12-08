@@ -6,6 +6,11 @@
 use crate::{Result, fault};
 use serde::{Deserialize, Serialize};
 
+/// Canonical native semantic scroll action advertised by Windows UIA
+/// `IUIAutomationScrollPattern` elements (`RWI-PROP-20261209-002`).
+/// Always requires `Intent::Scroll` with a valid signed `ScrollDelta` (never `Intent::Click`).
+pub const NATIVE_SCROLL_ACTION: &str = "UIAScroll";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScrollDelta {

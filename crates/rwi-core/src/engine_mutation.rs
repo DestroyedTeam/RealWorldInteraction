@@ -198,13 +198,21 @@ impl Engine {
             .find(|r| r.reference == reference && r.target == target)
             .cloned()
             .ok_or_else(|| fault("unknown_reference", "Observe and resolve this target."))?;
-        if let Some(action) = &resolved.native_action
-            && (!matches!(intent, Intent::Click) || value.as_ref() != Some(action))
-        {
-            return Err(fault(
-                "native_action_mismatch",
-                "Native-action references cannot dispatch pointer, text, or a different action.",
-            ));
+        if let Some(action) = &resolved.native_action {
+            if action == NATIVE_SCROLL_ACTION {
+                if !matches!(intent, Intent::Scroll) {
+                    return Err(fault(
+                        "native_action_mismatch",
+                        "UIAScroll references can only dispatch Intent::Scroll with a signed ScrollDelta.",
+                    ));
+                }
+                ScrollDelta::parse(value.as_deref(), 2000)?;
+            } else if !matches!(intent, Intent::Click) || value.as_ref() != Some(action) {
+                return Err(fault(
+                    "native_action_mismatch",
+                    "Native-action references cannot dispatch pointer, text, or a different action.",
+                ));
+            }
         }
         if matches!(intent, Intent::Click)
             && resolved.native_action.is_none()

@@ -309,6 +309,7 @@ impl NativeMac {
                     if !native_type {
                         continue;
                     }
+                    unsafe { ffi::AXUIElementSetMessagingTimeout(candidate.0, 0.25) };
                     let role = candidate.attr("AXRole").ok().and_then(|v| v.string().ok());
                     if exact_relay::exact_relay_matches(
                         self.pid,
@@ -337,6 +338,9 @@ impl NativeMac {
                     if let Ok(focused) = application.attr("AXFocusedUIElement") {
                         let native_type =
                             unsafe { ffi::CFGetTypeID(focused.0) == ffi::AXUIElementGetTypeID() };
+                        if native_type {
+                            unsafe { ffi::AXUIElementSetMessagingTimeout(focused.0, 0.25) };
+                        }
                         if native_type
                             && exact_relay::focused_provider_matches(
                                 self.pid,
@@ -352,6 +356,9 @@ impl NativeMac {
                                     ffi::CFGetTypeID(candidate.0) == ffi::AXUIElementGetTypeID()
                                 };
                                 if native_type {
+                                    unsafe {
+                                        ffi::AXUIElementSetMessagingTimeout(candidate.0, 0.25)
+                                    };
                                     let role =
                                         candidate.attr("AXRole").ok().and_then(|v| v.string().ok());
                                     if exact_relay::exact_relay_matches(
@@ -544,6 +551,7 @@ impl NativeMac {
             let Ok(element) = application.attr(key) else {
                 continue;
             };
+            unsafe { ffi::AXUIElementSetMessagingTimeout(element.0, 0.25) };
             if ffi::window_number_for_ax_element(&element) == Some(self.window) {
                 return Ok(element);
             }

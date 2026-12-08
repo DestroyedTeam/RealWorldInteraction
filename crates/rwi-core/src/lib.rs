@@ -11,7 +11,7 @@ pub use click_delivery_options::{
 mod click_options;
 pub use click_options::{ClickGestureOptions, KeyModifier, parse_click_value};
 mod scroll_options;
-pub use scroll_options::ScrollDelta;
+pub use scroll_options::{NATIVE_SCROLL_ACTION, ScrollDelta};
 mod key_preparation;
 pub use key_preparation::{KeyChordPayload, KeyPreparation};
 mod checked_action;
@@ -254,6 +254,12 @@ impl Intent {
     pub fn validate(&self, value: Option<&str>) -> Result<()> {
         if matches!(self, Self::Click) {
             parse_click_value(value)?;
+            if ClickDeliveryOptions::native_action_value(value) == Some(NATIVE_SCROLL_ACTION) {
+                return Err(fault(
+                    "native_action_mismatch",
+                    "UIAScroll requires Intent::Scroll with a signed ScrollDelta, not Intent::Click.",
+                ));
+            }
         }
         if matches!(self, Self::DoubleClick | Self::ContextMenu) && value.is_some() {
             return Err(fault(
