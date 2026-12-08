@@ -1,4 +1,4 @@
-# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.10）
+# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.11）
 
 > 维护者：RWI 长期独立冷静终审官（Track C · Independent Chief Auditor）
 > 核心公理：**“研发侧的自验通过只是待证假说，而非终审事实；一次输入回执永远不等于目标已验证。”**
@@ -43,6 +43,9 @@
 - **永久教训条款（2026-12-08 `AUDIT-20261208-002` `B1`/`B3`）— 嵌套 `{"receipt":...}` 全消费链同步解包门禁（Nested Receipt Consumer Parity Gate）**：凡在 `rwi-core`/`rwi-agent` 新增返回嵌套 `{"receipt": {"dispatch", "dispatch_error", ...}}` 信封的变更类工具（如 `computer.resize_window` / `computer.window_state` / `computer.set_text` / `focus_element` / `select_window_local`），必须同步穿透全部四条消费链并配对可判别离线单测：① `rwi-agent/src/runtime/dispatch/fence.rs`（`entered == true && dispatch != "returned"` 必置输入域围栏，`rejected_before_dispatch` 不围栏）；② `rwi-mcp/src/gateway/shutdown.rs::mcp_result`（将 `receipt.dispatch_error` 翻转为 `isError: true` 并提升顶层 `code`/`message`）；③ `rwi-mcp/src/gateway/repl/trace.rs` 与 `summary.rs`（正确解包 `dispatch`/`dispatch_error`，避免将成功/前拒误判为 `dispatch_unconfirmed`）；④ `rwi-mcp` 便利层及 `batch` 消费方（禁止手写拍平或虚构字段的伪造 `Receipt` Mock，且 `rejected_before_dispatch` 不得误清空 `Engine` 缓存快照/引用）。
 - **永久教训条款（2026-12-08 `AUDIT-20261208-003`）— 结构化驱动禁硬编码工具白名单门禁（Structural-Dispatch Ban on Hardcoded Tool Whitelists）**：输入域围栏（`rwi-agent/src/runtime/dispatch/fence.rs`）、当前错误提升（`rwi-mcp/src/gateway/hotkey_result.rs::promote_current_error`）与 REPL 变更统计（`rwi-mcp/src/gateway/repl/trace/summary.rs`）严禁维护手写工具名白名单导致新工具或存量嵌套回执工具（如 `computer.hotkey`/`focus_window`/`move_window`/`set_text`/`browser.act`）静默漏判；必须分别由响应结构（`result.data.get("receipt")`）、历史查询排除表（仅豁免 `historical_lookup == true` 及只读历史/查询工具）与权威 `rwi_core::device::catalog::definitions()` 的 `d.writes` 结构化驱动，并配对多工具可判别回归单测。
 - **永久教训条款（2026-12-08 `AUDIT-20261208-006`）— `wait_for(unblocked)` 独立中断/缺失遮挡 Fail-Closed 门禁**：`eval_unblocked` 与 `promote_snapshot_occlusion` 必须独立检测 `system_modal_present` 与 `interruption.requires_human_action`（禁止依赖 `window_occluded == true` 早返而漏判独立模态/人工介入中断），并在默认严格模式（`!allow_ordinary_occlusion`）下对缺失或 `null` 的 `window_occluded`（如 macOS `analyze_occlusion` 返回 `None` 或语义表面）严格 fail-closed，绝不将未知遮挡状态判为 `unblocked`。
+- **永久教训条款（2026-12-09 `AUDIT-20261209-001`）— 紧凑工具面契约保真、跨平台方向描述同源与多层级遮挡/中断单调升级门禁**：
+  1. 任何工具面瘦身/压缩模式（如 `--tool-surface compact`）**严禁**用无信息占位句全局覆写保留工具描述；必须保留各工具最小可执行语义契约（尤其是 `computer.js` 的 `rwi`/`state.*`/`emit`/`emitImage`/`rwi.call`/`rwi.window` 运行时 API 与不可重试/非目标证明声明），并在 `<= 40 KiB` 预算单测中同步断言关键契约词表存在；工具顶层描述与字段 Schema 对平台敏感语义（如 `computer.scroll` `delta_x` 在 macOS `CGEvent wheel2` 与 Windows `MOUSEEVENTF_HWHEEL` 的相反符号、Windows 专属键 `win`/`insert`/`f21..f24`）必须同源无矛盾。
+  2. 多层级观测摘要聚合（`observation_consistency` / `adapter_status` / `native_details`）对安全敏感字段（`window_occluded`、`system_modal_present`、`interruption.requires_human_action`、`occluding_windows[*].requires_human_action`）必须跨层执行最严单调升级（严禁 `find_map` 取首层非阻断值掩盖后续层阻断证据）。
 
 ### Pillar 3 — 安全、身份、租约与不可重放（Safety & Fail-Closed）
 - 主机/访客/会话/席位/桌面/PID/进程启动时间/窗口 epoch 强校验无旁路。
@@ -55,7 +58,8 @@
   1. 任何新增原生变更器或只读探测路径（含窗口尺寸/状态管理、`AXSheet` 分类），必须在首个原生 IPC 前执行零前置红线排除（`target_excluded` / `target_identity_unavailable`），变更路径必须完整核验 `allow_input`、OS 权限（`AXIsProcessTrusted`）、实时会话/锁屏与 `process_epoch`、`!semantic_only`、`authorized_display` 及精确句柄匹配（macOS `_AXUIElementGetWindow == Some(self.window)`，禁止几何单候选回退），且回滚状态（如 `pre_maximize_rect`）仅允许在写操作全部成功后提交或清空；`AXSheet` 探测失败/超时必须 fail-closed 禁止静默降级至父窗截屏，并不得在高频只读轮询（`capture_visual` / `wait_for(visual)`）中反复发送 AX IPC。
   2. 原生异步窗口状态变更（最小化/最大化/恢复）必须具备有界收敛轮询（输出 `settled` 与准确回读状态）、使用真实工作区（macOS `NSScreen.visibleFrame` / Windows `rcWork`，禁止硬编码刘海/任务栏像素）、对齐双端状态机错误码与幂等无派发短回路；共享 Schema 与文档必须诚实标注跨端坐标单位（macOS 逻辑点 vs Windows PMv2 物理像素）与焦点副作用语义（绝不声称 Windows `ShowWindowAsync` 永不改前台）。
   3. **克隆缓存透传、Live 热路径零每帧 AX IPC 与禁止错误缓存为 `false`（`AUDIT-20261208-003`）**：`visual_copy()` 必须透传同窗已缓存的 `sheet_surface`，Live Preview 的已验证 sheet 子窗口须在进入截屏前显式标记 `sheet_surface = true` 实现热路径每帧零 AX IPC（若冷路径发生 AX 探针必须通过 `sheet_ax_probed` 如实上报）；`AXRole`/`AXSubrole` 读取遭遇真实 AX IPC 故障（如 `-25204`）必须 fail-closed 透传错误，严禁 `.unwrap_or(false)` 并将故障结果缓存为 `Some(false)`；`authorized_display` 校验必须对 `display == None`（最小化/离屏/旋转屏）无条件 fail-closed，且状态收敛判定禁止用 `minimized_after != Some(true)` 或 1px 偏移捷径伪造 `settled: true`。
-  4. **双端高危系统会话热键纵深拒止门禁（`AUDIT-20261208-006`）**：双端键盘解析层统一对高危系统会话热键实施前置拒止（`unsupported_chord`）并配离线全别名单测：Windows 端拒止 `Win+L`（含 `desktop_keys=true` 及全部修饰键别名）、`Ctrl+Alt+Delete` 等；macOS 端拒止 `Cmd+Opt+Esc`（强制退出）与 `Cmd+Ctrl+Q`（锁屏）及其全部修饰键/键名别名（`command`/`super`/`meta`/`option`/`opt`/`alt`/`control`/`ctrl`/`escape`/`esc`）。
+  4. **双端高危系统会话热键纵深拒止门禁（`AUDIT-20261208-006` + `AUDIT-20261209-001`）**：双端键盘解析层统一对高危系统会话热键实施前置拒止（`unsupported_chord`）并配离线全别名单测：Windows 端拒止 `Win+L`（含 `desktop_keys=true` 及全部修饰键别名）、`Ctrl+Alt+Delete` 等；macOS 端拒止 `Cmd+Opt+Esc`（强制退出）、`Cmd+Ctrl+Q`（锁屏）与 `Cmd+Shift+Q` / `Cmd+Opt+Shift+Q`（注销）及其全部修饰键/键名别名（`command`/`super`/`meta`/`option`/`opt`/`alt`/`control`/`ctrl`/`shift`/`escape`/`esc`）。
+  5. **macOS `AXError` SDK 常数核验与动作数组严格 Fail-Closed 门禁（`AUDIT-20261209-001`）**：凡在 `rwi-macos` 依据 `AXError` 数值放行合法缺席/空集，必须对照 Apple SDK `AXError.h` 核准精确数值（严禁混淆 `kAXErrorAttributeUnsupported = -25205` 与 `kAXErrorActionUnsupported = -25206`），且对 `CFArray` 中任意非 `CFString`/解码失败条目严格置 `actions_known = false`（严禁 `filter_map` 静默丢弃后仍报已知）。
 
 ### Pillar 4 — 双端对等性与诚实退化（macOS ↔ Windows Parity）
 - 共享协议字段、别名、长度上限、错误码在 macOS 与 Windows 保持语义一致。
@@ -68,6 +72,7 @@
 - 分页响应严格受控（如 `discover` `<= 12,288 B`）、图标内联严格受控（`<= 4096 chars`）。
 - 热路径无无界遍历、无不必要图像光栅化、无缓存无限增长（必须有界 LRU/上限）。
 - 与上一基线相比，核心工具（`discover`/`attach_window`/`bind_window`/`snapshot`）无明显延迟退化。
+- **永久教训条款（2026-12-09 `AUDIT-20261209-001`）— 紧凑工具面预算与契约双守卫**：`--tool-surface compact` 等工具面瘦身模式必须在守住 `<= 40 KiB` 负载预算的同时保留各工具最小可执行语义契约（严禁以通用占位句覆写 `computer.js` 运行时 API 与核心工具不变式），并在离线预算单测中同步断言契约词表存在。
 - **永久教训条款（2026-12-07 Track A `007` + `AUDIT-20261207-003` + `AUDIT-20261207-004` B1 + `AUDIT-20261207-005` B1 + `AUDIT-20261207-006` C1 + `AUDIT-20261207-008`）**：`computer.targets` 16 KiB 预算判定必须计入 `presentation`（含动态写回的 `omitted_sections`）包装体积并覆盖 macOS + Windows 双端在线及无 `targets[]` 的锁屏/不可用原生设备；压缩模块内各阶清理器（含 Tier-1 `compact_section_object`）必须统一复用同一份基于 `_` 词边界分词与值语义真值判定（`is_fault_key` + `is_truthy_fault_value`）的故障守卫（禁止各自维护缩水白名单，同时避免 `"default"`/`false`/空串误伤预算），绝不抹除 `error` / `last_error` / `last_error_detail` / `reason` / `code` / `dispatch_error` / `reconnect_failure` / `original_failure` 及嵌套故障对象（含 Windows `pointer_feedback["error"]`、故障 `adapter_transport` 及嵌套 `pointer_move/*/last_error`），仅在 `service_process_status == runtime_status` 精确相等时才可折叠（严格保留 Windows 进程/令牌字段与 macOS 安全/TCC 分歧）；非字符串 `adapter` 一律视为未知不触碰；`active_targets[*].device_id` 须从权威设备列表匹配支持含 `:` 的合法 ID；`Call::Describe` 须对 permit、建连、收发与单次断连重连共享单一总截止时间（`<= 1.5s`）且本地未发送超时（含建连本地超时）不得清空健康连接池。
 
 ### Pillar 6 — 生产二进制与部署一致性（Production Artifact Attestation）
@@ -103,6 +108,7 @@
 
 ## 4. 审查体系演进日志（Rubric Changelog）
 
+- **v1.11（2026-12-09）**：吸收 `AUDIT-20261209-001` 全部 2 条自进化条款：① Pillar 2 & 5 新增「紧凑工具面契约保真与跨平台方向描述同源门禁」（严禁 compact 模式用占位句覆写 `computer.js` API 及工具契约、强制 `<= 40 KiB` 单测断言关键契约词表、严禁 `computer.scroll` `delta_x` 等跨端方向/键名描述与 Schema 矛盾）；② Pillar 2 & 3 新增「macOS `AXError` SDK 常数核验（区分 `-25205` 与 `-25206`）、动作数组严格 fail-closed（禁 `filter_map` 静默丢弃）、多层级遮挡/中断最严单调升级及 macOS 注销热键 `Cmd+Shift+Q`/`Cmd+Opt+Shift+Q` 拒止门禁」。
 - **v1.10（2026-12-08）**：吸收 `AUDIT-20261208-006` 自进化条款：① Pillar 4 新增「Windows COM/UIA & Win32 真机硬件契约门禁」（`GetCachedPropertyValueEx(Is*PatternAvailable, false)`、`VK_INSERT` 等导航/编辑扩展键 `KEYEVENTF_EXTENDEDKEY`、`SetTransactionTimeout >= 50ms` 下限与 RAII 恢复）；② Pillar 2 & 3 新增「`wait_for(unblocked)` 独立中断/缺失遮挡 fail-closed 与双端高危系统会话热键（Windows `Win+L`、macOS `Cmd+Opt+Esc`/`Cmd+Ctrl+Q`）全别名纵深拒止门禁」。
 - **v1.9（2026-12-08）**：吸收 `AUDIT-20261208-003` 自进化条款：① Pillar 2 新增「结构化驱动禁硬编码工具白名单门禁」（`fence.rs` 按 `result.data.get("receipt")` 解包、`promote_current_error` 泛化至所有非历史查询工具、`summary.rs` 由 `catalog::definitions()` `d.writes` 派生）；② Pillar 3 补齐「`visual_copy()` 缓存透传、Live 热路径零每帧 AX IPC、禁止 AX 错误缓存为 `false`、`authorized_display(None)` 无条件 fail-closed 与严格目标态收敛门禁」。
 - **v1.8（2026-12-08）**：吸收 `AUDIT-20261208-002` 自进化条款：① Pillar 2 新增「嵌套 `{"receipt":...}` 全消费链同步解包门禁」（强制覆盖 `fence.rs`、`shutdown.rs::mcp_result`、`repl/trace.rs`+`summary.rs` 与便利层真实 `Receipt` 单测，`rejected_before_dispatch` 不清缓存）；② Pillar 3 新增「双端原生变更器零前置排除、全鉴权、有界收敛与跨端契约诚实门禁」（零前置微信排除、完整原生鉴权与精确句柄匹配、真实 `NSScreen.visibleFrame`/`rcWork` 工作区、有界收敛轮询、`AXSheet` 探测 fail-closed 且不向高频 `capture_visual` 注入 AX IPC、跨端单位与焦点声明诚实）。
