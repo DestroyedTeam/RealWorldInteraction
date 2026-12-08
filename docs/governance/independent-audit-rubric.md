@@ -1,4 +1,4 @@
-# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.11）
+# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.12）
 
 > 维护者：RWI 长期独立冷静终审官（Track C · Independent Chief Auditor）
 > 核心公理：**“研发侧的自验通过只是待证假说，而非终审事实；一次输入回执永远不等于目标已验证。”**
@@ -46,6 +46,7 @@
 - **永久教训条款（2026-12-09 `AUDIT-20261209-001`）— 紧凑工具面契约保真、跨平台方向描述同源与多层级遮挡/中断单调升级门禁**：
   1. 任何工具面瘦身/压缩模式（如 `--tool-surface compact`）**严禁**用无信息占位句全局覆写保留工具描述；必须保留各工具最小可执行语义契约（尤其是 `computer.js` 的 `rwi`/`state.*`/`emit`/`emitImage`/`rwi.call`/`rwi.window` 运行时 API 与不可重试/非目标证明声明），并在 `<= 40 KiB` 预算单测中同步断言关键契约词表存在；工具顶层描述与字段 Schema 对平台敏感语义（如 `computer.scroll` `delta_x` 在 macOS `CGEvent wheel2` 与 Windows `MOUSEEVENTF_HWHEEL` 的相反符号、Windows 专属键 `win`/`insert`/`f21..f24`）必须同源无矛盾。
   2. 多层级观测摘要聚合（`observation_consistency` / `adapter_status` / `native_details`）对安全敏感字段（`window_occluded`、`system_modal_present`、`interruption.requires_human_action`、`occluding_windows[*].requires_human_action`）必须跨层执行最严单调升级（严禁 `find_map` 取首层非阻断值掩盖后续层阻断证据）。
+- **永久教训条款（2026-12-09 `AUDIT-20261209-003`）— 容器级原生动作与子项装饰动作投影资格区分门禁**：`computer.snapshot` 与 `computer.controls` 实施 12 KiB 控件噪声过滤时，必须区分容器级可操作原生动作（如 `UIAScroll`）与子项定位装饰动作（如 `UIAScrollIntoView`），在守住 `UIAImage`/`UIAText`/`UIAPane` 及纯 `UIAScrollIntoView` 噪声过滤的同时，允许通告 `"UIAScroll"` 的 Windows 原生滚动容器角色（`UIAList`/`UIADataGrid`/`UIATree`/`UIATable` 及 `UIADocument`）通过 `eligible_control` 投影（绝不依赖生产 `Element` 不存在的 `control_type` 字段），并配对 `compact_controls`、`control_page` 与 12 KiB 预算回归单测。
 
 ### Pillar 3 — 安全、身份、租约与不可重放（Safety & Fail-Closed）
 - 主机/访客/会话/席位/桌面/PID/进程启动时间/窗口 epoch 强校验无旁路。
@@ -108,6 +109,7 @@
 
 ## 4. 审查体系演进日志（Rubric Changelog）
 
+- **v1.12（2026-12-09）**：吸收 `AUDIT-20261209-003` 自进化条款：Pillar 2 新增「容器级原生动作与子项装饰动作投影资格区分门禁」（区分 `UIAScroll` 与 `UIAScrollIntoView`，确保通告 `"UIAScroll"` 的 Windows 原生滚动容器 `UIAList`/`UIADataGrid`/`UIATree`/`UIATable` 及 `UIADocument` 不因生产 `Element` 无 `control_type` 而被 `snapshot`/`controls` 静默过滤，同时守住装饰性节点 12 KiB 预算过滤）。
 - **v1.11（2026-12-09）**：吸收 `AUDIT-20261209-001` 全部 2 条自进化条款：① Pillar 2 & 5 新增「紧凑工具面契约保真与跨平台方向描述同源门禁」（严禁 compact 模式用占位句覆写 `computer.js` API 及工具契约、强制 `<= 40 KiB` 单测断言关键契约词表、严禁 `computer.scroll` `delta_x` 等跨端方向/键名描述与 Schema 矛盾）；② Pillar 2 & 3 新增「macOS `AXError` SDK 常数核验（区分 `-25205` 与 `-25206`）、动作数组严格 fail-closed（禁 `filter_map` 静默丢弃）、多层级遮挡/中断最严单调升级及 macOS 注销热键 `Cmd+Shift+Q`/`Cmd+Opt+Shift+Q` 拒止门禁」。
 - **v1.10（2026-12-08）**：吸收 `AUDIT-20261208-006` 自进化条款：① Pillar 4 新增「Windows COM/UIA & Win32 真机硬件契约门禁」（`GetCachedPropertyValueEx(Is*PatternAvailable, false)`、`VK_INSERT` 等导航/编辑扩展键 `KEYEVENTF_EXTENDEDKEY`、`SetTransactionTimeout >= 50ms` 下限与 RAII 恢复）；② Pillar 2 & 3 新增「`wait_for(unblocked)` 独立中断/缺失遮挡 fail-closed 与双端高危系统会话热键（Windows `Win+L`、macOS `Cmd+Opt+Esc`/`Cmd+Ctrl+Q`）全别名纵深拒止门禁」。
 - **v1.9（2026-12-08）**：吸收 `AUDIT-20261208-003` 自进化条款：① Pillar 2 新增「结构化驱动禁硬编码工具白名单门禁」（`fence.rs` 按 `result.data.get("receipt")` 解包、`promote_current_error` 泛化至所有非历史查询工具、`summary.rs` 由 `catalog::definitions()` `d.writes` 派生）；② Pillar 3 补齐「`visual_copy()` 缓存透传、Live 热路径零每帧 AX IPC、禁止 AX 错误缓存为 `false`、`authorized_display(None)` 无条件 fail-closed 与严格目标态收敛门禁」。
