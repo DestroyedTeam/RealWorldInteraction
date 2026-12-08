@@ -274,6 +274,8 @@ fn compact_controls_in_order_with_candidates(
             "point",
             "enabled",
             "selected",
+            "expanded",
+            "focused",
             "visible",
             "occluded",
             "children_truncated",
@@ -312,8 +314,10 @@ fn compact_controls_in_order_with_candidates(
                 row.remove(key);
             }
         }
-        if row.get("children_truncated").and_then(Value::as_bool) != Some(true) {
-            row.remove("children_truncated");
+        for sparse_flag in ["children_truncated", "focused"] {
+            if row.get(sparse_flag).and_then(Value::as_bool) != Some(true) {
+                row.remove(sparse_flag);
+            }
         }
         if e["id"].as_str().is_some_and(|id| candidates.contains(id)) {
             row.insert(

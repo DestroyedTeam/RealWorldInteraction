@@ -160,7 +160,8 @@ fn native_action_revision_ignores_only_pointer_hints_and_preserves_semantic_iden
         base.action_revision(Some("AXPress")),
         moved_hit.action_revision(Some("AXPress"))
     );
-    // Traversal-only `children_truncated` must not invalidate single-element revalidation.
+    // Traversal-only `children_truncated` and transient `focused` must not
+    // invalidate single-element revalidation.
     let mut truncated = base.clone();
     truncated.children_truncated = true;
     assert_eq!(base.revision(), truncated.revision());
@@ -168,6 +169,32 @@ fn native_action_revision_ignores_only_pointer_hints_and_preserves_semantic_iden
         base.action_revision(Some("AXPress")),
         truncated.action_revision(Some("AXPress"))
     );
+    let mut refocused = base.clone();
+    refocused.focused = Some(true);
+    assert_eq!(base.revision(), refocused.revision());
+    assert_eq!(
+        base.action_revision(Some("AXPress")),
+        refocused.action_revision(Some("AXPress"))
+    );
+    // `expanded` IS a semantic state and must invalidate revalidation when toggled.
+    let mut collapsed = base.clone();
+    collapsed.expanded = Some(false);
+    let mut expanded = base.clone();
+    expanded.expanded = Some(true);
+    assert_ne!(base.revision(), collapsed.revision());
+    assert_ne!(collapsed.revision(), expanded.revision());
+    assert_ne!(
+        collapsed.action_revision(Some("AXPress")),
+        expanded.action_revision(Some("AXPress"))
+    );
+    // Sparse serialization: None fields omit keys; Some(false) / Some(true) serialize explicitly.
+    let base_json = serde_json::to_value(&base).unwrap();
+    assert!(base_json.get("expanded").is_none());
+    assert!(base_json.get("focused").is_none());
+    let collapsed_json = serde_json::to_value(&collapsed).unwrap();
+    assert_eq!(collapsed_json["expanded"], serde_json::json!(false));
+    let refocused_json = serde_json::to_value(&refocused).unwrap();
+    assert_eq!(refocused_json["focused"], serde_json::json!(true));
     for change in 0..8 {
         let mut altered = base.clone();
         match change {

@@ -147,6 +147,8 @@ impl Backend for Fixture {
                         s.as_bytes()
                     })),
                     selected: None,
+                    expanded: None,
+                    focused: None,
                     value: None,
                     value_truncated: false,
                     children_truncated: false,

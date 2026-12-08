@@ -4,12 +4,18 @@ use rmcp::model::{CallToolResult, Content};
 use rwi_core::device::DeviceResult;
 use serde_json::Value;
 
-pub(super) fn mcp_result(mut result: DeviceResult) -> CallToolResult {
+pub(super) fn mcp_result(result: DeviceResult) -> CallToolResult {
+    mcp_result_for_tool("", result)
+}
+
+pub(super) fn mcp_result_for_tool(tool: &str, mut result: DeviceResult) -> CallToolResult {
     // Native agents can report a failed dispatch either at top level or nested
     // inside `receipt.dispatch_error` (e.g. window geometry & semantic tools).
     // Surface the error without rewriting native uncertainty/effect evidence,
-    // while preserving read-only `computer.operation` historical lookups.
-    let nested_failure = if result.data["historical_lookup"] == true {
+    // while preserving read-only query/historical lookups aligned with `hotkey_result`.
+    let nested_failure = if result.data["historical_lookup"] == true
+        || super::hotkey_result::is_readonly_query_tool(tool)
+    {
         None
     } else {
         result
@@ -45,11 +51,20 @@ pub(super) fn mcp_result(mut result: DeviceResult) -> CallToolResult {
     reply
 }
 
+pub(super) fn mcp_result_with_text_projection_for_tool(
+    tool: &str,
+    result: DeviceResult,
+    text: Option<Value>,
+) -> CallToolResult {
+    presentation::apply_text_projection(mcp_result_for_tool(tool, result), text)
+}
+
+#[cfg(test)]
 pub(super) fn mcp_result_with_text_projection(
     result: DeviceResult,
     text: Option<Value>,
 ) -> CallToolResult {
-    presentation::apply_text_projection(mcp_result(result), text)
+    mcp_result_with_text_projection_for_tool("", result, text)
 }
 
 pub(super) struct Stop(pub tokio::sync::watch::Sender<bool>);
@@ -141,6 +156,26 @@ fn mcp_result_surfaces_nested_receipt_dispatch_error_as_is_error() {
     }));
     let hist_reply = mcp_result(historical);
     assert_eq!(hist_reply.is_error, Some(false));
+
+    // All 5 read-only query tools aligned with `hotkey_result` stay `is_error == false`
+    // even when inspecting a cached/past receipt without `historical_lookup: true`.
+    for tool in [
+        "computer.operation",
+        "computer.cancel",
+        "computer.targets",
+        "computer.result",
+        "computer.lifecycle_receipt",
+    ] {
+        let cached = DeviceResult::value(json!({
+            "receipt": {
+                "request_id": "req-past-2",
+                "dispatch": "rejected_before_dispatch",
+                "dispatch_error": {"code": "window_minimized", "next_step": "Restore first."}
+            }
+        }));
+        let reply = mcp_result_for_tool(tool, cached);
+        assert_eq!(reply.is_error, Some(false), "readonly query {tool}");
+    }
 }
 
 #[cfg(all(test, unix))]

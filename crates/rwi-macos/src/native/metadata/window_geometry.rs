@@ -41,7 +41,10 @@ pub(in crate::native) struct WindowGeometryState {
 
 pub(super) fn ax_element_is_sheet_strict(element: &Cf) -> Result<bool> {
     let read_opt = |attr: &str| -> Result<Option<String>> {
-        classify_sheet_attr_read(attr, element.attr(attr).map(|val| val.string().ok()))
+        classify_sheet_attr_read(
+            attr,
+            element.attr(attr).and_then(|val| val.string().map(Some)),
+        )
     };
     let role = read_opt("AXRole")?;
     let subrole = read_opt("AXSubrole")?;
@@ -433,5 +436,12 @@ mod sheet_cache_tests {
             non_sheet.cached_or_probe_is_ax_sheet().unwrap(),
             (false, false)
         );
+    }
+
+    #[test]
+    fn non_string_sheet_attribute_fails_closed_instead_of_converting_to_none() {
+        let non_string_err = fault("ax_type", "Expected CFString.");
+        let err = classify_sheet_attr_read("AXRole", Err(non_string_err)).unwrap_err();
+        assert_eq!(err.code, "ax_type");
     }
 }

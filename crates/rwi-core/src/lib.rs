@@ -45,6 +45,7 @@ pub mod drag_between;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
 pub mod input_trajectory;
+pub mod key_names;
 pub mod lease;
 pub mod lifecycle;
 pub mod operation;
@@ -180,6 +181,15 @@ pub struct Element {
     /// True when `value` was truncated for transport.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub value_truncated: bool,
+    /// Native disclosure/expansion state (`AXExpanded` on macOS, UIA `ExpandCollapseState`
+    /// on Windows) when exposed by expandable controls. Preserved in `action_revision()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expanded: Option<bool>,
+    /// True when this element matched the application's focused element at observation time.
+    /// Transient focus hint: cleared in `action_revision()` so background focus shifts never
+    /// invalidate `act_checked` single-element revalidation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused: Option<bool>,
     /// True when one or more descendants of this container were omitted by
     /// bounded depth/queue/node traversal limits; callers can drill down with
     /// `root_element`.
@@ -194,11 +204,13 @@ impl Element {
     pub fn revision(&self) -> String {
         self.action_revision(None)
     }
-    /// Preserve all semantic attributes; omit traversal-only `children_truncated`
-    /// and, for explicit native actions, pointer hit-test hints (`visible`/`occluded`).
+    /// Preserve all semantic attributes (including `expanded`); omit traversal-only
+    /// `children_truncated`, transient `focused` hint, and for explicit native actions,
+    /// pointer hit-test hints (`visible`/`occluded`).
     pub fn action_revision(&self, native_action: Option<&str>) -> String {
         let mut evidence = self.clone();
         evidence.children_truncated = false;
+        evidence.focused = None;
         if native_action.is_some() {
             evidence.visible = None;
             evidence.occluded = None;

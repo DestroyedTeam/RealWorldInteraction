@@ -296,6 +296,8 @@ impl<'a> Reader<'a> {
                     occluded,
                     state_revision: Some(revision),
                     selected,
+                    expanded: None,
+                    focused: None,
                     value: transport_value,
                     value_truncated,
                     children_truncated: false,

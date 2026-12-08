@@ -54,9 +54,15 @@ pub(super) fn utf16_scalar_chunks(text: &str) -> Vec<Vec<u16>> {
 pub(super) fn parse_chord(value: &str) -> Result<(u16, CGEventFlags)> {
     let mut flags = CGEventFlags::empty();
     let mut key = None;
-    for token in value.split('+') {
-        let code = match token.to_ascii_lowercase().as_str() {
-            "cmd" | "command" | "super" | "meta" => {
+    for token in rwi_core::key_names::split_chord_tokens(value)? {
+        let Some(canonical) = rwi_core::key_names::canonical_key_token(&token) else {
+            return Err(fault(
+                "unsupported_key",
+                "Use documented physical key names; do not substitute shell commands.",
+            ));
+        };
+        let code = match canonical {
+            "cmd" => {
                 flags |= CGEventFlags::CGEventFlagCommand;
                 continue;
             }
@@ -64,11 +70,11 @@ pub(super) fn parse_chord(value: &str) -> Result<(u16, CGEventFlags)> {
                 flags |= CGEventFlags::CGEventFlagShift;
                 continue;
             }
-            "ctrl" | "control" => {
+            "ctrl" => {
                 flags |= CGEventFlags::CGEventFlagControl;
                 continue;
             }
-            "alt" | "option" => {
+            "alt" => {
                 flags |= CGEventFlags::CGEventFlagAlternate;
                 continue;
             }
@@ -95,35 +101,42 @@ pub(super) fn parse_chord(value: &str) -> Result<(u16, CGEventFlags)> {
             "4" => 21,
             "6" => 22,
             "5" => 23,
-            "equal" | "=" => 24,
+            "equal" => 24,
             "9" => 25,
             "7" => 26,
-            "minus" | "-" => 27,
+            "minus" => 27,
             "8" => 28,
             "0" => 29,
-            "rightbracket" | "]" => 30,
+            "rightbracket" => 30,
             "o" => 31,
             "u" => 32,
-            "leftbracket" | "[" => 33,
+            "leftbracket" => 33,
             "i" => 34,
             "p" => 35,
-            "enter" | "return" => 36,
+            "enter" => 36,
             "l" => 37,
             "j" => 38,
-            "quote" | "'" => 39,
+            "quote" => 39,
             "k" => 40,
-            "semicolon" | ";" => 41,
-            "backslash" | "\\" => 42,
-            "comma" | "," => 43,
-            "slash" | "/" => 44,
+            "semicolon" => 41,
+            "backslash" => 42,
+            "comma" => 43,
+            "slash" => 44,
             "n" => 45,
             "m" => 46,
-            "period" | "." => 47,
+            "period" => 47,
             "tab" => 48,
             "space" => 49,
-            "grave" | "`" => 50,
+            "grave" => 50,
             "backspace" => 51,
-            "escape" | "esc" => 53,
+            "escape" => 53,
+            // Carbon HIToolbox/Events.h: kVK_ANSI_KeypadPlus = 0x45 (69),
+            // kVK_F13..kVK_F20 = 0x69, 0x6B, 0x71, 0x6A, 0x40, 0x4F, 0x50, 0x5A.
+            "f17" => 64,
+            "plus" => 69,
+            "f18" => 79,
+            "f19" => 80,
+            "f20" => 90,
             "f5" => 96,
             "f6" => 97,
             "f7" => 98,
@@ -131,11 +144,15 @@ pub(super) fn parse_chord(value: &str) -> Result<(u16, CGEventFlags)> {
             "f8" => 100,
             "f9" => 101,
             "f11" => 103,
+            "f13" => 105,
+            "f16" => 106,
+            "f14" => 107,
             "f10" => 109,
             "f12" => 111,
+            "f15" => 113,
             "home" => 115,
             "pageup" => 116,
-            "delete" | "forwarddelete" => 117,
+            "delete" => 117,
             "f4" => 118,
             "end" => 119,
             "f2" => 120,
@@ -187,10 +204,31 @@ mod scalar_text_partition_tests {
             ("home", 115, CGEventFlags::empty()),
             ("end", 119, CGEventFlags::empty()),
             ("pageup", 116, CGEventFlags::empty()),
+            ("page_up", 116, CGEventFlags::empty()),
+            ("pgup", 116, CGEventFlags::empty()),
             ("pagedown", 121, CGEventFlags::empty()),
+            ("page_down", 121, CGEventFlags::empty()),
+            ("pgdn", 121, CGEventFlags::empty()),
+            ("arrow_left", 123, CGEventFlags::empty()),
+            ("arrow_right", 124, CGEventFlags::empty()),
+            ("arrow_down", 125, CGEventFlags::empty()),
+            ("arrow_up", 126, CGEventFlags::empty()),
+            ("del", 117, CGEventFlags::empty()),
+            ("plus", 69, CGEventFlags::empty()),
+            ("+", 69, CGEventFlags::empty()),
+            ("cmd++", 69, CGEventFlags::CGEventFlagCommand),
+            ("cmd+plus", 69, CGEventFlags::CGEventFlagCommand),
             ("f1", 122, CGEventFlags::empty()),
             ("f5", 96, CGEventFlags::empty()),
             ("f12", 111, CGEventFlags::empty()),
+            ("f13", 105, CGEventFlags::empty()),
+            ("f14", 107, CGEventFlags::empty()),
+            ("f15", 113, CGEventFlags::empty()),
+            ("f16", 106, CGEventFlags::empty()),
+            ("f17", 64, CGEventFlags::empty()),
+            ("f18", 79, CGEventFlags::empty()),
+            ("f19", 80, CGEventFlags::empty()),
+            ("f20", 90, CGEventFlags::empty()),
             ("cmd+0", 29, CGEventFlags::CGEventFlagCommand),
             (
                 "cmd+shift+]",
@@ -200,9 +238,30 @@ mod scalar_text_partition_tests {
         ] {
             assert_eq!(parse_chord(input).unwrap(), (code, flags), "{input}");
         }
-        assert!(parse_chord("f13").is_err());
-        assert!(parse_chord("a+b").is_err());
-        assert!(parse_chord("cmd").is_err());
+        for rejected in [
+            "f21", "asterisk", "*", "insert", "ins", "a+b", "cmd", "cmd+",
+        ] {
+            assert!(parse_chord(rejected).is_err(), "must reject {rejected}");
+        }
+        // Verify cross-crate keycap parity between rwi-core::key_names and rwi-pointer::live_hud.
+        for chord in [
+            "cmd++",
+            "cmd+page_down",
+            "ctrl+arrow_left",
+            "alt+del",
+            "f13",
+        ] {
+            let core_caps: Vec<String> = rwi_core::key_names::split_chord_tokens(chord)
+                .unwrap()
+                .iter()
+                .map(|t| rwi_core::key_names::keycap_label(t))
+                .collect();
+            assert_eq!(
+                rwi_pointer::live_hud::parse_hotkey_keycaps(chord),
+                core_caps,
+                "live_hud parity for {chord}"
+            );
+        }
     }
 
     #[test]

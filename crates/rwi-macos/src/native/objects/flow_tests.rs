@@ -48,6 +48,8 @@ fn element(state: &mut State, object: u64) -> Element {
         occluded: None,
         state_revision: Some("fixed".into()),
         selected: None,
+        expanded: None,
+        focused: None,
         description: None,
         value: None,
         value_truncated: false,

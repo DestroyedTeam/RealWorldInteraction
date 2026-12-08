@@ -280,6 +280,8 @@ mod tests {
             occluded: Some(false),
             state_revision: Some("known-state".into()),
             selected: None,
+            expanded: None,
+            focused: None,
             value: None,
             value_truncated: false,
             children_truncated: false,

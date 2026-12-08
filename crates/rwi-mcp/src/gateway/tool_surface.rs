@@ -509,7 +509,10 @@ impl Gateway {
     ) -> CallToolResult {
         self.companion_live_after_tool(tool, args, &result).await;
         let surface = self.resolve_tool_surface(tool, args, &result).await;
-        attach(mcp_result_with_text_projection(result, text), surface)
+        attach(
+            mcp_result_with_text_projection_for_tool(tool, result, text),
+            surface,
+        )
     }
 
     pub(super) async fn resolve_tool_surface(

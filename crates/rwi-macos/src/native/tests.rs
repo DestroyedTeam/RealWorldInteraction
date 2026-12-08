@@ -424,6 +424,8 @@ fn classified(class: TextClass) -> AxElement {
             state_revision: None,
             description: None,
             selected: None,
+            expanded: None,
+            focused: None,
             value: None,
             value_truncated: false,
             children_truncated: false,

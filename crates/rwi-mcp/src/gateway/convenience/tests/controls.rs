@@ -340,3 +340,20 @@ fn ax_interactive_role_admits_actionless_swiftui_link_while_excluding_passive_an
     let ids: Vec<_> = snapshot.iter().filter_map(|e| e["id"].as_str()).collect();
     assert_eq!(ids, vec!["swiftui-link", "tab-general"]);
 }
+
+#[test]
+fn expanded_preserves_false_and_true_while_focused_is_sparse_and_diffable() {
+    let rows = vec![
+        json!({"id":"disc-1","name":"Details","role":"AXDisclosureTriangle","actions":["AXPress"],"expanded":false,"focused":false,"point":[20.0,20.0],"visible":true,"occluded":false}),
+        json!({"id":"popup-1","name":"Format","role":"AXPopUpButton","actions":["AXPress"],"expanded":true,"focused":true,"point":[60.0,20.0],"visible":true,"occluded":false}),
+        json!({"id":"btn-1","name":"Save","role":"AXButton","actions":["AXPress"],"point":[100.0,20.0],"visible":true,"occluded":false}),
+    ];
+    let (compact, total) = compact_controls(&rows, 64);
+    assert_eq!(total, 3);
+    assert_eq!(compact[0]["expanded"], json!(false));
+    assert!(compact[0].get("focused").is_none());
+    assert_eq!(compact[1]["expanded"], json!(true));
+    assert_eq!(compact[1]["focused"], json!(true));
+    assert!(compact[2].get("expanded").is_none());
+    assert!(compact[2].get("focused").is_none());
+}

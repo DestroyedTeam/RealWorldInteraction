@@ -1,6 +1,7 @@
 //! Bounded macOS AX tree traversal with transparent web-wrapper logical-depth
 //! skipping, parent `children_truncated` signaling, `AXVisibleRows` virtual
 //! table/outline pruning, and scoped `root_element` subtree drill-down.
+pub(super) mod passive_text;
 mod table_rows;
 use super::*;
 
@@ -36,9 +37,8 @@ pub(super) fn is_transparent_web_wrapper(
     actions.iter().all(|a| a == "AXScrollToVisible")
 }
 
-fn node_is_transparent_wrapper(node: &Cf) -> bool {
-    let role = node.attr("AXRole").ok().and_then(|v| v.string().ok());
-    if !matches!(role.as_deref(), Some("AXGroup" | "AXGenericElement")) {
+fn node_is_transparent_wrapper(node: &Cf, role: Option<&str>) -> bool {
+    if !matches!(role, Some("AXGroup" | "AXGenericElement")) {
         return false;
     }
     let name = node.attr("AXTitle").ok().and_then(|v| v.string().ok());
@@ -51,7 +51,7 @@ fn node_is_transparent_wrapper(node: &Cf) -> bool {
     let identifier = node.attr("AXIdentifier").ok().and_then(|v| v.string().ok());
     let actions = action_names(node);
     is_transparent_web_wrapper(
-        role.as_deref(),
+        role,
         name.as_deref(),
         description.as_deref(),
         value.as_deref(),
@@ -81,11 +81,13 @@ pub(super) fn ax_tree(
     // only emit IDs of visited elements matching this pinned window/subtree via CFEqual.
     let focused_ax = application.attr("AXFocusedUIElement").ok();
     let mut focused_ids: Vec<String> = Vec::new();
-    // Queue entries: (node, logical_depth, raw_depth, parent_out_idx)
-    let mut pending: VecDeque<(Cf, usize, usize, Option<usize>)> = VecDeque::new();
+    // Queue entries: (node, logical_depth, raw_depth, parent_out_idx, in_web_area)
+    let mut pending: VecDeque<(Cf, usize, usize, Option<usize>, bool)> = VecDeque::new();
     let mut coverage = coverage::Coverage::default();
     let mut focus_budget = focus_availability::Budget::default();
+    let mut web_passive_text_kept: usize = 0;
     let root_role = root.attr("AXRole").ok().and_then(|v| v.string().ok());
+    let root_in_web = root_role.as_deref() == Some("AXWebArea");
     if let Some(tbl) = table_rows::read_table_or_outline_children(root, root_role.as_deref()) {
         coverage.offscreen_rows_omitted += tbl.offscreen_rows_omitted;
         coverage.dropped_queue_nodes += tbl.dropped_children;
@@ -96,7 +98,7 @@ pub(super) fn ax_tree(
             tbl.children
                 .into_iter()
                 .take(capacity)
-                .map(|child| (child, 1, 1, None)),
+                .map(|child| (child, 1, 1, None, root_in_web)),
         );
     } else {
         match root.children() {
@@ -107,7 +109,7 @@ pub(super) fn ax_tree(
                     children
                         .into_iter()
                         .take(capacity)
-                        .map(|child| (child, 1, 1, None)),
+                        .map(|child| (child, 1, 1, None, root_in_web)),
                 );
             }
             Err(ref err) if is_absent_ax_children(err) => {}
@@ -125,9 +127,11 @@ pub(super) fn ax_tree(
             coverage.time_budget_reached = true;
             break;
         }
-        let (node, depth, raw_depth, parent_out_idx) = pending.pop_front().expect("nonempty queue");
+        let (node, depth, raw_depth, parent_out_idx, in_web_area) =
+            pending.pop_front().expect("nonempty queue");
+        let pre_role = node.attr("AXRole").ok().and_then(|v| v.string().ok());
         if coverage.skipped_transparent_wrappers < AX_TREE_MAX_TRANSPARENT_WRAPPERS
-            && node_is_transparent_wrapper(&node)
+            && node_is_transparent_wrapper(&node, pre_role.as_deref())
         {
             coverage.skipped_transparent_wrappers += 1;
             coverage.maximum_depth_seen = coverage.maximum_depth_seen.max(depth);
@@ -149,10 +153,9 @@ pub(super) fn ax_tree(
                         out[pidx].element.children_truncated = true;
                     }
                     pending.extend(
-                        children
-                            .into_iter()
-                            .take(capacity)
-                            .map(|child| (child, depth, raw_depth + 1, parent_out_idx)),
+                        children.into_iter().take(capacity).map(|child| {
+                            (child, depth, raw_depth + 1, parent_out_idx, in_web_area)
+                        }),
                     );
                 }
                 Err(ref err) if is_absent_ax_children(err) => {}
@@ -165,15 +168,39 @@ pub(super) fn ax_tree(
             }
             continue;
         }
+        let is_focused = focused_ax
+            .as_ref()
+            .is_some_and(|f| unsafe { ffi::CFEqual(f.0, node.0) != 0 });
+        if in_web_area {
+            match passive_text::classify_web_node(
+                &node,
+                pre_role.as_deref(),
+                parent_out_idx.map(|i| &out[i].element),
+                is_focused,
+                scoped_root_id.is_some(),
+                web_passive_text_kept,
+            ) {
+                passive_text::WebPassiveTextDecision::Omit => {
+                    coverage.passive_text_nodes_omitted += 1;
+                    if let Some(pidx) = parent_out_idx {
+                        out[pidx].element.children_truncated = true;
+                    }
+                    continue;
+                }
+                passive_text::WebPassiveTextDecision::Keep => web_passive_text_kept += 1,
+                passive_text::WebPassiveTextDecision::NotPassive => {}
+            }
+        }
 
         coverage.visited += 1;
         coverage.maximum_depth_seen = coverage.maximum_depth_seen.max(depth);
-        let my_out_idx = match observed_element(
+        let my_out_idx = match observed_element_for_walk(
             &node,
             window,
             application,
             bounds,
             blocked,
+            is_focused,
             diagnostics,
             objects,
         ) {
@@ -182,12 +209,11 @@ pub(super) fn ax_tree(
                 // Exact input revalidation does not walk this tree or read this field.
                 e.focus_availability = focus_budget
                     .observe(e.text_class, || node.attribute_settable_status("AXFocused"));
-                if focused_ax
-                    .as_ref()
-                    .is_some_and(|f| unsafe { ffi::CFEqual(f.0, node.0) != 0 })
-                    && !focused_ids.contains(&e.element.id)
-                {
-                    focused_ids.push(e.element.id.clone());
+                if is_focused {
+                    e.element.focused = Some(true);
+                    if !focused_ids.contains(&e.element.id) {
+                        focused_ids.push(e.element.id.clone());
+                    }
                 }
                 coverage.described += 1;
                 out.push(e);
@@ -208,6 +234,7 @@ pub(super) fn ax_tree(
             continue;
         }
         let node_role = my_out_idx.and_then(|idx| out[idx].element.role.as_deref());
+        let child_in_web = in_web_area || node_role == Some("AXWebArea");
         let child_batch = if let Some(tbl) =
             table_rows::read_table_or_outline_children(&node, node_role)
         {
@@ -237,7 +264,7 @@ pub(super) fn ax_tree(
                     children
                         .into_iter()
                         .take(capacity)
-                        .map(|child| (child, depth + 1, raw_depth + 1, my_out_idx)),
+                        .map(|child| (child, depth + 1, raw_depth + 1, my_out_idx, child_in_web)),
                 );
             }
             Err(ref err) if is_absent_ax_children(err) => {}
@@ -251,7 +278,7 @@ pub(super) fn ax_tree(
     }
     // Zero extra native reads: mark parents whose queued children were left unvisited
     // when node or time budget stopped the walk.
-    for (_, _, _, parent_out_idx) in &pending {
+    for (_, _, _, parent_out_idx, _) in &pending {
         if let Some(pidx) = *parent_out_idx {
             out[pidx].element.children_truncated = true;
         }
