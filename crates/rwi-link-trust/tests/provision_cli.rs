@@ -6,8 +6,37 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn provisioning_binary() -> std::path::PathBuf {
+    let configured = Path::new(env!("CARGO_BIN_EXE_rwi-link-provision"));
+    if configured.exists() {
+        return configured.to_owned();
+    }
+    let fallback =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/rwi-link-provision");
+    if !fallback.exists() {
+        let status = Command::new("cargo")
+            .args([
+                "build",
+                "-p",
+                "rwi-link-trust",
+                "--bin",
+                "rwi-link-provision",
+                "--locked",
+                "--offline",
+            ])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .status()
+            .expect("build provisioning binary");
+        assert!(
+            status.success(),
+            "building provisioning binary failed: {status}"
+        );
+    }
+    fallback
+}
+
 fn invoke(args: &[&std::ffi::OsStr]) -> (bool, Vec<u8>, Vec<u8>) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rwi-link-provision"))
+    let mut child = Command::new(provisioning_binary())
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

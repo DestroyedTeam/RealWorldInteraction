@@ -269,12 +269,17 @@ impl NativeMac {
                 matched = Some(candidate);
             }
         }
-        matched.ok_or_else(|| {
+        let window = matched.ok_or_else(|| {
             fault(
                 "window_binding_ambiguous",
                 "No AXWindow matched exact pinned CGWindowID via _AXUIElementGetWindow; refusing geometric fallback.",
             )
-        })
+        })?;
+        // AXUIElementSetMessagingTimeout does not inherit from application to child window refs.
+        unsafe {
+            ffi::AXUIElementSetMessagingTimeout(window.0, 1.0);
+        }
+        Ok(window)
     }
 
     /// Bind-time authoritative sheet classification after zero-pre-IPC WeChat exclusion.
@@ -295,9 +300,13 @@ impl NativeMac {
         }
         if let Ok(rect) = self.window_frame()
             && let Ok(window) = self.resolve_window_element(&application, rect)
-            && let Ok(is_sheet) = ax_element_is_sheet_strict(&window)
         {
-            self.record_sheet_surface(is_sheet);
+            unsafe {
+                ffi::AXUIElementSetMessagingTimeout(window.0, 0.25);
+            }
+            if let Ok(is_sheet) = ax_element_is_sheet_strict(&window) {
+                self.record_sheet_surface(is_sheet);
+            }
         }
         Ok(())
     }
@@ -323,6 +332,9 @@ impl NativeMac {
         let rect = self.window_frame()?;
         match self.resolve_window_element(&application, rect) {
             Ok(window) => {
+                unsafe {
+                    ffi::AXUIElementSetMessagingTimeout(window.0, 0.25);
+                }
                 let is_sheet = ax_element_is_sheet_strict(&window).map_err(|err| {
                     fault(
                         "sheet_classification_unavailable",

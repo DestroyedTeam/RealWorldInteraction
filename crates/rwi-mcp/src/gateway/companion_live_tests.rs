@@ -108,6 +108,7 @@ async fn setup_mock_gateway(
             agent_pin: pairing.agent.certificate_sha256,
         }],
         companion_live: None,
+        tool_surface: None,
     }));
     gateway.companion_live = Arc::new(companion_ctrl);
     // Open context and populate handles cleanly via targets().

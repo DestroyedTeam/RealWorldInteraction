@@ -49,7 +49,10 @@ fn node_is_transparent_wrapper(node: &Cf, role: Option<&str>) -> bool {
         .or_else(|| node.attr("AXHelp").ok().and_then(|v| v.string().ok()));
     let value = node.attr("AXValue").ok().and_then(|v| v.string().ok());
     let identifier = node.attr("AXIdentifier").ok().and_then(|v| v.string().ok());
-    let actions = action_names(node);
+    let (actions, actions_known) = passive_text::action_names_checked(node);
+    if !actions_known {
+        return false;
+    }
     is_transparent_web_wrapper(
         role,
         name.as_deref(),

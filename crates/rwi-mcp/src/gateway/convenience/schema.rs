@@ -339,6 +339,9 @@ pub(super) struct KeyArgs {
     pub(super) frame: String,
     pub(super) element: String,
     pub(super) request_id: String,
+    /// Physical key or chord: a-z, 0-9, backspace, enter/return, tab, space, escape/esc,
+    /// delete/del, insert/ins (Windows), home, end, page_up/page_down, up/down/left/right,
+    /// f1..f20, plus; modifiers: cmd/ctrl/shift/alt/win (e.g. escape, cmd+s, page_down).
     pub(super) key: String,
     /// macOS-only opt-in legacy248 key-window records; runtime ABI/effect unverified.
     #[serde(

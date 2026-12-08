@@ -26,29 +26,38 @@ pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value)
             snapshot["display_affinity"] = affinity.clone();
         }
     }
-    let source = if consistency["window_occluded"] == true {
-        consistency
-    } else if observed["adapter_status"]["window_occluded"] == true {
-        &observed["adapter_status"]
-    } else if observed["adapter_status"]["native_details"]["window_occluded"] == true {
-        &observed["adapter_status"]["native_details"]
-    } else {
+    let layers = [
+        consistency,
+        &observed["adapter_status"],
+        &observed["adapter_status"]["native_details"],
+    ];
+    let modal_present = layers.iter().any(|layer| {
+        layer["system_modal_present"] == true
+            || layer["occluding_windows"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|r| r["system_modal_likely"] == true))
+    });
+    if modal_present {
+        snapshot["system_modal_present"] = json!(true);
+    }
+    if let Some(interruption) = layers
+        .iter()
+        .find_map(|layer| layer.get("interruption").filter(|v| v.is_object()))
+    {
+        snapshot["interruption"] = interruption.clone();
+    }
+    let Some(source) = layers
+        .into_iter()
+        .find(|layer| layer["window_occluded"] == true)
+    else {
         return;
     };
     snapshot["window_occluded"] = json!(true);
     if let Some(windows) = source.get("occluding_windows").filter(|v| v.is_array()) {
         snapshot["occluding_windows"] = windows.clone();
     }
-    let modal_present = source["system_modal_present"] == true
-        || source["occluding_windows"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|r| r["system_modal_likely"] == true));
-    if modal_present {
-        snapshot["system_modal_present"] = json!(true);
-    }
-    if let Some(interruption) = source.get("interruption").filter(|v| v.is_object()) {
-        snapshot["interruption"] = interruption.clone();
-    } else if let Some(rows) = source["occluding_windows"].as_array()
+    if snapshot.get("interruption").is_none()
+        && let Some(rows) = source["occluding_windows"].as_array()
         && !rows.is_empty()
     {
         let priority = |cls: &str| -> u8 {

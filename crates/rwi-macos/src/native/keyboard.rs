@@ -176,10 +176,20 @@ pub(super) fn parse_chord(value: &str) -> Result<(u16, CGEventFlags)> {
             ));
         }
     }
-    Ok((
-        key.ok_or_else(|| fault("invalid_chord", "Chord contains no key."))?,
-        flags,
-    ))
+    let code = key.ok_or_else(|| fault("invalid_chord", "Chord contains no key."))?;
+    // Refuse macOS session-disruptive system shortcuts across all modifier/key aliases
+    // (`RWI-TICKET-20261208-016`): Cmd+Opt+Esc (Force Quit) and Cmd+Ctrl+Q (Lock Screen).
+    let is_force_quit = code == 53
+        && flags.contains(CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagAlternate);
+    let is_lock_screen = code == 12
+        && flags.contains(CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagControl);
+    if is_force_quit || is_lock_screen {
+        return Err(fault(
+            "unsupported_chord",
+            "Session-disruptive macOS system shortcuts (Force Quit Cmd+Opt+Esc, Lock Screen Cmd+Ctrl+Q) are refused.",
+        ));
+    }
+    Ok((code, flags))
 }
 
 #[cfg(test)]
@@ -242,6 +252,31 @@ mod scalar_text_partition_tests {
             "f21", "asterisk", "*", "insert", "ins", "a+b", "cmd", "cmd+",
         ] {
             assert!(parse_chord(rejected).is_err(), "must reject {rejected}");
+        }
+        for dangerous in [
+            "cmd+opt+esc",
+            "command+option+escape",
+            "super+alt+esc",
+            "meta+opt+escape",
+            "cmd+opt+shift+esc",
+            "cmd+ctrl+q",
+            "command+control+q",
+            "super+ctrl+q",
+            "meta+control+q",
+            "cmd+ctrl+shift+q",
+        ] {
+            assert_eq!(
+                parse_chord(dangerous).unwrap_err().code,
+                "unsupported_chord",
+                "dangerous shortcut {dangerous} must fail with unsupported_chord"
+            );
+        }
+        // Adjacent non-disruptive chords stay permitted.
+        for safe in ["cmd+q", "cmd+esc", "ctrl+q", "opt+esc"] {
+            assert!(
+                parse_chord(safe).is_ok(),
+                "safe chord {safe} must remain allowed"
+            );
         }
         // Verify cross-crate keycap parity between rwi-core::key_names and rwi-pointer::live_hud.
         for chord in [

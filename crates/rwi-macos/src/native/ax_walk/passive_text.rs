@@ -12,16 +12,91 @@ use super::*;
 /// during an unscoped window walk before remaining passive leaves are honestly omitted.
 pub(super) const AX_WEB_MAX_PASSIVE_TEXT_NODES: usize = 64;
 
-/// True only for non-focused `AXStaticText` nodes with no real interactive actions
-/// (empty, `AXScrollToVisible`, or WebKit/Chromium's ubiquitous passive `AXShowMenu`).
-/// Focused static text or static text advertising active actions (`AXPress`, `AXOpen`,
-/// `AXConfirm`, `AXPick`, etc.) keeps full hit-testing and is never pruned.
+/// True only when `AXUIElementCopyActionNames` succeeded or reported that the element
+/// legitimately exposes no actions (`kAXErrorActionUnsupported = -25205`,
+/// `kAXErrorNoValue = -25212`). Real AX IPC errors (e.g. `-25204` timeout) return false
+/// so callers fail closed instead of treating an unreadable control as actionless.
+pub(in crate::native) fn classify_action_names_status(status: i32) -> bool {
+    matches!(status, 0 | -25205 | -25212)
+}
+
+/// Bounded native action-name readback (`<= 12` names) plus `actions_known` indicator (`P3-001`).
+pub(crate) fn action_names_checked(el: &Cf) -> (Vec<String>, bool) {
+    unsafe {
+        let mut names: crate::ffi::Ref = std::ptr::null();
+        let status = ffi::AXUIElementCopyActionNames(el.0, &mut names);
+        if status == 0 {
+            if names.is_null() {
+                return (Vec::new(), true);
+            }
+            match Cf::owned(names).and_then(|array| ffi::array(array.0, 12)) {
+                Ok(rows) => (
+                    rows.iter()
+                        .filter_map(|row| row.string().ok())
+                        .collect::<Vec<_>>(),
+                    true,
+                ),
+                Err(_) => (Vec::new(), false),
+            }
+        } else {
+            (Vec::new(), classify_action_names_status(status))
+        }
+    }
+}
+
+/// Pure-Rust `AXExpanded` -> `AXDisclosing` fallback policy (`P3-002`): only falls back to
+/// `AXDisclosing` on `AXRow`/`AXOutline` when `AXExpanded` is genuinely absent
+/// (`kAXErrorAttributeUnsupported` / `kAXErrorNoValue`). Real AX errors or non-boolean
+/// values fail closed to `None` without triggering a fallback read.
+pub(in crate::native) fn classify_expanded_fallback(
+    role: &str,
+    primary: std::result::Result<Option<bool>, &rwi_core::Fault>,
+    disclosing: impl FnOnce() -> Option<bool>,
+) -> Option<bool> {
+    match primary {
+        Ok(val) => val,
+        Err(err) if ffi::attribute_is_absent(err, "AXExpanded") => {
+            matches!(role, "AXRow" | "AXOutline")
+                .then(disclosing)
+                .flatten()
+        }
+        Err(_) => None,
+    }
+}
+
+/// Read `AXExpanded` on expandable roles only, with strict `attribute_is_absent` fallback to
+/// `AXDisclosing` on `AXRow`/`AXOutline` (`P3-002`).
+pub(in crate::native) fn read_ax_expanded(el: &Cf, role: &str) -> Option<bool> {
+    if !matches!(
+        role,
+        "AXDisclosureTriangle"
+            | "AXRow"
+            | "AXPopUpButton"
+            | "AXComboBox"
+            | "AXMenuButton"
+            | "AXOutline"
+    ) {
+        return None;
+    }
+    let primary = el.attr("AXExpanded");
+    classify_expanded_fallback(role, primary.as_ref().map(|v| v.boolean()), || {
+        el.attr("AXDisclosing").ok().and_then(|v| v.boolean())
+    })
+}
+
+/// True only for non-focused `AXStaticText` nodes whose action list was positively read
+/// (`actions_known == true`) and contains no real interactive actions (empty,
+/// `AXScrollToVisible`, or WebKit/Chromium's ubiquitous passive `AXShowMenu`).
+/// Focused static text, unreadable action lists, or static text advertising active actions
+/// (`AXPress`, `AXOpen`, `AXConfirm`, `AXPick`, etc.) keeps full hit-testing and is never pruned.
 pub(in crate::native) fn is_passive_static_text(
     role: Option<&str>,
     actions: &[String],
+    actions_known: bool,
     is_focused: bool,
 ) -> bool {
-    !is_focused
+    actions_known
+        && !is_focused
         && role == Some("AXStaticText")
         && actions
             .iter()
@@ -44,6 +119,7 @@ pub(super) enum WebPassiveTextDecision {
 pub(super) fn classify_web_passive_text(
     role: Option<&str>,
     actions: &[String],
+    actions_known: bool,
     text_label: Option<&str>,
     parent_role: Option<&str>,
     parent_name: Option<&str>,
@@ -51,7 +127,7 @@ pub(super) fn classify_web_passive_text(
     scoped_root: bool,
     kept_passive_text: usize,
 ) -> WebPassiveTextDecision {
-    if scoped_root || !is_passive_static_text(role, actions, is_focused) {
+    if scoped_root || !is_passive_static_text(role, actions, actions_known, is_focused) {
         return WebPassiveTextDecision::NotPassive;
     }
     if matches!(
@@ -82,8 +158,8 @@ pub(super) fn classify_web_node(
     if scoped_root || is_focused || role != Some("AXStaticText") {
         return WebPassiveTextDecision::NotPassive;
     }
-    let actions = action_names(node);
-    if !is_passive_static_text(role, &actions, is_focused) {
+    let (actions, actions_known) = action_names_checked(node);
+    if !is_passive_static_text(role, &actions, actions_known, is_focused) {
         return WebPassiveTextDecision::NotPassive;
     }
     // Only read text label when the parent is an interactive role that could cover it.
@@ -104,6 +180,7 @@ pub(super) fn classify_web_node(
     classify_web_passive_text(
         role,
         &actions,
+        actions_known,
         text_label.as_deref(),
         parent_role,
         parent_name,
@@ -119,27 +196,93 @@ mod tests {
 
     #[test]
     fn passive_static_text_classifier_protects_focused_actionable_and_other_roles() {
-        assert!(is_passive_static_text(Some("AXStaticText"), &[], false));
+        assert!(is_passive_static_text(
+            Some("AXStaticText"),
+            &[],
+            true,
+            false
+        ));
         assert!(is_passive_static_text(
             Some("AXStaticText"),
             &["AXScrollToVisible".into()],
+            true,
             false
         ));
         assert!(is_passive_static_text(
             Some("AXStaticText"),
             &["AXShowMenu".into(), "AXScrollToVisible".into()],
+            true,
             false
         ));
+        // Unreadable action list (real AX IPC error) must fail closed (never passive).
+        assert!(!is_passive_static_text(
+            Some("AXStaticText"),
+            &[],
+            false,
+            false
+        ));
+        assert!(classify_action_names_status(0));
+        assert!(classify_action_names_status(-25205));
+        assert!(classify_action_names_status(-25212));
+        assert!(!classify_action_names_status(-25204));
         // Focused static text keeps hit-testing and is never pruned.
-        assert!(!is_passive_static_text(Some("AXStaticText"), &[], true));
+        assert!(!is_passive_static_text(
+            Some("AXStaticText"),
+            &[],
+            true,
+            true
+        ));
         // Actionable static text keeps hit-testing and is never pruned.
         assert!(!is_passive_static_text(
             Some("AXStaticText"),
             &["AXPress".into()],
+            true,
             false
         ));
-        assert!(!is_passive_static_text(Some("AXButton"), &[], false));
-        assert!(!is_passive_static_text(None, &[], false));
+        assert!(!is_passive_static_text(Some("AXButton"), &[], true, false));
+        assert!(!is_passive_static_text(None, &[], true, false));
+    }
+
+    #[test]
+    fn expanded_fallback_only_runs_when_ax_expanded_is_genuinely_absent() {
+        let mut absent = rwi_core::fault("ax_attribute_unavailable", "unsupported");
+        absent.diagnostic = Some(Box::new(serde_json::json!({
+            "api": "AXUIElementCopyAttributeValue",
+            "attribute": "AXExpanded",
+            "ax_error": -25205
+        })));
+        let mut timeout = rwi_core::fault("ax_attribute_unavailable", "timeout");
+        timeout.diagnostic = Some(Box::new(serde_json::json!({
+            "api": "AXUIElementCopyAttributeValue",
+            "attribute": "AXExpanded",
+            "ax_error": -25204
+        })));
+        // Absent AXExpanded on AXRow/AXOutline falls back to AXDisclosing.
+        assert_eq!(
+            classify_expanded_fallback("AXRow", Err(&absent), || Some(true)),
+            Some(true)
+        );
+        // Non-row role never calls AXDisclosing even when absent.
+        assert_eq!(
+            classify_expanded_fallback("AXPopUpButton", Err(&absent), || panic!(
+                "must not fallback"
+            )),
+            None
+        );
+        // Real AX IPC error (-25204) fails closed without falling back.
+        assert_eq!(
+            classify_expanded_fallback("AXRow", Err(&timeout), || panic!(
+                "must not fallback on timeout"
+            )),
+            None
+        );
+        // Non-boolean AXExpanded (`Ok(None)`) fails closed without falling back.
+        assert_eq!(
+            classify_expanded_fallback("AXRow", Ok(None), || panic!(
+                "must not fallback on non-bool"
+            )),
+            None
+        );
     }
 
     #[test]
@@ -150,6 +293,7 @@ mod tests {
                 classify_web_passive_text(
                     Some("AXStaticText"),
                     &[],
+                    true,
                     Some("Submit"),
                     Some(parent_role),
                     Some("Submit"),
@@ -164,6 +308,7 @@ mod tests {
                 classify_web_passive_text(
                     Some("AXStaticText"),
                     &[],
+                    true,
                     Some("   "),
                     Some(parent_role),
                     Some("Submit"),
@@ -180,6 +325,7 @@ mod tests {
             classify_web_passive_text(
                 Some("AXStaticText"),
                 &[],
+                true,
                 Some("2 unread"),
                 Some("AXButton"),
                 Some("Inbox"),
@@ -194,6 +340,7 @@ mod tests {
             classify_web_passive_text(
                 Some("AXStaticText"),
                 &[],
+                true,
                 Some("Paragraph 64"),
                 Some("AXGroup"),
                 Some("Article"),
@@ -207,6 +354,7 @@ mod tests {
             classify_web_passive_text(
                 Some("AXStaticText"),
                 &[],
+                true,
                 Some("Paragraph 65"),
                 Some("AXGroup"),
                 Some("Article"),
@@ -221,6 +369,7 @@ mod tests {
             classify_web_passive_text(
                 Some("AXStaticText"),
                 &[],
+                true,
                 Some("Paragraph 200"),
                 Some("AXLink"),
                 Some("Paragraph 200"),
@@ -235,6 +384,7 @@ mod tests {
             classify_web_passive_text(
                 Some("AXStaticText"),
                 &[],
+                true,
                 Some("Selected text"),
                 Some("AXGroup"),
                 None,

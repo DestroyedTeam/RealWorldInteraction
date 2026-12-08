@@ -205,6 +205,7 @@ impl Peer {
                 agent_pin: pairing.agent.certificate_sha256,
             }],
             companion_live: None,
+            tool_surface: None,
         }));
         Self {
             _directory: directory,

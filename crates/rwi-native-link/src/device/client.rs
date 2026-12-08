@@ -175,6 +175,7 @@ impl Client {
         AdapterProfile {
             devices: vec![device.clone()],
             companion_live: None,
+            tool_surface: None,
         }
         .validate()?;
         let mut tls = (*identity.client_config(&device.agent_pin)?).clone();

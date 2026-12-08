@@ -1,12 +1,40 @@
 #![cfg(unix)]
-use std::process::Command;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn renewal_binary() -> PathBuf {
+    let configured = Path::new(env!("CARGO_BIN_EXE_rwi-link-renew"));
+    if configured.exists() {
+        return configured.to_owned();
+    }
+    let fallback = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/rwi-link-renew");
+    if !fallback.exists() {
+        let status = Command::new("cargo")
+            .args([
+                "build",
+                "-p",
+                "rwi-link-trust",
+                "--bin",
+                "rwi-link-renew",
+                "--locked",
+                "--offline",
+            ])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .status()
+            .expect("build renewal binary");
+        assert!(status.success(), "building renewal binary failed: {status}");
+    }
+    fallback
+}
 
 #[test]
 fn operator_cli_is_explicit_create_only_and_emits_public_metadata() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap().join("pairing");
-    let binary = env!("CARGO_BIN_EXE_rwi-link-renew");
-    let result = Command::new(binary)
+    let binary = renewal_binary();
+    let result = Command::new(&binary)
         .arg("provision")
         .arg(&root)
         .output()
@@ -32,7 +60,7 @@ fn operator_cli_is_explicit_create_only_and_emits_public_metadata() {
     );
     let unchanged = std::fs::read(root.join("renewal.json")).unwrap();
     assert!(
-        !Command::new(binary)
+        !Command::new(&binary)
             .arg("provision")
             .arg(&root)
             .output()
@@ -42,7 +70,7 @@ fn operator_cli_is_explicit_create_only_and_emits_public_metadata() {
     );
     assert_eq!(unchanged, std::fs::read(root.join("renewal.json")).unwrap());
     for action in ["renew", "status"] {
-        let result = Command::new(binary)
+        let result = Command::new(&binary)
             .arg(action)
             .arg(&root)
             .output()
@@ -59,7 +87,7 @@ fn operator_cli_is_explicit_create_only_and_emits_public_metadata() {
         vec!["--force", "/unused"],
     ] {
         assert!(
-            !Command::new(binary)
+            !Command::new(&binary)
                 .args(args)
                 .output()
                 .unwrap()

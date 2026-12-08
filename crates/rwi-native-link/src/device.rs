@@ -101,12 +101,27 @@ pub struct PairedDevice {
     pub identity: IdentityPaths,
     pub agent_pin: PeerPin,
 }
+/// MCP tool advertisement profile for `rwi-mcp` (`RWI-PROP-20261209-001`).
+/// `Full` (default) advertises every tool for 100% backward compatibility.
+/// `Compact` advertises the core high-level convenience, binding, inspection,
+/// and REPL surface (`<= 40 KiB`) while keeping low-level primitives accessible
+/// inside `computer.js` REPL and `Full` mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolSurfaceMode {
+    #[default]
+    Full,
+    Compact,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdapterProfile {
     pub devices: Vec<PairedDevice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion_live: Option<CompanionLiveConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_surface: Option<ToolSurfaceMode>,
 }
 impl AdapterProfile {
     pub fn validate(&self) -> io::Result<()> {

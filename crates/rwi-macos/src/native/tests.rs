@@ -433,6 +433,7 @@ fn classified(class: TextClass) -> AxElement {
         text_class: class,
         value: Some("secret".into()),
         focus_availability: None,
+        actions_known: true,
     }
 }
 #[test]

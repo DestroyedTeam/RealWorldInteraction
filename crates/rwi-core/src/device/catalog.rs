@@ -20,7 +20,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
     tools.extend([
         ToolDefinition {
             name: "computer.hotkey",
-            description: "Explicit foreground/system keyboard input on an authorized macOS desktop, e.g. cmd+tab. Supply original desktop target, shared input lease, stable request_id and fresh expected_foreground from targets. Posts one bounded balanced key/modifier sequence into the system stream, not to a PID. Yields to recent HID activity or changed foreground/session; always releases its own posted keys. No text, auto-focus, background fallback or replay. Receipt is not a verified switch; independently observe foreground. Unsupported/scoped-window backends refuse. After dispatch processing, same-desktop old frames/refs in this executor are invalidated; snapshot then resolve before element input.",
+            description: "Explicit foreground/system keyboard input on an authorized desktop (macOS or Windows), e.g. cmd+tab, ctrl+shift+s, page_down, f1..f20. Supply original desktop target, shared input lease, stable request_id and fresh expected_foreground from targets. Posts one bounded balanced physical key/modifier sequence into the system stream, not to a PID. Yields to recent HID activity or changed foreground/session; always releases its own posted keys. No text, auto-focus, background fallback or replay. Receipt is not a verified switch; independently observe foreground. Unsupported/scoped-window backends refuse. After dispatch processing, same-desktop old frames/refs in this executor are invalidated; snapshot then resolve before element input.",
             input_schema: serde_json::to_value(schemars::schema_for!(HotkeyArgs)).unwrap(),
             writes: true,
         },
@@ -38,7 +38,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "computer.focus_window",
-            description: "Explicitly bring one bound macOS visual window to foreground via public AX APIs, never a background-input fallback. Resolve kind=window from a <=10s frame; supply lease, stable request_id, and exact expected_foreground from targets/metadata. Guard identity/context/current foreground and HID activity. Each AX request once, no keys/warp/unhide/restore/retry. Receipt is not a goal or input grant; inspect fresh native foreground independently. Unsupported backends refuse.",
+            description: "Explicitly bring one bound visual window to foreground via native platform APIs (macOS AX / Windows foreground), never a background-input fallback. Resolve kind=window from a <=10s frame; supply lease, stable request_id, and exact expected_foreground from targets/metadata. Guard identity/context/current foreground and HID activity. Each native request once, no keys/warp/unhide/restore/retry. Receipt is not a goal or input grant; inspect fresh native foreground independently. Unsupported backends refuse.",
             input_schema: serde_json::to_value(schemars::schema_for!(FocusWindowArgs)).unwrap(),
             writes: true,
         },

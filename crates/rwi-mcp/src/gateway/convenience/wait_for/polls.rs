@@ -253,21 +253,36 @@ pub(super) fn eval_control(
     }
 }
 
+fn observed_window_occluded(observed: &Value) -> Option<bool> {
+    [
+        &observed["adapter_status"]["observation_consistency"],
+        &observed["adapter_status"],
+        &observed["adapter_status"]["native_details"],
+    ]
+    .into_iter()
+    .find_map(|layer| layer.get("window_occluded").and_then(Value::as_bool))
+}
+
 pub(super) fn eval_unblocked(reply: DeviceResult, allow_ordinary_occlusion: bool) -> PollEval {
     if reply.is_error {
         return PollEval::Fatal(reply);
     }
     let blocked = reply.data["scene"]["blocked"].as_bool();
+    let window_occluded = observed_window_occluded(&reply.data);
     let mut summary = json!({});
     super::super::snapshots::promote_snapshot_occlusion(&mut summary, &reply.data);
-    let window_occluded = summary["window_occluded"].as_bool() == Some(true);
     let system_modal_present = summary["system_modal_present"].as_bool() == Some(true);
     let requires_human_action =
         summary["interruption"]["requires_human_action"].as_bool() == Some(true);
-    let unblocked = blocked == Some(false)
-        && !system_modal_present
-        && !requires_human_action
-        && (allow_ordinary_occlusion || !window_occluded);
+    // Strict default mode fails closed when `window_occluded` is unknown/absent (`None`),
+    // e.g. when macOS `analyze_occlusion` returns None or on semantic-only surfaces.
+    let occlusion_ok = if allow_ordinary_occlusion {
+        true
+    } else {
+        window_occluded == Some(false)
+    };
+    let unblocked =
+        blocked == Some(false) && !system_modal_present && !requires_human_action && occlusion_ok;
     let mut evidence = json!({
         "frame": reply.data["frame"],
         "blocked": reply.data["scene"]["blocked"],

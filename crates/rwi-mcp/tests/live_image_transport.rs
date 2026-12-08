@@ -186,6 +186,7 @@ impl Peer {
                     agent_pin: trust.agent.certificate_sha256,
                 }],
                 companion_live: None,
+                tool_surface: None,
             })
             .unwrap(),
         )

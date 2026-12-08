@@ -38,8 +38,34 @@ async fn unblocked_wait_fails_closed_on_unknown_modal_and_matches_when_cleared()
                 }
             }
         })),
-        // Poll 4: clean unblocked -> Matched.
-        DeviceResult::value(json!({"frame": "f4", "scene": {"blocked": false}})),
+        // Poll 4: blocked == false but missing/null window_occluded -> fail closed in strict mode.
+        DeviceResult::value(json!({"frame": "f4-missing-occ", "scene": {"blocked": false}})),
+        // Poll 5: standalone system_modal_present with window_occluded=false -> must still stay Pending.
+        DeviceResult::value(json!({
+            "frame": "f5-standalone-modal",
+            "scene": {"blocked": false},
+            "adapter_status": {
+                "observation_consistency": {
+                    "window_occluded": false,
+                    "system_modal_present": true
+                }
+            }
+        })),
+        // Poll 6: standalone interruption.requires_human_action with window_occluded=false -> Pending.
+        DeviceResult::value(json!({
+            "frame": "f6-standalone-human",
+            "scene": {"blocked": false},
+            "adapter_status": {
+                "window_occluded": false,
+                "interruption": {"requires_human_action": true, "primary_class": "protected_security_modal"}
+            }
+        })),
+        // Poll 7: positively unblocked AND positively unoccluded -> Matched.
+        DeviceResult::value(json!({
+            "frame": "f7",
+            "scene": {"blocked": false},
+            "adapter_status": {"observation_consistency": {"window_occluded": false}}
+        })),
     ]
     .into_iter();
     let args: WaitForArgs = serde_json::from_value(json!({
@@ -64,9 +90,10 @@ async fn unblocked_wait_fails_closed_on_unknown_modal_and_matches_when_cleared()
     assert!(!res.is_error);
     assert_eq!(res.data["matched"], true);
     assert_eq!(res.data["condition"], "unblocked");
-    assert_eq!(res.data["polls"], 4);
-    assert_eq!(res.data["match"]["frame"], "f4");
+    assert_eq!(res.data["polls"], 7);
+    assert_eq!(res.data["match"]["frame"], "f7");
     assert_eq!(res.data["match"]["blocked"], false);
+    assert_eq!(res.data["match"]["window_occluded"], false);
     assert_eq!(res.data["input_sent"], false);
 }
 
@@ -131,6 +158,31 @@ async fn unblocked_wait_allow_ordinary_occlusion_permits_app_overlap_but_refuses
     assert!(blocked_res.is_error);
     assert_eq!(
         blocked_res.data["last_observed"]["requires_human_action"],
+        true
+    );
+    // Standalone system_modal_present without window_occluded=true must still refuse even with allow_ordinary_occlusion=true.
+    let standalone_modal = DeviceResult::value(json!({
+        "frame": "f-modal-only",
+        "scene": {"blocked": false},
+        "adapter_status": {"window_occluded": false, "system_modal_present": true}
+    }));
+    let modal_args: WaitForArgs = serde_json::from_value(json!({
+        "target": "mac:inst:window",
+        "condition": {"kind": "unblocked", "allow_ordinary_occlusion": true},
+        "timeout_ms": 1000,
+        "poll_interval_ms": 50
+    }))
+    .unwrap();
+    let modal_res = wait_for(
+        modal_args,
+        None,
+        |_, _, _| ready(standalone_modal.clone()),
+        |_| ready(false),
+    )
+    .await;
+    assert!(modal_res.is_error);
+    assert_eq!(
+        modal_res.data["last_observed"]["system_modal_present"],
         true
     );
     assert!(
