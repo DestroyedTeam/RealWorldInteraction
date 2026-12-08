@@ -422,6 +422,7 @@ impl NativeMac {
         let mut exact = Vec::new();
         let mut geometric = Vec::new();
         for (index, window) in windows.iter().enumerate() {
+            unsafe { ffi::AXUIElementSetMessagingTimeout(window.0, 0.25) };
             if ffi::window_number_for_ax_element(window) == Some(self.window) {
                 exact.push(index);
             } else if ax_rect(window).is_ok_and(|r| r.same(expected)) {
@@ -461,6 +462,7 @@ impl NativeMac {
             && let Ok(app_children) = (unsafe { ffi::array(app_children_val.0, 64) })
         {
             for child in app_children {
+                unsafe { ffi::AXUIElementSetMessagingTimeout(child.0, 0.25) };
                 if dialog_subrole(&child) {
                     pending.push_back((child, 1usize));
                 }
@@ -482,6 +484,7 @@ impl NativeMac {
                 break;
             }
             searched += 1;
+            unsafe { ffi::AXUIElementSetMessagingTimeout(node.0, 0.25) };
             if depth > 0 && node.pid().ok() == Some(self.pid) {
                 let native_id = ffi::window_number_for_ax_element(&node);
                 let rect = ax_rect(&node).ok();

@@ -178,15 +178,18 @@ pub(super) fn parse_chord(value: &str) -> Result<(u16, CGEventFlags)> {
     }
     let code = key.ok_or_else(|| fault("invalid_chord", "Chord contains no key."))?;
     // Refuse macOS session-disruptive system shortcuts across all modifier/key aliases
-    // (`RWI-TICKET-20261208-016`): Cmd+Opt+Esc (Force Quit) and Cmd+Ctrl+Q (Lock Screen).
+    // (`RWI-TICKET-20261208-016`, `RWI-TICKET-20261209-006`): Cmd+Opt+Esc (Force Quit),
+    // Cmd+Ctrl+Q (Lock Screen), and Cmd+Shift+Q / Cmd+Opt+Shift+Q (Log Out).
     let is_force_quit = code == 53
         && flags.contains(CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagAlternate);
     let is_lock_screen = code == 12
         && flags.contains(CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagControl);
-    if is_force_quit || is_lock_screen {
+    let is_logout = code == 12
+        && flags.contains(CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagShift);
+    if is_force_quit || is_lock_screen || is_logout {
         return Err(fault(
             "unsupported_chord",
-            "Session-disruptive macOS system shortcuts (Force Quit Cmd+Opt+Esc, Lock Screen Cmd+Ctrl+Q) are refused.",
+            "Session-disruptive macOS system shortcuts (Force Quit Cmd+Opt+Esc, Lock Screen Cmd+Ctrl+Q, Log Out Cmd+Shift+Q / Cmd+Opt+Shift+Q) are refused.",
         ));
     }
     Ok((code, flags))
@@ -264,6 +267,13 @@ mod scalar_text_partition_tests {
             "super+ctrl+q",
             "meta+control+q",
             "cmd+ctrl+shift+q",
+            "cmd+shift+q",
+            "command+shift+q",
+            "super+shift+q",
+            "meta+shift+q",
+            "cmd+opt+shift+q",
+            "command+option+shift+q",
+            "super+alt+shift+q",
         ] {
             assert_eq!(
                 parse_chord(dangerous).unwrap_err().code,
@@ -272,7 +282,14 @@ mod scalar_text_partition_tests {
             );
         }
         // Adjacent non-disruptive chords stay permitted.
-        for safe in ["cmd+q", "cmd+esc", "ctrl+q", "opt+esc"] {
+        for safe in [
+            "cmd+q",
+            "cmd+esc",
+            "ctrl+q",
+            "opt+esc",
+            "shift+q",
+            "opt+shift+q",
+        ] {
             assert!(
                 parse_chord(safe).is_ok(),
                 "safe chord {safe} must remain allowed"

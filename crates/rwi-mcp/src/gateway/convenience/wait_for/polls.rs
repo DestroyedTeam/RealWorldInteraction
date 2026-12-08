@@ -253,14 +253,23 @@ pub(super) fn eval_control(
     }
 }
 
+/// Monotonic cross-layer aggregation of `window_occluded` (`RWI-TICKET-20261209-005`):
+/// any layer reporting `Some(true)` wins over `Some(false)` in another layer so
+/// conflicting layers can never mask occlusion as `unblocked`.
 fn observed_window_occluded(observed: &Value) -> Option<bool> {
-    [
+    let mut saw_false = false;
+    for layer in [
         &observed["adapter_status"]["observation_consistency"],
         &observed["adapter_status"],
         &observed["adapter_status"]["native_details"],
-    ]
-    .into_iter()
-    .find_map(|layer| layer.get("window_occluded").and_then(Value::as_bool))
+    ] {
+        match layer.get("window_occluded").and_then(Value::as_bool) {
+            Some(true) => return Some(true),
+            Some(false) => saw_false = true,
+            None => {}
+        }
+    }
+    saw_false.then_some(false)
 }
 
 pub(super) fn eval_unblocked(reply: DeviceResult, allow_ordinary_occlusion: bool) -> PollEval {

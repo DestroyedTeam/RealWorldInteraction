@@ -192,3 +192,94 @@ async fn unblocked_wait_allow_ordinary_occlusion_permits_app_overlap_but_refuses
         .is_err()
     );
 }
+
+#[tokio::test]
+async fn unblocked_wait_monotonically_escalates_conflicting_layers_and_occluding_human_rows() {
+    // 1. Conflicting window_occluded: observation_consistency=false, adapter_status=true -> Pending.
+    let conflicting_occluded = DeviceResult::value(json!({
+        "frame": "f-conflict-occ",
+        "scene": {"blocked": false},
+        "adapter_status": {
+            "window_occluded": true,
+            "observation_consistency": {"window_occluded": false}
+        }
+    }));
+    // 2. Conflicting interruption: observation_consistency has benign requires_human_action=false,
+    //    native_details has requires_human_action=true -> must escalate to Pending even with allow_ordinary_occlusion=true.
+    let conflicting_interruption = DeviceResult::value(json!({
+        "frame": "f-conflict-int",
+        "scene": {"blocked": false},
+        "adapter_status": {
+            "window_occluded": false,
+            "observation_consistency": {
+                "window_occluded": false,
+                "interruption": {
+                    "primary_class": "ordinary_app_interruption",
+                    "requires_human_action": false
+                }
+            },
+            "native_details": {
+                "interruption": {
+                    "primary_class": "protected_security_modal",
+                    "requires_human_action": true
+                }
+            }
+        }
+    }));
+    // 3. window_occluded=false everywhere, but occluding_windows[*] contains a requires_human_action=true row -> Pending.
+    let unoccluded_human_row = DeviceResult::value(json!({
+        "frame": "f-human-row",
+        "scene": {"blocked": false},
+        "adapter_status": {
+            "window_occluded": false,
+            "observation_consistency": {"window_occluded": false},
+            "native_details": {
+                "occluding_windows": [{
+                    "owner_name": "CoreServicesUIAgent",
+                    "interruption_class": "protected_security_modal",
+                    "requires_human_action": true
+                }]
+            }
+        }
+    }));
+
+    // Strict mode rejects conflicting window_occluded=false vs true.
+    let strict_args: WaitForArgs = serde_json::from_value(json!({
+        "target": "mac:inst:window",
+        "condition": {"kind": "unblocked"},
+        "timeout_ms": 1000,
+        "poll_interval_ms": 50
+    }))
+    .unwrap();
+    let r1 = wait_for(
+        strict_args,
+        None,
+        |_, _, _| ready(conflicting_occluded.clone()),
+        |_| ready(false),
+    )
+    .await;
+    assert!(r1.is_error);
+    assert_eq!(r1.data["last_observed"]["window_occluded"], true);
+
+    // Even with allow_ordinary_occlusion=true, higher-severity interruption and occluding_windows human rows stay blocked.
+    for case in [conflicting_interruption, unoccluded_human_row] {
+        let args: WaitForArgs = serde_json::from_value(json!({
+            "target": "mac:inst:window",
+            "condition": {"kind": "unblocked", "allow_ordinary_occlusion": true},
+            "timeout_ms": 1000,
+            "poll_interval_ms": 50
+        }))
+        .unwrap();
+        let res = wait_for(args, None, |_, _, _| ready(case.clone()), |_| ready(false)).await;
+        assert!(
+            res.is_error,
+            "expected timeout/pending for {:?}",
+            case.data["frame"]
+        );
+        assert_eq!(
+            res.data["last_observed"]["requires_human_action"], true,
+            "expected requires_human_action=true for {:?}",
+            case.data["frame"]
+        );
+    }
+}

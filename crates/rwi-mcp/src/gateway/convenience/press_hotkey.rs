@@ -12,7 +12,7 @@ pub(super) struct PressHotkeyArgs {
     pub(super) request_id: String,
     /// One physical key or chord: a-z, 0-9, backspace, enter/return, tab, space, escape/esc,
     /// delete/del, insert/ins (Windows), home, end, page_up/page_down, up/down/left/right,
-    /// f1..f20, plus; modifiers: cmd/ctrl/shift/alt/win (e.g. "escape", "cmd+shift+v", "page_down").
+    /// f1..f20 (f21..f24 Windows), plus (keypad); modifiers: cmd/ctrl/shift/alt/win (Windows).
     pub(super) key: String,
     /// Optional exact current foreground tuple. Omit to read a fresh sample from
     /// computer.targets immediately before claiming a short lease; missing or
@@ -25,7 +25,7 @@ pub(super) fn press_hotkey_tool() -> Tool {
     let schema = input_schema::<PressHotkeyArgs>();
     Tool::new(
         "computer.press_hotkey",
-        "Send one foreground/system physical key or shortcut to the currently focused application on an authorized desktop target (macOS or Windows). Supply desktop target, stable request_id, and physical key (a-z, 0-9, backspace, enter/return, tab, space, escape/esc, delete/del, insert/ins on Windows, home, end, page_up/page_down, up/down/left/right, f1..f20, plus; modifiers cmd/ctrl/shift/alt/win). Omit expected_foreground to fetch a fresh read-only foreground tuple from computer.targets immediately before acquiring a short lease and invoking computer.hotkey once; unknown or inconsistent foreground identity still refuses before any lease or input. No auto-activation, text typing, shell command, fallback, or retry. Receipt is not goal proof; inspect fresh state afterward.",
+        "Send one foreground/system physical key or shortcut to the currently focused application on an authorized desktop target (macOS or Windows). Supply desktop target, stable request_id, and physical key (a-z, 0-9, backspace, enter/return, tab, space, escape/esc, delete/del, insert/ins (Windows), home, end, page_up/page_down, up/down/left/right, f1..f20 (f21..f24 Windows), plus (keypad); modifiers cmd/ctrl/shift/alt/win (Windows)). Omit expected_foreground to fetch a fresh read-only foreground tuple from computer.targets immediately before acquiring a short lease and invoking computer.hotkey once; unknown or inconsistent foreground identity still refuses before any lease or input. No auto-activation, text typing, shell command, fallback, or retry. Receipt is not goal proof; inspect fresh state afterward.",
         Arc::new(schema.as_object().unwrap().clone()),
     )
     .with_title("Press foreground shortcut")

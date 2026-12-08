@@ -36,6 +36,87 @@ const COMPACT_SURFACE_TOOLS: &[&str] = &[
     "computer.cancel",
 ];
 
+/// Faithful concise per-tool descriptions for `ToolSurfaceMode::Compact`
+/// (`RWI-TICKET-20261209-004`): preserves every tool's core contract and the complete
+/// `computer.js` runtime API while staying well within the 40 KiB `tools/list` budget.
+fn compact_description(name: &str) -> Option<&'static str> {
+    match name {
+        "computer.targets" => Some(
+            "List paired devices, pinned target handles, live foreground, and actual native capabilities. Optional device_id probes only that endpoint. Read-only; no discovery or VM wakeup.",
+        ),
+        "computer.discover" => Some(
+            "Discover windows in the allocated desktop (<=8 rows / 12 KiB per page) with owner_name and displays. Filter by pid, owner_contains, or title_contains; pass next_cursor alone to page. complete=false is not absence; read-only.",
+        ),
+        "computer.bind_window" => Some(
+            "Bind the context target to an exact discovered window/PID/native_epoch. macOS supports relation=initial; Windows also supports owned_popup/return_to_owner. Invalidates old frames; no focus or input.",
+        ),
+        "computer.attach_window" => Some(
+            "Attach a NEW independent window target from the original desktop and exact discover selection (window/PID/native_epoch, relation=initial; max 16 targets). Other bindings stay unchanged; input leases remain shared. No activation, input, or uncertain retry.",
+        ),
+        "computer.detach_window" => Some(
+            "Retire one attached window target without closing its window (release its lease first). Drops its frames/refs; durable receipts remain queryable and input is never replayed.",
+        ),
+        "computer.snapshot" => Some(
+            "Inspect selected window: compact controls and screenshot in one read-only call (default max_edge=2048; optional root_element and diff_from). AX-incompatible macOS windows may return visual_only=true without frame/input authority. Pass native_details/observation_ref/details_ref to computer.result.",
+        ),
+        "computer.controls" => Some(
+            "Find or page compact controls from an existing snapshot (observation_ref + frame, optional query/offset). Read-only; no device RPC, screenshot, or input. Preserves ambiguity and native_complete.",
+        ),
+        "computer.image" => Some(
+            "Return a mapped PNG preview or original-pixel crop=[x,y,width,height] tile (max_edge=64..2048) from a preserved artifact. Read-only; never labels downsampling as original resolution.",
+        ),
+        "computer.result" => Some(
+            "Read retained original metadata from this adapter's result_ref via JSON pointer, array pages, or byte_offset chunks. No device RPC, capture, or input; never replay input if expired.",
+        ),
+        "computer.click" => Some(
+            "Click one exact snapshot element or delivered view_id point (click_count=1..=3, optional modifiers; optional macOS background_skylight_experimental). Stable request_id; no retry, activation, fallback, or goal proof—observe afterward.",
+        ),
+        "computer.reveal" => Some(
+            "Invoke an observed element's advertised AXScrollToVisible action (explicit UI scroll, not click/focus/fallback). Requires frame, element, and stable request_id; one durable action, no retry or visibility proof.",
+        ),
+        "computer.type_text" => Some(
+            "Type 1..4096 UTF-8 bytes into one exact currently focused editable element (target/frame/element, stable request_id) via native checked input, not clipboard. No auto-focus, secure-field bypass, or retry.",
+        ),
+        "computer.set_text" => Some(
+            "Replace the full text value of one exact ordinary nonsecure editable control (macOS AXValue / Windows UIA ValuePattern). Stable request_id; no focus, keys, clipboard, fallback, or retry.",
+        ),
+        "computer.press_key" => Some(
+            "Send one physical key or chord to the exact currently focused element (a-z, 0-9, backspace, enter/return, tab, space, escape/esc, delete/del, insert/ins (Windows), home, end, page_up/page_down, up/down/left/right, f1..f20 (f21..f24 Windows), plus (keypad); modifiers cmd/ctrl/shift/alt/win (Windows)). Stable request_id; no auto-focus or retry.",
+        ),
+        "computer.press_hotkey" => Some(
+            "Send one foreground/system physical key or chord on an authorized desktop (macOS/Windows; omit expected_foreground to fetch fresh foreground from targets). Same physical key vocabulary; refuses session-disruptive shortcuts. Stable request_id; no auto-activation or retry.",
+        ),
+        "computer.scroll" => Some(
+            "Scroll once at an exact element or view_id point. Signed delta_y (positive up/negative down) and optional delta_x (macOS negative scrolls right/positive scrolls left via CGEvent wheel2; Windows positive scrolls right/negative scrolls left via MOUSEEVENTF_HWHEEL); at least one nonzero. Stable request_id; no retry or goal proof.",
+        ),
+        "computer.drag" => Some(
+            "Drag along from/to or a 2..=128 point curve in one delivered view_id (duration_ms 16..5000). Stable request_id; short lease handled internally; no activation, replay, or goal proof.",
+        ),
+        "computer.batch" => Some(
+            "Execute 1..=24 sequential actions (click/drag/hover/scroll/type_text/press_key/set_text/wait) on ONE bound window under one lease with deterministic {request_id}:s{i} ids and per-step coordinate re-observation. Releases lease before optional snapshot_after; no replay or goal proof.",
+        ),
+        "computer.focus_element" => Some(
+            "Semantically focus one exact plain editable element (target/frame/element, stable request_id). Never clicks, activates windows, or falls back to keyboard; read back focus separately.",
+        ),
+        "computer.wait_for" => Some(
+            "Read-only polling for window_present, control_present, text_present, visual_changed, or unblocked (fails closed on unknown/modal/occlusion unless allow_ordinary_occlusion=true). No input, lease, or focus.",
+        ),
+        "computer.js" => Some(
+            "Run bounded async JS in an owned Rust/QuickJS worker (serial, max 64 calls / 60s). Available: rwi (alias rcu), state.* (persists across cells; locals do not), emit(data), emitImage(reply.media[i]). rwi.call(tool,args) accepts native catalog tools (e.g. computer.act/observe/resolve_view) and computer.result only—call MCP convenience tools directly. rwi.window(exactTarget) provides bind, activate, snapshot, summary, observe, elementsPage, captureVisual, and withInput. Await every call; no Node/shell/fs/net. Errors/reset discard JS state and are NOT rollbacks—never replay; inspect receipts.",
+        ),
+        "computer.js_reset" => Some(
+            "Stop the active JS cell and discard only this adapter's JS state. Does not replay input or attest native termination; inspect original receipts.",
+        ),
+        "computer.operation" => Some(
+            "Query original operation state by tagged selector: execution+service operation_ref or request+device_id+durable request_id. Expired refs never fall back or prove no effect occurred.",
+        ),
+        "computer.cancel" => Some(
+            "Request cancellation for an exact service-issued operation_ref. Acknowledgement does NOT prove native work stopped; inspect status and never replay input.",
+        ),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 pub(super) fn advertised_tools(ui_supported: bool) -> Vec<Tool> {
     advertised_tools_for_surface(ui_supported, ToolSurfaceMode::Full)
@@ -108,11 +189,9 @@ pub(super) fn advertised_tools_for_surface(ui_supported: bool, mode: ToolSurface
     if mode == ToolSurfaceMode::Compact {
         tools.retain(|tool| COMPACT_SURFACE_TOOLS.contains(&tool.name.as_ref()));
         for tool in &mut tools {
-            tool.description = Some(format!(
-                "High-level {} route. Use the exact input schema; no automatic retry or goal proof.",
-                tool.name
-            )
-            .into());
+            if let Some(desc) = compact_description(tool.name.as_ref()) {
+                tool.description = Some(desc.into());
+            }
         }
     }
     tools
@@ -173,6 +252,50 @@ mod surface_tests {
         ] {
             assert!(!names.contains(omitted), "compact should hide {omitted}");
         }
+
+        // Compact mode must preserve faithful per-tool contracts and the full computer.js API
+        // (`RWI-TICKET-20261209-004`), never overwriting them with generic placeholders.
+        for tool in &compact {
+            let desc = tool.description.as_deref().unwrap_or("");
+            assert!(
+                !desc.starts_with("High-level ") && !desc.is_empty(),
+                "compact {} must retain a faithful non-placeholder description",
+                tool.name
+            );
+        }
+        let find_compact = |name: &str| {
+            compact
+                .iter()
+                .find(|t| t.name.as_ref() == name)
+                .and_then(|t| t.description.as_deref())
+                .unwrap_or("")
+        };
+        let js_desc = find_compact("computer.js");
+        for token in [
+            "rwi",
+            "state.*",
+            "emit(data)",
+            "emitImage",
+            "rwi.call",
+            "computer.result",
+            "rwi.window",
+            "64 calls / 60s",
+            "never replay",
+        ] {
+            assert!(
+                js_desc.contains(token),
+                "compact computer.js description missing API token {token}"
+            );
+        }
+        assert!(find_compact("computer.attach_window").contains("relation=initial"));
+        assert!(find_compact("computer.result").contains("result_ref"));
+        assert!(find_compact("computer.snapshot").contains("visual_only=true"));
+        assert!(find_compact("computer.operation").contains("operation_ref"));
+        assert!(find_compact("computer.cancel").contains("does NOT prove native work stopped"));
+        let compact_scroll = find_compact("computer.scroll");
+        assert!(compact_scroll.contains("macOS negative scrolls right"));
+        assert!(compact_scroll.contains("Windows positive scrolls right"));
+        assert!(!compact_scroll.contains("horizontal: positive right/negative left"));
     }
 
     #[test]
@@ -197,6 +320,9 @@ mod surface_tests {
         assert!(click_desc.contains("1..=3") && click_desc.contains("modifiers"));
         let scroll_desc = find("computer.scroll").description.as_deref().unwrap_or("");
         assert!(scroll_desc.contains("delta_x"));
+        assert!(scroll_desc.contains("macOS negative scrolls right / positive scrolls left"));
+        assert!(scroll_desc.contains("Windows positive scrolls right / negative scrolls left"));
+        assert!(!scroll_desc.contains("horizontal: positive right/negative left"));
 
         for key_tool in [
             "computer.press_key",
@@ -205,7 +331,13 @@ mod surface_tests {
             "computer.batch",
         ] {
             let serialized = serde_json::to_string(find(key_tool)).unwrap();
-            for token in ["backspace", "page_down", "f1..f20", "plus"] {
+            for token in [
+                "backspace",
+                "page_down",
+                "f1..f20 (f21..f24 Windows)",
+                "plus (keypad)",
+                "win (Windows)",
+            ] {
                 assert!(
                     serialized.contains(token),
                     "{key_tool} missing key vocabulary token {token}"
