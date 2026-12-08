@@ -5,8 +5,8 @@ use crate::{
         HitMatch, UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL_INTO_VIEW,
         UIA_ACTION_SELECT, UIA_ACTION_TOGGLE, UIA_DESCRIPTION_TRANSPORT_CHARS,
         UIA_VALUE_TRANSPORT_CHARS, bounded_transport_text, control_type_role,
-        expand_collapse_label, resolve_same_window_occlusion, runtime_id_host_hwnd,
-        toggle_state_label,
+        expand_collapse_state, resolve_same_window_occlusion, runtime_id_host_hwnd,
+        sparse_focused_flag, toggle_state_label,
     },
     uia_walk::{passive_text_occluded, skip_hit_test_for_passive_text},
 };
@@ -154,8 +154,13 @@ impl<'a> Reader<'a> {
         let toggle_state =
             cached_i32(e, UIA_ToggleToggleStatePropertyId).and_then(toggle_state_label);
         let expand_state = cached_i32(e, UIA_ExpandCollapseExpandCollapseStatePropertyId)
-            .and_then(expand_collapse_label);
+            .and_then(expand_collapse_state);
         let selected = selection_selected.or_else(|| toggle_state.and_then(|(s, _)| s));
+        let expanded = if pass == Some(false) {
+            expand_state.and_then(|(b, _)| b)
+        } else {
+            None
+        };
         drop(call);
         let id = rid
             .as_ref()
@@ -211,7 +216,7 @@ impl<'a> Reader<'a> {
             if transport_value.is_none() && pass == Some(false) {
                 if let Some((_, label)) = toggle_state {
                     transport_value = Some(label.into());
-                } else if let Some(label) = expand_state {
+                } else if let Some((_, label)) = expand_state {
                     transport_value = Some(label.into());
                 }
             }
@@ -296,6 +301,9 @@ impl<'a> Reader<'a> {
                         _ => None,
                     }
                 };
+                let focused = sparse_focused_flag(focus);
+                // Omit transient `focus` from `state_revision` so background focus shifts never
+                // invalidate `act_checked` single-element revalidation (matches `Element::action_revision`).
                 let revision = digest(
                     serde_json::to_string(&(
                         ep,
@@ -305,12 +313,13 @@ impl<'a> Reader<'a> {
                         &help_text,
                         &actions,
                         selected,
+                        expanded,
+                        expand_state.map(|(_, label)| label),
                         &transport_value,
                         bounds,
                         enabled,
                         offscreen,
                         pass,
-                        focus,
                         control,
                         &value_revision,
                     ))
@@ -328,15 +337,15 @@ impl<'a> Reader<'a> {
                     occluded,
                     state_revision: Some(revision),
                     selected,
-                    expanded: None,
-                    focused: None,
+                    expanded,
+                    focused,
                     value: transport_value,
                     value_truncated,
                     children_truncated: false,
                     description: help_text.clone(),
                 });
             }
-            self.details.push(serde_json::json!({"element_id":id,"value_revision":value_revision,"classification_error":classification_error,"runtime_id":rid,"provider_pid":ep,"scope_source":"bounded control-view tree plus prioritized exact focus proven under HWND root; provider PID need not equal HWND owner PID; re-prove ancestry on input/value use","control_type":control,"actions":actions,"selected":selected,"automation_id":automation_id,"rect_physical":bounds,"enabled":enabled,"offscreen":offscreen,"password":pass,"keyboard_focus":focus,"cached_keyboard_focus":cached_focus,"focus_source":"GetFocusedElementBuildCache + runtime ID + native root ancestry; cached flags are diagnostic only","depth":depth,"occlusion_scope": if skipped_passive_text_hit_test { "skipped for passive UIAText leaf during tree walk; occluded is true only when window_blocked/offscreen/outside-window, otherwise null; targeted revalidation still hit-tests" } else { "center WindowFromPoint plus UIA ElementFromPoint and at most 8 native ancestor comparisons; no whole-surface claim" }}));
+            self.details.push(serde_json::json!({"element_id":id,"value_revision":value_revision,"classification_error":classification_error,"runtime_id":rid,"provider_pid":ep,"scope_source":"bounded control-view tree plus prioritized exact focus proven under HWND root; provider PID need not equal HWND owner PID; re-prove ancestry on input/value use","control_type":control,"actions":actions,"selected":selected,"expanded":expanded,"expand_collapse_state":expand_state.map(|(_, label)| label),"automation_id":automation_id,"rect_physical":bounds,"enabled":enabled,"offscreen":offscreen,"password":pass,"keyboard_focus":focus,"cached_keyboard_focus":cached_focus,"focus_source":"GetFocusedElementBuildCache + runtime ID + native root ancestry; cached flags are diagnostic only","depth":depth,"occlusion_scope": if skipped_passive_text_hit_test { "skipped for passive UIAText leaf during tree walk; occluded is true only when window_blocked/offscreen/outside-window, otherwise null; targeted revalidation still hit-tests" } else { "center WindowFromPoint plus UIA ElementFromPoint and at most 8 native ancestor comparisons; no whole-surface claim" }}));
         }
         Ok(self
             .elements

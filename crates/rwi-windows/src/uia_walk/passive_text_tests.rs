@@ -514,6 +514,8 @@ fn non_document_trees_untouched_and_scan_cap_preserves_siblings_and_wake_retry()
                 occluded: Some(false),
                 state_revision: None,
                 selected: None,
+                expanded: None,
+                focused: None,
                 value: None,
                 value_truncated: false,
                 children_truncated: false,

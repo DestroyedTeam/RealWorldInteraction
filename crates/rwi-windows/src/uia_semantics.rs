@@ -180,14 +180,23 @@ pub fn toggle_state_label(state: i32) -> Option<(Option<bool>, &'static str)> {
     }
 }
 
-pub fn expand_collapse_label(state: i32) -> Option<&'static str> {
+/// Map UIA `ExpandCollapseState` (`0..=3`) to `(expanded, label)`.
+/// `PartiallyExpanded` (`2`) maps `expanded` to `None` (honest tri-state, matching
+/// `ToggleState::Indeterminate`), while `LeafNode` (`3`) is not expandable (`None`).
+pub fn expand_collapse_state(state: i32) -> Option<(Option<bool>, &'static str)> {
     match state {
-        0 => Some("collapsed"),
-        1 => Some("expanded"),
-        2 => Some("partially_expanded"),
-        3 => Some("leaf_node"),
+        0 => Some((Some(false), "collapsed")),
+        1 => Some((Some(true), "expanded")),
+        2 => Some((None, "partially_expanded")),
+        3 => Some((None, "leaf_node")),
         _ => None,
     }
+}
+
+/// Sparse `Element.focused` projection: `Some(true)` only when authoritative focus
+/// matched this element under the window root; `None` otherwise (never `Some(false)`).
+pub fn sparse_focused_flag(focus: Option<bool>) -> Option<bool> {
+    (focus == Some(true)).then_some(true)
 }
 
 /// Truncate transport-only description/value strings to `max_chars` Unicode
@@ -315,8 +324,14 @@ mod tests {
         assert_eq!(toggle_state_label(0), Some((Some(false), "off")));
         assert_eq!(toggle_state_label(1), Some((Some(true), "on")));
         assert_eq!(toggle_state_label(2), Some((None, "indeterminate")));
-        assert_eq!(expand_collapse_label(0), Some("collapsed"));
-        assert_eq!(expand_collapse_label(1), Some("expanded"));
+        assert_eq!(expand_collapse_state(0), Some((Some(false), "collapsed")));
+        assert_eq!(expand_collapse_state(1), Some((Some(true), "expanded")));
+        assert_eq!(expand_collapse_state(2), Some((None, "partially_expanded")));
+        assert_eq!(expand_collapse_state(3), Some((None, "leaf_node")));
+        assert_eq!(expand_collapse_state(99), None);
+        assert_eq!(sparse_focused_flag(Some(true)), Some(true));
+        assert_eq!(sparse_focused_flag(Some(false)), None);
+        assert_eq!(sparse_focused_flag(None), None);
         assert!(SUPPORTED_NATIVE_ACTIONS.contains(&UIA_ACTION_INVOKE));
         assert!(SUPPORTED_NATIVE_ACTIONS.contains(&UIA_ACTION_SCROLL_INTO_VIEW));
     }
