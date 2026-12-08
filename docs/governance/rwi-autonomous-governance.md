@@ -1,27 +1,29 @@
-# RWI 自治演化、实战遥测、竞品雷达与独立终审治理体系（v1.0）
+# RWI 自治演化、实战遥测、生态 Open Issues、竞品雷达与独立终审治理体系（v1.1）
 
-> 生效日期：2026-12-07 | 适用范围：Real World Interaction（`DestroyedTeam/RealWorldInteraction`，深耕 **macOS + Windows** 双端）
+> 生效日期：2026-12-07 | 最近修订：2026-12-08（v1.1：扩展 Track A 至全球 Top 10–20 生态 Open Issues 巡检）| 适用范围：Real World Interaction（`DestroyedTeam/RealWorldInteraction`，深耕 **macOS + Windows** 双端）
 > 架构基线：严守 [AGENTS.md](../../AGENTS.md) 与 [ADR 0002](../adr/0002-headless-control-infrastructure-review.md)（纯 Rust + 原生 OS FFI、零隐藏脚本桥接、平台无关 `rwi-mcp`、身份/租约/不可重放与仅排除微信红线）。
 
 ---
 
 ## 1. 三权分立的 3-Track 定时治理架构
 
-为避免单条定时任务上下文膨胀、配额浪费以及“自己写代码自己盖章”的盲区，RWI 的长期维护拆分为 **3 条职责与频率严格隔离的 T3 Scheduled Task**，并在 `work/governance/`（已列入 `.gitignore`，绝不污染 Git 工作区）持久化运行状态与增量水位：
+为避免单条定时任务上下文膨胀、配额浪费以及“自己写代码自己盖章”的盲区，RWI 的长期维护拆分为 **3 条职责与频率严格隔离的 T3 Scheduled Task**，并在主仓根工作树的 `work/governance/`（通过 `git worktree list` 首行定位；`work/` 已列入 `.gitignore`，绝不污染 Git 工作区；独立 worktree 需显式读写主仓共享治理目录，源码核查以 `origin/main` 最新提交为准）持久化运行状态与增量水位：
 
 | 轨道 | Scheduled Task 名称 | 周期与运行方式 | 核心职责 | 写权限边界 |
 | --- | --- | --- | --- | --- |
-| **Track A** | **RWI 实战遥测与 GitHub Issues 巡检官** | 每 **8 小时**（`everyMs: 28800000`）· 独立专用线程 + `freshSession` | 1) 巡检 GitHub Issues；2) 增量采集本机全部 AI Harness 真实 RWI 调用日志与会话反馈；3) 10 维量化诊断与逃逸归因；4) 去重后仅对真实 P0/P1/高频 P2 问题派单给 Mac/Win Session | 只读源码与日志；仅写 `work/governance/` 与派单通知；**不直接改产品代码** |
-| **Track B** | **RWI TOP 10 电脑操控竞品情报与能力补齐官** | 每 **13 小时**（`everyMs: 46800000`，与 8h/12h 互质错峰）· 独立专用线程 + `freshSession` | 深耕 **macOS / Windows** 双端（不分散至移动端/Linux），追踪全球 Top 10 Computer Use 竞品与新晋黑马的优缺点与真实 Issue 坑点，执行「查漏补缺 + 取优融合」评估并按 ROI 派发工程提案 | 只读源码 + 联网调研；仅写 `work/governance/` 与高 ROI 提案派单；**不直接改产品代码** |
+| **Track A** | **RWI 实战遥测与 Top 20 生态 Open Issues 巡检官** | 每 **8 小时**（`everyMs: 28800000`）· 独立专用线程 + `freshSession` | 1) 双层巡检 **RWI 本仓 + 全球 Top 10–20 电脑操控项目 Open GitHub Issues**（「三人行，必有我师：择其善者而从之，择其不善而改之」，源码对照判 `IMMUNE`/`PARTIAL`/`VULNERABLE` 与高价值开放诉求）；2) 增量采集本机全部 AI Harness 真实 RWI 调用日志与会话反馈；3) 10 维量化诊断与逃逸归因；4) 与 Track B 共享台账去重后，仅对真实隐患（P0/P1/高频 P2）或 `>=4/5` 纯 Rust 开放需求派单给 Mac/Win Session | 只读源码与日志；仅写主仓 `work/governance/` 与派单通知；**不直接改产品代码** |
+| **Track B** | **RWI TOP 10 电脑操控竞品情报与能力补齐官** | 每 **13 小时**（`everyMs: 46800000`，与 8h/12h 互质错峰）· 独立专用线程 + `freshSession` | 深耕 **macOS / Windows** 双端（不分散至移动端/Linux），侧重追踪全球 Top 10 Computer Use 竞品与新晋黑马的版本发布、架构演进、PR 能力与基准突破，执行「查漏补缺 + 取优融合」评估并按 ROI 派发工程提案 | 只读源码 + 联网调研；仅写主仓 `work/governance/` 与高 ROI 提案派单；**不直接改产品代码** |
 | **Track C** | **RWI 长期独立冷静终审官（Independent Chief Auditor）** | 每 **12 小时**（`everyMs: 43200000`，另支持交付后随时手动触发）· 独立专用线程 + `freshSession` | 保持严格对抗与怀疑姿态，独立构建并持续演进 [independent-audit-rubric.md](independent-audit-rubric.md) 审查体系；对 Mac/Win Session 的新合入 PR、生产部署与自验结论执行 8 维独立终审并给出 `APPROVE` / `APPROVE_WITH_CONDITIONS` / `REJECT` 裁决 | **严禁修改产品源码或放宽测试**；可演进审查标准文档（提 PR/交由人审或记录至审查台账）；不通过直接打回 Mac/Win Session |
 
 ---
 
-## 2. Track A：多 Harness 实战遥测与 10 维诊断规范
+## 2. Track A：多 Harness 实战遥测、Top 20 生态 Open Issues 与 10 维诊断规范
 
-### 2.1 本机已验证的数据源清单（全部只读 + 增量水位扫描）
+### 2.1 本机与生态已验证的数据源清单（全部只读 + 增量水位扫描）
 
-1. **GitHub 仓库 Issues & PRs**：`DestroyedTeam/RealWorldInteraction`（`list_issues` + `gh issue list --state all`）。
+1. **双层 GitHub Open Issues（RWI 本仓 + 全球 Top 10–20 电脑操控生态）**：
+   - **RWI 本仓**：`DestroyedTeam/RealWorldInteraction`（`list_issues(state="open")` + `gh issue list --state open`）。
+   - **全球 Top 10–20 活跃生态仓**：持久化清单与各仓扫描水位维护于主仓 `work/governance/ecosystem-issues-watchlist.json`（并与 Track B `work/governance/competitor-matrix.json` 动态纳新同步），通过 `gh api` / `gh search issues` 增量巡检 **`state:open`**（打开/待解决）Issues，深耕 **macOS + Windows**。
 2. **T3 Code & Antigravity**：
    - 跨项目线程列表 `t3_thread_list(allProjects=true)` 与 `t3_thread_read`（重点关注**非 RWI 开发线程**里的真实日常使用任务，例如卸载软件、办公自动化、调试其他项目等）。
    - Antigravity 会话日志：`~/.t3/userdata/providers/antigravity/*/antigravity-acp/brain/*/.system_generated/logs/transcript.jsonl`。
@@ -49,6 +51,20 @@
 8. **稳定性、权限与生命周期健康（Stability & Session/TCC Health）**：Agent 崩溃/重启、Socket 断连、macOS 4/4 TCC 漂移、Win11 Session 1 断线。
 9. **跨应用框架摩擦热力图（Framework Friction Map）**：按应用类型归类痛点（AppKit / SwiftUI / Catalyst / Electron / Chromium / Qt / Flutter / Java / Win32 / WinUI3 / WPF / UWP / 系统弹窗与菜单栏）。
 10. **易用性与 Schema 契约摩擦（Ergonomics & Contract Friction）**：模型反复传错参数、对错误提示无法自愈、工具描述诱导错误调用等。
+
+### 2.3 全球 Top 10–20 生态 Open Issues 巡检准则（「三人行，必有我师」）
+
+由于 RWI 当前仍处早期实验与内测阶段、本仓尚无外部用户基数，Track A 将 Issues 巡检由单一 RWI 仓库扩展至全球 **Top 10–20 活跃电脑操控（macOS / Windows）开源项目**的 **Open（打开/待解决）GitHub Issues**，践行「**三人行，必有我师；择其善者而从之，择其不善而改之**」：
+
+1. **目标池与过滤纪律**：
+   - 清单维护于主仓 `work/governance/ecosystem-issues-watchlist.json`（覆盖旗舰大仓如 `anthropics/claude-code`、`openai/codex`、`anthropics/claude-quickstarts`、`xlang-ai/OSWorld`，核心双端 CUA 仓如 `trycua/cua`、`vercel-labs/agent-desktop`、`microsoft/OmniParser`、`screenpipe/screenpipe`、`simular-ai/Agent-S`、`CursorTouch/Windows-MCP`、`microsoft/UFO`，以及原生/黑马 MCP 仓如 `openclaw/Peekaboo`、`mediar-ai/terminator`、`ComputerUseAgent/AutoCua`、`QwenLM/open-computer-use`、`xa11y/xa11y`、`zavora-ai/computer-use-mcp`、`munimtechnologies/munim-computer-use`、`OgnjenAdzic28/hush`、`huuufu/deskuse`，并随 `competitor-matrix.json` 动态更新）。
+   - **仅巡检 `state:open` 且面向 macOS / Windows 桌面操控的 Issues**；对综合大仓使用桌面 CUA 关键词过滤，严格忽略已归档只读仓、纯移动端（iOS/Android）与纯 Linux 专属 Issue。
+2. **双轨源码对照研判（每轮精选 8–15 条高信号 Open Issues，结论必附上游 URL + RWI `origin/main` 源码行号）**：
+   - **择其不善而改之（Open Bug 预防性自查）**：逐条比对 RWI `origin/main` 真实源码，实证判定为 **`IMMUNE`**（已免疫，归档防线源码行号）、**`PARTIAL`**（部分暴露/边界脆弱）或 **`VULNERABLE`**（存在同类隐患）。凡实证 `VULNERABLE` 或严重 `PARTIAL`，按 P0–P3 登记唯一 `RWI-TICKET-YYYYMMDD-NNN`（附上游 Issue URL、RWI 源码路径与纯 Rust 修复方向）并派单。
+   - **择其善者而从之（Open Feature / UX 诉求吸收）**：从高赞/高频开放需求提炼共性桌面痛点，按实战收益、ADR 0002 纯 Rust 契合度（零 Python/PowerShell/AppleScript 桥接、严守身份/租约/不可重放与仅排除微信）与相对 RWI 增量新意打分（1–5）；仅综合 **`>= 4/5`** 且未重复者生成 `RWI-PROP-YYYYMMDD-NNN` 派单。
+3. **与 Track B 职责边界与共享去重**：
+   - **Track A（每 8h）** 聚焦**真实用户待解 Open Issues 痛点** + 本机多 Harness 实战遥测；**Track B（每 13h）** 聚焦**版本发布、架构演进、PR 能力收割与行业榜单/新晋黑马**。
+   - 二者共享主仓 `work/governance/ticket-ledger.json` 的 `fingerprint` 去重与 24h 冷却规则，杜绝重复建单与刷屏。
 
 ---
 
@@ -97,7 +113,7 @@
 
 ### 4.3 防刷屏、去重与隐私红线
 
-1. **零事件零打扰**：若本次巡检无新 `P0`/`P1`/复发 `P2` 问题、无新 GitHub Issue、无 `>=4/5` 竞品提案，仅更新 `work/governance/` 报告与水位，**不向 Mac/Win Session 发消息**。
+1. **零事件零打扰**：若本次巡检无新本仓 Open Issue、无生态 Open Bug 实证隐患、无新本机 `P0`/`P1`/复发 `P2` 或逃逸、无 `>=4/5` 纯 Rust 增量提案，仅更新主仓 `work/governance/` 报告与水位，**不向 Mac/Win Session 发消息**。
 2. **工单去重与 24h 冷却**：所有问题/提案登记唯一 ID（`RWI-TICKET-YYYYMMDD-NNN` / `RWI-PROP-YYYYMMDD-NNN`）与根因指纹（`fingerprint`）；相同未关闭指纹 24 小时内不重复派单（除非严重度升级为 `P0`）。
 3. **隐私脱敏**：遥测报告严禁摘抄用户聊天隐私正文、API Key、密码、Cookie、私有路径中的敏感内容，仅保留工具名、错误码、耗时、应用类别与脱敏复现条件。
 4. **绝对红线（仅排除微信）**：任何巡检、复现与独立终审均**绝对禁止启动、附加、截图或点击 `WeChat.app` / `WeChat.exe` / `Weixin.exe` / `企业微信`**。
