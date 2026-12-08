@@ -174,10 +174,14 @@ impl Client {
             _apartment: apartment,
         })
     }
+    /// Minimum transaction timeout accepted by Windows `IUIAutomation2::SetTransactionTimeout`
+    /// (values `< 50` ms fail with `E_INVALIDARG` `0x80070057`).
+    pub(super) const MIN_TRANSACTION_TIMEOUT_MS: u32 = 50;
+
     pub(super) fn set_transaction_timeout(&self, timeout_ms: u32) -> Result<()> {
         let v2: IUIAutomation2 = api("uia_timeout_control_unavailable", self.automation.cast())?;
         api("uia_timeout_control_unavailable", unsafe {
-            v2.SetTransactionTimeout(timeout_ms.max(1))
+            v2.SetTransactionTimeout(timeout_ms.max(Self::MIN_TRANSACTION_TIMEOUT_MS))
         })
     }
     fn root(&self, w: HWND) -> Result<IUIAutomationElement> {

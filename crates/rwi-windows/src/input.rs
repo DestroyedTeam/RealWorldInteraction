@@ -369,7 +369,11 @@ pub(crate) fn key(vk: u16, unicode: Option<u16>, up: bool) -> INPUT {
         flags |= KEYEVENTF_UNICODE;
         unit
     } else {
-        if [0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e, 0x5b].contains(&vk) {
+        if [
+            0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2d, 0x2e, 0x5b,
+        ]
+        .contains(&vk)
+        {
             flags |= KEYEVENTF_EXTENDEDKEY;
         }
         unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) as u16 }

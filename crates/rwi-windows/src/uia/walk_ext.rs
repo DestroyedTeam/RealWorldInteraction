@@ -21,6 +21,14 @@ fn cached_bool(e: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> Option<bo
         .then(|| unsafe { variant.Anonymous.Anonymous.Anonymous.boolVal }.as_bool())
 }
 
+/// Read a cached `UIA_Is*PatternAvailablePropertyId` with `ignoreDefaultValue = false`
+/// so unsupported patterns yield `Some(false)` while true cache errors stay `None` (fail-closed).
+fn cached_pattern_available(e: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> Option<bool> {
+    let variant = unsafe { e.GetCachedPropertyValueEx(property, false) }.ok()?;
+    (unsafe { variant.Anonymous.Anonymous.vt } == VT_BOOL)
+        .then(|| unsafe { variant.Anonymous.Anonymous.Anonymous.boolVal }.as_bool())
+}
+
 fn cached_text(e: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> Option<String> {
     unsafe { e.GetCachedPropertyValueEx(property, true) }
         .ok()
@@ -46,7 +54,7 @@ fn cached_actions(e: &IUIAutomationElement) -> Vec<String> {
         ),
     ]
     .into_iter()
-    .filter(|(property, _)| cached_bool(e, *property) == Some(true))
+    .filter(|(property, _)| cached_pattern_available(e, *property) == Some(true))
     .map(|(_, action)| action.to_owned())
     .collect()
 }
@@ -72,7 +80,7 @@ fn cached_passive_text_facts(e: &IUIAutomationElement, focused: bool) -> Passive
             UIA_IsExpandCollapsePatternAvailablePropertyId,
             UIA_IsSelectionItemPatternAvailablePropertyId,
         ] {
-            match cached_bool(e, prop) {
+            match cached_pattern_available(e, prop) {
                 Some(true) => interactive = true,
                 Some(false) => {}
                 None => known = false,

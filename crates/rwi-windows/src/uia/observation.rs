@@ -20,6 +20,18 @@ fn cached_bool(e: &IUIAutomationElement, prop: UIA_PROPERTY_ID) -> Option<bool> 
     }
 }
 
+/// Read a cached `UIA_Is*PatternAvailablePropertyId` with `ignoreDefaultValue = false`.
+/// In UIA, unsupported patterns have default `VARIANT_FALSE`; passing `true` converts them to
+/// `UiaGetReservedNotSupportedValue` (`VT_UNKNOWN`), which would falsely hide known-absent patterns.
+fn cached_pattern_available(e: &IUIAutomationElement, prop: UIA_PROPERTY_ID) -> Option<bool> {
+    let variant = unsafe { e.GetCachedPropertyValueEx(prop, false) }.ok()?;
+    if unsafe { variant.Anonymous.Anonymous.vt } == VT_BOOL {
+        Some(unsafe { variant.Anonymous.Anonymous.Anonymous.boolVal }.as_bool())
+    } else {
+        None
+    }
+}
+
 fn cached_i32(e: &IUIAutomationElement, prop: UIA_PROPERTY_ID) -> Option<i32> {
     let variant = unsafe { e.GetCachedPropertyValueEx(prop, true) }.ok()?;
     if unsafe { variant.Anonymous.Anonymous.vt } == VT_I4 {
@@ -44,13 +56,13 @@ fn cached_actions_checked(e: &IUIAutomationElement) -> (Vec<String>, bool) {
             UIA_ACTION_SELECT,
         ),
     ] {
-        match cached_bool(e, prop) {
+        match cached_pattern_available(e, prop) {
             Some(true) => actions.push(name.into()),
             Some(false) => {}
             None => non_scroll_known = false,
         }
     }
-    if cached_bool(e, UIA_IsScrollItemPatternAvailablePropertyId) == Some(true) {
+    if cached_pattern_available(e, UIA_IsScrollItemPatternAvailablePropertyId) == Some(true) {
         actions.push(UIA_ACTION_SCROLL_INTO_VIEW.into());
     }
     (actions, non_scroll_known)

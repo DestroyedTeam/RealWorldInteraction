@@ -436,12 +436,19 @@ pub(super) fn run_windows_set_text_settlement(
                 })?
                 .min(extra_remaining)
                 .min(dispatch_budget()?);
-            let capped = value_remaining.min(Duration::from_millis(50));
+            let capped = value_remaining.min(Duration::from_millis(u64::from(
+                Client::MIN_TRANSACTION_TIMEOUT_MS,
+            )));
             let read_started = Instant::now();
             let value = {
                 let _call = operation::native_call("windows_set_text_readonly_settlement")?;
                 let _restore = UiaTxTimeoutRestore(client);
-                client.set_transaction_timeout((capped.as_millis() as u32).max(1))?;
+                // Windows `IUIAutomation2::SetTransactionTimeout` enforces a 50ms floor (`E_INVALIDARG` below 50ms);
+                // Win32 `SendMessageTimeoutW` still receives exact `capped`, and `collect_set_text_settlement`
+                // enforces the strict 150ms post-read deadline (`spent >= budget`).
+                client.set_transaction_timeout(
+                    (capped.as_millis() as u32).max(Client::MIN_TRANSACTION_TIMEOUT_MS),
+                )?;
                 read_once(capped)
             };
             let read_completed = Instant::now();
