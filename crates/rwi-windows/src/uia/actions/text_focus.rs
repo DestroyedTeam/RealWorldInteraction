@@ -1,16 +1,23 @@
 //! Background-first Windows UIA SetFocus and ValuePattern::SetValue mutations.
 use super::{
-    win32_text::{native_win32_text_hwnd, notify_win32_edit_value_changed, set_hwnd_text_execute},
+    win32_text::{
+        is_win32_text_class, native_win32_text_hwnd, notify_win32_edit_value_changed,
+        set_hwnd_text_execute,
+    },
     *,
 };
-use crate::{desktop, input::Counters};
+use crate::{desktop, input::Counters, set_text_settlement::collect_set_text_settlement};
 use rwi_core::{
     Resolved,
+    operation::{self, dispatch_budget},
     semantic_focus::{
         ApplicationFocusCustody, EditableClass, ExactEvidence, FocusBooleanRead, FocusNativeFacts,
         FocusPlatform, FocusReadback, FocusSetterAttempt, FocusWritePlan, ProbeOrigin,
     },
-    set_text::{SetTextNativeFacts, SetTextReadback, TextValueRead},
+    set_text::{
+        SET_TEXT_SETTLEMENT_BUDGET_MS, SetTextNativeFacts, SetTextReadback, SetTextSettlement,
+        TextSettlementRead, TextValueRead, set_text_settlement_needed,
+    },
 };
 use windows::core::BSTR;
 
@@ -300,6 +307,177 @@ fn read_value_once(pat: &IUIAutomationValuePattern, expected: &str) -> TextValue
     }
 }
 
+struct UiaTxTimeoutRestore<'a>(&'a Client);
+
+impl Drop for UiaTxTimeoutRestore<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.set_transaction_timeout(250);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn verify_windows_text_context(
+    client: &Client,
+    root: &IUIAutomationElement,
+    e: &IUIAutomationElement,
+    w: HWND,
+    pid: u32,
+    epoch: &str,
+    wanted: &str,
+    text_hwnd: Option<HWND>,
+) -> Result<()> {
+    let live = desktop::record(w, 0).map_err(|_| {
+        fault(
+            "set_text_settlement_context_changed",
+            "Bound target window disappeared during readonly set_text readback; no replay.",
+        )
+    })?;
+    if live.pid != pid || live.native_epoch.as_deref() != Some(epoch) {
+        return Err(fault(
+            "set_text_settlement_context_changed",
+            "Bound window PID or native epoch changed during readonly set_text readback; no replay.",
+        ));
+    }
+    let id_ok = client.under_root(root, e).is_ok()
+        && runtime_id(e)
+            .ok()
+            .is_some_and(|rid| element_id(w, pid, epoch, &rid) == wanted);
+    let non_password = unsafe { e.CurrentIsPassword() }.ok().map(|b| b.as_bool()) == Some(false);
+    let enabled = unsafe { e.CurrentIsEnabled() }.ok().map(|b| b.as_bool()) == Some(true);
+    let hwnd_ok = text_hwnd.is_none_or(|h| is_win32_text_class(h, pid));
+    if !id_ok || !non_password || !enabled || !hwnd_ok {
+        return Err(fault(
+            "set_text_settlement_context_changed",
+            "Target element identity, password class, enabled state, or HWND changed during readonly set_text readback; no replay.",
+        ));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_windows_settlement_context(
+    client: &Client,
+    root: &IUIAutomationElement,
+    e: &IUIAutomationElement,
+    w: HWND,
+    pid: u32,
+    epoch: &str,
+    wanted: &str,
+    text_hwnd: Option<HWND>,
+    deadline: Instant,
+) -> Result<()> {
+    checkpoint("windows_set_text_settlement_context")?;
+    let rem = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+        .ok_or_else(|| {
+            fault(
+                "set_text_settlement_budget_expired",
+                "Readonly settlement budget expired; no replay.",
+            )
+        })?
+        .min(dispatch_budget()?);
+    let _restore = UiaTxTimeoutRestore(client);
+    client.set_transaction_timeout((rem.as_millis() as u32).clamp(1, 50))?;
+    verify_windows_text_context(client, root, e, w, pid, epoch, wanted, text_hwnd)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_windows_set_text_settlement(
+    client: &Client,
+    root: &IUIAutomationElement,
+    e: &IUIAutomationElement,
+    w: HWND,
+    pid: u32,
+    epoch: &str,
+    wanted: &str,
+    text_hwnd: Option<HWND>,
+    initial: &SetTextReadback,
+    setter_returned: Instant,
+    mut read_once: impl FnMut(Duration) -> TextValueRead,
+) -> Result<Option<SetTextSettlement>> {
+    if !set_text_settlement_needed(initial) {
+        return Ok(None);
+    }
+    let started = Instant::now();
+    let remaining = dispatch_budget()?;
+    let deadline = started + remaining.min(Duration::from_millis(SET_TEXT_SETTLEMENT_BUDGET_MS));
+    collect_set_text_settlement(
+        initial,
+        || started.elapsed(),
+        |delay| {
+            checkpoint("before_windows_set_text_settlement_pause")?;
+            let rem = deadline
+                .checked_duration_since(Instant::now())
+                .unwrap_or_default()
+                .min(dispatch_budget()?);
+            if rem <= delay {
+                return Err(fault(
+                    "set_text_settlement_budget_expired",
+                    "No operation budget for paced readonly settlement pause; no replay.",
+                ));
+            }
+            std::thread::sleep(delay);
+            checkpoint("after_windows_set_text_settlement_pause")
+        },
+        |extra_remaining| {
+            checkpoint("before_windows_set_text_settlement_read")?;
+            verify_windows_settlement_context(
+                client, root, e, w, pid, epoch, wanted, text_hwnd, deadline,
+            )?;
+            let value_remaining = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+                .ok_or_else(|| {
+                    fault(
+                        "set_text_settlement_budget_expired",
+                        "Context re-attestation exhausted readonly settlement budget; no read or replay.",
+                    )
+                })?
+                .min(extra_remaining)
+                .min(dispatch_budget()?);
+            let capped = value_remaining.min(Duration::from_millis(u64::from(
+                Client::MIN_TRANSACTION_TIMEOUT_MS,
+            )));
+            let read_started = Instant::now();
+            let value = {
+                let _call = operation::native_call("windows_set_text_readonly_settlement")?;
+                let _restore = UiaTxTimeoutRestore(client);
+                // Windows `IUIAutomation2::SetTransactionTimeout` enforces a 50ms floor (`E_INVALIDARG` below 50ms);
+                // Win32 `SendMessageTimeoutW` still receives exact `capped`, and `collect_set_text_settlement`
+                // enforces the strict 150ms post-read deadline (`spent >= budget`).
+                client.set_transaction_timeout(
+                    (capped.as_millis() as u32).max(Client::MIN_TRANSACTION_TIMEOUT_MS),
+                )?;
+                read_once(capped)
+            };
+            let read_completed = Instant::now();
+            let observed = TextSettlementRead {
+                value,
+                offset_since_setter_return_ms: read_completed
+                    .duration_since(setter_returned)
+                    .as_secs_f64()
+                    * 1000.0,
+                read_elapsed_ms: read_completed.duration_since(read_started).as_secs_f64() * 1000.0,
+            };
+            verify_windows_settlement_context(
+                client, root, e, w, pid, epoch, wanted, text_hwnd, deadline,
+            )
+            .map_err(|mut error| {
+                let context_error = error.clone();
+                error.diagnostic = Some(Box::new(serde_json::json!({
+                    "unconfirmed_value_read": observed,
+                    "context_error": context_error,
+                    "context_verified": false,
+                    "replay_allowed": false,
+                })));
+                error
+            })?;
+            Ok(observed)
+        },
+    )
+}
+
 pub(crate) fn set_text_execute(
     w: HWND,
     pid: u32,
@@ -331,41 +509,47 @@ pub(crate) fn set_text_execute(
         checkpoint("before_uia_set_value")?;
         let before_count = counters.total_dispatches();
         let bstr = BSTR::from(text);
-        let _call = native_call("uia_value_pattern_set_value")?;
-        counters.uia_actions += 1;
-        let after_count = counters.total_dispatches();
-        let setter_status = match unsafe { pat.SetValue(&bstr) } {
-            Ok(()) => {
-                notify_win32_edit_value_changed(&e, pid);
-                0
-            }
-            Err(err) => {
-                let mut error = fault(
-                    "set_text_unconfirmed",
-                    "IUIAutomationValuePattern::SetValue returned an error; reobserve without replaying.",
-                );
-                error.diagnostic = Some(Box::new(serde_json::json!({
-                    "version": 1,
-                    "operation_kind": "set_text",
-                    "native_setter_attempts": 1,
-                    "native_dispatch_counter_known": true,
-                    "api": "IUIAutomationValuePattern::SetValue",
-                    "attribute": "UIAValue",
-                    "native_setter_attempted": true,
-                    "native_status": err.code().0,
-                    "native_dispatch_count_before": before_count,
-                    "native_dispatch_count_after": after_count,
-                    "held_input_resources": false,
-                    "replay_allowed": false,
-                })));
-                return Err(error);
+        let setter_status = {
+            let _call = native_call("uia_value_pattern_set_value")?;
+            counters.uia_actions += 1;
+            let after_count = counters.total_dispatches();
+            match unsafe { pat.SetValue(&bstr) } {
+                Ok(()) => {
+                    notify_win32_edit_value_changed(&e, pid);
+                    0
+                }
+                Err(err) => {
+                    let mut error = fault(
+                        "set_text_unconfirmed",
+                        "IUIAutomationValuePattern::SetValue returned an error; reobserve without replaying.",
+                    );
+                    error.diagnostic = Some(Box::new(serde_json::json!({
+                        "version": 1,
+                        "operation_kind": "set_text",
+                        "native_setter_attempts": 1,
+                        "native_dispatch_counter_known": true,
+                        "api": "IUIAutomationValuePattern::SetValue",
+                        "attribute": "UIAValue",
+                        "native_setter_attempted": true,
+                        "native_status": err.code().0,
+                        "native_dispatch_count_before": before_count,
+                        "native_dispatch_count_after": after_count,
+                        "held_input_resources": false,
+                        "replay_allowed": false,
+                    })));
+                    return Err(error);
+                }
             }
         };
+        let setter_returned = Instant::now();
+        let pre_ok =
+            verify_windows_text_context(&client, &root, &e, w, pid, epoch, wanted, None).is_ok();
         let first = read_value_once(&pat, text);
         let second = read_value_once(&pat, text);
-        let context_verified = client.under_root(&root, &e).is_ok()
-            && element_id(w, pid, epoch, &runtime_id(&e).unwrap_or_default()) == wanted;
-        return Ok(SetTextReadback {
+        let post_ok =
+            verify_windows_text_context(&client, &root, &e, w, pid, epoch, wanted, None).is_ok();
+        let context_verified = pre_ok && post_ok;
+        let mut raw = SetTextReadback {
             setter_attempts: 1,
             setter_status,
             first,
@@ -373,7 +557,21 @@ pub(crate) fn set_text_execute(
             context_verified,
             focus_readback: None,
             settlement: None,
-        });
+        };
+        raw.settlement = run_windows_set_text_settlement(
+            &client,
+            &root,
+            &e,
+            w,
+            pid,
+            epoch,
+            wanted,
+            None,
+            &raw,
+            setter_returned,
+            |_budget| read_value_once(&pat, text),
+        )?;
+        return Ok(raw);
     }
 
     let (_, _, has_hwnd_writer) = classify_editable_and_writable(&client, &e, pid)?;

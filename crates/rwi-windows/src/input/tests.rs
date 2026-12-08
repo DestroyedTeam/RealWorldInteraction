@@ -84,3 +84,29 @@ fn move_modifier_click_and_horizontal_wheel_encode_balanced_win32_inputs() {
     assert_eq!(unsafe { hw[2].Anonymous.mi.dwFlags }, MOUSEEVENTF_HWHEEL);
     assert_eq!(unsafe { hw[2].Anonymous.mi.mouseData }, (-240i32) as u32);
 }
+
+#[test]
+fn vk_insert_sets_extended_key_and_vk_add_stays_non_extended() {
+    let (ins_ev, ins_rel) = encode_batch(&Batch::Chord(vec![0x10, 0x2d]), None);
+    assert_eq!(ins_ev.len(), 4);
+    assert_eq!(ins_rel.len(), 2);
+    assert_eq!(unsafe { ins_ev[1].Anonymous.ki.wVk }.0, 0x2d);
+    assert_eq!(
+        unsafe { ins_ev[1].Anonymous.ki.dwFlags },
+        KEYEVENTF_EXTENDEDKEY
+    );
+    assert_eq!(
+        unsafe { ins_rel[0].Anonymous.ki.dwFlags },
+        KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP
+    );
+
+    let (add_ev, add_rel) = encode_batch(&Batch::Chord(vec![0x6b]), None);
+    assert_eq!(add_ev.len(), 2);
+    assert_eq!(add_rel.len(), 1);
+    assert_eq!(unsafe { add_ev[0].Anonymous.ki.wVk }.0, 0x6b);
+    assert_eq!(
+        unsafe { add_ev[0].Anonymous.ki.dwFlags },
+        KEYBD_EVENT_FLAGS(0)
+    );
+    assert_eq!(unsafe { add_rel[0].Anonymous.ki.dwFlags }, KEYEVENTF_KEYUP);
+}

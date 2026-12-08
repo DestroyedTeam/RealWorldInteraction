@@ -45,6 +45,8 @@ mod pointer_feedback;
 mod popup_policy;
 #[cfg(any(windows, test))]
 mod revalidation;
+#[cfg(any(windows, test))]
+mod set_text_settlement;
 #[cfg(windows)]
 mod uia;
 #[cfg(any(windows, test))]

@@ -1,5 +1,6 @@
 //! Win32/UIA COM adapters for bounded traversal extensions: fail-closed
 //! Chromium wake-up, transparent Web wrapper skipping, and scoped-root walk.
+use super::wake_host::maybe_wake_chromium_uia;
 use super::*;
 use crate::{
     uia_semantics::{
@@ -7,177 +8,23 @@ use crate::{
         UIA_ACTION_SELECT, UIA_ACTION_TOGGLE, UIA_TREE_MAX_DURATION_MS, is_transparent_web_wrapper,
     },
     uia_walk::{
-        ChromiumWakeHost, ScopedRootHost, UiaWalkHost, WalkOutcome, is_abort_fault,
-        needs_chromium_uia_wake, resolve_scoped_root_bfs, run_bounded_uia_walk,
-        run_chromium_uia_wake, run_scoped_walk_sequence, should_adopt_wake_retry,
+        PassiveTextNodeFacts, ScopedRootHost, UiaWalkHost, WalkOutcome, is_abort_fault,
+        is_pruning_only_truncation, needs_chromium_uia_wake, resolve_scoped_root_bfs,
+        run_bounded_uia_walk, run_scoped_walk_sequence, should_adopt_wake_retry,
     },
 };
-use std::{
-    collections::HashSet,
-    sync::{Mutex, OnceLock},
-    time::{Duration, Instant},
-};
-use windows::{
-    Win32::UI::WindowsAndMessaging::{
-        EnumChildWindows, GetClassNameW, GetWindowThreadProcessId, IsWindow, OBJID_CLIENT,
-        SMTO_ABORTIFHUNG, SMTO_NORMAL, SendMessageTimeoutW, WM_GETOBJECT,
-    },
-    core::BOOL,
-};
-
-static WAKE_PROBED: OnceLock<Mutex<HashSet<(usize, u32, String)>>> = OnceLock::new();
-
-struct NativeWakeHost {
-    w: HWND,
-    pid: u32,
-    pinned_process: Option<crate::desktop::integrity::PinnedProcessHandle>,
-}
-
-impl ChromiumWakeHost for NativeWakeHost {
-    fn is_window(&self) -> bool {
-        unsafe { IsWindow(Some(self.w)) }.as_bool()
-    }
-
-    fn process_identity(&mut self) -> Option<String> {
-        let mut live_pid = 0u32;
-        unsafe {
-            GetWindowThreadProcessId(self.w, Some(&mut live_pid));
-        }
-        if live_pid == 0 || live_pid != self.pid {
-            return None;
-        }
-        let (path, pinned) =
-            crate::desktop::integrity::pinned_process_image_path_for_pid(live_pid)?;
-        // Re-check HWND PID AFTER opening the kernel handle so the PID could not
-        // have recycled between the first GetWindowThreadProcessId and OpenProcess.
-        let mut verify_pid = 0u32;
-        unsafe {
-            GetWindowThreadProcessId(self.w, Some(&mut verify_pid));
-        }
-        if verify_pid != live_pid {
-            return None;
-        }
-        self.pinned_process = Some(pinned);
-        Some(path)
-    }
-
-    fn window_class(&self) -> Option<String> {
-        let mut class_buf = [0u16; 128];
-        let class_len = unsafe { GetClassNameW(self.w, &mut class_buf) } as usize;
-        if class_len == 0 || class_len >= class_buf.len() {
-            return None;
-        }
-        Some(String::from_utf16_lossy(&class_buf[..class_len]))
-    }
-
-    fn send_wm_getobject(&mut self) -> bool {
-        if self.pinned_process.is_none() {
-            return false;
-        }
-        // Modern Chromium/Edge hosts web content inside a child `Chrome_RenderWidgetHostHWND`
-        // (backed by `LegacyRenderWidgetHostHWND::OnGetObject`) and activates native UIA on
-        // `UiaRootObjectId` (-25) as well as legacy MSAA `OBJID_CLIENT` (-4). Probe `self.w`
-        // and up to 4 same-PID render children while `self.pinned_process` pins `self.pid`.
-        const UIA_ROOT_OBJECT_ID: isize = -25;
-        let mut targets = vec![self.w];
-        collect_same_pid_chromium_render_children(self.w, self.pid, &mut targets);
-        let mut any_sent = false;
-        for hwnd in targets {
-            if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
-                continue;
-            }
-            let mut target_pid = 0u32;
-            unsafe {
-                GetWindowThreadProcessId(hwnd, Some(&mut target_pid));
-            }
-            if target_pid != self.pid {
-                continue;
-            }
-            for obj_id in [OBJID_CLIENT.0 as isize, UIA_ROOT_OBJECT_ID] {
-                let mut result = 0usize;
-                let sent = unsafe {
-                    SendMessageTimeoutW(
-                        hwnd,
-                        WM_GETOBJECT,
-                        WPARAM(0),
-                        LPARAM(obj_id),
-                        SMTO_ABORTIFHUNG | SMTO_NORMAL,
-                        250,
-                        Some(&mut result),
-                    )
-                };
-                if sent.0 != 0 {
-                    any_sent = true;
-                }
-            }
-        }
-        any_sent
-    }
-
-    fn sleep(&mut self, duration: Duration) {
-        std::thread::sleep(duration);
-    }
-}
-
-fn collect_same_pid_chromium_render_children(parent: HWND, expected_pid: u32, out: &mut Vec<HWND>) {
-    struct State<'a> {
-        expected_pid: u32,
-        out: &'a mut Vec<HWND>,
-    }
-    unsafe extern "system" fn enum_child(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let raw = lparam.0 as *mut State<'_>;
-        if raw.is_null() {
-            return BOOL(0);
-        }
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let state = unsafe { &mut *raw };
-            if state.out.len() >= 5 {
-                return BOOL(0);
-            }
-            let mut cpid = 0u32;
-            unsafe {
-                GetWindowThreadProcessId(hwnd, Some(&mut cpid));
-            }
-            if cpid != state.expected_pid {
-                return BOOL(1);
-            }
-            let mut buf = [0u16; 128];
-            let len = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
-            if len > 0 && len < buf.len() {
-                let cls = String::from_utf16_lossy(&buf[..len]);
-                if matches!(
-                    cls.as_str(),
-                    "Chrome_RenderWidgetHostHWND" | "LegacyRenderWidgetHostHWND"
-                ) {
-                    state.out.push(hwnd);
-                }
-            }
-            BOOL(1)
-        }))
-        .unwrap_or(BOOL(0))
-    }
-    let mut state = State { expected_pid, out };
-    let _ = unsafe {
-        EnumChildWindows(
-            Some(parent),
-            Some(enum_child),
-            LPARAM(&mut state as *mut State<'_> as isize),
-        )
-    };
-}
-
-pub(super) fn maybe_wake_chromium_uia(w: HWND, pid: u32, epoch: &str) -> bool {
-    let probes = WAKE_PROBED.get_or_init(|| Mutex::new(HashSet::new()));
-    let mut host = NativeWakeHost {
-        w,
-        pid,
-        pinned_process: None,
-    };
-    run_chromium_uia_wake(probes, w.0 as usize, pid, epoch, &mut host)
-}
+use std::time::{Duration, Instant};
 
 fn cached_bool(e: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> Option<bool> {
     let variant = unsafe { e.GetCachedPropertyValueEx(property, true) }.ok()?;
+    (unsafe { variant.Anonymous.Anonymous.vt } == VT_BOOL)
+        .then(|| unsafe { variant.Anonymous.Anonymous.Anonymous.boolVal }.as_bool())
+}
+
+/// Read a cached `UIA_Is*PatternAvailablePropertyId` with `ignoreDefaultValue = false`
+/// so unsupported patterns yield `Some(false)` while true cache errors stay `None` (fail-closed).
+fn cached_pattern_available(e: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> Option<bool> {
+    let variant = unsafe { e.GetCachedPropertyValueEx(property, false) }.ok()?;
     (unsafe { variant.Anonymous.Anonymous.vt } == VT_BOOL)
         .then(|| unsafe { variant.Anonymous.Anonymous.Anonymous.boolVal }.as_bool())
 }
@@ -207,7 +54,7 @@ fn cached_actions(e: &IUIAutomationElement) -> Vec<String> {
         ),
     ]
     .into_iter()
-    .filter(|(property, _)| cached_bool(e, *property) == Some(true))
+    .filter(|(property, _)| cached_pattern_available(e, *property) == Some(true))
     .map(|(_, action)| action.to_owned())
     .collect()
 }
@@ -220,6 +67,51 @@ fn cached_role(e: &IUIAutomationElement) -> Option<String> {
 
 fn cached_offscreen(e: &IUIAutomationElement) -> Option<bool> {
     unsafe { e.CachedIsOffscreen() }.ok().map(|v| v.as_bool())
+}
+
+fn cached_passive_text_facts(e: &IUIAutomationElement, focused: bool) -> PassiveTextNodeFacts {
+    let password = unsafe { e.CachedIsPassword() }.ok().map(|v| v.as_bool());
+    let (actions_known, has_non_scroll_action) = if password == Some(false) {
+        let mut known = true;
+        let mut interactive = false;
+        for prop in [
+            UIA_IsInvokePatternAvailablePropertyId,
+            UIA_IsTogglePatternAvailablePropertyId,
+            UIA_IsExpandCollapsePatternAvailablePropertyId,
+            UIA_IsSelectionItemPatternAvailablePropertyId,
+        ] {
+            match cached_pattern_available(e, prop) {
+                Some(true) => interactive = true,
+                Some(false) => {}
+                None => known = false,
+            }
+        }
+        (known, interactive)
+    } else {
+        (false, true)
+    };
+    PassiveTextNodeFacts {
+        role: cached_role(e),
+        name: if password == Some(false) {
+            cached_text(e, UIA_NamePropertyId)
+        } else {
+            None
+        },
+        automation_id: if password == Some(false) {
+            cached_text(e, UIA_AutomationIdPropertyId)
+        } else {
+            None
+        },
+        help_text: if password == Some(false) {
+            cached_text(e, UIA_HelpTextPropertyId)
+        } else {
+            None
+        },
+        focused: focused || cached_bool(e, UIA_HasKeyboardFocusPropertyId) == Some(true),
+        password,
+        actions_known,
+        has_non_scroll_action,
+    }
 }
 
 pub(super) fn is_cached_transparent_web_wrapper(e: &IUIAutomationElement) -> bool {
@@ -287,8 +179,18 @@ impl ScopedRootHost for NativeScopedRootHost<'_> {
         cached_role(node)
     }
 
+    fn node_name(&mut self, node: &Self::Node) -> Option<String> {
+        (unsafe { node.CachedIsPassword() }.ok().map(|v| v.as_bool()) == Some(false))
+            .then(|| cached_text(node, UIA_NamePropertyId))
+            .flatten()
+    }
+
     fn node_offscreen(&mut self, node: &Self::Node) -> Option<bool> {
         cached_offscreen(node)
+    }
+
+    fn node_passive_text_facts(&mut self, node: &Self::Node) -> PassiveTextNodeFacts {
+        cached_passive_text_facts(node, false)
     }
 
     fn element_id(&mut self, node: &Self::Node) -> Option<String> {
@@ -384,8 +286,19 @@ impl UiaWalkHost for NativeWalkHost<'_, '_> {
         cached_role(node)
     }
 
+    fn node_name(&mut self, node: &Self::Node) -> Option<String> {
+        (unsafe { node.CachedIsPassword() }.ok().map(|v| v.as_bool()) == Some(false))
+            .then(|| cached_text(node, UIA_NamePropertyId))
+            .flatten()
+    }
+
     fn node_offscreen(&mut self, node: &Self::Node) -> Option<bool> {
         cached_offscreen(node)
+    }
+
+    fn node_passive_text_facts(&mut self, node: &Self::Node) -> PassiveTextNodeFacts {
+        let focused = self.reader.is_focused_element(node);
+        cached_passive_text_facts(node, focused)
     }
 
     fn first_child(&mut self, node: &Self::Node) -> Result<Option<Self::Node>> {
@@ -490,7 +403,7 @@ pub(super) fn walk_scoped(
         < Duration::from_millis(UIA_TREE_MAX_DURATION_MS);
     if root_element.is_none()
         && (outcome.truncation.is_none()
-            || outcome.truncation.as_deref() == Some("offscreen_rows_omitted"))
+            || is_pruning_only_truncation(outcome.truncation.as_deref()))
         && needs_chromium_uia_wake(&reader.elements)
         && enough_budget_for_wake
         && maybe_wake_chromium_uia(w, pid, epoch)
@@ -524,7 +437,9 @@ pub(super) fn walk_scoped(
     }
     checkpoint("uia_walk_returned")?;
     let (modal, interaction_state, blocked_by_modal) = window_state;
-    let complete = outcome.truncation.is_none() && outcome.offscreen_rows_omitted == 0;
+    let complete = outcome.truncation.is_none()
+        && outcome.offscreen_rows_omitted == 0
+        && outcome.passive_text_nodes_omitted == 0;
     let document_state = reader.documents.finish(complete);
     Ok(Walk {
         root_runtime_id,
@@ -543,5 +458,6 @@ pub(super) fn walk_scoped(
         chromium_uia_wake_attempted,
         skipped_transparent_wrappers: outcome.skipped_transparent_wrappers,
         offscreen_rows_omitted: outcome.offscreen_rows_omitted,
+        passive_text_nodes_omitted: outcome.passive_text_nodes_omitted,
     })
 }
