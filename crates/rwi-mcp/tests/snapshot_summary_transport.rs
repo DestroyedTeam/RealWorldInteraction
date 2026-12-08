@@ -252,6 +252,7 @@ async fn run() -> Value {
                 agent_pin: pairing.agent.certificate_sha256,
             }],
             companion_live: None,
+            tool_surface: None,
         })
         .unwrap(),
     )

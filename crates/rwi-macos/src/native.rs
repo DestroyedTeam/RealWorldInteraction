@@ -81,6 +81,7 @@ struct AxElement {
     text_class: TextClass,
     value: Option<String>,
     focus_availability: Option<focus_availability::Availability>,
+    actions_known: bool,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TextClass {
@@ -579,24 +580,9 @@ fn verify_value(el: &AxElement, expected: &str) -> Result<bool> {
         Ok(el.value.as_deref() == Some(expected))
     }
 }
-/// Bounded native action-name readback for one element (≤12 names).
+/// Bounded native action-name readback for one element (<=12 names).
 pub(crate) fn action_names(el: &Cf) -> Vec<String> {
-    unsafe {
-        let mut names: crate::ffi::Ref = std::ptr::null();
-        if ffi::AXUIElementCopyActionNames(el.0, &mut names) == 0 && !names.is_null() {
-            Cf::owned(names)
-                .ok()
-                .and_then(|array| ffi::array(array.0, 12).ok())
-                .map(|rows| {
-                    rows.iter()
-                        .filter_map(|row| row.string().ok())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        }
-    }
+    ax_walk::passive_text::action_names_checked(el).0
 }
 /// Name only positively identified standard window controls when the provider
 /// supplies no title/description. No geometry inference or additional AX read.
@@ -657,7 +643,7 @@ fn element_description_observed(el: &Cf) -> Result<(AxElement, objects::identity
     let value = read_classified_value(text_class, || {
         el.attr("AXValue").ok().and_then(|v| scalar_ax_value(&v))
     });
-    let actions = action_names(el);
+    let (actions, actions_known) = ax_walk::passive_text::action_names_checked(el);
     let enabled = el.attr("AXEnabled").ok().and_then(|v| v.boolean());
     // Selection state is read only for roles that can carry it: an extra AX
     // round-trip per element would blow the bounded walk's time budget and
@@ -687,26 +673,7 @@ fn element_description_observed(el: &Cf) -> Result<(AxElement, objects::identity
     } else {
         None
     };
-    let ax_expanded = if matches!(
-        role.as_str(),
-        "AXDisclosureTriangle"
-            | "AXRow"
-            | "AXPopUpButton"
-            | "AXComboBox"
-            | "AXMenuButton"
-            | "AXOutline"
-    ) {
-        el.attr("AXExpanded")
-            .ok()
-            .and_then(|v| v.boolean())
-            .or_else(|| {
-                matches!(role.as_str(), "AXRow" | "AXOutline")
-                    .then(|| el.attr("AXDisclosing").ok().and_then(|v| v.boolean()))
-                    .flatten()
-            })
-    } else {
-        None
-    };
+    let ax_expanded = ax_walk::passive_text::read_ax_expanded(el, &role);
     let (ax_value, ax_value_truncated) = bounded_observed_ax_value(value.as_deref());
     Ok((
         AxElement {
@@ -733,6 +700,7 @@ fn element_description_observed(el: &Cf) -> Result<(AxElement, objects::identity
             text_class,
             value,
             focus_availability: None,
+            actions_known,
         },
         identity_evidence,
     ))
@@ -873,6 +841,7 @@ fn observed_element_inner(
         && ax_walk::passive_text::is_passive_static_text(
             e.element.role.as_deref(),
             &e.element.actions,
+            e.actions_known,
             false,
         );
     let matches = if inside && blocked == Some(false) && !skip_hit {

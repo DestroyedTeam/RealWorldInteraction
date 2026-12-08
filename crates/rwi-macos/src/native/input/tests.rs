@@ -166,6 +166,7 @@ fn keyboard_cannot_substitute_pixels_or_a_different_focused_element() {
         text_class: TextClass::Plain,
         value: Some("synthetic".into()),
         focus_availability: None,
+        actions_known: true,
     };
     for requested in [None, Some("other")] {
         assert!(require_keyboard_target(&element, requested).is_err());

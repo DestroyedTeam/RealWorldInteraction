@@ -63,20 +63,30 @@ struct Gateway {
     companion_live: Arc<companion_live::Controller>,
     app_icons: Arc<Mutex<app_icons::Store>>,
     tool_surface: Arc<Mutex<tool_surface::Registry>>,
+    tool_surface_mode: rwi_native_link::device::ToolSurfaceMode,
     saw_pre_init_probe: Arc<std::sync::atomic::AtomicBool>,
     instance: String,
 }
 impl Gateway {
+    #[cfg(test)]
     fn new(profile: io::Result<AdapterProfile>) -> Self {
+        Self::new_with_surface(profile, None)
+    }
+    fn new_with_surface(
+        profile: io::Result<AdapterProfile>,
+        cli_surface: Option<rwi_native_link::device::ToolSurfaceMode>,
+    ) -> Self {
         let mut routes = BTreeMap::new();
         let mut error = None;
         let mut companion_cfg = None;
+        let mut profile_surface = None;
         match profile.and_then(|p| {
             p.validate()?;
             Ok(p)
         }) {
             Ok(profile) => {
                 companion_cfg = profile.companion_live;
+                profile_surface = profile.tool_surface;
                 for d in profile.devices {
                     let id = d.device_id.clone();
                     let is_local = d.endpoint.ip().is_loopback();
@@ -112,6 +122,7 @@ impl Gateway {
             )),
             app_icons: Arc::new(Mutex::new(app_icons::Store::default())),
             tool_surface: Arc::new(Mutex::new(tool_surface::Registry::default())),
+            tool_surface_mode: cli_surface.or(profile_surface).unwrap_or_default(),
             saw_pre_init_probe: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             instance: uuid::Uuid::new_v4().simple().to_string(),
         }
@@ -358,7 +369,7 @@ impl ServerHandler for Gateway {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let ui_supported = live_ui::negotiated(&context);
-        let mut tools = Self::advertised_tools(ui_supported);
+        let mut tools = tools::advertised_tools_for_surface(ui_supported, self.tool_surface_mode);
         let client_name = context
             .peer
             .peer_info()
@@ -441,6 +452,7 @@ impl ServerHandler for Gateway {
     }
 }
 impl Gateway {
+    #[cfg(test)]
     pub(super) fn advertised_tools(ui_supported: bool) -> Vec<Tool> {
         tools::advertised_tools(ui_supported)
     }
@@ -529,13 +541,16 @@ impl Gateway {
             .await)
     }
 }
-pub fn run(path: Option<&Path>) -> io::Result<()> {
+pub fn run_with_options(
+    path: Option<&Path>,
+    cli_surface: Option<rwi_native_link::device::ToolSurfaceMode>,
+) -> io::Result<()> {
     let profile = match path {
         Some(path) => rwi_link_trust::read_private(path, 65536)
             .and_then(|b| serde_json::from_slice(&b).map_err(io::Error::other)),
         None => Ok(AdapterProfile::default()),
     };
-    let gateway = Gateway::new(profile);
+    let gateway = Gateway::new_with_surface(profile, cli_surface);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()

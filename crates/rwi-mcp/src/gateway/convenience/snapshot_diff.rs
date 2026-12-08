@@ -246,6 +246,19 @@ mod tests {
         })
     }
 
+    fn mk_el(id: &str, name: &str, value: Option<&str>) -> Value {
+        let mut element = json!({
+            "id": id,
+            "role": "AXButton",
+            "name": name,
+            "actions": ["AXPress"]
+        });
+        if let Some(value) = value {
+            element["value"] = json!(value);
+        }
+        element
+    }
+
     #[test]
     fn single_control_change_emits_compact_delta_and_preserves_fresh_frame() {
         let prev_rows: Vec<Value> = (0..20)
@@ -440,7 +453,6 @@ mod tests {
             .collect();
         let (curr_els, _) =
             compact_controls_with_candidates(&rows, 64, &std::collections::BTreeSet::new());
-
         // 1. Changed native_epoch (same PID & window handle) triggers `window_epoch_changed`.
         let prev_ep1 = mk_diff_obs(
             mk_obs_with_epoch("f1", 42, "cgwindow:7", Some("epoch-1"), rows.clone()),
@@ -462,7 +474,6 @@ mod tests {
         assert_eq!(out_ep["diff"]["mode"], "full_fallback");
         assert_eq!(out_ep["diff"]["fallback_reason"], "window_epoch_changed");
         assert_eq!(out_ep["elements"].as_array().unwrap().len(), 10);
-
         // 2. Missing or blank native_epoch fails closed as `window_epoch_changed`.
         let curr_no_ep = mk_obs_with_epoch("f2", 42, "cgwindow:7", Some("   "), rows.clone());
         let mut out_no_ep = json!({"elements": curr_els.clone()});
@@ -477,7 +488,6 @@ mod tests {
         );
         assert_eq!(out_no_ep["diff"]["mode"], "full_fallback");
         assert_eq!(out_no_ep["diff"]["fallback_reason"], "window_epoch_changed");
-
         // 3. Duplicate element ID in `prev` triggers `unstable_element_ids`.
         let mut dup_prev_rows = rows.clone();
         dup_prev_rows[4]["id"] = json!("el-3");
@@ -504,7 +514,6 @@ mod tests {
             "unstable_element_ids"
         );
         assert_eq!(out_dup_prev["elements"].as_array().unwrap().len(), 10);
-
         // 4. Duplicate element ID in `current` triggers `unstable_element_ids`.
         let mut dup_curr_rows = rows;
         dup_curr_rows[5]["id"] = json!("el-2");
@@ -530,5 +539,62 @@ mod tests {
             "unstable_element_ids"
         );
         assert_eq!(out_dup_curr["elements"].as_array().unwrap().len(), 10);
+    }
+    #[test]
+    fn expanded_and_focused_transitions_emit_compact_delta_without_false_fallback() {
+        let mut prev_rows: Vec<Value> = (0..8)
+            .map(|i| mk_el(&format!("el-{i}"), &format!("Btn {i}"), None))
+            .collect();
+        prev_rows.push(json!({
+            "id": "disc-1",
+            "name": "Details",
+            "role": "AXDisclosureTriangle",
+            "actions": ["AXPress"],
+            "expanded": false,
+            "point": [40.0, 20.0],
+            "visible": true,
+            "occluded": false
+        }));
+        prev_rows.push(json!({
+            "id": "input-1",
+            "name": "Search",
+            "role": "AXTextField",
+            "actions": ["AXConfirm"],
+            "focused": true,
+            "point": [80.0, 20.0],
+            "visible": true,
+            "occluded": false
+        }));
+        let mut curr_rows = prev_rows.clone();
+        curr_rows[8]["expanded"] = json!(true);
+        curr_rows[8]["focused"] = json!(true);
+        curr_rows[9].as_object_mut().unwrap().remove("focused");
+        let prev = mk_diff_obs(
+            mk_obs("f1", 42, "cgwindow:7", prev_rows),
+            "mac:w7",
+            None,
+            Some(64),
+        );
+        let curr_obs = mk_obs("f2", 42, "cgwindow:7", curr_rows.clone());
+        let (curr_els, _) =
+            compact_controls_with_candidates(&curr_rows, 64, &std::collections::BTreeSet::new());
+        let mut out = json!({"elements": curr_els});
+        apply_snapshot_diff(
+            &mut out,
+            "ref-exp",
+            Some(&prev),
+            "mac:w7",
+            None,
+            &curr_obs,
+            64,
+        );
+        assert_eq!(out["diff"]["mode"], "delta");
+        assert_eq!(out["diff"]["unchanged_count"], 8);
+        let changed = out["diff"]["changed"].as_array().unwrap();
+        let disc = changed.iter().find(|c| c["id"] == "disc-1").unwrap();
+        assert_eq!(disc["changes"]["expanded"], json!(true));
+        assert_eq!(disc["changes"]["focused"], json!(true));
+        let input = changed.iter().find(|c| c["id"] == "input-1").unwrap();
+        assert_eq!(input["changes"]["focused"], Value::Null);
     }
 }

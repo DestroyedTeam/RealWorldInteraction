@@ -70,6 +70,7 @@ mod tests {
                 agent_pin: pairing.agent.certificate_sha256,
             }],
             companion_live: None,
+            tool_surface: None,
         }));
         let r = g
             .invoke(

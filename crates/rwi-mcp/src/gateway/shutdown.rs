@@ -217,6 +217,7 @@ mod tests {
                 agent_pin: pairing.agent.certificate_sha256,
             }],
             companion_live: None,
+            tool_surface: None,
         };
         let invokes = Arc::new(AtomicUsize::new(0));
         let seen = invokes.clone();

@@ -152,6 +152,7 @@ async fn remote_device_streams_headlessly_to_operator_host_without_remote_popup(
             },
         ],
         companion_live: Some(companion_cfg.clone()),
+        tool_surface: None,
     }));
     // Isolate from host process subagent env vars (e.g. T3CODE_THREAD_ID=delegated-task).
     gw.companion_live = Arc::new(Controller::from_profile_without_env(Some(&companion_cfg)));

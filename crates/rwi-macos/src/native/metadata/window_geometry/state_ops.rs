@@ -37,6 +37,9 @@ impl NativeMac {
             ffi::AXUIElementSetMessagingTimeout(application.0, 1.0);
         }
         let window = self.resolve_exact_ax_window(&application)?;
+        unsafe {
+            ffi::AXUIElementSetMessagingTimeout(window.0, 1.0);
+        }
         let was_minimized = read_ax_minimized(&window)?;
         let all_displays = displays()?;
         let current_rect = if was_minimized {

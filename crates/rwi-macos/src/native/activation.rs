@@ -391,6 +391,9 @@ impl NativeMac {
             ffi::AXUIElementSetMessagingTimeout(app.0, 0.25);
         }
         let window = self.resolve_window_element(&app, row.rect)?;
+        unsafe {
+            ffi::AXUIElementSetMessagingTimeout(window.0, 0.25);
+        }
         if window.pid()? != self.pid
             || !ax_rect(&window)?.same(row.rect)
             || ffi::window_number_for_ax_element(&window) != Some(self.window)
@@ -434,6 +437,9 @@ impl NativeMac {
             }
             let current_row = self.window_record()?;
             let current_window = self.resolve_window_element(&app, current_row.rect)?;
+            unsafe {
+                ffi::AXUIElementSetMessagingTimeout(current_window.0, 0.25);
+            }
             if !current_row.rect.same(row.rect)
                 || unsafe { ffi::CFEqual(window.0, current_window.0) } == 0
             {
@@ -504,6 +510,9 @@ impl NativeMac {
                 )?;
                 let current_row = self.window_record()?;
                 let current_window = self.resolve_window_element(&app, current_row.rect)?;
+                unsafe {
+                    ffi::AXUIElementSetMessagingTimeout(current_window.0, 0.25);
+                }
                 if !current_row.rect.same(row.rect)
                     || unsafe { ffi::CFEqual(window.0, current_window.0) } == 0
                 {

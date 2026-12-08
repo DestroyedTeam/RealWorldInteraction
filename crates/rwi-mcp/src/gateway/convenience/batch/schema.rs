@@ -60,8 +60,11 @@ pub(in crate::gateway::convenience) enum BatchAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<String>,
     },
-    /// Press one key or shortcut on an exact or currently focused element.
+    /// Press one physical key or shortcut on an exact or currently focused element.
     PressKey {
+        /// Physical key or chord: a-z, 0-9, backspace, enter/return, tab, space, escape/esc,
+        /// delete/del, insert/ins (Windows), home, end, page_up/page_down, up/down/left/right,
+        /// f1..f20, plus; modifiers: cmd/ctrl/shift/alt/win.
         key: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         element: Option<String>,

@@ -109,6 +109,7 @@ mod tests {
             text_class: TextClass::Plain,
             value: None,
             focus_availability: availability,
+            actions_known: true,
         }
     }
 

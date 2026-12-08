@@ -286,6 +286,7 @@ async fn run(input_tool: &'static str) -> Value {
                 agent_pin: pairing.agent.certificate_sha256,
             }],
             companion_live: None,
+            tool_surface: None,
         })
         .unwrap(),
     )
