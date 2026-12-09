@@ -1,4 +1,4 @@
-# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.12）
+# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.13）
 
 > 维护者：RWI 长期独立冷静终审官（Track C · Independent Chief Auditor）
 > 核心公理：**“研发侧的自验通过只是待证假说，而非终审事实；一次输入回执永远不等于目标已验证。”**
@@ -61,6 +61,7 @@
   3. **克隆缓存透传、Live 热路径零每帧 AX IPC 与禁止错误缓存为 `false`（`AUDIT-20261208-003`）**：`visual_copy()` 必须透传同窗已缓存的 `sheet_surface`，Live Preview 的已验证 sheet 子窗口须在进入截屏前显式标记 `sheet_surface = true` 实现热路径每帧零 AX IPC（若冷路径发生 AX 探针必须通过 `sheet_ax_probed` 如实上报）；`AXRole`/`AXSubrole` 读取遭遇真实 AX IPC 故障（如 `-25204`）必须 fail-closed 透传错误，严禁 `.unwrap_or(false)` 并将故障结果缓存为 `Some(false)`；`authorized_display` 校验必须对 `display == None`（最小化/离屏/旋转屏）无条件 fail-closed，且状态收敛判定禁止用 `minimized_after != Some(true)` 或 1px 偏移捷径伪造 `settled: true`。
   4. **双端高危系统会话热键纵深拒止门禁（`AUDIT-20261208-006` + `AUDIT-20261209-001`）**：双端键盘解析层统一对高危系统会话热键实施前置拒止（`unsupported_chord`）并配离线全别名单测：Windows 端拒止 `Win+L`（含 `desktop_keys=true` 及全部修饰键别名）、`Ctrl+Alt+Delete` 等；macOS 端拒止 `Cmd+Opt+Esc`（强制退出）、`Cmd+Ctrl+Q`（锁屏）与 `Cmd+Shift+Q` / `Cmd+Opt+Shift+Q`（注销）及其全部修饰键/键名别名（`command`/`super`/`meta`/`option`/`opt`/`alt`/`control`/`ctrl`/`shift`/`escape`/`esc`）。
   5. **macOS `AXError` SDK 常数核验与动作数组严格 Fail-Closed 门禁（`AUDIT-20261209-001`）**：凡在 `rwi-macos` 依据 `AXError` 数值放行合法缺席/空集，必须对照 Apple SDK `AXError.h` 核准精确数值（严禁混淆 `kAXErrorAttributeUnsupported = -25205` 与 `kAXErrorActionUnsupported = -25206`），且对 `CFArray` 中任意非 `CFString`/解码失败条目严格置 `actions_known = false`（严禁 `filter_map` 静默丢弃后仍报已知）。
+  6. **macOS 系统透明壳豁免实机属性核验与禁止 `kCGWindowMemoryUsage` 伪判别门禁（`AUDIT-20261209-005`）**：严禁使用 `kCGWindowMemoryUsage` 判定现代 IOSurface/Metal 窗口是否渲染像素（macOS 27.3 实机全机恒为 `2448 B`）；豁免系统透明壳必须经内核 `libc::proc_pidpath` + `owner_name` 一致性核验并附带活跃显示器完整全屏几何边界约束（严禁放行局部 Dock 栏/浮层/菜单），对 `NotificationCenter`（`layer=23`）等可动态承载可见通知卡片的全屏宿主壳必须执行有界短超时（`<= 250ms`）只读 AX 可见子区域精确裁剪（空闲返回 0 区域放行、可见 `AXNotificationCenterAlert`/卡片按精确子矩形参与遮挡判定、任何 AX 故障/超时/未匹配窗口严格 fail-closed 保留完整壳矩形）。
 
 ### Pillar 4 — 双端对等性与诚实退化（macOS ↔ Windows Parity）
 - 共享协议字段、别名、长度上限、错误码在 macOS 与 Windows 保持语义一致。
@@ -93,6 +94,7 @@
 - 所有涉及截图的交付须通过 `PIL.Image.verify()` + `load()`（`BAD=0`），且实际图像内容与文字结论逐一对应。
 - 复核 [implementation-status.md](../product/implementation-status.md) 近期段落的全部相对文件链接是否真实存在（零死链），以及描述是否存在夸大、过期 SHA-256 或未闭环声明。
 - **永久教训条款（2026-12-07）— 子会话环境变量隔离单测门禁**：任何依赖进程环境变量切换特性的离线单测必须在测试内显式隔离宿主环境，确保在 `T3CODE_THREAD_ID="thread:delegated-task:test"` 下 `cargo test --workspace --locked --offline` 100% 确定性通过。
+- **永久教训条款（2026-12-09 `AUDIT-20261209-005`）— 系统遮挡豁免双向实机验真门禁**：凡修改 OS 遮挡过滤或系统透明壳豁免逻辑，实机验收与离线测试必须同时覆盖三向实证：① 正向免误报（真实系统空闲壳不阻断无重叠窗口）；② 伪造/非全屏拦截（第三方伪造 `owner_name`、局部非全屏壳与探针失败严格 fail-closed）；③ 真实系统横幅/弹窗遮挡拦截（窗口置于真实可见系统横幅之下必须严报 `window_occluded=true`、`system_modal_present=true` 并令 `wait_for(unblocked)` 拒止）。
 - **永久教训条款（2026-12-07 `AUDIT-20261207-003` 补齐 + `AUDIT-20261207-005` B2 & B5 + `AUDIT-20261207-006` C1 + `AUDIT-20261207-008` B1）— 行为修复强制匹配离线回归单测、防伪 Mock、分支可达性、时序可判别性与投影增量等价门禁**：任何安全边界加固、契约缺陷修复、超时/预算收口、缓存增量投影或跨工具回归修复，必须同步提交可离线确定性复现原缺陷与验证修复结果的专门单元测试（缓存增量投影必测跨 `limit`、跨 `root_element` 含无元数据形态、`native_epoch` 变更/缺失与重复元素 ID 冲突）；`rwi-mcp` 便利层单测 mock 设备端工具（如 `computer.set_text` / `focus_element` / `act_checked`）时必须使用 `rwi-core`/`rwi-agent` 真实嵌套响应包络（禁止手写拍平假结构掩盖契约断裂）；凡为修复特定内部错误分支（如 `Failure::local_not_sent`）新增的回归单测，必须验证分支可达性与回退可判别性（回退对应生产代码后测试必败，禁止仅在更早入口超时即通过的伪覆盖测试）；所有超时/共享截止回归单测必须满足数学可判别性（修复前缺陷态耗时严格高于断言上限，例如共享 1.5s 测试首段延迟 `>= 1050ms` 且断言 `< 1900ms`）。
 
 ---
@@ -109,6 +111,7 @@
 
 ## 4. 审查体系演进日志（Rubric Changelog）
 
+- **v1.13（2026-12-09）**：吸收 `AUDIT-20261209-005` 自进化条款：Pillar 3 & Pillar 8 新增「macOS 系统透明壳豁免实机属性核验与禁止 `kCGWindowMemoryUsage` 伪判别门禁」（严禁以 `kCGWindowMemoryUsage` 判别像素渲染；全屏系统壳须校验内核路径 + `owner_name` 一致 + 活跃显示器完整几何边界；`NotificationCenter` 全屏壳采用 `<= 250ms` 有界只读 AX 可见子区域精确裁剪且故障 fail-closed；实机验收须覆盖正向免误报 + 伪造/非全屏拦截 + 真实系统横幅遮挡拦截）。
 - **v1.12（2026-12-09）**：吸收 `AUDIT-20261209-003` 自进化条款：Pillar 2 新增「容器级原生动作与子项装饰动作投影资格区分门禁」（区分 `UIAScroll` 与 `UIAScrollIntoView`，确保通告 `"UIAScroll"` 的 Windows 原生滚动容器 `UIAList`/`UIADataGrid`/`UIATree`/`UIATable` 及 `UIADocument` 不因生产 `Element` 无 `control_type` 而被 `snapshot`/`controls` 静默过滤，同时守住装饰性节点 12 KiB 预算过滤）。
 - **v1.11（2026-12-09）**：吸收 `AUDIT-20261209-001` 全部 2 条自进化条款：① Pillar 2 & 5 新增「紧凑工具面契约保真与跨平台方向描述同源门禁」（严禁 compact 模式用占位句覆写 `computer.js` API 及工具契约、强制 `<= 40 KiB` 单测断言关键契约词表、严禁 `computer.scroll` `delta_x` 等跨端方向/键名描述与 Schema 矛盾）；② Pillar 2 & 3 新增「macOS `AXError` SDK 常数核验（区分 `-25205` 与 `-25206`）、动作数组严格 fail-closed（禁 `filter_map` 静默丢弃）、多层级遮挡/中断最严单调升级及 macOS 注销热键 `Cmd+Shift+Q`/`Cmd+Opt+Shift+Q` 拒止门禁」。
 - **v1.10（2026-12-08）**：吸收 `AUDIT-20261208-006` 自进化条款：① Pillar 4 新增「Windows COM/UIA & Win32 真机硬件契约门禁」（`GetCachedPropertyValueEx(Is*PatternAvailable, false)`、`VK_INSERT` 等导航/编辑扩展键 `KEYEVENTF_EXTENDEDKEY`、`SetTransactionTimeout >= 50ms` 下限与 RAII 恢复）；② Pillar 2 & 3 新增「`wait_for(unblocked)` 独立中断/缺失遮挡 fail-closed 与双端高危系统会话热键（Windows `Win+L`、macOS `Cmd+Opt+Esc`/`Cmd+Ctrl+Q`）全别名纵深拒止门禁」。
