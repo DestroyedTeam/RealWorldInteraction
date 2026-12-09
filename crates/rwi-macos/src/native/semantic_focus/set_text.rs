@@ -61,7 +61,12 @@ fn require_eligibility(sample: &Sample) -> Result<()> {
     // facts are freshly refined. Discard the returned focus plan: no focus write.
     let _ = refine_plan(FocusWritePlan::SetAXFocusedTrueOnce, &sample.facts)?;
     ordinary_value(&sample.element)?;
-    webkit_guard::require_webkit_focus_guard(&sample.element, sample.owner, sample.facts.focused)?;
+    webkit_guard::require_webkit_focus_guard(
+        &sample.element,
+        &sample.window,
+        sample.owner,
+        sample.facts.focused,
+    )?;
     Ok(())
 }
 /// The callback is read-only. Fake clock/tests use the same bounded collector.
@@ -386,7 +391,12 @@ impl NativeMac {
             ));
         }
         let final_focused = boolean(&sample.element, "AXFocused");
-        webkit_guard::require_webkit_focus_guard(&sample.element, sample.owner, final_focused)?;
+        webkit_guard::require_webkit_focus_guard(
+            &sample.element,
+            &sample.window,
+            sample.owner,
+            final_focused,
+        )?;
         let _call = operation::native_call("macos_set_text_setter_once")?;
         operation::checkpoint("before_exact_set_text_setter")?;
         let before = self
@@ -477,3 +487,6 @@ impl NativeMac {
 }
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod webkit_guard_tests;

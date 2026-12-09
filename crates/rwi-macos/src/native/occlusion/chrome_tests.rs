@@ -396,6 +396,51 @@ fn notification_center_missing_rect_alerts_descend_or_fail_closed_and_timeout_cl
         ),
         NcNodeDecision::Skip
     );
+    // P3-012: non-finite (NaN/Infinity) or negative dimensions on childless explicit modal
+    // subroles must fail closed instead of skipping.
+    for malformed in [
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: f64::NAN,
+            h: 0.0,
+        },
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: f64::INFINITY,
+            h: 10.0,
+        },
+        Rect {
+            x: f64::NEG_INFINITY,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        },
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: -10.0,
+            h: 0.0,
+        },
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: -1.0,
+        },
+    ] {
+        assert_eq!(
+            classify_nc_ax_node(
+                Some("AXGroup"),
+                Some("AXNotificationCenterAlert"),
+                Some(malformed),
+                false
+            ),
+            NcNodeDecision::FailClosed,
+            "malformed rect {malformed:?} must fail closed"
+        );
+    }
 
     // P3-010: remaining_ax_timeout clamps to remaining budget, never returns 0.0 (macOS 6s reset),
     // and fails closed (None) once deadline is reached or passed.
