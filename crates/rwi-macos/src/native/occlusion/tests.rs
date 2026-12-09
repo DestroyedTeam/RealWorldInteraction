@@ -15,6 +15,7 @@ fn row(
         title: title.map(str::to_owned),
         layer,
         alpha: 1.0,
+        memory_bytes: None,
         rect,
     }
 }
@@ -28,7 +29,6 @@ fn z_order_occlusion_detects_system_modal_and_ignores_windows_behind_target() {
         h: 800.0,
     };
     let rows = vec![
-        // Menu bar chrome at layer 25 should be ignored.
         row(
             1,
             10,
@@ -42,7 +42,6 @@ fn z_order_occlusion_detects_system_modal_and_ignores_windows_behind_target() {
                 h: 32.0,
             },
         ),
-        // Self agent overlay dot should be ignored.
         row(
             2,
             999,
@@ -56,7 +55,6 @@ fn z_order_occlusion_detects_system_modal_and_ignores_windows_behind_target() {
                 h: 24.0,
             },
         ),
-        // macOS Local Network / TCC modal floating above target.
         row(
             7414,
             1505,
@@ -70,7 +68,6 @@ fn z_order_occlusion_detects_system_modal_and_ignores_windows_behind_target() {
                 h: 200.0,
             },
         ),
-        // Disjoint window above target should not count.
         row(
             50,
             200,
@@ -84,9 +81,7 @@ fn z_order_occlusion_detects_system_modal_and_ignores_windows_behind_target() {
                 h: 300.0,
             },
         ),
-        // Target window itself.
         row(100, 500, Some("Krita"), Some("canvas.png"), 0, target),
-        // Overlapping window BEHIND target must be ignored.
         row(
             200,
             600,
@@ -348,7 +343,6 @@ fn classifies_powerbox_save_panel_same_pid_sheets_and_osascript_alerts() {
         classify_interruption(&same_pid_unsaved, Some(500), None),
         InterruptionClass::DismissibleOsDialog
     );
-    // Normal document title containing "save" must NOT be misclassified as an OS dialog.
     let normal_doc = row(
         16792,
         500,
@@ -361,7 +355,6 @@ fn classifies_powerbox_save_panel_same_pid_sheets_and_osascript_alerts() {
         classify_interruption(&normal_doc, Some(500), None),
         InterruptionClass::OrdinaryAppInterruption
     );
-    // Sandboxed Powerbox per-app Open and Save Panel Service variant.
     let xpc_panel = row(
         16793,
         610,
@@ -449,4 +442,159 @@ fn sixth_security_modal_beyond_cap_still_wins_top_interrupter() {
         out["interruption"]["top_interrupter"]["window"],
         "cgwindow:999"
     );
+}
+
+#[test]
+fn verified_system_menubar_agent_and_dock_chrome_are_ignored_while_spoofs_and_titled_fail_closed() {
+    let full_notch = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 1512.0,
+        h: 993.0,
+    };
+    let target = Rect {
+        x: 80.0,
+        y: 80.0,
+        w: 900.0,
+        h: 700.0,
+    };
+    let resolver = |pid: u32| -> Option<String> {
+        match pid {
+            824 => Some(MACOS_MENUBAR_AGENT_PATH.to_owned()),
+            412 => Some(MACOS_DOCK_PATH.to_owned()),
+            848 => Some(MACOS_NOTIFICATION_CENTER_PATH.to_owned()),
+            9001 => Some("/Applications/FakeMenuBarAgent.app/Contents/MacOS/MenuBarAgent".into()),
+            9002 => None,
+            _ => Some("/Applications/Safari.app/Contents/MacOS/Safari".into()),
+        }
+    };
+    let mk = |id, pid, owner, title, layer, mem| {
+        let mut w = row(id, pid, Some(owner), title, layer, full_notch);
+        w.memory_bytes = mem;
+        w
+    };
+
+    // 1. Positive: authentic MenuBarAgent (layer 26), Dock (layer 20), and unbacked
+    //    NotificationCenter host shell (layer 23, memory=2448) must NOT trigger occlusion.
+    let authentic_rows = vec![
+        mk(10, 824, "MenuBarAgent", None, 26, None),
+        mk(11, 824, "MenuBarAgent", Some("   "), 26, None),
+        mk(12, 412, "Dock", None, 20, None),
+        mk(13, 412, "Dock", Some(""), 20, None),
+        mk(
+            14,
+            848,
+            "Notification Centre",
+            Some("Notification Center"),
+            23,
+            Some(2448),
+        ),
+        row(500, 500, Some("Notes"), Some("Draft"), 0, target),
+    ];
+    let summary =
+        analyze_occlusion_with_resolver(500, 500, target, &authentic_rows, 1, &resolver).unwrap();
+    assert!(!summary.window_occluded && !summary.system_modal_present);
+    assert!(summary.occluding_windows.is_empty());
+    let top = analyze_top_windows_with_resolver(&authentic_rows, 1, &resolver);
+    assert_eq!(top.len(), 1);
+    assert_eq!(top[0]["owner_name"], "Notes");
+
+    // 2. Negative fail-closed matrix: spoofed paths, unreadable proc_pidpath (None),
+    //    non-empty/auth titles, wrong layers, or rendered/unknown-memory NC stay occluded.
+    use InterruptionClass::{DismissibleOsDialog as Dialog, ProtectedSecurityModal as Security};
+    for (label, candidate, expected_class) in [
+        (
+            "spoof_menubar",
+            mk(20, 9001, "MenuBarAgent", None, 26, None),
+            Dialog,
+        ),
+        (
+            "none_menubar",
+            mk(21, 9002, "MenuBarAgent", None, 26, None),
+            Dialog,
+        ),
+        ("none_dock", mk(22, 9002, "Dock", None, 20, None), Dialog),
+        (
+            "titled_menubar",
+            mk(23, 824, "MenuBarAgent", Some("Menu Alert"), 26, None),
+            Dialog,
+        ),
+        (
+            "auth_menubar",
+            mk(24, 824, "MenuBarAgent", Some("Keychain Password"), 26, None),
+            Security,
+        ),
+        (
+            "titled_dock",
+            mk(25, 412, "Dock", Some("Confirm"), 20, None),
+            Dialog,
+        ),
+        (
+            "menubar_layer20",
+            mk(26, 824, "MenuBarAgent", None, 20, None),
+            Dialog,
+        ),
+        ("dock_layer26", mk(27, 412, "Dock", None, 26, None), Dialog),
+        (
+            "nc_rendered",
+            mk(
+                28,
+                848,
+                "Notification Centre",
+                Some("Notification Center"),
+                23,
+                Some(524_288),
+            ),
+            Dialog,
+        ),
+        (
+            "nc_none_mem",
+            mk(
+                29,
+                848,
+                "Notification Centre",
+                Some("Notification Center"),
+                23,
+                None,
+            ),
+            Dialog,
+        ),
+        (
+            "spoof_nc",
+            mk(
+                30,
+                9001,
+                "Notification Centre",
+                Some("Notification Center"),
+                23,
+                Some(2448),
+            ),
+            Dialog,
+        ),
+        (
+            "auth_nc",
+            mk(
+                31,
+                848,
+                "Notification Centre",
+                Some("Keychain Password"),
+                23,
+                Some(2448),
+            ),
+            Security,
+        ),
+    ] {
+        let rows = vec![
+            candidate,
+            row(500, 500, Some("Notes"), Some("Draft"), 0, target),
+        ];
+        let res = analyze_occlusion_with_resolver(500, 500, target, &rows, 1, &resolver).unwrap();
+        assert!(res.window_occluded && res.system_modal_present, "{label}");
+        assert_eq!(res.primary_interruption, Some(expected_class), "{label}");
+        assert_eq!(
+            analyze_top_windows_with_resolver(&rows, 1, &resolver).len(),
+            2,
+            "{label}"
+        );
+    }
 }
