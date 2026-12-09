@@ -21,7 +21,7 @@ use rwi_core::{
 };
 use windows::core::BSTR;
 
-fn classify_editable_and_writable(
+pub(in crate::uia) fn classify_editable_and_writable(
     client: &Client,
     e: &IUIAutomationElement,
     pid: u32,
@@ -367,7 +367,7 @@ fn verify_windows_settlement_context(
     deadline: Instant,
 ) -> Result<()> {
     checkpoint("windows_set_text_settlement_context")?;
-    let rem = deadline
+    let _ = deadline
         .checked_duration_since(Instant::now())
         .filter(|d| !d.is_zero())
         .ok_or_else(|| {
@@ -378,7 +378,7 @@ fn verify_windows_settlement_context(
         })?
         .min(dispatch_budget()?);
     let _restore = UiaTxTimeoutRestore(client);
-    client.set_transaction_timeout((rem.as_millis() as u32).clamp(1, 50))?;
+    client.set_transaction_timeout(Client::MIN_TRANSACTION_TIMEOUT_MS)?;
     verify_windows_text_context(client, root, e, w, pid, epoch, wanted, text_hwnd)
 }
 

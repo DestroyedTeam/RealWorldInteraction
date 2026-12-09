@@ -13,7 +13,10 @@ use std::{
     mem::size_of,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use windows::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+use windows::Win32::{
+    Foundation::{GetLastError, SetLastError, WIN32_ERROR},
+    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+};
 
 pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
@@ -294,26 +297,36 @@ impl Sink for NativeSink<'_> {
         checkpoint("before_sendinput")?;
         let call = native_call("sendinput_balanced_gesture")?;
         self.counters.sendinput_calls += 1;
+        unsafe { SetLastError(WIN32_ERROR(0)) };
         let inserted = unsafe { SendInput(&events, size_of::<INPUT>() as i32) };
+        let win32_error = if inserted != events.len() as u32 {
+            unsafe { GetLastError().0 }
+        } else {
+            0
+        };
         self.counters.events_inserted += u64::from(inserted);
         drop(call);
         if inserted != events.len() as u32 {
-            // Release-only cleanup is intentionally allowed after cancellation.
+            // Release-only cleanup is intentionally allowed after cancellation
+            // when at least one event entered the OS input stream (inserted > 0).
             // Never retry a down event or replay an uncertain gesture.
-            let released = if releases.is_empty() {
-                0
-            } else {
+            let released = if crate::window_ready_policy::should_post_release_cleanup(
+                inserted,
+                releases.len(),
+            ) {
                 self.counters.release_cleanup_calls += 1;
                 unsafe { SendInput(&releases, size_of::<INPUT>() as i32) }
+            } else {
+                0
             };
             self.counters.release_events_inserted += u64::from(released);
-            return Err(fault(
-                "input_partial_unconfirmed",
-                &format!(
-                    "SendInput inserted {inserted}/{} events; release-only cleanup inserted {released}/{}. Effect and UIPI cause are not inferred. No replay.",
-                    events.len(),
-                    releases.len()
-                ),
+            return Err(crate::window_ready_policy::sendinput_partial_fault(
+                "SendInput",
+                inserted,
+                events.len(),
+                released,
+                releases.len(),
+                win32_error,
             ));
         }
         match batch {
@@ -499,24 +512,31 @@ pub(crate) fn send_balanced_chord(keys: &[u16], counters: &mut Counters) -> Resu
     checkpoint("windows_before_hotkey_sendinput")?;
     let call = native_call("windows_foreground_keyboard_chord")?;
     counters.sendinput_calls += 1;
+    unsafe { SetLastError(WIN32_ERROR(0)) };
     let inserted = unsafe { SendInput(&events, size_of::<INPUT>() as i32) };
+    let win32_error = if inserted != events.len() as u32 {
+        unsafe { GetLastError().0 }
+    } else {
+        0
+    };
     counters.events_inserted += u64::from(inserted);
     drop(call);
     if inserted != events.len() as u32 {
-        let released = if releases.is_empty() {
-            0
-        } else {
-            counters.release_cleanup_calls += 1;
-            unsafe { SendInput(&releases, size_of::<INPUT>() as i32) }
-        };
+        let released =
+            if crate::window_ready_policy::should_post_release_cleanup(inserted, releases.len()) {
+                counters.release_cleanup_calls += 1;
+                unsafe { SendInput(&releases, size_of::<INPUT>() as i32) }
+            } else {
+                0
+            };
         counters.release_events_inserted += u64::from(released);
-        return Err(fault(
-            "input_partial_unconfirmed",
-            &format!(
-                "SendInput inserted {inserted}/{} foreground chord events; release-only cleanup inserted {released}/{}. No replay.",
-                events.len(),
-                releases.len()
-            ),
+        return Err(crate::window_ready_policy::sendinput_partial_fault(
+            "SendInput foreground chord",
+            inserted,
+            events.len(),
+            released,
+            releases.len(),
+            win32_error,
         ));
     }
     Ok(inserted)

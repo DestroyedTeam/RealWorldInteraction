@@ -4,6 +4,7 @@ mod focus;
 mod input;
 mod observation;
 mod target;
+pub(crate) mod text_effect;
 mod value;
 mod wake_host;
 mod walk_ext;
@@ -158,6 +159,7 @@ impl Client {
             UIA_IsExpandCollapsePatternAvailablePropertyId,
             UIA_IsSelectionItemPatternAvailablePropertyId,
             UIA_IsScrollItemPatternAvailablePropertyId,
+            UIA_IsScrollPatternAvailablePropertyId,
             UIA_SelectionItemIsSelectedPropertyId,
             UIA_ToggleToggleStatePropertyId,
             UIA_ExpandCollapseExpandCollapseStatePropertyId,

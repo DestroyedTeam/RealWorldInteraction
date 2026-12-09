@@ -96,6 +96,7 @@ impl NativeWindows {
             selected_catalog_id: self.catalog_id.clone(),
             revalidation_timings: crate::revalidation::Timings::default(),
             live: None,
+            text_effect: None,
         };
         attached.narrow_service_selection(&current, &WindowRelation::Initial)?;
         let target_security = desktop::integrity::inspect_target_process(current.pid);

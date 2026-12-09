@@ -47,10 +47,14 @@ mod popup_policy;
 mod revalidation;
 #[cfg(any(windows, test))]
 mod set_text_settlement;
+#[cfg(any(windows, test))]
+mod text_effect_policy;
 #[cfg(windows)]
 mod uia;
 #[cfg(any(windows, test))]
 mod uia_ancestry;
+#[cfg(any(windows, test))]
+mod uia_scroll_policy;
 #[cfg(any(windows, test))]
 mod uia_semantics;
 #[cfg(any(windows, test))]
@@ -59,6 +63,8 @@ mod uia_walk;
 mod visual_policy;
 #[cfg(any(windows, test))]
 mod window_geometry_policy;
+#[cfg(any(windows, test))]
+mod window_ready_policy;
 #[cfg(windows)]
 pub use native::*;
 

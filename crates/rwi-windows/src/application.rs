@@ -1,6 +1,8 @@
 //! Explicit native lifecycle primitives, not launch authorization or input authority.
 //! No native operation is run by the offline tests in this module.
 use rwi_core::{Result, fault};
+#[path = "application_env.rs"]
+mod env;
 #[path = "package_policy.rs"]
 mod package_policy;
 #[path = "application_pin.rs"]
@@ -1201,6 +1203,7 @@ mod win {
                 lpDesktop: PWSTR(desktop_name.as_mut_ptr()),
                 ..Default::default()
             };
+            let env_block = super::env::current_sanitized_environment_block();
             let mut information = PROCESS_INFORMATION::default();
             let call = native_call("CreateProcessW_once")?;
             self.launch_attempted = true;
@@ -1211,8 +1214,8 @@ mod win {
                     None,
                     None,
                     false,
-                    PROCESS_CREATION_FLAGS(0),
-                    None,
+                    windows::Win32::System::Threading::CREATE_UNICODE_ENVIRONMENT,
+                    Some(env_block.as_ptr().cast()),
                     PCWSTR::null(),
                     &startup,
                     &mut information,

@@ -103,11 +103,17 @@ impl TrajectorySink for NativeSink<'_> {
         // Deliberately no cancellation/focus guard and no down/move retry here.
         // A provider stall before this return still retains the operation fence.
         self.counters.release_cleanup_calls += 1;
+        unsafe { SetLastError(WIN32_ERROR(0)) };
         let inserted = unsafe {
             SendInput(
                 &[mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)],
                 size_of::<INPUT>() as i32,
             )
+        };
+        let win32_error = if inserted != 1 {
+            unsafe { GetLastError().0 }
+        } else {
+            0
         };
         self.counters.release_events_inserted += u64::from(inserted);
         self.owned_left = false;
@@ -115,10 +121,7 @@ impl TrajectorySink for NativeSink<'_> {
             self.feedback.show(self.window, self.current_point, false);
             Ok(())
         } else {
-            Err(fault(
-                "drag_release_unconfirmed",
-                "SendInput did not acknowledge the release; inspect native state, never replay.",
-            ))
+            Err(crate::window_ready_policy::drag_release_fault(win32_error))
         }
     }
 }
@@ -128,19 +131,26 @@ impl NativeSink<'_> {
         checkpoint("before_drag_sendinput")?;
         let call = native_call("sendinput_trajectory_sample")?;
         self.counters.sendinput_calls += 1;
+        unsafe { SetLastError(WIN32_ERROR(0)) };
         let inserted = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
+        let win32_error = if inserted != events.len() as u32 {
+            unsafe { GetLastError().0 }
+        } else {
+            0
+        };
         self.counters.events_inserted += u64::from(inserted);
         drop(call);
         self.first_batch = false;
         if inserted == events.len() as u32 {
             Ok(())
         } else {
-            Err(fault(
-                "input_partial_unconfirmed",
-                &format!(
-                    "Trajectory inserted {inserted}/{} events; release-only cleanup follows, no replay.",
-                    events.len()
-                ),
+            Err(crate::window_ready_policy::sendinput_partial_fault(
+                "Trajectory SendInput",
+                inserted,
+                events.len(),
+                0,
+                0,
+                win32_error,
             ))
         }
     }

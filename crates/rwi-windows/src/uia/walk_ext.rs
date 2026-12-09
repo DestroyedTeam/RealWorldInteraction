@@ -4,8 +4,9 @@ use super::wake_host::maybe_wake_chromium_uia;
 use super::*;
 use crate::{
     uia_semantics::{
-        UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL_INTO_VIEW,
-        UIA_ACTION_SELECT, UIA_ACTION_TOGGLE, UIA_TREE_MAX_DURATION_MS, is_transparent_web_wrapper,
+        UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL,
+        UIA_ACTION_SCROLL_INTO_VIEW, UIA_ACTION_SELECT, UIA_ACTION_TOGGLE,
+        UIA_TREE_MAX_DURATION_MS, is_transparent_web_wrapper,
     },
     uia_walk::{
         PassiveTextNodeFacts, ScopedRootHost, UiaWalkHost, WalkOutcome, is_abort_fault,
@@ -52,6 +53,7 @@ fn cached_actions(e: &IUIAutomationElement) -> Vec<String> {
             UIA_IsScrollItemPatternAvailablePropertyId,
             UIA_ACTION_SCROLL_INTO_VIEW,
         ),
+        (UIA_IsScrollPatternAvailablePropertyId, UIA_ACTION_SCROLL),
     ]
     .into_iter()
     .filter(|(property, _)| cached_pattern_available(e, *property) == Some(true))

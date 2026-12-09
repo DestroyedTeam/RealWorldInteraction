@@ -9,9 +9,9 @@ use rwi_core::{DisplayTarget, ForegroundState, operation::native_call};
 use windows::Win32::{
     System::Threading::{AttachThreadInput, GetCurrentThreadId},
     UI::WindowsAndMessaging::{
-        BringWindowToTop, GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo,
-        GetWindowThreadProcessId, MSG, PM_NOREMOVE, PeekMessageW, SWP_NOACTIVATE, SWP_NOSIZE,
-        SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+        BringWindowToTop, GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetLastActivePopup,
+        GetWindowThreadProcessId, IsWindowVisible, MSG, PM_NOREMOVE, PeekMessageW, SWP_NOACTIVATE,
+        SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
     },
 };
 
@@ -251,6 +251,26 @@ impl NativeWindows {
                 "Global keyboard receiver changed; no SendInput posted.",
             ));
         }
+        let fg_hwnd = hwnd(&expected.window)?;
+        let record = desktop::record(fg_hwnd, 0)?;
+        if record.pid != expected.pid
+            || record.native_epoch.as_deref() != Some(expected.native_epoch.as_str())
+        {
+            return Err(fault(
+                "foreground_changed",
+                "Global keyboard receiver changed during readiness check; no SendInput posted.",
+            ));
+        }
+        let last_popup = unsafe { GetLastActivePopup(fg_hwnd) };
+        let active_owned_popup = (!last_popup.0.is_null()
+            && last_popup != fg_hwnd
+            && (!record.enabled || unsafe { IsWindowVisible(last_popup) }.as_bool()))
+        .then(|| desktop::window_id(last_popup));
+        crate::window_ready_policy::check_hotkey_foreground_ready(
+            &record.window,
+            record.enabled,
+            active_owned_popup.as_deref(),
+        )?;
         desktop::integrity::require_uipi_compatible(expected.pid)?;
         input::physical_input_clear(false)?;
         let posted = input::send_balanced_chord(&keys, &mut self.input_counters)?;

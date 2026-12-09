@@ -4,6 +4,7 @@
 mod text_focus;
 mod win32_text;
 mod window_local;
+pub(in crate::uia) use text_focus::classify_editable_and_writable;
 pub(crate) use text_focus::{
     focus_element_execute, focus_element_preflight, set_text_execute, set_text_preflight,
 };
@@ -13,9 +14,11 @@ use super::*;
 use crate::{
     desktop::integrity::require_uipi_compatible,
     input::Counters,
+    uia_scroll_policy::{UiaScrollAmount, plan_uia_scroll, validate_scrollable_axes},
     uia_semantics::{
-        UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL_INTO_VIEW,
-        UIA_ACTION_SELECT, UIA_ACTION_TOGGLE, UIA_TREE_MAX_DURATION_MS, UIA_TREE_RAW_MAX_DEPTH,
+        UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL,
+        UIA_ACTION_SCROLL_INTO_VIEW, UIA_ACTION_SELECT, UIA_ACTION_TOGGLE,
+        UIA_TREE_MAX_DURATION_MS, UIA_TREE_RAW_MAX_DEPTH,
     },
 };
 use rwi_core::Resolved;
@@ -148,6 +151,16 @@ fn verify_actionable_element(
     Ok(())
 }
 
+fn to_win32_scroll_amount(amount: UiaScrollAmount) -> ScrollAmount {
+    match amount {
+        UiaScrollAmount::NoAmount => ScrollAmount_NoAmount,
+        UiaScrollAmount::SmallIncrement => ScrollAmount_SmallIncrement,
+        UiaScrollAmount::SmallDecrement => ScrollAmount_SmallDecrement,
+        UiaScrollAmount::LargeIncrement => ScrollAmount_LargeIncrement,
+        UiaScrollAmount::LargeDecrement => ScrollAmount_LargeDecrement,
+    }
+}
+
 /// Execute one advertised background-safe Windows UIA pattern action without
 /// stealing focus or moving the hardware pointer.
 pub(crate) fn perform_action(
@@ -156,6 +169,7 @@ pub(crate) fn perform_action(
     epoch: &str,
     target: &Resolved,
     action: &str,
+    value: Option<&str>,
     counters: &mut Counters,
 ) -> Result<Option<bool>> {
     let wanted = target.scope.element.as_deref().ok_or_else(|| {
@@ -164,6 +178,11 @@ pub(crate) fn perform_action(
             "Native UIA action requires an exact observed element ID.",
         )
     })?;
+    let scroll_plan = if action == UIA_ACTION_SCROLL {
+        Some(plan_uia_scroll(value)?)
+    } else {
+        None
+    };
     require_uipi_compatible(pid)?;
     let start = Instant::now();
     let client = Client::new()?;
@@ -244,6 +263,43 @@ pub(crate) fn perform_action(
             let _call = native_call("uia_scroll_item_pattern")?;
             counters.uia_actions += 1;
             ("UIAScrollItemPattern", unsafe { pat.ScrollIntoView() })
+        }
+        UIA_ACTION_SCROLL => {
+            let plan = scroll_plan.expect("validated scroll plan");
+            let pat = pattern::<IUIAutomationScrollPattern>(&e, UIA_ScrollPatternId)?.ok_or_else(
+                || {
+                    fault(
+                        "unsupported_action",
+                        "Element does not expose UIA ScrollPattern; no SendInput fallback.",
+                    )
+                },
+            )?;
+            let h_ok = if plan.delta_x != 0 {
+                api("uia_scroll_capability_unknown", unsafe {
+                    pat.CurrentHorizontallyScrollable()
+                })?
+                .as_bool()
+            } else {
+                false
+            };
+            let v_ok = if plan.delta_y != 0 {
+                api("uia_scroll_capability_unknown", unsafe {
+                    pat.CurrentVerticallyScrollable()
+                })?
+                .as_bool()
+            } else {
+                false
+            };
+            validate_scrollable_axes(plan, h_ok, v_ok)?;
+            checkpoint("before_uia_scroll_dispatch")?;
+            let _call = native_call("uia_scroll_pattern")?;
+            counters.uia_actions += 1;
+            ("UIAScrollPattern", unsafe {
+                pat.Scroll(
+                    to_win32_scroll_amount(plan.horizontal),
+                    to_win32_scroll_amount(plan.vertical),
+                )
+            })
         }
         _ => {
             return Err(fault(
