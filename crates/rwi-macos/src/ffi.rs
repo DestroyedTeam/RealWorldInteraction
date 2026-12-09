@@ -18,6 +18,7 @@ unsafe extern "C" {
     pub fn AXUIElementCreateApplication(pid: libc::pid_t) -> Ref;
     pub fn AXUIElementCreateSystemWide() -> Ref;
     pub fn AXUIElementCopyAttributeValue(element: Ref, name: Ref, value: *mut Ref) -> i32;
+    pub fn AXUIElementCopyAttributeNames(element: Ref, names: *mut Ref) -> i32;
     pub fn AXUIElementCopyElementAtPosition(element: Ref, x: f32, y: f32, value: *mut Ref) -> i32;
     #[allow(dead_code)]
     pub fn AXUIElementPerformAction(element: Ref, action: Ref) -> i32;

@@ -289,3 +289,167 @@ fn f106_readonly_value_pacing_mismatch_is_bounded_not_success_or_replay() {
             .all(|r| r.value.matches_requested == Some(false))
     );
 }
+
+#[test]
+fn webkit_unfocused_set_text_fails_closed_without_setter_while_focused_and_non_webkit_pass() {
+    use super::webkit_guard::{
+        WebAreaEngine, check_unfocused_webkit_policy, classify_incomplete_parent_walk,
+        classify_web_area_engine,
+    };
+
+    // 1. Confirmed focused WebKit target passes immediately without walking AXParent.
+    let focused_yes = FocusBooleanRead {
+        native_status: 0,
+        value: Some(true),
+    };
+    check_unfocused_webkit_policy(focused_yes, || {
+        panic!("focused fast path must not invoke parent walk")
+    })
+    .unwrap();
+
+    // 2. Unfocused or unknown-focus WebKit target refuses fail-closed before any setter.
+    for read in [
+        FocusBooleanRead {
+            native_status: 0,
+            value: Some(false),
+        },
+        FocusBooleanRead {
+            native_status: 0,
+            value: None,
+        },
+        FocusBooleanRead {
+            native_status: -25204,
+            value: None,
+        },
+    ] {
+        let err = check_unfocused_webkit_policy(read, || {
+            WebAreaEngine::WebKit("webkit_web_area_attributes")
+        })
+        .unwrap_err();
+        assert_eq!(err.code, "webkit_set_text_requires_focus");
+        assert!(err.next_step.contains("computer.focus_element"));
+        let diag = err.diagnostic.expect("structured diagnostic required");
+        assert_eq!(diag["native_setter_attempted"], false);
+        assert_eq!(diag["native_setter_attempts"], 0);
+        assert_eq!(diag["replay_allowed"], false);
+        assert_eq!(diag["webkit_evidence"], "webkit_web_area_attributes");
+    }
+
+    // 3. Unfocused AppKit, Chromium Blink, and Firefox targets remain allowed (zero regression).
+    let focused_no = FocusBooleanRead {
+        native_status: 0,
+        value: Some(false),
+    };
+    for engine in [
+        WebAreaEngine::NotWebArea,
+        WebAreaEngine::ChromiumBlink,
+        WebAreaEngine::NonWebKitWebArea,
+    ] {
+        check_unfocused_webkit_policy(focused_no, || engine).unwrap();
+    }
+
+    // 4. Engine classification from verified live macOS 27.3 AXWebArea attribute inventories.
+    let webkit_attrs: Vec<String> = [
+        "AXLoaded",
+        "AXURL",
+        "AXPreventKeyboardDOMEventDispatch",
+        "AXCaretBrowsingEnabled",
+        "AXLayoutCount",
+        "AXPerformsOwnTextStitching",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let chromium_attrs: Vec<String> = ["AXLoaded", "AXURL", "ChromeAXNodeId", "AXDOMIdentifier"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        classify_web_area_engine(
+            Some(&webkit_attrs),
+            None,
+            Some("/tmp/opencode/venv/bin/python")
+        ),
+        WebAreaEngine::WebKit("webkit_web_area_attributes")
+    );
+    assert_eq!(
+        classify_web_area_engine(Some(&chromium_attrs), None, None),
+        WebAreaEngine::ChromiumBlink
+    );
+    assert_eq!(
+        classify_web_area_engine(
+            Some(&[]),
+            None,
+            Some("/Applications/Safari.app/Contents/MacOS/Safari")
+        ),
+        WebAreaEngine::WebKit("safari_or_webkit_executable")
+    );
+    assert_eq!(
+        classify_web_area_engine(
+            Some(&[]),
+            None,
+            Some("/Applications/Firefox.app/Contents/MacOS/firefox")
+        ),
+        WebAreaEngine::NonWebKitWebArea
+    );
+    assert_eq!(
+        classify_web_area_engine(
+            None,
+            None,
+            Some("/Applications/CustomHost.app/Contents/MacOS/CustomHost")
+        ),
+        WebAreaEngine::WebKit("unclassified_ax_web_area_fail_closed")
+    );
+
+    // 5. Incomplete parent walk (e.g. >64-level deep DOM): fail closed for WebKit/DOM, allow native/Chromium.
+    let webkit_el_attrs: Vec<String> = ["AXValue", "AXPerformsOwnTextStitching", "AXDOMIdentifier"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let generic_dom_attrs: Vec<String> = ["AXValue", "AXDOMIdentifier"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let appkit_attrs: Vec<String> = ["AXRole", "AXValue", "AXFocused"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        classify_incomplete_parent_walk(Some(&chromium_attrs), None),
+        WebAreaEngine::ChromiumBlink
+    );
+    assert_eq!(
+        classify_incomplete_parent_walk(Some(&webkit_el_attrs), Some("/usr/bin/custom-app")),
+        WebAreaEngine::WebKit("incomplete_walk_webkit_element_attributes")
+    );
+    assert_eq!(
+        classify_incomplete_parent_walk(
+            None,
+            Some(
+                "/Applications/Safari Technology Preview.app/Contents/MacOS/Safari Technology Preview"
+            )
+        ),
+        WebAreaEngine::WebKit("incomplete_walk_safari_executable")
+    );
+    assert_eq!(
+        classify_incomplete_parent_walk(
+            Some(&generic_dom_attrs),
+            Some("/Applications/Mail.app/Contents/MacOS/Mail")
+        ),
+        WebAreaEngine::WebKit("incomplete_walk_web_dom_fail_closed")
+    );
+    assert_eq!(
+        classify_incomplete_parent_walk(
+            Some(&generic_dom_attrs),
+            Some("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        ),
+        WebAreaEngine::NotWebArea
+    );
+    assert_eq!(
+        classify_incomplete_parent_walk(
+            Some(&appkit_attrs),
+            Some("/System/Applications/TextEdit.app/Contents/MacOS/TextEdit")
+        ),
+        WebAreaEngine::NotWebArea
+    );
+}
