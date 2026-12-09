@@ -5,7 +5,7 @@
 //! focused/scoped/non-leaf preservation, `resolve_scoped_root_bfs` parity, and
 //! post-wake adoption.
 use super::*;
-use crate::uia_semantics::{UIA_ACTION_INVOKE, UIA_ACTION_SCROLL_INTO_VIEW};
+use crate::uia_semantics::{UIA_ACTION_INVOKE, UIA_ACTION_SCROLL, UIA_ACTION_SCROLL_INTO_VIEW};
 use std::collections::HashMap;
 
 #[derive(Clone)]
@@ -207,7 +207,10 @@ impl ScopedRootHost for TextMockHost {
 
 #[test]
 fn hit_test_skip_and_conservative_occlusion_rules_are_fail_closed() {
-    let scroll_only = vec![UIA_ACTION_SCROLL_INTO_VIEW.to_owned()];
+    let scroll_only = vec![
+        UIA_ACTION_SCROLL_INTO_VIEW.to_owned(),
+        UIA_ACTION_SCROLL.to_owned(),
+    ];
     let clickable = vec![UIA_ACTION_INVOKE.to_owned()];
     // Passive UIAText during BFS tree walk skips COM hit-test only when actions are known.
     assert!(skip_hit_test_for_passive_text(

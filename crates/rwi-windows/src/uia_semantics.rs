@@ -6,6 +6,7 @@ pub const UIA_ACTION_TOGGLE: &str = "UIAToggle";
 pub const UIA_ACTION_EXPAND_COLLAPSE: &str = "UIAExpandCollapse";
 pub const UIA_ACTION_SELECT: &str = "UIASelect";
 pub const UIA_ACTION_SCROLL_INTO_VIEW: &str = "UIAScrollIntoView";
+pub const UIA_ACTION_SCROLL: &str = rwi_core::NATIVE_SCROLL_ACTION;
 
 pub const SUPPORTED_NATIVE_ACTIONS: &[&str] = &[
     UIA_ACTION_INVOKE,
@@ -13,6 +14,7 @@ pub const SUPPORTED_NATIVE_ACTIONS: &[&str] = &[
     UIA_ACTION_EXPAND_COLLAPSE,
     UIA_ACTION_SELECT,
     UIA_ACTION_SCROLL_INTO_VIEW,
+    UIA_ACTION_SCROLL,
 ];
 
 pub const UIA_TREE_MAX_NODES: usize = 512;
@@ -334,6 +336,7 @@ mod tests {
         assert_eq!(sparse_focused_flag(None), None);
         assert!(SUPPORTED_NATIVE_ACTIONS.contains(&UIA_ACTION_INVOKE));
         assert!(SUPPORTED_NATIVE_ACTIONS.contains(&UIA_ACTION_SCROLL_INTO_VIEW));
+        assert!(SUPPORTED_NATIVE_ACTIONS.contains(&UIA_ACTION_SCROLL));
     }
 
     #[test]
@@ -478,6 +481,15 @@ mod tests {
             None,
             None,
             &scroll,
+        ));
+        // Scrollable containers advertising UIAScroll must never be skipped as transparent wrappers.
+        assert!(!is_transparent_web_wrapper(
+            Some("UIAPane"),
+            None,
+            None,
+            None,
+            None,
+            &[UIA_ACTION_SCROLL.into()],
         ));
     }
 

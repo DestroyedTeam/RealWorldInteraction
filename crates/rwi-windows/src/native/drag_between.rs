@@ -193,18 +193,27 @@ impl PairedDragSink<'_> {
         checkpoint("before_paired_drag_sendinput")?;
         let call = native_call("sendinput_paired_drag_sample")?;
         self.source_backend.input_counters.sendinput_calls += 1;
+        unsafe {
+            windows::Win32::Foundation::SetLastError(windows::Win32::Foundation::WIN32_ERROR(0));
+        }
         let inserted = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
+        let win32_error = if inserted != events.len() as u32 {
+            unsafe { windows::Win32::Foundation::GetLastError().0 }
+        } else {
+            0
+        };
         self.source_backend.input_counters.events_inserted += u64::from(inserted);
         drop(call);
         if inserted == events.len() as u32 {
             Ok(())
         } else {
-            Err(fault(
-                "input_partial_unconfirmed",
-                &format!(
-                    "Paired drag inserted {inserted}/{} events; release-only cleanup follows, no replay.",
-                    events.len()
-                ),
+            Err(crate::window_ready_policy::sendinput_partial_fault(
+                "Paired drag SendInput",
+                inserted,
+                events.len(),
+                0,
+                0,
+                win32_error,
             ))
         }
     }
@@ -283,11 +292,19 @@ impl TrajectorySink for PairedDragSink<'_> {
     }
     fn release_left(&mut self) -> Result<()> {
         self.source_backend.input_counters.release_cleanup_calls += 1;
+        unsafe {
+            windows::Win32::Foundation::SetLastError(windows::Win32::Foundation::WIN32_ERROR(0));
+        }
         let inserted = unsafe {
             SendInput(
                 &[input::mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)],
                 size_of::<INPUT>() as i32,
             )
+        };
+        let win32_error = if inserted != 1 {
+            unsafe { windows::Win32::Foundation::GetLastError().0 }
+        } else {
+            0
         };
         self.source_backend.input_counters.release_events_inserted += u64::from(inserted);
         if inserted == 1 {
@@ -295,10 +312,7 @@ impl TrajectorySink for PairedDragSink<'_> {
                 .show(&self.source_win, self.current_point, false);
             Ok(())
         } else {
-            Err(fault(
-                "drag_release_unconfirmed",
-                "SendInput did not acknowledge paired drag button release; inspect native state, never replay.",
-            ))
+            Err(crate::window_ready_policy::drag_release_fault(win32_error))
         }
     }
 }

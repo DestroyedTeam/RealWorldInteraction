@@ -100,16 +100,18 @@ pub(super) fn chord_with_policy(value: &str, desktop_keys: bool) -> Result<Vec<u
                 "Supported: letters/digits, Enter/Tab/Escape/Space, editing/navigation keys (including Insert), KeypadPlus, F1..F24.",
             )
         })?;
-    // Secure attention is not SendInput. Ordinary shell/window switching is
-    // available only under desktop policy; reobserve after the one balanced chord.
+    // Secure attention (Ctrl+Alt+Delete) and workstation lock (Win+L) are never
+    // SendInput. Ordinary shell/window switching is available only under desktop
+    // policy; reobserve after the one balanced chord.
     if (key == 0x2e && keys.contains(&0x11) && keys.contains(&0x12))
+        || (key == 0x4c && keys.contains(&0x5b))
         || (!desktop_keys
             && ((key == 0x09 && keys.contains(&0x12)) || (key == 0x1b && keys.contains(&0x11))))
         || keys.contains(&key)
     {
         return Err(fault(
             "unsupported_chord",
-            "Secure attention, duplicate keys, or desktop switching outside desktop policy are unsupported.",
+            "Secure attention, workstation lock (Win+L), duplicate keys, or desktop switching outside desktop policy are unsupported.",
         ));
     }
     keys.push(key);
@@ -209,6 +211,12 @@ mod tests {
             "Ctrl+Alt+Delete",
             "Control+Alt+Del",
             "Ctrl+Option+Forward_Delete",
+            "Win+L",
+            "Windows+L",
+            "Super+L",
+            "Meta+L",
+            "Cmd+L",
+            "Win+Shift+l",
             "Win+Cmd+E",
             "Win+Win",
             "asterisk",

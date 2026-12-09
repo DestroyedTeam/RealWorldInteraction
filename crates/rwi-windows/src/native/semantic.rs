@@ -11,11 +11,62 @@ impl NativeWindows {
             && self.grant_deadline.is_some_and(|d| Instant::now() < d)
     }
 
+    pub(super) fn dispatch_bound_native_action(
+        &mut self,
+        expected: &Binding,
+        target: &Resolved,
+        intent: &Intent,
+        action: &str,
+        value: Option<&str>,
+    ) -> Result<Option<bool>> {
+        let r = match (intent, action) {
+            (Intent::Click, a) if a != crate::uia_semantics::UIA_ACTION_SCROLL => {
+                self.dispatch_native_action(expected, target, a, None)
+            }
+            (Intent::Scroll, a) if a == crate::uia_semantics::UIA_ACTION_SCROLL => {
+                self.dispatch_native_action(expected, target, a, value)
+            }
+            _ => Err(fault(
+                "unsupported_action",
+                "Native action does not match the requested intent; no SendInput fallback.",
+            )),
+        };
+        crate::live::hud::tap_act(&self.diagnostics, target, intent, value, r)
+    }
+
+    pub(super) fn prepare_text_effect_for_intent(
+        &self,
+        window: &WindowRecord,
+        target: &Resolved,
+        intent: &Intent,
+        value: Option<&str>,
+    ) -> Result<Option<uia::text_effect::Attempt>> {
+        if !matches!(intent, Intent::Text) {
+            return Ok(None);
+        }
+        Ok(Some(uia::text_effect::prepare(
+            hwnd(&window.window)?,
+            window.pid,
+            window.native_epoch.as_deref(),
+            target,
+            value.unwrap_or_default(),
+        )?))
+    }
+
+    pub(super) fn record_text_effect(
+        &mut self,
+        attempt: Option<uia::text_effect::Attempt>,
+        dispatch_complete: bool,
+    ) {
+        self.text_effect = attempt.map(|a| uia::text_effect::finish(a, dispatch_complete));
+    }
+
     pub(super) fn dispatch_native_action(
         &mut self,
         expected: &Binding,
         target: &Resolved,
         action: &str,
+        value: Option<&str>,
     ) -> Result<Option<bool>> {
         if self.agent_input.is_some() {
             self.fresh_agent_selected_proof(expected, target)?;
@@ -47,6 +98,7 @@ impl NativeWindows {
             ));
         }
         let window = self.current()?;
+        crate::window_ready_policy::check_semantic_window_enabled(&window.window, window.enabled)?;
         if target.scope.window != window.window || target.scope.pid != window.pid {
             return Err(fault(
                 "input_target_mismatch",
@@ -71,6 +123,7 @@ impl NativeWindows {
             epoch,
             target,
             action,
+            value,
             &mut self.input_counters,
         )
     }

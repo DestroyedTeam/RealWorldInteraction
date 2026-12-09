@@ -1,6 +1,6 @@
 //! Portable pure-Rust policy for Chromium/Electron passive `UIAText` leaf
 //! hit-test skipping and bounded `UIADocument` pruning (`RWI-PROP-20261208-006`).
-use crate::uia_semantics::UIA_ACTION_SCROLL_INTO_VIEW;
+use crate::uia_semantics::{UIA_ACTION_SCROLL, UIA_ACTION_SCROLL_INTO_VIEW};
 
 /// Maximum standalone passive `UIAText` leaves emitted inside a `UIADocument`
 /// subtree during an unscoped full-window walk so fragmented word-level DOM text
@@ -87,9 +87,12 @@ pub(crate) fn is_passive_uia_text(
         && !focused
         && password == Some(false)
         && actions_known
-        && actions
-            .iter()
-            .all(|action| action == UIA_ACTION_SCROLL_INTO_VIEW)
+        && actions.iter().all(|action| {
+            matches!(
+                action.as_str(),
+                UIA_ACTION_SCROLL_INTO_VIEW | UIA_ACTION_SCROLL
+            )
+        })
 }
 
 /// Skip expensive `WindowFromPoint` / `ElementFromPoint` / `CompareElements`

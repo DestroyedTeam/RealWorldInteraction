@@ -216,7 +216,7 @@ impl NativeWindows {
         });
         caps["background_first_policy"] = json!({
             "observe_background_capture": "PrintWindow(PW_RENDERFULLCONTENT) -> Windows.Graphics.Capture D3D11/WARP fallback",
-            "semantic_background_routes": ["UIAInvoke", "UIAToggle", "UIAExpandCollapse", "UIASelect", "UIAScrollIntoView", "focus_element", "set_text", "select_window_local"],
+            "semantic_background_routes": ["UIAInvoke", "UIAToggle", "UIAExpandCollapse", "UIASelect", "UIAScrollIntoView", "UIAScroll", "focus_element", "set_text", "select_window_local"],
             "explicit_foreground_escalation": ["computer.focus_window", "computer.bring_to_front", "computer.hotkey"],
             "auto_focus_stealing": false,
         });

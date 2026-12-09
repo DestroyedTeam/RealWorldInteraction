@@ -46,6 +46,7 @@ pub struct NativeWindows {
     selected_catalog_id: String,
     revalidation_timings: crate::revalidation::Timings,
     live: Option<crate::live::Session>,
+    text_effect: Option<rwi_core::text_effect::TextEffect>,
 }
 impl NativeWindows {
     /// Caller MUST allocate this execution desktop. No focus/input/capture here.
@@ -115,6 +116,7 @@ impl NativeWindows {
             selected_catalog_id: String::new(),
             revalidation_timings: crate::revalidation::Timings::default(),
             live: None,
+            text_effect: None,
         })
     }
     /// Private native-agent route configuration; it cannot replace InputGrant.root.
@@ -292,6 +294,9 @@ impl Backend for NativeWindows {
     }
     fn input_dispatch_count(&self) -> Option<u64> {
         Some(self.input_counters.total_dispatches())
+    }
+    fn take_text_effect(&mut self) -> Option<rwi_core::text_effect::TextEffect> {
+        self.text_effect.take()
     }
     fn identity(&self) -> Identity {
         self.identity.clone()
@@ -598,11 +603,9 @@ impl Backend for NativeWindows {
         intent: &Intent,
         value: Option<&str>,
     ) -> Result<Option<bool>> {
-        if let Some(action) = target.native_action.as_deref()
-            && matches!(intent, Intent::Click)
-        {
-            let r = self.dispatch_native_action(expected, target, action);
-            return crate::live::hud::tap_act(&self.diagnostics, target, intent, value, r);
+        self.text_effect = None;
+        if let Some(action) = target.native_action.as_deref() {
+            return self.dispatch_bound_native_action(expected, target, intent, action, value);
         }
         if self.agent_input.is_some() {
             self.fresh_agent_selected_proof(expected, target)?;
@@ -620,6 +623,14 @@ impl Backend for NativeWindows {
                 "Immediate native input binding/visibility recheck failed; no input.",
             ));
         }
+        let window = self.current()?;
+        if target.scope.window != window.window || target.scope.pid != window.pid {
+            return Err(fault(
+                "input_target_mismatch",
+                "Reference belongs to another native window.",
+            ));
+        }
+        let text_attempt = self.prepare_text_effect_for_intent(&window, target, intent, value)?;
         if self.desktop_policy.is_some()
             && matches!(intent, Intent::Text)
             && !self.diagnostics["uia"]["walk"]["details"]
@@ -631,16 +642,10 @@ impl Backend for NativeWindows {
                     })
                 })
         {
+            self.record_text_effect(text_attempt, false);
             return Err(fault(
                 "text_value_precondition_unavailable",
                 "The exact editable element needs a bounded native value revision; unrelated document trees are not required.",
-            ));
-        }
-        let window = self.current()?;
-        if target.scope.window != window.window || target.scope.pid != window.pid {
-            return Err(fault(
-                "input_target_mismatch",
-                "Reference belongs to another native window.",
             ));
         }
         let deadline = self.grant_deadline.ok_or_else(|| {
@@ -661,6 +666,7 @@ impl Backend for NativeWindows {
             &mut self.input_counters,
             self.agent_input.as_deref(),
         );
+        self.record_text_effect(text_attempt, res.is_ok());
         crate::live::hud::tap_act(&self.diagnostics, target, intent, value, res)
     }
     fn inspect(&mut self, scope: &Scope, predicate: &Predicate, expected: &str) -> Result<Oracle> {

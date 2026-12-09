@@ -2,11 +2,11 @@
 use super::*;
 use crate::{
     uia_semantics::{
-        HitMatch, UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL_INTO_VIEW,
-        UIA_ACTION_SELECT, UIA_ACTION_TOGGLE, UIA_DESCRIPTION_TRANSPORT_CHARS,
-        UIA_VALUE_TRANSPORT_CHARS, bounded_transport_text, control_type_role,
-        expand_collapse_state, resolve_same_window_occlusion, runtime_id_host_hwnd,
-        sparse_focused_flag, toggle_state_label,
+        HitMatch, UIA_ACTION_EXPAND_COLLAPSE, UIA_ACTION_INVOKE, UIA_ACTION_SCROLL,
+        UIA_ACTION_SCROLL_INTO_VIEW, UIA_ACTION_SELECT, UIA_ACTION_TOGGLE,
+        UIA_DESCRIPTION_TRANSPORT_CHARS, UIA_VALUE_TRANSPORT_CHARS, bounded_transport_text,
+        control_type_role, expand_collapse_state, resolve_same_window_occlusion,
+        runtime_id_host_hwnd, sparse_focused_flag, toggle_state_label,
     },
     uia_walk::{passive_text_occluded, skip_hit_test_for_passive_text},
 };
@@ -64,6 +64,9 @@ fn cached_actions_checked(e: &IUIAutomationElement) -> (Vec<String>, bool) {
     }
     if cached_pattern_available(e, UIA_IsScrollItemPatternAvailablePropertyId) == Some(true) {
         actions.push(UIA_ACTION_SCROLL_INTO_VIEW.into());
+    }
+    if cached_pattern_available(e, UIA_IsScrollPatternAvailablePropertyId) == Some(true) {
+        actions.push(UIA_ACTION_SCROLL.into());
     }
     (actions, non_scroll_known)
 }
