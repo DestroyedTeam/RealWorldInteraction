@@ -42,14 +42,14 @@ pub(crate) trait ChromeEnv {
     ) -> Option<Vec<Rect>>;
 }
 
-pub(super) struct LiveChromeEnv {
+pub(crate) struct LiveChromeEnv {
     pid_paths: HashMap<u32, Option<String>>,
     displays: Vec<Rect>,
     nc_regions: HashMap<(u32, u32), Option<Vec<Rect>>>,
 }
 
 impl LiveChromeEnv {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             pid_paths: HashMap::new(),
             displays: active_display_rects(),
@@ -218,6 +218,8 @@ pub(super) enum NcNodeDecision {
     Descend,
     /// Zero-sized/invisible empty shell (e.g. collapsed `widgets-overlay-view`): skip.
     Skip,
+    /// Explicit alert/dialog node with unreadable/absent geometry and no children: fail closed.
+    FailClosed,
 }
 
 pub(super) fn classify_nc_ax_node(
@@ -236,6 +238,10 @@ pub(super) fn classify_nc_ax_node(
     {
         return if visible_rect {
             NcNodeDecision::EmitRegion
+        } else if has_children {
+            NcNodeDecision::Descend
+        } else if rect.is_none() {
+            NcNodeDecision::FailClosed
         } else {
             NcNodeDecision::Skip
         };
@@ -263,6 +269,16 @@ pub(super) fn classify_nc_ax_node(
     }
 }
 
+/// Clamp an AX per-node messaging timeout to the remaining probe budget (`>= 1ms`,
+/// never `0.0` which macOS interprets as resetting to the 6s default).
+pub(super) fn remaining_ax_timeout(now: Instant, deadline: Instant, cap_secs: f32) -> Option<f32> {
+    let remaining = deadline.checked_duration_since(now)?;
+    if remaining.is_zero() {
+        return None;
+    }
+    Some(remaining.as_secs_f32().min(cap_secs).max(0.001))
+}
+
 /// Bounded read-only AX probe (`<= 250ms`) extracting visible notification/panel
 /// rectangles from the exact `NotificationCenter` `CGWindowID`. Fails closed (`None`)
 /// on missing AX trust, timeout, unmatched window ID, real AX IPC errors, or cap overflow.
@@ -276,21 +292,22 @@ fn probe_notification_center_regions(
     }
     let deadline = Instant::now() + Duration::from_millis(NC_AX_BUDGET_MS);
     let app = unsafe { Cf::owned(ffi::AXUIElementCreateApplication(pid as i32)).ok()? };
-    unsafe { ffi::AXUIElementSetMessagingTimeout(app.0, 0.15) };
+    let app_timeout = remaining_ax_timeout(Instant::now(), deadline, 0.15)?;
+    unsafe { ffi::AXUIElementSetMessagingTimeout(app.0, app_timeout) };
     let windows_val = app.attr("AXWindows").ok()?;
     let windows = unsafe { ffi::array(windows_val.0, NC_AX_MAX_WINDOWS).ok()? };
     let mut matched = None;
     for win in windows {
-        if Instant::now() >= deadline {
-            return None;
-        }
-        unsafe { ffi::AXUIElementSetMessagingTimeout(win.0, 0.10) };
+        let win_timeout = remaining_ax_timeout(Instant::now(), deadline, 0.10)?;
+        unsafe { ffi::AXUIElementSetMessagingTimeout(win.0, win_timeout) };
         if ffi::window_number_for_ax_element(&win) == Some(window_id) {
             matched = Some(win);
             break;
         }
     }
     let ax_window = matched?;
+    let root_timeout = remaining_ax_timeout(Instant::now(), deadline, 0.10)?;
+    unsafe { ffi::AXUIElementSetMessagingTimeout(ax_window.0, root_timeout) };
     let root_children = read_ax_children_checked(&ax_window)?;
     let mut queue = VecDeque::new();
     for child in root_children {
@@ -299,11 +316,12 @@ fn probe_notification_center_regions(
     let mut regions = Vec::new();
     let mut visited = 0usize;
     while let Some((node, depth)) = queue.pop_front() {
-        if Instant::now() >= deadline || visited >= NC_AX_MAX_NODES || depth > NC_AX_MAX_DEPTH {
+        if visited >= NC_AX_MAX_NODES || depth > NC_AX_MAX_DEPTH {
             return None;
         }
+        let node_timeout = remaining_ax_timeout(Instant::now(), deadline, 0.10)?;
         visited += 1;
-        unsafe { ffi::AXUIElementSetMessagingTimeout(node.0, 0.10) };
+        unsafe { ffi::AXUIElementSetMessagingTimeout(node.0, node_timeout) };
         let role = read_optional_ax_string(&node, "AXRole")?;
         let subrole = read_optional_ax_string(&node, "AXSubrole")?;
         let rect = read_optional_ax_rect(&node)?;
@@ -329,7 +347,11 @@ fn probe_notification_center_regions(
                 }
             }
             NcNodeDecision::Skip => {}
+            NcNodeDecision::FailClosed => return None,
         }
+    }
+    if Instant::now() >= deadline {
+        return None;
     }
     Some(regions)
 }

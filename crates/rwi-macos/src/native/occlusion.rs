@@ -5,7 +5,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 mod chrome;
-use chrome::{ChromeEnv, ChromeResolution, LiveChromeEnv, resolve_chrome};
+pub(crate) use chrome::LiveChromeEnv;
+use chrome::{ChromeEnv, ChromeResolution, resolve_chrome};
 
 const MAX_OCCLUDING_WINDOWS: usize = 5;
 const MAX_TOP_WINDOWS: usize = 5;
@@ -525,15 +526,24 @@ pub(crate) fn inspect_window(
     target_pid: u32,
     target_rect: Rect,
 ) -> Option<OcclusionSummary> {
-    let rows = on_screen_windows().ok()?;
     let mut env = LiveChromeEnv::new();
+    inspect_window_with_env(target_id, target_pid, target_rect, &mut env)
+}
+
+pub(crate) fn inspect_window_with_env(
+    target_id: u32,
+    target_pid: u32,
+    target_rect: Rect,
+    env: &mut LiveChromeEnv,
+) -> Option<OcclusionSummary> {
+    let rows = on_screen_windows().ok()?;
     analyze_occlusion_with_env(
         target_id,
         target_pid,
         target_rect,
         &rows,
         std::process::id(),
-        &mut env,
+        env,
     )
 }
 

@@ -336,7 +336,8 @@ impl NativeMac {
         let before = self.visual_window()?;
         let family = self.live_sheets(&before, memo);
         let order_before = windows()?;
-        let mut root = self.visual_capture(options)?;
+        let mut chrome_env = occlusion::LiveChromeEnv::new();
+        let mut root = self.visual_capture_with_chrome_env(options, &mut chrome_env)?;
         let mut frames = Vec::new();
         let mut explicit_windows = Vec::new();
         let mut explicit_omissions = Vec::new();
@@ -347,7 +348,7 @@ impl NativeMac {
             child.allow_input = false;
             child.semantic_only = false;
             child.record_sheet_surface(true);
-            let frame = child.visual_capture(options)?;
+            let frame = child.visual_capture_with_chrome_env(options, &mut chrome_env)?;
             let actual = Rect {
                 x: f64::from(frame.source_rect.x),
                 y: f64::from(frame.source_rect.y),
@@ -364,7 +365,7 @@ impl NativeMac {
         }
         for source in additional {
             operation::checkpoint("live_explicit_source_capture")?;
-            match source.visual_capture(options) {
+            match source.visual_capture_with_chrome_env(options, &mut chrome_env) {
                 Ok(frame) => {
                     // A caller may explicitly select an already verified sheet.
                     // Do not composite one window twice or call it a new edge.

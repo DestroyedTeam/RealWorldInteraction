@@ -349,3 +349,65 @@ fn process_executable_path_handles_invalid_and_self_pids() {
     assert!(process_executable_path(u32::MAX).is_none());
     assert!(process_executable_path(std::process::id()).is_some_and(|p| !p.is_empty()));
 }
+
+#[test]
+fn notification_center_missing_rect_alerts_descend_or_fail_closed_and_timeout_clamps_budget() {
+    // P3-009: explicit alert/dialog subroles with absent rect descend when children exist
+    // and fail closed when childless, never silently skipping.
+    for subrole in [
+        "AXNotificationCenterAlert",
+        "AXDialog",
+        "AXSheet",
+        "AXPopover",
+        "AXSystemFloatingWindow",
+    ] {
+        assert_eq!(
+            classify_nc_ax_node(Some("AXGroup"), Some(subrole), None, true),
+            NcNodeDecision::Descend,
+            "{subrole} with children"
+        );
+        assert_eq!(
+            classify_nc_ax_node(Some("AXGroup"), Some(subrole), None, false),
+            NcNodeDecision::FailClosed,
+            "{subrole} childless"
+        );
+    }
+    let zero = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 0.0,
+        h: 0.0,
+    };
+    assert_eq!(
+        classify_nc_ax_node(
+            Some("AXGroup"),
+            Some("AXNotificationCenterAlert"),
+            Some(zero),
+            true
+        ),
+        NcNodeDecision::Descend
+    );
+    assert_eq!(
+        classify_nc_ax_node(
+            Some("AXGroup"),
+            Some("AXNotificationCenterAlert"),
+            Some(zero),
+            false
+        ),
+        NcNodeDecision::Skip
+    );
+
+    // P3-010: remaining_ax_timeout clamps to remaining budget, never returns 0.0 (macOS 6s reset),
+    // and fails closed (None) once deadline is reached or passed.
+    let now = Instant::now();
+    assert!(remaining_ax_timeout(now, now, 0.10).is_none());
+    assert!(remaining_ax_timeout(now + Duration::from_millis(1), now, 0.10).is_none());
+    assert_eq!(
+        remaining_ax_timeout(now, now + Duration::from_millis(200), 0.10),
+        Some(0.10)
+    );
+    let partial = remaining_ax_timeout(now, now + Duration::from_millis(35), 0.10).unwrap();
+    assert!((partial - 0.035).abs() < 0.002);
+    let tiny = remaining_ax_timeout(now, now + Duration::from_micros(100), 0.10).unwrap();
+    assert!((0.001..=0.10).contains(&tiny));
+}

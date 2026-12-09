@@ -1,5 +1,6 @@
 //! Explicit public AXValue replacement. Parent exact-object custody is readonly.
 use super::*;
+mod webkit_guard;
 use rwi_core::set_text::{
     SET_TEXT_SETTLEMENT_BUDGET_MS, SET_TEXT_SETTLEMENT_MAX_READS,
     SET_TEXT_SETTLEMENT_POLL_INTERVAL_MS, SetTextNativeFacts, SetTextReadback, SetTextSettlement,
@@ -60,6 +61,7 @@ fn require_eligibility(sample: &Sample) -> Result<()> {
     // facts are freshly refined. Discard the returned focus plan: no focus write.
     let _ = refine_plan(FocusWritePlan::SetAXFocusedTrueOnce, &sample.facts)?;
     ordinary_value(&sample.element)?;
+    webkit_guard::require_webkit_focus_guard(&sample.element, sample.owner, sample.facts.focused)?;
     Ok(())
 }
 /// The callback is read-only. Fake clock/tests use the same bounded collector.
@@ -373,7 +375,7 @@ impl NativeMac {
                 "Final native/TCC/provider/window/context check refused; no setter.",
             ));
         }
-        // Last exact-object class/value/writability reads after the native
+        // Last exact-object class/value/writability/focus reads after the native
         // context bracket. Never make a focus/key call to repair this gate.
         if ordinary_value(&sample.element)? != before_value
             || !known(writable(&sample.element, "AXValue"))?
@@ -383,6 +385,8 @@ impl NativeMac {
                 "Final full value or writability changed; zero setters.",
             ));
         }
+        let final_focused = boolean(&sample.element, "AXFocused");
+        webkit_guard::require_webkit_focus_guard(&sample.element, sample.owner, final_focused)?;
         let _call = operation::native_call("macos_set_text_setter_once")?;
         operation::checkpoint("before_exact_set_text_setter")?;
         let before = self
