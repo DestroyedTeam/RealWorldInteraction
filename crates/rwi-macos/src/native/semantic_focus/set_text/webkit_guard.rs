@@ -14,7 +14,7 @@ use std::path::Path;
 
 const MAX_WEB_AREA_PARENT_HOPS: usize = 64;
 const WEB_AREA_WALK_BUDGET_MS: u64 = 100;
-const WEB_AREA_NODE_TIMEOUT_CAP_SECS: f32 = 0.05;
+pub(super) const WEB_AREA_NODE_TIMEOUT_CAP_SECS: f32 = 0.05;
 const MAX_AX_ATTRIBUTE_NAMES: usize = 256;
 
 /// Verified live on macOS 27.3 (`WKWebView` vs Chromium/Electron `AXWebArea`):
@@ -143,8 +143,9 @@ pub(super) fn classify_web_area_engine(
     WebAreaEngine::WebKit("unclassified_ax_web_area_fail_closed")
 }
 
-/// Classify a target when the bounded `AXParent` walk stopped before reaching a
-/// window/application boundary (deep DOM > 64 hops, walk timeout, or transient IPC error).
+/// Classify a target when the bounded `AXParent` walk stopped before reaching the
+/// pinned window or an `AXWindow`/`AXApplication` boundary (`AXParent` absent,
+/// deep DOM > 64 hops, walk timeout, cross-PID hop, or transient IPC error).
 pub(super) fn classify_incomplete_parent_walk(
     element_attrs: Option<&[String]>,
     exec_path: Option<&str>,
@@ -158,10 +159,20 @@ pub(super) fn classify_incomplete_parent_walk(
     if exec_path.is_some_and(is_safari_or_webkit_executable) {
         return WebAreaEngine::WebKit("incomplete_walk_safari_executable");
     }
-    if has_any_attr(element_attrs, WEB_DOM_COMMON_ATTRS)
-        && !exec_path.is_some_and(is_known_non_webkit_browser_executable)
-    {
-        return WebAreaEngine::WebKit("incomplete_walk_web_dom_fail_closed");
+    let known_non_webkit = exec_path.is_some_and(is_known_non_webkit_browser_executable);
+    if element_attrs.is_none() {
+        return if known_non_webkit {
+            WebAreaEngine::NonWebKitWebArea
+        } else {
+            WebAreaEngine::WebKit("incomplete_walk_unclassified_fail_closed")
+        };
+    }
+    if has_any_attr(element_attrs, WEB_DOM_COMMON_ATTRS) {
+        return if known_non_webkit {
+            WebAreaEngine::NonWebKitWebArea
+        } else {
+            WebAreaEngine::WebKit("incomplete_walk_web_dom_fail_closed")
+        };
     }
     WebAreaEngine::NotWebArea
 }
@@ -239,52 +250,89 @@ fn process_executable_path(pid: u32) -> Option<String> {
     String::from_utf8(buf).ok()
 }
 
-fn is_window_or_app_boundary_role(role: Option<&str>) -> bool {
-    matches!(
-        role,
-        Some("AXWindow" | "AXSheet" | "AXDialog" | "AXPopover" | "AXApplication")
-    )
+/// RAII guard restoring the shared target `AXUIElement`'s messaging timeout on every
+/// exit path (normal return, early return, timeout, or error) so subsequent setters
+/// never inherit a shrunk per-hop timeout (`RWI-TICKET-20261209-013`).
+pub(super) struct RestoreElementTimeout<F: FnMut(f32)> {
+    restore: F,
+    restore_secs: f32,
 }
 
-fn detect_webkit_web_area_native(element: &Cf, owner_pid: u32) -> WebAreaEngine {
-    let deadline = Instant::now() + Duration::from_millis(WEB_AREA_WALK_BUDGET_MS);
-    let mut current = element.retained();
-    for _ in 0..MAX_WEB_AREA_PARENT_HOPS {
-        let Some(node_timeout) = remaining_walk_timeout(Instant::now(), deadline) else {
-            break;
-        };
-        unsafe { ffi::AXUIElementSetMessagingTimeout(current.0, node_timeout) };
-        let parent = match current.attr("AXParent") {
-            Ok(parent) => parent,
-            Err(err) if ffi::attribute_is_absent(&err, "AXParent") => {
-                return WebAreaEngine::NotWebArea;
-            }
-            Err(_) => break,
-        };
-        if unsafe { ffi::CFGetTypeID(parent.0) != ffi::AXUIElementGetTypeID() }
-            || parent.pid().ok() != Some(owner_pid)
-        {
-            break;
+impl<F: FnMut(f32)> RestoreElementTimeout<F> {
+    pub(super) fn new(restore_secs: f32, restore: F) -> Self {
+        Self {
+            restore,
+            restore_secs,
         }
-        let Some(parent_timeout) = remaining_walk_timeout(Instant::now(), deadline) else {
+    }
+}
+
+impl<F: FnMut(f32)> Drop for RestoreElementTimeout<F> {
+    fn drop(&mut self) {
+        (self.restore)(self.restore_secs);
+    }
+}
+
+fn is_window_or_app_boundary_role(role: Option<&str>) -> bool {
+    matches!(role, Some("AXWindow" | "AXApplication"))
+}
+
+pub(super) trait ParentWalkOps<N> {
+    fn now(&mut self) -> Instant;
+    fn set_node_timeout(&mut self, node: &N, secs: f32);
+    fn set_element_timeout(&mut self, secs: f32);
+    fn next_same_pid_parent(&mut self, node: &N) -> Option<N>;
+    fn is_pinned_window(&self, node: &N) -> bool;
+    fn read_role(&mut self, node: &N) -> Option<String>;
+    fn read_attr_names(&mut self, node: &N) -> Option<Vec<String>>;
+    fn read_element_attr_names(&mut self) -> Option<Vec<String>>;
+    fn exec_path(&mut self) -> Option<String>;
+}
+
+pub(super) fn detect_webkit_web_area_with_ops<N, O: ParentWalkOps<N>>(
+    start: N,
+    ops: &mut O,
+) -> WebAreaEngine {
+    // Capture a raw-free RAII guard that runs on every return path after `ops` is done.
+    let result = detect_webkit_web_area_walk(start, ops);
+    ops.set_element_timeout(WEB_AREA_NODE_TIMEOUT_CAP_SECS);
+    result
+}
+
+fn detect_webkit_web_area_walk<N, O: ParentWalkOps<N>>(
+    mut current: N,
+    ops: &mut O,
+) -> WebAreaEngine {
+    let deadline = ops.now() + Duration::from_millis(WEB_AREA_WALK_BUDGET_MS);
+    for _ in 0..MAX_WEB_AREA_PARENT_HOPS {
+        let Some(node_timeout) = remaining_walk_timeout(ops.now(), deadline) else {
             break;
         };
-        unsafe { ffi::AXUIElementSetMessagingTimeout(parent.0, parent_timeout) };
-        let role = match parent.attr("AXRole") {
-            Ok(val) => val.string().ok(),
-            Err(_) => None,
+        ops.set_node_timeout(&current, node_timeout);
+        // Missing `AXParent` (-25205/-25212), cross-PID hop, non-AX type, or IPC error
+        // all break into the incomplete-walk fallback; never short-circuit to NotWebArea.
+        let Some(parent) = ops.next_same_pid_parent(&current) else {
+            break;
         };
+        if ops.is_pinned_window(&parent) {
+            return WebAreaEngine::NotWebArea;
+        }
+        let Some(parent_timeout) = remaining_walk_timeout(ops.now(), deadline) else {
+            break;
+        };
+        ops.set_node_timeout(&parent, parent_timeout);
+        let role = ops.read_role(&parent);
         if role.as_deref() == Some("AXWebArea") {
-            let web_area_attrs = copy_attribute_names_strict(&parent);
+            let web_area_attrs = ops.read_attr_names(&parent);
             let element_attrs = if web_area_attrs.is_none() {
-                remaining_walk_timeout(Instant::now(), deadline).and_then(|t| {
-                    unsafe { ffi::AXUIElementSetMessagingTimeout(element.0, t) };
-                    copy_attribute_names_strict(element)
-                })
+                // Independent short timeout so an exhausted walk budget never forces
+                // `element_attrs` to `None` before classification.
+                ops.set_element_timeout(WEB_AREA_NODE_TIMEOUT_CAP_SECS);
+                ops.read_element_attr_names()
             } else {
                 None
             };
-            let exec_path = process_executable_path(owner_pid);
+            let exec_path = ops.exec_path();
             return classify_web_area_engine(
                 web_area_attrs.as_deref(),
                 element_attrs.as_deref(),
@@ -296,22 +344,75 @@ fn detect_webkit_web_area_native(element: &Cf, owner_pid: u32) -> WebAreaEngine 
         }
         current = parent;
     }
-    let element_attrs = remaining_walk_timeout(Instant::now(), deadline).and_then(|t| {
-        unsafe { ffi::AXUIElementSetMessagingTimeout(element.0, t) };
-        let attrs = copy_attribute_names_strict(element);
-        unsafe { ffi::AXUIElementSetMessagingTimeout(element.0, WEB_AREA_NODE_TIMEOUT_CAP_SECS) };
-        attrs
-    });
-    let exec_path = process_executable_path(owner_pid);
+    // Independent short timeout for fallback classification even when the parent walk
+    // timed out or truncated; caller's RAII guard always restores 0.05s on exit.
+    ops.set_element_timeout(WEB_AREA_NODE_TIMEOUT_CAP_SECS);
+    let element_attrs = ops.read_element_attr_names();
+    let exec_path = ops.exec_path();
     classify_incomplete_parent_walk(element_attrs.as_deref(), exec_path.as_deref())
+}
+
+struct NativeParentWalkOps<'a> {
+    element: &'a Cf,
+    window: &'a Cf,
+    owner_pid: u32,
+}
+
+impl ParentWalkOps<Cf> for NativeParentWalkOps<'_> {
+    fn now(&mut self) -> Instant {
+        Instant::now()
+    }
+    fn set_node_timeout(&mut self, node: &Cf, secs: f32) {
+        unsafe { ffi::AXUIElementSetMessagingTimeout(node.0, secs) };
+    }
+    fn set_element_timeout(&mut self, secs: f32) {
+        unsafe { ffi::AXUIElementSetMessagingTimeout(self.element.0, secs) };
+    }
+    fn next_same_pid_parent(&mut self, node: &Cf) -> Option<Cf> {
+        let parent = node.attr("AXParent").ok()?;
+        if unsafe { ffi::CFGetTypeID(parent.0) != ffi::AXUIElementGetTypeID() }
+            || parent.pid().ok() != Some(self.owner_pid)
+        {
+            return None;
+        }
+        Some(parent)
+    }
+    fn is_pinned_window(&self, node: &Cf) -> bool {
+        unsafe { ffi::CFEqual(node.0, self.window.0) != 0 }
+    }
+    fn read_role(&mut self, node: &Cf) -> Option<String> {
+        node.attr("AXRole").ok()?.string().ok()
+    }
+    fn read_attr_names(&mut self, node: &Cf) -> Option<Vec<String>> {
+        copy_attribute_names_strict(node)
+    }
+    fn read_element_attr_names(&mut self) -> Option<Vec<String>> {
+        copy_attribute_names_strict(self.element)
+    }
+    fn exec_path(&mut self) -> Option<String> {
+        process_executable_path(self.owner_pid)
+    }
+}
+
+fn detect_webkit_web_area_native(element: &Cf, window: &Cf, owner_pid: u32) -> WebAreaEngine {
+    let _restore = RestoreElementTimeout::new(WEB_AREA_NODE_TIMEOUT_CAP_SECS, |secs| {
+        unsafe { ffi::AXUIElementSetMessagingTimeout(element.0, secs) };
+    });
+    let mut ops = NativeParentWalkOps {
+        element,
+        window,
+        owner_pid,
+    };
+    detect_webkit_web_area_with_ops(element.retained(), &mut ops)
 }
 
 pub(super) fn require_webkit_focus_guard(
     element: &Cf,
+    window: &Cf,
     owner_pid: u32,
     focused: FocusBooleanRead,
 ) -> Result<()> {
     check_unfocused_webkit_policy(focused, || {
-        detect_webkit_web_area_native(element, owner_pid)
+        detect_webkit_web_area_native(element, window, owner_pid)
     })
 }

@@ -1,4 +1,4 @@
-# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.13）
+# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.14）
 
 > 维护者：RWI 长期独立冷静终审官（Track C · Independent Chief Auditor）
 > 核心公理：**“研发侧的自验通过只是待证假说，而非终审事实；一次输入回执永远不等于目标已验证。”**
@@ -62,6 +62,7 @@
   4. **双端高危系统会话热键纵深拒止门禁（`AUDIT-20261208-006` + `AUDIT-20261209-001`）**：双端键盘解析层统一对高危系统会话热键实施前置拒止（`unsupported_chord`）并配离线全别名单测：Windows 端拒止 `Win+L`（含 `desktop_keys=true` 及全部修饰键别名）、`Ctrl+Alt+Delete` 等；macOS 端拒止 `Cmd+Opt+Esc`（强制退出）、`Cmd+Ctrl+Q`（锁屏）与 `Cmd+Shift+Q` / `Cmd+Opt+Shift+Q`（注销）及其全部修饰键/键名别名（`command`/`super`/`meta`/`option`/`opt`/`alt`/`control`/`ctrl`/`shift`/`escape`/`esc`）。
   5. **macOS `AXError` SDK 常数核验与动作数组严格 Fail-Closed 门禁（`AUDIT-20261209-001`）**：凡在 `rwi-macos` 依据 `AXError` 数值放行合法缺席/空集，必须对照 Apple SDK `AXError.h` 核准精确数值（严禁混淆 `kAXErrorAttributeUnsupported = -25205` 与 `kAXErrorActionUnsupported = -25206`），且对 `CFArray` 中任意非 `CFString`/解码失败条目严格置 `actions_known = false`（严禁 `filter_map` 静默丢弃后仍报已知）。
   6. **macOS 系统透明壳豁免实机属性核验与禁止 `kCGWindowMemoryUsage` 伪判别门禁（`AUDIT-20261209-005`）**：严禁使用 `kCGWindowMemoryUsage` 判定现代 IOSurface/Metal 窗口是否渲染像素（macOS 27.3 实机全机恒为 `2448 B`）；豁免系统透明壳必须经内核 `libc::proc_pidpath` + `owner_name` 一致性核验并附带活跃显示器完整全屏几何边界约束（严禁放行局部 Dock 栏/浮层/菜单），对 `NotificationCenter`（`layer=23`）等可动态承载可见通知卡片的全屏宿主壳必须执行有界短超时（`<= 250ms`）只读 AX 可见子区域精确裁剪（空闲返回 0 区域放行、可见 `AXNotificationCenterAlert`/卡片按精确子矩形参与遮挡判定、任何 AX 故障/超时/未匹配窗口严格 fail-closed 保留完整壳矩形）。
+  7. **AX 祖先遍历安全守卫与共享元素超时 RAII 还原门禁（`AUDIT-20261209-008`）**：① 任何基于有界 `AXParent` 回溯的安全守卫（如 WebKit/Safari/`WKWebView` 未聚焦 `set_text` 守卫）在遭遇遍历超时、`AXParent` 缺失（`-25205`/`-25212`）、跨 PID 中断或跳数截断时，必须落入不完整遍历兜底并给予元素属性读取独立短预算（严禁复用已耗尽的遍历截止时间）；当元素属性不可读（`None`）且进程非已验非目标引擎（如 Chromium/Electron/Firefox）时必须严格 fail-closed，绝不可放行；仅允许在 `CFEqual(parent, pinned_window)` 或 `AXWindow`/`AXApplication` 处正常终止，严禁按 `AXDialog`/`AXPopover`/`AXSheet` 等可出现在 Web DOM 内部的角色串提前截断。② 凡在共享 `AXUIElement`（如 `sample.element`）上临时缩减 `AXUIElementSetMessagingTimeout` 的读前守卫，必须在函数入口使用 RAII `Drop` 守卫于全部退出路径无条件还原原超时并配离线可判别单测，防止后续不可重放原生写入继承 1ms 残余超时触发假 `-25204`。
 
 ### Pillar 4 — 双端对等性与诚实退化（macOS ↔ Windows Parity）
 - 共享协议字段、别名、长度上限、错误码在 macOS 与 Windows 保持语义一致。
@@ -111,6 +112,7 @@
 
 ## 4. 审查体系演进日志（Rubric Changelog）
 
+- **v1.14（2026-12-09）**：吸收 `AUDIT-20261209-008` 自进化条款：Pillar 3 新增「AX 祖先遍历安全守卫与共享元素超时 RAII 还原门禁」（`AXParent` 缺失/超时/跨 PID/超跳截断一律走不完整遍历兜底并以独立短预算读取元素属性，不可读且非已知非 WebKit 浏览器严格 fail-closed；仅 `CFEqual(parent, window)` 或 `AXWindow`/`AXApplication` 正常终止，禁按 `AXDialog`/`AXPopover`/`AXSheet` 截断 web 祖先链；共享目标元素超时调整必须用 RAII `Drop` 守卫在全部退出路径还原并配单测）。
 - **v1.13（2026-12-09）**：吸收 `AUDIT-20261209-005` 自进化条款：Pillar 3 & Pillar 8 新增「macOS 系统透明壳豁免实机属性核验与禁止 `kCGWindowMemoryUsage` 伪判别门禁」（严禁以 `kCGWindowMemoryUsage` 判别像素渲染；全屏系统壳须校验内核路径 + `owner_name` 一致 + 活跃显示器完整几何边界；`NotificationCenter` 全屏壳采用 `<= 250ms` 有界只读 AX 可见子区域精确裁剪且故障 fail-closed；实机验收须覆盖正向免误报 + 伪造/非全屏拦截 + 真实系统横幅遮挡拦截）。
 - **v1.12（2026-12-09）**：吸收 `AUDIT-20261209-003` 自进化条款：Pillar 2 新增「容器级原生动作与子项装饰动作投影资格区分门禁」（区分 `UIAScroll` 与 `UIAScrollIntoView`，确保通告 `"UIAScroll"` 的 Windows 原生滚动容器 `UIAList`/`UIADataGrid`/`UIATree`/`UIATable` 及 `UIADocument` 不因生产 `Element` 无 `control_type` 而被 `snapshot`/`controls` 静默过滤，同时守住装饰性节点 12 KiB 预算过滤）。
 - **v1.11（2026-12-09）**：吸收 `AUDIT-20261209-001` 全部 2 条自进化条款：① Pillar 2 & 5 新增「紧凑工具面契约保真与跨平台方向描述同源门禁」（严禁 compact 模式用占位句覆写 `computer.js` API 及工具契约、强制 `<= 40 KiB` 单测断言关键契约词表、严禁 `computer.scroll` `delta_x` 等跨端方向/键名描述与 Schema 矛盾）；② Pillar 2 & 3 新增「macOS `AXError` SDK 常数核验（区分 `-25205` 与 `-25206`）、动作数组严格 fail-closed（禁 `filter_map` 静默丢弃）、多层级遮挡/中断最严单调升级及 macOS 注销热键 `Cmd+Shift+Q`/`Cmd+Opt+Shift+Q` 拒止门禁」。

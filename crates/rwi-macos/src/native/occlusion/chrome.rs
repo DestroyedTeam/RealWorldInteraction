@@ -236,14 +236,22 @@ pub(super) fn classify_nc_ax_node(
                 "AXDialog" | "AXSheet" | "AXPopover" | "AXSystemFloatingWindow"
             ))
     {
+        let finite_collapsed_shell = rect.is_some_and(|r| {
+            r.x.is_finite()
+                && r.y.is_finite()
+                && r.w.is_finite()
+                && r.h.is_finite()
+                && r.w >= 0.0
+                && r.h >= 0.0
+        });
         return if visible_rect {
             NcNodeDecision::EmitRegion
         } else if has_children {
             NcNodeDecision::Descend
-        } else if rect.is_none() {
-            NcNodeDecision::FailClosed
-        } else {
+        } else if finite_collapsed_shell {
             NcNodeDecision::Skip
+        } else {
+            NcNodeDecision::FailClosed
         };
     }
     if subrole == Some("AXHostingView") || role == Some("AXScrollArea") {
