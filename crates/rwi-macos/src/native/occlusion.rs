@@ -6,6 +6,12 @@ use serde_json::{Value, json};
 
 const MAX_OCCLUDING_WINDOWS: usize = 5;
 const MAX_TOP_WINDOWS: usize = 5;
+const MACOS_MENUBAR_AGENT_PATH: &str =
+    "/System/Library/CoreServices/MenuBarAgent.app/Contents/MacOS/MenuBarAgent";
+const MACOS_DOCK_PATH: &str = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock";
+const MACOS_NOTIFICATION_CENTER_PATH: &str =
+    "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter";
+const MAX_UNBACKED_CHROME_MEMORY_BYTES: u64 = 8192;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OnScreenWindow {
@@ -15,6 +21,7 @@ pub(crate) struct OnScreenWindow {
     pub title: Option<String>,
     pub layer: i64,
     pub alpha: f64,
+    pub memory_bytes: Option<u64>,
     pub rect: Rect,
 }
 
@@ -159,6 +166,8 @@ pub(crate) fn on_screen_windows() -> Result<Vec<OnScreenWindow>> {
                     title: ffi::string(ffi::field(row.0, "kCGWindowName")).ok(),
                     layer: ffi::number(ffi::field(row.0, "kCGWindowLayer")).unwrap_or(0),
                     alpha: ffi::real(ffi::field(row.0, "kCGWindowAlpha")).unwrap_or(1.0),
+                    memory_bytes: ffi::number(ffi::field(row.0, "kCGWindowMemoryUsage"))
+                        .and_then(|n| u64::try_from(n).ok()),
                     rect: Rect {
                         x: rect.origin.x,
                         y: rect.origin.y,
@@ -172,7 +181,24 @@ pub(crate) fn on_screen_windows() -> Result<Vec<OnScreenWindow>> {
     }
 }
 
-fn is_ignored_chrome(row: &OnScreenWindow, self_pid: u32) -> bool {
+fn process_executable_path(pid: u32) -> Option<String> {
+    if pid == 0 || pid > i32::MAX as u32 {
+        return None;
+    }
+    let mut buf = vec![0u8; 4096];
+    let len = unsafe { libc::proc_pidpath(pid as i32, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    if len <= 0 || (len as usize) >= buf.len() {
+        return None;
+    }
+    buf.truncate(len as usize);
+    String::from_utf8(buf).ok()
+}
+
+fn is_ignored_chrome(
+    row: &OnScreenWindow,
+    self_pid: u32,
+    resolve_path: &impl Fn(u32) -> Option<String>,
+) -> bool {
     if !row.rect.valid() || row.alpha <= 0.01 || row.layer < 0 {
         return true;
     }
@@ -185,6 +211,31 @@ fn is_ignored_chrome(row: &OnScreenWindow, self_pid: u32) -> bool {
     }
     // Exclude this agent's own floating visual-feedback/live overlay panels.
     if row.pid == self_pid && row.layer > 0 {
+        return true;
+    }
+    // macOS 27.2.1+ notched/built-in displays expose transparent click-through chrome shells:
+    // untitled `MenuBarAgent` (layer 26), untitled `Dock` (layer 20), and unbacked (`<= 8 KiB`)
+    // `NotificationCenter` host canvas (layer 23). Always verify kernel `proc_pidpath` (never
+    // spoofable `owner_name`) and fail closed on unreadable paths, real rendered surfaces, or
+    // unexpected titles/layers (`RWI-TICKET-20261209-009`).
+    let blank_title = row.title.as_deref().is_none_or(|t| t.trim().is_empty());
+    let nc_host_title = blank_title
+        || matches!(
+            row.title.as_deref().map(str::trim),
+            Some("Notification Center" | "Notification Centre")
+        );
+    let chrome_candidate = (matches!(row.layer, 20 | 26) && blank_title)
+        || (row.layer == 23
+            && nc_host_title
+            && row
+                .memory_bytes
+                .is_some_and(|b| b <= MAX_UNBACKED_CHROME_MEMORY_BYTES));
+    if chrome_candidate
+        && let Some(path) = resolve_path(row.pid)
+        && ((row.layer == 26 && path == MACOS_MENUBAR_AGENT_PATH)
+            || (row.layer == 20 && path == MACOS_DOCK_PATH)
+            || (row.layer == 23 && path == MACOS_NOTIFICATION_CENTER_PATH))
+    {
         return true;
     }
     false
@@ -345,12 +396,26 @@ pub(crate) fn classify_interruption(
     InterruptionClass::OrdinaryAppInterruption
 }
 
+#[cfg(test)]
 pub(crate) fn analyze_occlusion(
     target_id: u32,
     target_pid: u32,
     target_rect: Rect,
     rows: &[OnScreenWindow],
     self_pid: u32,
+) -> Option<OcclusionSummary> {
+    analyze_occlusion_with_resolver(target_id, target_pid, target_rect, rows, self_pid, &|_| {
+        None
+    })
+}
+
+pub(crate) fn analyze_occlusion_with_resolver(
+    target_id: u32,
+    target_pid: u32,
+    target_rect: Rect,
+    rows: &[OnScreenWindow],
+    self_pid: u32,
+    resolve_path: &impl Fn(u32) -> Option<String>,
 ) -> Option<OcclusionSummary> {
     if !target_rect.valid() {
         return None;
@@ -369,7 +434,7 @@ pub(crate) fn analyze_occlusion(
     let mut primary_interruption: Option<InterruptionClass> = None;
     let mut primary_interrupter: Option<OccludingWindow> = None;
     for row in &rows[..target_index] {
-        if is_ignored_chrome(row, self_pid) {
+        if is_ignored_chrome(row, self_pid, resolve_path) {
             continue;
         }
         let overlap = target_rect
@@ -454,9 +519,22 @@ pub(crate) fn analyze_occlusion(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn analyze_top_windows(rows: &[OnScreenWindow], self_pid: u32) -> Vec<Value> {
+    analyze_top_windows_with_resolver(rows, self_pid, &|_| None)
+}
+
+pub(crate) fn analyze_top_windows_with_resolver(
+    rows: &[OnScreenWindow],
+    self_pid: u32,
+    resolve_path: &impl Fn(u32) -> Option<String>,
+) -> Vec<Value> {
     rows.iter()
-        .filter(|row| !is_ignored_chrome(row, self_pid) && row.rect.w >= 40.0 && row.rect.h >= 24.0)
+        .filter(|row| {
+            !is_ignored_chrome(row, self_pid, resolve_path)
+                && row.rect.w >= 40.0
+                && row.rect.h >= 24.0
+        })
         .take(MAX_TOP_WINDOWS)
         .map(|row| {
             let class = classify_interruption(row, None, None);
@@ -483,18 +561,21 @@ pub(crate) fn inspect_window(
     target_rect: Rect,
 ) -> Option<OcclusionSummary> {
     let rows = on_screen_windows().ok()?;
-    analyze_occlusion(
+    analyze_occlusion_with_resolver(
         target_id,
         target_pid,
         target_rect,
         &rows,
         std::process::id(),
+        &process_executable_path,
     )
 }
 
 pub(crate) fn foreground_failure_diagnostics(error: &Fault) -> Value {
     let top_windows = on_screen_windows()
-        .map(|rows| analyze_top_windows(&rows, std::process::id()))
+        .map(|rows| {
+            analyze_top_windows_with_resolver(&rows, std::process::id(), &process_executable_path)
+        })
         .unwrap_or_default();
     let system_modal_present = top_windows
         .iter()
