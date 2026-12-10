@@ -1,6 +1,6 @@
 # 设计：VM/模拟器目标分级与 L1–L4 感知中间层
 
-日期：2026-12-10。状态：**设计草案**，对应 [ADR 0008](../adr/0008-vm-emulator-targets-and-perception-middle-layer.md)。适用范围：**Windows VM、Debian VM、Android 模拟器（含本机 Nexus Droid / 任务书所述 Nexus Joy 所管理的 AVD）**；明确**不包含** iPhone Mirroring 与实体手机。本文不代表任何代码已经实现。
+日期：2026-12-10。状态：**设计草案**，对应 [ADR 0008](../adr/0008-vm-emulator-targets-and-perception-middle-layer.md)。适用范围：**Windows VM、Debian VM、`Nexus Droid` 管理的 Android 模拟器（AVD；2026-12-11 用户确认原“Nexus Joy”为语音识别口误）**；明确**不包含** iPhone Mirroring 与实体手机。本文不代表任何代码已经实现。
 
 ## 1. 目标分级与 `GuestBinding` 身份 Schema
 
@@ -63,7 +63,7 @@ Tier G（guest agent）、Tier P（平台协议通道）与 Tier H（宿主画�
 ### 4.1 协议通道与零子进程边界
 
 - **直接对接 ADB Server 协议与本机归属核验**：在宿主 agent 内实现纯 Rust TCP 客户端连接 `127.0.0.1:5037`（遵守 AOSP `OVERVIEW.TXT` / `SERVICES.TXT` 的 4 字节十六进制长度前缀帧：`host:devices-l`、`host:transport:<serial>`、`shell,v2:...` 或 `exec:...`），**绝不 `std::process::Command::new("adb")`**。建立任何会话前，agent 必须经原生 OS 套接字/进程表接口核验监听 `127.0.0.1:5037` 的进程归属**同一 OS 用户 UID / SID**（macOS 经 `proc_pidinfo`/libproc FFI，Windows 经 `GetExtendedTcpTable` + `OpenProcessToken`）；归属不匹配或无法验证时 fail-closed 返回 `adb_server_owner_mismatch`，防止多用户主机上的本地端口劫持。
-- **与模拟器管理器的边界**：无论外部管理器是本机已核实的 `Nexus Droid.app`（`dev.nexus.droid` 0.1.1）还是用户所称的 Nexus Joy / Android Studio AVD Manager，RWI **不调用其 CLI、不启动/停止 AVD、不使用其 root/代理/机型伪装能力**，只附着已运行且在 policy 白名单内的模拟器 serial。
+- **与模拟器管理器的边界**：无论外部管理器是本机 `Nexus Droid.app`（`dev.nexus.droid` 0.1.1，已确认原“Nexus Joy”为语音识别口误）还是 Android Studio AVD Manager，RWI **不调用其 CLI、不启动/停止 AVD、不使用其 root/代理/机型伪装能力**，只附着已运行且在 policy 白名单内的模拟器 serial。
 
 ### 4.2 观察与输入原语映射
 

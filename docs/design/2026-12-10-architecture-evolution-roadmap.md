@@ -112,20 +112,20 @@ flowchart LR
 | **Thread 5（独立测试工程线）** | 建设并维护 500+ 用例独立测试工程矩阵、故障注入与离线/集成回归门禁（覆盖 `X-*`、`U-*`、`L-*`、`V-*` 自动化测试层） |
 | **Track C（独立冷峻终审官）** | 对本架构包做独立审阅（架构一致性、安全盲区、反越界审查），并在后续每个 Phase 合入前把关最终 `PASS` 门禁 |
 
-## 5. 待用户与终审官统一拍板的开放决策清单
+## 5. 开放决策清单与用户拍板状态
 
-以下汇总自 ADR 0005–0008 的 §5，建议在 Phase 0 一次性裁定：
+以下汇总自 ADR 0005–0008 的 §5（Q4、Q5、Q9 已由用户于 2026-12-11 正式拍板；其余 Q1–Q3、Q6–Q8、Q10–Q11 已获 Track C `AUDIT-20261211-003` 技术侧建议批准）：
 
-| 编号 | 来源 | 待拍板问题 | 默认推荐方案 |
+| 编号 | 来源 | 决策项 | 当前状态与裁定 |
 |---|---|---|---|
-| Q1 | ADR 0005 | 默认配对方式升级为 SPAKE2 配对码，并逐步淘汰“中心化 CA 私钥随 bundle 分发” | 批准（推荐） |
-| Q2 | ADR 0005 | T4 反向出站先落 R1 预拨连接池，且仅提供可自托管盲中继、不运营托管云 | 批准（推荐） |
-| Q3 | ADR 0005 | leaf 证书默认寿命由 180 天缩至 90 天，并启用 `next_pin` 换密钥轮换 | 批准（推荐） |
-| Q4 | ADR 0006 | 是否允许**可选、默认不安装**的 OS 状态托盘/菜单栏图标（需裁定是否与 ADR 0002“无自有产品 UI”冲突） | 默认不安装；仅作纯状态只读图标时可选 |
-| Q5 | ADR 0006 | macOS 跨机分发是否申请 Apple Developer ID 并公证（否则仅限自签名证书自用） | 跨机分发必需；纯自用期可延后 |
-| Q6 | ADR 0006 | 默认更新策略设为 `update_policy = notify`（冷更新始终强制人工确认） | 批准（推荐） |
-| Q7 | ADR 0007 | 前台干扰仲裁默认参数（`8 px`、`250 ms`、`600 ms`、`1500 ms`、`max_resumes=2`、`auto_resume_after_human=false`）作为首版基线 | 批准（推荐） |
-| Q8 | ADR 0007 | 主体 `priority_class` 与 `preempt` 抢占授权仅由被控端 policy authority 配置 | 批准（推荐） |
-| Q9 | ADR 0008 | 确认“Nexus Joy”是否即本机已安装的 `Nexus Droid.app`（无论是否，RWI 仅依赖 ADB serial 与管理器解耦） | 请用户确认命名映射 |
-| Q10 | ADR 0008 | 同步更新治理文档说明：巡检聚焦 macOS/Windows 不限制 ADR 0008 对 Debian VM 与 Android 模拟器的架构范围 | 批准（推荐） |
-| Q11 | ADR 0008 | L3 ONNX 控件检测运行时作为 Cargo 可选 feature（`vision-onnx`）还是默认编入核心二进制 | 推荐可选 feature + 数据热更新分发权重 |
+| Q1 | ADR 0005 | 默认配对方式升级为 SPAKE2 配对码，并逐步淘汰“中心化 CA 私钥随 bundle 分发” | Track C 建议批准（含 `KEY-CONFIRM`/AAD/T4-only 补强） |
+| Q2 | ADR 0005 | T4 反向出站先落 R1 预拨连接池，且仅提供可自托管盲中继、不运营托管云 | Track C 建议批准（含外层 TLS + 双向签名 `PARK`/`CLAIM`） |
+| Q3 | ADR 0005 | leaf 证书默认寿命由 180 天缩至 90 天，并启用 `next_pin` 换密钥轮换 | Track C 建议批准 |
+| Q4 | ADR 0006 | OS 状态托盘/菜单栏图标安装策略 | **用户已拍板（2026-12-11）：默认必须安装并启用**（不允许默认不装）；限定为轻量状态展示与最小安全入口，不承载业务 UI |
+| Q5 | ADR 0006 | macOS 跨机分发签名与公证策略 | **用户已拍板（2026-12-11）：不申请 Apple Developer ID，不做公证，仅采用 ad-hoc 签名**（接受 ad-hoc 下 `cdhash` 变化归类 `cold` 更新与 Gatekeeper 人工放行） |
+| Q6 | ADR 0006 | 默认更新策略设为 `update_policy = notify`（冷更新始终强制人工确认） | Track C 建议批准 |
+| Q7 | ADR 0007 | 前台干扰仲裁默认参数（`8 px`、`250 ms`、`600 ms`、`1500 ms`、`max_resumes=2`、`auto_resume_after_human=false`）作为首版基线 | Track C 建议批准 |
+| Q8 | ADR 0007 | 主体 `priority_class` 与 `preempt` 抢占授权仅由被控端 policy authority 配置 | Track C 建议批准 |
+| Q9 | ADR 0008 | 确认“Nexus Joy”命名映射 | **用户已确认（2026-12-11）：为语音识别口误，即本机 `Nexus Droid.app`**（RWI 保持仅依赖 ADB serial 与管理器零耦合） |
+| Q10 | ADR 0008 | 同步更新治理文档说明：巡检聚焦 macOS/Windows 不限制 ADR 0008 对 Debian VM 与 Android 模拟器的架构范围 | Track C 建议批准 |
+| Q11 | ADR 0008 | L3 ONNX 控件检测运行时作为 Cargo 可选 feature（`vision-onnx`）还是默认编入核心二进制 | Track C 推荐可选 feature `vision-onnx` + 数据热更新分发权重 |

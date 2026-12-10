@@ -53,7 +53,7 @@ flowchart TB
 | Windows | 用户登录时启动：HKCU Run 或用户级计划任务（`OnLogon` 触发） | 继续用现有的交互计划任务（交互用户，权限级别由配置决定）。Helper 通过任务计划程序 API 启动和停止它，并改写任务的 Action，指向新的内容寻址目录 | 保留"普通/管理员只是权限配置，不是两套工具目录"（ADR 0002 §8）；Helper 本身不需要提权运行 |
 | Linux（后续） | systemd `--user` unit | 同上，用独立的 user unit | 等到 ADR 0008 的 Linux 后端实现时再落地 |
 
-托盘或菜单栏图标：ADR 0002 规定"无自有产品 UI"。本 ADR 把**状态图标**定义为可选的 OS 状态面，不进入默认安装，需要用户确认（见 §5）。它只显示运行、暂停、待更新、待配对四种状态，并提供"打开 CLI 状态"和"立即停止 RWI"两个入口，不承载业务流程。**默认交付只有 CLI 和 OS 原生通知或确认对话框**（`NSAlert` / `UNUserNotification`，Windows 用 `TaskDialog` 或 Toast）。
+托盘或菜单栏图标（**2026-12-11 用户拍板确认**）：默认**必须安装并启用**轻量 OS 原生状态托盘/菜单栏图标（macOS 使用 `NSStatusItem`，Windows 使用 `Shell_NotifyIconW`），与 CLI 及 OS 原生通知/确认对话框（`NSAlert` / `UNUserNotification`，Windows 用 `TaskDialog` 或 Toast）一并作为默认交付。该状态面是对 ADR 0002"无自有产品 UI"在运维可见性上的细化授权，严格限定为只读状态与最小安全入口：仅显示运行、暂停、待更新、待配对四种状态，并提供"查看状态"、"打开更新/配对确认"和"立即停止 RWI"入口，**绝不承载业务流程或复杂控制面板**；同时纳入防自批门禁，禁止 RWI 输入工具操作 Helper 菜单或确认弹窗。
 
 ### D3. "热更新"与"冷更新"的精确定义
 
@@ -82,8 +82,8 @@ Rust 原生二进制不能在进程内替换代码。为了不制造误解，定
   4. `version_ordinal` 大于已安装版本，且 ≥ `max(local_rollback_floor, manifest.rollback_floor)`
   5. 下载过程中执行大小上限
   6. SHA-256 一致
-  7. OS 签名校验：macOS 用 `SecStaticCodeCheckValidity` 加 requirement（真实 `CFBundleIdentifier` 为 `com.destroyedteam.real-world-interaction.agent`，见 `tools/sign_rwi_macos_app.sh:12`），Windows 用 `WinVerifyTrust`
-  8. 结果与 `expected_os_signature` 一致（若 DR 与现安装版不同，强制归为 `cold`）
+  7. OS 签名校验：macOS 用 `SecStaticCodeCheckValidity` 校验 ad-hoc 签名及 `cdhash`（真实 `CFBundleIdentifier` 为 `com.destroyedteam.real-world-interaction.agent`，见 `tools/sign_rwi_macos_app.sh:12`；若用户在本机启用了自签名证书重签路线则校验其 Designated Requirement），Windows 用 `WinVerifyTrust`
+  8. 结果与 `expected_os_signature` 一致（**ad-hoc 签名下每次版本变更 `cdhash` 必变，本地复核自动归类为 `cold` 并提示可能需要重新授予 TCC**；仅当同机使用同一本机自签名证书重签且 DR 不变时才走 `process-hot`）
   9. 暂存
 - **更新源与信任无关**：HTTPS URL、本地文件、经已认证 RWI 链路由操控方推送（适合纯局域网或离线设备）三种都允许。**通道本身不被信任**，安全性完全由签名链保证。RWI 不运营强制性的更新服务器。
 
@@ -128,7 +128,7 @@ stateDiagram-v2
 
   | 平台 | 产物 | 签名 |
   |---|---|---|
-  | macOS `aarch64-apple-darwin` | `RWI Helper.app` 和 `RWI Agent.app` 打成 zip 或 pkg，按用户安装到 `~/Library/Application Support/RealWorldInteraction/` | 自用场景继续用本地证书；**分发到其他 Mac 需要 Developer ID 签名和公证，否则 Gatekeeper 会拦截** [^notary] |
+  | macOS `aarch64-apple-darwin` | `RWI Helper.app`（含默认启用的菜单栏状态图标）和 `RWI Agent.app` 打成 tar.zst/zip，按用户安装到 `~/Library/Application Support/RealWorldInteraction/` | **2026-12-11 用户拍板：不申请 Apple Developer ID，不做公证，分发产物仅采用 ad-hoc 签名（`codesign -s -`）**。跨机首次运行由用户按 macOS 系统提示解除隔离/放行，RWI 不绕过 Gatekeeper [^notary]；ad-hoc 每次升级因 `cdhash` 变化自动归类 `cold` 更新（若自用机需保持 4/4 TCC 热更新，可显式在本机用既有自签名证书重签） |
   | Windows `x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc` | 按用户安装的 zip，加上 `rwi-helper.exe bootstrap`，不需要管理员权限 | Authenticode 可选，影响 SmartScreen 信誉 |
   
   每个产物都附带 `SHA256SUMS` 和 Ed25519 签名清单。
@@ -181,7 +181,7 @@ sequenceDiagram
 - 代价：
   - 新增 Helper 二进制、两个托管单元和发布签名基础设施（离线根密钥的保管流程）；
   - Describe 和 agent 的 IPC 需要扩展；
-  - 跨机分发 macOS 产物需要 Developer ID，这是成本和账号上的决策。
+  - macOS 分发产物采用 ad-hoc 签名（不申请 Developer ID 与公证），因此每次 ad-hoc 升级都会触发 `cdhash` 变更并归类为 `cold` 更新（可能需要重新授权 TCC），且跨机首次运行需用户手动处理 Gatekeeper 提示；自用机如需保留 4/4 TCC 进程热更新，需显式启用本机自签名证书重签流程。
 - 风险：
   - 子进程模式下 TCC 的归属行为必须实测；
   - Windows 上替换正在运行的 exe 依赖内容寻址的新目录，不做原地覆盖，以避开文件锁。
@@ -199,11 +199,11 @@ sequenceDiagram
 | U-07 | `bootstrap` 在全新的 Windows 和 Mac 上运行 | 无需管理员（Windows），磁盘上没有对端私钥；配对完成后关闭远程工具，链路依旧可用 |
 | U-08 | AI 试图点击 Helper 的确认对话框 | RWI 输入工具拒绝 |
 
-## 5. 需要用户或终审确认
+## 5. 用户拍板记录与待确认项
 
-1. 是否允许可选的状态托盘或菜单栏图标（D2）。默认不安装；它是否与 ADR 0002 的"无自有产品 UI"冲突，需要用户裁定。
-2. macOS 跨机分发是否申请 Developer ID 并做公证（D6）。不申请的话，只能面向自签名证书的自用机器。
-3. 默认的 `update_policy=notify` 是否可以接受。
+1. **已拍板（2026-12-11 · Q4）**：**默认必须安装并启用**轻量 OS 状态托盘/菜单栏图标（D2），不允许默认不安装；保持仅作状态展示与最小安全控制入口，不承载业务 UI。
+2. **已拍板（2026-12-11 · Q5）**：**不申请 Apple Developer ID，不做公证**（D6），macOS 分发产物仅做 ad-hoc 签名；如实接受 ad-hoc 下 DR 随 `cdhash` 变化归类 `cold` 更新与 Gatekeeper 人工放行前提。
+3. **待确认（Q6）**：默认的 `update_policy=notify` 是否可以接受（Track C 技术侧建议批准）。
 
 ## 参考
 

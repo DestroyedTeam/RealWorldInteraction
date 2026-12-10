@@ -100,8 +100,9 @@
       "sha256": "<hex>",
       "exe_sha256": "<hex>",
       "expected_os_signature": {
-        "kind": "macos_designated_requirement",
-        "requirement": "identifier \"com.destroyedteam.real-world-interaction.agent\" and certificate leaf = H\"<sha1>\""
+        "kind": "macos_ad_hoc",
+        "bundle_id": "com.destroyedteam.real-world-interaction.agent",
+        "cdhash": "<40-hex>"
       }
     },
     {
@@ -136,7 +137,7 @@
 }
 ```
 
-> 标识符事实校验：macOS `RWI Agent.app/Contents/Info.plist` 的真实 `CFBundleIdentifier` 为 `com.destroyedteam.real-world-interaction.agent`（见 `tools/sign_rwi_macos_app.sh:12`）；`com.destroyedteam.real-world-interaction.rwi-agent` 仅是用户级 LaunchAgent plist 的 `Label`，不可写入 Designated Requirement。
+> 标识符与签名事实校验：macOS `RWI Agent.app/Contents/Info.plist` 的真实 `CFBundleIdentifier` 为 `com.destroyedteam.real-world-interaction.agent`（见 `tools/sign_rwi_macos_app.sh:12`）；`com.destroyedteam.real-world-interaction.rwi-agent` 仅是用户级 LaunchAgent plist 的 `Label`。按 2026-12-11 用户拍板（Q5），macOS 分发产物**不申请 Apple Developer ID 与公证**，默认采用 `macos_ad_hoc`（`codesign -s -` + `cdhash` 校验）；若自用机在本地以自签名证书重签以维持 4/4 TCC，则可在本地策略中启用 `macos_designated_requirement` 核对同一 leaf 证书指纹。
 
 ### 2.3 强制校验管线（Fail-Closed）
 
@@ -148,7 +149,7 @@
 5. **有界下载**：流式写入 `staging/<tx-id>/`，字节数超过 `artifact.size` 或全局上限（默认 128 MiB）立即中止删除。
 6. **完整性**：校验压缩包 `sha256`，解压后禁止 zip-slip（拒绝绝对路径、`..`、symlink），再校验主二进制 `exe_sha256`。
 7. **OS 签名与 DR 本地复核**：
-   - macOS：调用 `SecStaticCodeCreateWithPath` + `SecStaticCodeCheckValidityWithErrors` 验证 `expected_os_signature.requirement`（核对真实 `CFBundleIdentifier`: `com.destroyedteam.real-world-interaction.agent`）；再比对新包与当前已安装 `active/RWI Agent.app` 的实际 DR（`SecCodeCopyDesignatedRequirement`）。**若 DR 发生变化，即使 manifest 声明 `process-hot`，本地强制降级为 `cold` 并要求用户确认**（因为 TCC 授权可能重置）。
+   - macOS：调用 `SecStaticCodeCreateWithPath` + `SecStaticCodeCheckValidityWithErrors` 验证 `bundle_id`（`com.destroyedteam.real-world-interaction.agent`）与 `expected_os_signature`（默认 `macos_ad_hoc` 核对 `cdhash`；本机自签名重签模式核对 Designated Requirement）；再比对新包与当前已安装 `active/RWI Agent.app` 的实际 DR（`SecCodeCopyDesignatedRequirement`）。**在默认 ad-hoc 签名模式下，每次更新的 `cdhash`/DR 必然变化，因此本地复核自动将其归类为 `cold` 并向用户提示可能需要重新授予 TCC**（即使 manifest 声明 `process-hot` 也不豁免）；仅当自用机以同一本机自签名证书重签且 DR 完全一致时才保持 `process-hot`。
    - Windows：若 `signer_thumbprint` 非空，调用 `WinVerifyTrust` 核对 Authenticode 链与指纹。
 8. **协议与迁移门控**：若 `min_helper_version > current_helper_version` 或 `state_migration != "none"` 或 `device_protocol_version` 跨大版本，强制归为 `cold`。
 
@@ -251,9 +252,13 @@ sequenceDiagram
 ### 6.1 CI 产物契约（Phase 3 研发阶段实现）
 
 - 产出物：
-  - macOS arm64：`rwi-bundle-<ver>-macos-arm64.tar.zst`（含 `RWI Helper.app`、`RWI Agent.app`、`rwi-helper` CLI 软链说明）+ 可选 `.pkg`；
-  - Windows x64 / arm64：`rwi-bundle-<ver>-windows-<arch>.zip`（含 `rwi-helper.exe`、`rwi-agent.exe`、`rwi-mcp.exe`）；
+  - macOS arm64：`rwi-bundle-<ver>-macos-arm64.tar.zst`（含 `RWI Helper.app` [默认启用 `NSStatusItem` 菜单栏状态图标]、`RWI Agent.app`、`rwi-helper` CLI 软链说明），**仅作 ad-hoc 签名（`codesign -s -`，不申请 Apple Developer ID 与公证）**；
+  - Windows x64 / arm64：`rwi-bundle-<ver>-windows-<arch>.zip`（含 `rwi-helper.exe` [默认启用 `Shell_NotifyIconW` 系统托盘图标]、`rwi-agent.exe`、`rwi-mcp.exe`）；
   - 根附带：`SHA256SUMS`、`release-manifest.json`、`release-manifest.json.sig`。
+- **默认状态托盘/菜单栏图标边界（2026-12-11 用户拍板 Q4）**：
+  - 默认安装并随 Helper 自启，不允许默认不装；
+  - 严格限定为轻量 OS 原生状态面：仅显示 `Running` / `Paused` / `Update Pending` / `Pairing Pending` 四种状态，菜单项仅提供「查看状态摘要」「打开更新/配对确认」「立即停止 RWI」，**不承载任何业务流程或设置表单**；
+  - 同属 `rwi-helper` 进程边界，受 §7 防自批门禁保护，禁止 RWI 输入工具点击其菜单或弹窗。
 - **绝对不打包**：任何私钥、预配对证书、用户 profile、Magpie 配置或第三方远控软件。
 
 ### 6.2 借远程桌面工具（UU/向日葵/ToDesk/RustDesk）首次引导边界
@@ -284,4 +289,4 @@ sequenceDiagram
 | 单元（离线） | `root.json` 过期拒收、JCS 验签、根轮换链验证、`rollback_floor` 防回滚与 5 分钟稳定期推进、`expires_at` 防冻结、zip-slip 拒绝、DR 变化强制降级为 `cold`、非交互式无 `consent_token` 拒绝、CLI `--json` 退出码 |
 | 集成（离线，故障注入） | `active/RWI Agent.app` APFS `renameatx_np(RENAME_SWAP)` / `current.json` 切换中 SIGKILL 断电模拟（验证不断裂且 `trust/`、`state/` SHA256 零变化）；模拟在途派发超时 `drain` 保留 `effect_unknown`；模拟普通新版启动崩溃触发自动回滚与 24h 熔断；模拟越过安全 `rollback_floor` 的新版崩溃进入 `circuit_open` 不降级；本机 IPC 拒绝非同 UID 或非同 SID/`SessionId`/`LogonId` LUID 连接 |
 | 白盒 | 检查运行态 `rwi-helper` 代码路径零私钥文件打开；检查安装包与 `bootstrap` 后目录中零对端私钥、零 Magpie 标识；检查 `rwi-agent` 拒绝向 `rwi.consent.dialog` 派发输入 |
-| 实机（需分配目标） | macOS 同 DR（`com.destroyedteam.real-world-interaction.agent`）进程热更新验证 TCC 4/4 保留、无 symlink 且 LaunchServices 无重复条目；Windows x64/arm64 非管理员账户 `bootstrap` + 内容寻址热升级 + 计划任务恢复 |
+| 实机（需分配目标） | macOS 默认 ad-hoc 签名包升级验证 `cdhash`/DR 变化自动归类 `cold`、无 symlink 且 LaunchServices 无重复条目（自用机启用本机自签名重签路线时验证同 DR 保留 TCC 4/4）；默认菜单栏/系统托盘状态图标随 Helper 启动且 AI 输入点击其菜单/确认窗被拒；Windows x64/arm64 非管理员账户 `bootstrap` + 内容寻址热升级 + 计划任务恢复 |

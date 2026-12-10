@@ -4,7 +4,7 @@
 
 配套设计：[感知中间层与 VM/模拟器设计](../design/2026-12-10-perception-middle-layer-and-vm-targets.md)。分阶段里程碑：[架构演进路线图](../design/2026-12-10-architecture-evolution-roadmap.md)。
 
-**范围**：Windows VM、Debian VM、"Nexus Joy" Android 模拟器。**暂不考虑** iPhone Mirroring 和实体手机。
+**范围**：Windows VM、Debian VM、`Nexus Droid` 管理的 Android 模拟器（AVD；任务书原称“Nexus Joy”经 2026-12-11 用户确认系语音识别口误）。**暂不考虑** iPhone Mirroring 和实体手机。
 
 ## 1. 背景：当前已核实事实
 
@@ -15,7 +15,7 @@
 | 宿主与 guest 绑定 | `Identity.guest` 目前恒为 `None`；Windows 端无法证明自己与 Parallels VM UUID 的关系 | `crates/rwi-windows/src/desktop.rs:209`、`crates/rwi-macos/src/session.rs:92`、`docs/m1-windows-observe.md:9` |
 | Linux | 没有 Linux crate，也没有 AT-SPI 代码；"Debian"只出现在 CrossMacro 的历史事件计数里 | `docs/evidence.md:17,32,51` |
 | Android | 未实现；仓库里搜不到 adb、uiautomator 或 emulator 的代码 | ADR 0002:216；对 `crates/` 做 grep |
-| "Nexus Joy" | 仓库（包括 `reference/`、`outputs/`、`work/`）里零命中。本机有 `/Applications/Nexus Droid.app`（`dev.nexus.droid` 0.1.1）：它是一个基于 Android SDK AVD 的模拟器管理器，CLI 提供 `list/create/start/stop` 等子命令。**两者是不是同一个东西，需要用户确认** | 本机 `Info.plist`、`nexus-droid --help` |
+| `Nexus Droid` | 本机已安装 `/Applications/Nexus Droid.app`（`dev.nexus.droid` 0.1.1）：它是一个基于 Android SDK AVD 的模拟器管理器，CLI 提供 `list/create/start/stop` 等子命令。**2026-12-11 用户已确认任务书中的“Nexus Joy”为语音识别口误，即指 `Nexus Droid`** | 本机 `Info.plist`、`nexus-droid --help`、2026-12-11 用户确认 |
 | L1（CDP） | 只在 macOS 上、只对 RWI 自己启动的 Chrome：用 `--remote-debugging-pipe` 启动，读取 `DOMSnapshot`、`Accessibility.getPartialAXTree`，输入只有 hover 和左键单击。**明确不附着到用户自己的浏览器或 Electron** | `crates/rwi-agent/src/browser_content.rs:5`、`browser_content/pipe.rs:163,213-244`、`crates/rwi-core/src/device/catalog/browser.rs:36-60` |
 | L2 | macOS 用 AX，Windows 用 UIA；MSAA 只作为零散的探测；没有 AT-SPI | `crates/rwi-macos/src/native/*`、`crates/rwi-windows/src/uia*.rs`、`uia.rs:144` |
 | L3 | **完全没有**：没有 OCR、Vision 框架、`Windows.Media.Ocr`、图标检测或 SoM。macOS 后台调研文档明确警告：不能把 OCR 合成的节点当作 AX 权威 | 对 `crates/` 做 grep；`docs/research/2026-10-08-macos-background-survey.md:81,170,183` |
@@ -56,7 +56,7 @@ flowchart TB
   - VM 窗口抓取了输入之后，宿主的合成事件经虚拟 HID 进入 guest，只在**前台**有效。向 VM 进程发 `CGEventPostToPid` 能不能进 guest **尚未核实**，所以 Tier H 的输入一律按 `DesktopDomain:X` 处理（ADR 0007）；
   - 不知道 guest 分辨率和缩放时，坐标映射的证据等级只能是 `derived`；
   - VM 窗口最小化或被遮挡时，截图不可用或已过时，必须标注出来。
-- 模拟器管理器（Nexus Droid / Nexus Joy、Android Studio AVD Manager）**只是外部工具**，RWI 不依赖它，也不调用它。RWI 只附着到**已经在运行**的模拟器 serial，模拟器的启停由用户或调用方负责。管理器的代理、身份伪装、root 等功能与 RWI 无关，RWI 不使用。
+- 模拟器管理器（`Nexus Droid`、Android Studio AVD Manager）**只是外部工具**，RWI 不依赖它，也不调用它。RWI 只附着到**已经在运行**的模拟器 serial，模拟器的启停由用户或调用方负责。管理器的代理、身份伪装、root 等功能与 RWI 无关，RWI 不使用。
 
 ### D2. 宿主与 guest 的身份绑定：证据分级
 
@@ -173,11 +173,11 @@ flowchart TB
 | V-07 | Debian X11 guest agent | `targets`、`observe`、AT-SPI 树、XTest 输入各自独立验收，能力如实回报 |
 | V-08 | SoM 标注 | 只出现在返回的预览图里，用户屏幕上没有任何绘制 |
 
-## 5. 需要用户或终审确认
+## 5. 用户拍板记录与待确认项
 
-1. "Nexus Joy" 是否就是本机的 `Nexus Droid.app`（基于 AVD 的模拟器管理器）。无论是否，本 ADR 都只依赖 ADB 和模拟器 serial，不依赖管理器。
-2. 是否接受在治理文档中注明：巡检范围的"忽略 Android/Linux"不限制架构范围；Debian VM 和 Android 模拟器属于本 ADR 的范围。
-3. L3 引入 ONNX 运行时是做成可选 feature，还是默认编译进去。
+1. **已确认（2026-12-11 · Q9）**：任务书原称“Nexus Joy”为语音识别口误，确认为本机 `Nexus Droid.app`（基于 AVD 的模拟器管理器）。RWI 保持仅通过 ADB serial 接入、与管理器零耦合。
+2. **待确认（Q10）**：是否接受在治理文档中注明：巡检范围的"忽略 Android/Linux"不限制架构范围；Debian VM 和 Android 模拟器属于本 ADR 的范围（Track C 技术侧建议批准）。
+3. **待确认（Q11）**：L3 引入 ONNX 运行时是做成可选 feature，还是默认编译进去（Track C 技术侧推荐可选 feature `vision-onnx`）。
 
 ## 参考
 
