@@ -105,10 +105,11 @@ flowchart LR
 
 | 线程 / 角色 | 职责与衔接点 |
 |---|---|
-| **Thread 3（本线程）** | 产出并维护 ADR 0005–0008、四份详细设计文档、路线图与目录索引；**不改 `crates/` 源码** |
-| **Thread 2（研发实现线）** | 按本路线图 Phase 0 → Phase 5 顺序在独立功能分支实现源码、CI 打包与离线单测/集成测试 |
-| **Thread 4（动态视频流与游戏调研）** | 产出 `docs/research/2026-12-10-video-stream-animation-and-game-interaction-survey.md`；其 L4 流式扩展与 ADR 0008 §D7 接口对接 |
-| **Thread 5（实机与跨端验收线）** | 负责在显式分配的 Mac / Win11 VM / Debian VM / Android AVD 目标上执行 `X-*`、`U-*`、`L-*`、`V-*` 真机矩阵验收 |
+| **Thread 1（实体 Win x86_64 部署与局域网实测线）** | 负责实体 Windows x86_64 目标机的安装部署、LAN/Overlay 连通验证与跨机真机回归（对齐 ADR 0005/0006 实体机验收项） |
+| **Thread 2（研发实现线）** | 按本路线图 Phase 0 → Phase 5 顺序在独立功能分支实现源码、CI 打包与核心单元/集成测试 |
+| **Thread 3（本线程 · 架构演进线）** | 产出并维护 ADR 0005–0008、四份详细设计文档、路线图与目录索引；**不改 `crates/` 源码** |
+| **Thread 4（动态视频流与游戏调研线）** | 产出 `docs/research/2026-12-10-video-stream-animation-and-game-interaction-survey.md`；其 L4 流式扩展与 ADR 0008 §D7 接口对接 |
+| **Thread 5（独立测试工程线）** | 建设并维护 500+ 用例独立测试工程矩阵、故障注入与离线/集成回归门禁（覆盖 `X-*`、`U-*`、`L-*`、`V-*` 自动化测试层） |
 | **Track C（独立冷峻终审官）** | 对本架构包做独立审阅（架构一致性、安全盲区、反越界审查），并在后续每个 Phase 合入前把关最终 `PASS` 门禁 |
 
 ## 5. 待用户与终审官统一拍板的开放决策清单

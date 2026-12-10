@@ -66,7 +66,7 @@ flowchart TB
   - `asserted`：配置文件里声明了，但没有核对；
   - `correlated`：两侧 UUID 一致；
   - `attested`：硬件或平台证明。**本 ADR 不承诺实现这一级。**
-- Android 模拟器以 ADB serial（例如 `emulator-5554`）加上 `ro.boot.qemu=1` / `ro.kernel.qemu` 属性作为身份证据，并据此**拒绝连接实体设备**（实体手机不在范围内）。
+- Android 模拟器必须**同时满足** ADB serial 以 `emulator-` 开头（例如 `emulator-5554`）**且** `ro.boot.qemu == "1"`（或 `ro.kernel.qemu == "1"`）方才作为模拟器身份放行；**任一条件不满足一律拒绝**（实体手机不在范围内）。
 - 只有达到 `correlated` 及以上，才允许在 UI 和回执里把"宿主窗口画面"和"guest 原生目标"标成同一个 guest。
 
 ### D3. Debian VM：Linux guest agent 按能力分级
@@ -80,12 +80,12 @@ flowchart TB
 ### D4. Android 模拟器：Tier P，ADB 原生协议驱动
 
 - **宿主 agent 新增 `android-adb` 驱动**，每个获准的模拟器 serial 映射为一个独立的 target（`DeviceKind::AndroidEmulator`），拥有自己的资源域，不占用宿主的 `DesktopDomain`。
-- **不去调用 `adb` 命令行子进程**：AGENTS.md 和 ADR 0002 禁止隐形子进程桥。改为用 Rust 实现 ADB host 协议客户端，与本机的 adb server（`127.0.0.1:5037`）通信。协议按 AOSP `packages/modules/adb` 的文档（OVERVIEW / SERVICES）[^adbproto] 实现。adb server 的生命周期属于用户安装的 SDK，不属于 RWI。
+- **不去调用 `adb` 命令行子进程**：AGENTS.md 和 ADR 0002 禁止隐形子进程桥。改为用 Rust 实现 ADB host 协议客户端，与本机的 adb server（`127.0.0.1:5037`）通信。协议按 AOSP `packages/modules/adb` 的文档（OVERVIEW / SERVICES）[^adbproto] 实现。adb server 的生命周期属于用户安装的 SDK，不属于 RWI。**连接前必须核验 `127.0.0.1:5037` 监听进程归属同一 OS 用户 UID/SID**（无法证明或跨用户时 fail-closed 拒绝，防止共享主机上的本地端口劫持）。
 - 观察：
   - `uiautomator dump` 得到视图层级 XML，每个节点带 `resource-id`、`text`、`content-desc`、`bounds`、`clickable` 等字段 [^uia-android]，映射成统一元素图（D6）里 `source=adb_uiautomator` 的 L1 节点；
   - 截图用 `screencap`；
   - 已知的限制要如实回报：dump 耗时在百毫秒到秒级，动画期间可能失败；`FLAG_SECURE` 窗口不能截图 [^flagsecure]。
-- 输入：`input tap`、`swipe`、`text`、`keyevent`，坐标空间是 `android_display_px`。每次派发都要先校验 display 尺寸和方向的 generation，并按 ADR 0002 §6 记入不重放账本。
+- 输入：`input tap`、`swipe`、`text`、`keyevent`，坐标空间是 `android_display_px`。每次派发都要先校验 display 尺寸和方向的 generation，并按 ADR 0002 §6 记入不重放账本。**`input text` 经 Android `/bin/sh` 解释执行，必须实施严格可见 ASCII 字符白名单、空格转 `%s` 与零 shell 元字符注入防护**（拒绝 `;`、`|`、`&`、`$`、反引号、换行、NUL 等任何可触发 shell 解释的字符，无法安全表示的字符 fail-closed 拒绝，不静默丢字）。
 - 后续可选：在设备端放一个 UiAutomator2 或 AccessibilityService 辅助组件，以获得更快的树和事件。它是 Android 侧的声明壳，受 ADR 0002 §11.3 约束（只能调用 Rust 核心，业务和截图输入逻辑不能偷偷迁过去），**需要单独评审，不进入首批里程碑**。
 - 安全：ADB 等同于设备上的 shell。驱动只能操作 policy 白名单里的模拟器 serial；`shell` 能力**不暴露**成通用 exec，只使用上面列出的固定服务（ADR 0005 D8 的 exec 预留规则同样适用）。
 
@@ -97,7 +97,7 @@ flowchart TB
   R --> L1["L1 应用原生协议<br/>CDP DOM/AX (自有浏览器/经授权的 Electron)<br/>ADB uiautomator (模拟器)"]
   R --> L2["L2 OS 无障碍树<br/>macOS AX / Windows UIA(+MSAA 代理) / Linux AT-SPI2"]
   R --> L3["L3 结构化视觉<br/>本地 OCR + 轻量控件检测 + SoM 标注 → 伪无障碍节点"]
-  R --> L4["L4 像素 / 动态流兜底<br/>capture_visual / live_image / 与 Thread 4 observe_stream 衔接"]
+  R --> L4["L4 像素 / 动态流兜底<br/>capture_visual / live_image / 衔接 L4 动态流观察调研"]
   L1 & L2 & L3 & L4 --> EG["统一元素图 ElementGraph<br/>source + assurance + actuators + 坐标命名空间 + 新鲜度"]
   EG --> ACT["执行路由: 语义动作优先 → 窗口定向事件 → 前台 HID → 像素点击(需后验证)"]
 ```
@@ -116,7 +116,7 @@ flowchart TB
 1. 有可用的 L1 时优先用 L1。CDP 只用于 RWI 自己启动、带 `--remote-debugging-pipe` 和独立 user-data-dir 的浏览器，或者**经用户显式授权**、以调试管道启动的 Electron 应用。**禁止附着到用户日常使用的浏览器 profile**（Chrome 136 起，默认 user-data-dir 上本来也不再响应远程调试开关 [^chrome136]）。CDP 端口或管道等同于代码执行权限，不能对网络暴露。
 2. 计算 L2 的覆盖分：节点数、具名节点比例、可交互节点比例，以及有没有大块 Canvas、Web 或 GL 区域没有子节点。覆盖足够就用 L2。
 3. **只对 L2 覆盖不足的 ROI** 调用 L3。L3 的节点附在 L2 父节点之下，标为 `derived`，不覆盖 L2 已有的节点。
-4. 前面都不可用时退到 L4。高频或动态画面的连续感知交给 Thread 4 的流式能力（`observe_stream`、环形回溯缓冲，见下文的衔接说明）。
+4. 前面都不可用时退到 L4。高频或动态画面的连续感知交给 L4 动态流观察调研方向（`observe_stream`、环形回溯缓冲，见下文的衔接说明）。
 
 ### D6. L3 结构化视觉中间层：本地、按需、只作为派生证据
 
@@ -132,19 +132,19 @@ flowchart TB
   - 每个标号映射到 `view_id` 坐标和元素 id，复用现有 `ViewMapping`（`crates/rwi-imaging/src/lib.rs:234-273`）。
 - **伪无障碍节点**：把 OCR 文本行、检测框、几何邻近关系组合成元素。
   - `role` 一律带 `inferred:` 前缀，`actions` 只给 `pointer.click` 这类像素动作；
-  - 带上 `confidence`、`model_id` 和 `image_sha256`。
+  - 带上 `observation_ref`、`target_id`、`window_generation`、`display_generation`、`confidence`、`model_id` 和 `image_sha256`，防止缓存跨目标或跨窗口复用。
 - **预算**：
   - 只在 ROI 上运行，按图像哈希缓存，只在显式请求或 L2 覆盖不足时触发；
   - 延迟和内存必须实测，不能凭语言或模型名推断（AGENTS.md）。
 - 坐标契约：L3 节点的边界在"图像像素"命名空间里，换算到桌面坐标时沿用现有映射。映射证明不了就标 `unavailable`（ADR 0002 §5.3）。
 
-### D7. 与 Thread 4（动态视频流和游戏调研）的接口
+### D7. 与 L4 动态视频流和游戏交互调研的接口
 
-- L4 的扩展能力（连续流感知、环形回溯缓冲、事件化摘要、相对指针等）以 Thread 4 的调研结论为准。本 ADR 只规定接口约束：
+- L4 的扩展能力（连续流感知、环形回溯缓冲、事件化摘要、相对指针等）以专项调研结论为准。本 ADR 只规定接口约束：
   1. 流式观察的帧必须携带与 `Observation` 相同的身份、target 和拓扑 generation；
   2. 由流推出的结论属于 `derived` 证据，不能当作原生派发前置条件；
   3. 高频动作环（如果以后实现）同样必须遵守 ADR 0007 的租约和干扰仲裁，并在租约内用独立的预算记账。
-- Thread 4 的交付路径：`docs/research/2026-12-10-video-stream-animation-and-game-interaction-survey.md`（另一线程正在进行；本 ADR 不复制它的内容）。
+- 专项调研交付路径：`docs/research/2026-12-10-video-stream-animation-and-game-interaction-survey.md`（独立调研线产物；本 ADR 不复制它的内容）。
 
 ## 3. 后果
 

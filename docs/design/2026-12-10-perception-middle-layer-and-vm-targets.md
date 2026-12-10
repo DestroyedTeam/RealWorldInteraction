@@ -36,7 +36,7 @@ Tier G（guest agent）、Tier P（平台协议通道）与 Tier H（宿主画�
 | Debian VM | 读取 `/sys/class/dmi/id/product_uuid`（只读文件） | 同上 | 同上 |
 | Android 模拟器 | ADB 读取 `ro.boot.qemu` / `ro.kernel.qemu` + `ro.boot.serialno` + AVD 名称 | 本机 ADB server 返回的 `emulator-<port>` serial | 确认 `ro.boot.qemu == "1"` 且 serial 命中 policy 白名单 |
 
-- **实体机硬拒规则**：若 ADB 设备不满足 `emulator-*` 且 `ro.boot.qemu != "1"`，一律拒绝暴露为 target 并返回 `physical_mobile_out_of_scope`。
+- **实体机硬拒规则（Fail-Closed）**：必须**同时满足** `serial.starts_with("emulator-")` **且** `ro.boot.qemu == "1"`（或 `ro.kernel.qemu == "1"`）方才放行；只要**任一条件不满足**（`!serial.starts_with("emulator-") || ro.boot.qemu != "1"`），一律拒绝暴露为 target 并返回 `physical_mobile_out_of_scope`。
 
 ## 2. 无 Guest Agent 时宿主机视角局限与 Tier H 守卫
 
@@ -62,7 +62,7 @@ Tier G（guest agent）、Tier P（平台协议通道）与 Tier H（宿主画�
 
 ### 4.1 协议通道与零子进程边界
 
-- **直接对接 ADB Server 协议**：在宿主 agent 内实现纯 Rust TCP 客户端连接 `127.0.0.1:5037`（遵守 AOSP `OVERVIEW.TXT` / `SERVICES.TXT` 的 4 字节十六进制长度前缀帧：`host:devices-l`、`host:transport:<serial>`、`shell,v2:...` 或 `exec:...`），**绝不 `std::process::Command::new("adb")`**。
+- **直接对接 ADB Server 协议与本机归属核验**：在宿主 agent 内实现纯 Rust TCP 客户端连接 `127.0.0.1:5037`（遵守 AOSP `OVERVIEW.TXT` / `SERVICES.TXT` 的 4 字节十六进制长度前缀帧：`host:devices-l`、`host:transport:<serial>`、`shell,v2:...` 或 `exec:...`），**绝不 `std::process::Command::new("adb")`**。建立任何会话前，agent 必须经原生 OS 套接字/进程表接口核验监听 `127.0.0.1:5037` 的进程归属**同一 OS 用户 UID / SID**（macOS 经 `proc_pidinfo`/libproc FFI，Windows 经 `GetExtendedTcpTable` + `OpenProcessToken`）；归属不匹配或无法验证时 fail-closed 返回 `adb_server_owner_mismatch`，防止多用户主机上的本地端口劫持。
 - **与模拟器管理器的边界**：无论外部管理器是本机已核实的 `Nexus Droid.app`（`dev.nexus.droid` 0.1.1）还是用户所称的 Nexus Joy / Android Studio AVD Manager，RWI **不调用其 CLI、不启动/停止 AVD、不使用其 root/代理/机型伪装能力**，只附着已运行且在 policy 白名单内的模拟器 serial。
 
 ### 4.2 观察与输入原语映射
@@ -89,8 +89,9 @@ sequenceDiagram
   - `text` / `content-desc` → `name` / `value`
   - `bounds="[x1,y1][x2,y2]"` → `rect`（命名空间 `android_display_px`）
   - `clickable` / `scrollable` / `editable` / `focused` / `checked` → `states` 与 `actuators`
-- **输入原语与不重放**：
-  - 支持固定白名单命令：`input tap <x> <y>`、`input swipe <x1> <y1> <x2> <y2> <ms>`、`input keyevent <keycode>`、`input text <escaped>`（对非 ASCII 文本诚实回报限制，不静默丢字）；
+- **输入原语、防 Shell 注入与不重放**：
+  - 支持固定白名单命令：`input tap <x> <y>`、`input swipe <x1> <y1> <x2> <y2> <ms>`、`input keyevent <keycode>`、`input text <sanitized>`（数值参数强制按 Rust 整数解析后格式化，杜绝拼接任意字符串）；
+  - **`input text` 防 `/bin/sh` 注入硬约束**：ADB `shell` 通道经 Android `/bin/sh` 解析命令行，因此 `input text` 必须执行严格字符白名单（仅允许安全可见 ASCII 字符子集；空格按 Android `input text` 语义编码为 `%s`；**严格拒绝**一切 POSIX shell 元字符与控制符：`;`、`|`、`&`、`$`、`` ` ``、`(`、`)`、`<`、`>`、`\`、`"`、`'`、`*`、`?`、`[`、`]`、`~`、`#`、`\n`、`\r`、`\t`、NUL，且外层以 POSIX 单引号包裹验证后的参数）；任何非 ASCII 或不在白名单内的字符一律 **fail-closed 返回 `unsupported_text_characters`**，绝不静默丢字，也绝不把未净化文本交给 `/bin/sh`；
   - 每次派发前核对 `display_generation`（分辨率 + 方向 + 当前顶层 Activity/Window 摘要），旋转或尺寸变化即拒绝（`display_generation_mismatch`）；
   - 派发前落盘持久 reservation，断线不重放，占用独立 `TargetProtocolDomain(emulator-5554):X`，不阻塞宿主桌面；
   - **严禁暴露通用 `adb shell` 给 MCP 调用方**。
@@ -129,10 +130,14 @@ sequenceDiagram
   "som_mark": 14,                             // 可选，仅在返回给模型的预览图上渲染
   "actuators": ["pointer.click"],             // L3 绝不声明语义动作如 ax.press / uia.invoke
   "provenance": {
+    "observation_ref": "obs_01J...",
+    "target_id": "tgt_mac_win_8842",
+    "window_generation": 12,
+    "display_generation": 3,
+    "frame_generation": 42,
     "confidence": 0.91,
     "model_id": "macos-vision-fast+icon-det-v3-mit",
-    "image_sha256": "<hex>",
-    "frame_generation": 42
+    "image_sha256": "<hex>"
   }
 }
 ```
@@ -169,8 +174,8 @@ flowchart LR
 2. **坐标映射与零屏幕污染**：
    - SoM 编号标签仅由 `crates/rwi-imaging` 在**返回给模型的预览图副本**上绘制（复用 `ViewMapping`，见 `crates/rwi-imaging/src/lib.rs:234-273`）；**严禁**在用户桌面上创建 overlay 窗口绘制编号；
    - 点击 `som_mark` 时经 `ViewMapping::original_point` → `original_to_desktop` 换算到目标坐标空间；映射任一环为 `None` 或越界直接 `fail-closed`（`mapping_unavailable` / `outside_view`）。
-3. **性能预算与实测纪律**：
-   - 按 ROI 图像 `sha256` 设 LRU 缓存（默认 32 条目），静态画面不重复推理；
+3. **性能预算与防跨目标缓存串用**：
+   - ROI LRU 缓存（默认 32 条目）必须以复合键 `(target_id, window_generation, display_generation, roi_rect, image_sha256, model_id)` 索引，**严禁仅按 `image_sha256` 缓存**，且返回的每个派生节点强制重写当次 `observation_ref` 与 `frame_generation`，杜绝缓存跨目标或跨窗口几何代际复用；
    - 延迟与内存占用必须按 AGENTS.md 基准规则在目标硬件上实测，不在文档中虚构毫秒数。
 
 ## 7. 与 Thread 4（L4 动态视频流 / 游戏交互调研）的衔接边界
@@ -185,7 +190,7 @@ Thread 4 调研产出（`docs/research/2026-12-10-video-stream-animation-and-gam
 
 | 层 | 内容 |
 |---|---|
-| 单元（离线） | ADB host 协议帧编解码与 `uiautomator` XML 解析；实体机 serial 拒绝守卫；L2 覆盖率评分与 ROI 提取；OCR+检测框融合、`inferred:*` 前缀与 `derived` 权威约束；SoM 标号到 `ViewMapping` 坐标逆映射与越界拒收 |
-| 集成（离线，模拟驱动） | 模拟本地 ADB server 验证 `observe` + `tap` + 旋转后 `display_generation_mismatch` 拒绝；模拟 L2 空 Canvas 自动降级 L3 且不篡改 L2 兄弟节点；CDP 拒绝附着默认用户浏览器 profile；Tier H 最小化返回 `surface_unavailable_or_stale` |
+| 单元（离线） | ADB host 协议帧编解码与 `uiautomator` XML 解析；实体机硬拒规则四组合真值表（确保仅 `emulator-* && ro.boot.qemu==1` 放行）；`input text` 字符白名单与 shell 元字符注入拒收（`;`/`$(...)`/`\|`/反引号/换行/NUL）及 `%s` 空格编码；L2 覆盖率评分与 ROI 提取；OCR+检测框融合、`inferred:*` 前缀与 `derived` 权威约束；L3 复合缓存键防跨目标/跨窗口串用；SoM 标号到 `ViewMapping` 坐标逆映射与越界拒收 |
+| 集成（离线，模拟驱动） | 模拟本地 ADB server 验证 `127.0.0.1:5037` 同 UID/SID 归属校验与不匹配拒连、`observe` + `tap` + 旋转后 `display_generation_mismatch` 拒绝；模拟 L2 空 Canvas 自动降级 L3 且不篡改 L2 兄弟节点；CDP 拒绝附着默认用户浏览器 profile；Tier H 最小化返回 `surface_unavailable_or_stale` |
 | 白盒 | 检查 `crates/` 零 `Command::new("adb")` 与零云端 OCR 请求；检查 SoM 渲染仅操作内存图像缓冲区、零 OS 窗口/overlay 调用；检查模型权重许可证清单无 AGPL 违规 |
 | 实机（需分配目标） | Parallels Win11 VM Tier G vs Tier H 并存与 `correlated` UUID 校验；本机 Android AVD（Nexus Droid/SDK 启动后）ADB 视图树与点击闭环；macOS Vision + Windows WinRT OCR 在 Canvas/自绘窗口上的 ROI 识别与后验证；Debian X11 VM `rwi-linux` AT-SPI2 + XTest 闭环 |

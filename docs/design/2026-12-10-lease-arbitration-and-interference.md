@@ -130,8 +130,8 @@
 
 | 信号 | macOS 原生来源 | Windows 原生来源 | 自身事件排除方式 |
 |---|---|---|---|
-| `hid_physical` | `CGEventSourceSecondsSinceLastEventType` + 事件 Tap（只读监听，`ListenOnly`） | 低级钩子 `WH_MOUSE_LL` / `WH_KEYBOARD_LL`（运行在交互会话独立消息泵线程，超时预算 `< 5 ms`） | macOS 校验 `kCGEventSourceUnixProcessID == agent_pid` 且排除自身注入标记；Windows 检查 `LLMHF_INJECTED` / `LLKHF_INJECTED` 为 `0` 视为物理输入 |
-| `injected_flag` | 事件源 PID != `agent_pid` 且带合成事件源特征（覆盖有限时如实标 `partial`） | `LLMHF_INJECTED` / `LLKHF_INJECTED == 1` 且 `dwExtraInfo != rwi_magic_tag` | 精准识别**非 RWI 的第三方 CUA 注入** |
+| `hid_physical` | 只读 `CGEventTap`（`kCGEventTapOptionListenOnly`）读取 `kCGEventSourceUnixProcessID == 0`（`CGEventSourceSecondsSinceLastEventType` 仅返秒数无 PID，作无 Tap 时的粗粒度降级补充；需如实注明虚拟 HID/内核级远控守护进程边界） | 低级钩子 `WH_MOUSE_LL` / `WH_KEYBOARD_LL`（运行在交互会话独立消息泵线程，超时预算 `< 5 ms`） | macOS 校验 `kCGEventSourceUnixProcessID == agent_pid` 且排除自身 user-data 标记；Windows 检查 `LLMHF_INJECTED` / `LLKHF_INJECTED` 为 `0` 视为物理输入 |
+| `injected_flag` | 只读 `CGEventTap` 读取 `kCGEventSourceUnixProcessID != 0 && != agent_pid`（无 ListenEvent 授权时如实标 `unavailable`） | `LLMHF_INJECTED` / `LLKHF_INJECTED == 1` 且 `dwExtraInfo != rwi_magic_tag` | 精准识别**非 RWI 的第三方 CUA 注入** |
 | `foreground_events` | `NSWorkspaceDidActivateApplicationNotification` | `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` | 与 RWI 自己发起的激活事务 ID 与时间窗比对 |
 | `focus_events` | AX `kAXFocusedWindowChangedNotification` | `SetWinEventHook(EVENT_OBJECT_FOCUS)` | 同上 |
 | `pointer_delta` | `CGEventGetLocation` vs RWI 预期末位置 | `GetCursorPos` vs RWI 预期末位置 | 计算欧氏距离 `delta_px` |

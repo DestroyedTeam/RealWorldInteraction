@@ -42,7 +42,7 @@ flowchart TB
   3. 检测更新、校验签名、暂存、请求用户确认、原子切换、健康确认，失败时回滚；
   4. 显示配对码、执行吊销（与 ADR 0005 D5/D7 对接）；
   5. 保证 agent 在监听，或在反向模式下保持外拨连接。
-- `rwi-agent` 仍是**设备侧唯一的授权、租约和副作用账本执行点**（ADR 0002 §9）。Helper **不执行**任何截图、输入或 UI 树访问，也不持有 RWI 设备链路的私钥。
+- `rwi-agent` 仍是**设备侧唯一的授权、租约和副作用账本执行点**（ADR 0002 §9）。Helper **不执行**任何截图、输入或 UI 树访问，运行态**绝不持有、不读取、不访问** RWI 设备链路的任何私钥；首次引导与配对时的密钥生成由一次性 `rwi-agent --init-identity` / `rwi-agent --pair-listen` 独立进程完成并退出，Helper 仅读取公钥指纹与公开配置元数据。
 - Helper 和 agent 运行在**同一个 OS 用户的交互会话里**，不以 Windows Session 0 服务身份冒充用户桌面（ADR 0002 §8，Session 0 隔离 [^session0]）。
 
 ### D2. 各 OS 的托管方式
@@ -76,14 +76,15 @@ Rust 原生二进制不能在进程内替换代码。为了不制造误解，定
   - Helper 内嵌初始根公钥，此后只接受经过链式签名的根轮换；
   - 门限签名（M-of-N）留作以后的增强，不作为首期要求。
 - **校验顺序**，任何一步失败都 fail-closed 并留下审计记录：
-  1. 清单签名有效
-  2. `expires_at` 尚未过期
-  3. `version` 大于已安装版本，且 ≥ 本地持久化的 `rollback_floor`
-  4. 下载过程中执行大小上限
-  5. SHA-256 一致
-  6. OS 签名校验：macOS 用 `SecStaticCodeCheckValidity` 加 requirement，Windows 用 `WinVerifyTrust`
-  7. 结果与 `expected_os_signature` 一致
-  8. 暂存
+  1. 校验本地 `root.json` 自身未过期（`current_utc < root.expires_at`）且自签名/轮换链完整
+  2. 清单签名有效（签名密钥在 `root.json` 的 `release_pubkeys` 中且未吊销）
+  3. 清单 `expires_at` 尚未过期
+  4. `version_ordinal` 大于已安装版本，且 ≥ `max(local_rollback_floor, manifest.rollback_floor)`
+  5. 下载过程中执行大小上限
+  6. SHA-256 一致
+  7. OS 签名校验：macOS 用 `SecStaticCodeCheckValidity` 加 requirement（真实 `CFBundleIdentifier` 为 `com.destroyedteam.real-world-interaction.agent`，见 `tools/sign_rwi_macos_app.sh:12`），Windows 用 `WinVerifyTrust`
+  8. 结果与 `expected_os_signature` 一致（若 DR 与现安装版不同，强制归为 `cold`）
+  9. 暂存
 - **更新源与信任无关**：HTTPS URL、本地文件、经已认证 RWI 链路由操控方推送（适合纯局域网或离线设备）三种都允许。**通道本身不被信任**，安全性完全由签名链保证。RWI 不运营强制性的更新服务器。
 
 ### D5. 原子切换、排空与回滚：保住配对证书和不重放账本
@@ -109,7 +110,7 @@ stateDiagram-v2
 - **目录不变式**：可执行版本目录（`versions/<ver-or-sha>/`）**与信任目录（`trust/`）、状态目录（`state/`）严格分开**。更新器**永远不写** `trust/` 和 `state/`；只有清单显式声明的迁移步骤可以写，而且要先备份，并且只能向前迁移。这与 Windows 现有的内容寻址布局一致，macOS 也按同一模型落地。
 - **原子切换**：
   - 用一个小指针文件 `current.json` 记录"版本目录 + 期望的 exe SHA-256"，写完后 fsync，再原子 rename；Windows 上用 `ReplaceFileW` 或 `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` [^movefileex]；
-  - 在 macOS 上，LaunchAgent 的 ProgramArguments 指向稳定路径下的版本化 `.app`；回滚副本保存在**不被 LaunchServices 注册的位置**，或者显式注销，以免重演 `implementation-status.md:398` 的重复条目问题。
+  - 在 macOS 上，LaunchAgent 的 ProgramArguments 指向稳定真实目录路径 `active/RWI Agent.app`（**严禁使用指向 `versions/` 的 symlink**，避免 TCC 与 LaunchServices 解析到 `versions/` 真实路径导致授权错绑或重复条目）。切换时在同一 APFS 卷的 `active/.staging-RWI-Agent.app` 暂存验签后的新包，排空旧进程后执行 APFS 原子目录交换 `renameatx_np(AT_FDCWD, staging, AT_FDCWD, active/RWI Agent.app, RENAME_SWAP)`，随即将换出的旧包压缩归档到 `rollback-archive/`（`.tar.zst`，不被 LaunchServices 扫描）并删除临时目录加 `lsregister -u`，彻底杜绝 `implementation-status.md:398` 的重复条目问题。
 - **排空**：agent 新增本机 IPC 命令 `drain`：
   1. 拒绝新的写请求（`service_draining`），读请求照常处理；
   2. 等待进行中的原生派发完成，或到达截止时间（默认 10 秒）；
@@ -117,12 +118,13 @@ stateDiagram-v2
   4. 退出。
   
   到截止时间还没结束的派发保持 `effect_unknown`，**不清除、不重放**（ADR 0002 §6.2）。新 agent 启动时生成新 epoch，旧的 `operation_ref` 和租约自然失效（ADR 0003）。
-- **健康确认**：Describe 需要新增 `build_version`、`exe_sha256`、`helper_version` 和 `update_channel` 四个字段（实现由 Thread 2 负责）。Helper 只有在拿到期望值并且健康时才提交更新；否则回滚并熔断，同一版本 24 小时内不再自动尝试。
+- **健康确认与 `rollback_floor` 安全回滚边界**：Describe 需要新增 `build_version`、`exe_sha256`、`helper_version` 和 `update_channel` 四个字段（在 Phase 0 研发阶段落地）。Helper 只有在拿到期望值并且健康时才提交更新；否则回滚并熔断，同一版本 24 小时内不再自动尝试。
+  - **防安全降级与 5 分钟稳定期回滚的协调**：`manifest.rollback_floor` 是**安全单调下限**，仅在安全修补版本推进（普通功能版本保持上一次安全基线值，不盲目抬高至 `version_ordinal`）；本地持久化 `rollback_floor` 在新版本通过 5 分钟健康稳定窗口后才推高提交。若新版清单声明了强制安全下限且高于旧版本（`manifest.rollback_floor > prev_ordinal`），则禁止自动回滚至受漏洞影响的旧版，新版本崩溃循环时 fail-closed 进入 `circuit_open` 并向用户告警，需人工介入。
 - **自动重连**：adapter 现有的"断线后只重连 Describe、输入永不重试"策略保持不变；在反向模式下（ADR 0005 D3），由新 agent 主动外拨补池。
 
 ### D6. 跨平台打包与一键引导（含远程桌面工具首次 60 秒引导）
 
-- **产物**（CI 工作流由 Thread 2 实现，本 ADR 规定契约）：
+- **产物**（CI 工作流在 Phase 3 研发阶段实现，本 ADR 规定契约）：
 
   | 平台 | 产物 | 签名 |
   |---|---|---|
@@ -132,11 +134,11 @@ stateDiagram-v2
   每个产物都附带 `SHA256SUMS` 和 Ed25519 签名清单。
 - **一键引导 `rwi-helper bootstrap`**：
   1. 解压到按用户安装的目录；
-  2. **在本机生成所有私钥**（ADR 0005 D5）；
+  2. 调起一次性子步骤 **`rwi-agent --init-identity`** 在本机生成 CA 与 leaf 私钥并直接写入 `trust/`（`0700` / 当前用户 SID）后立即退出（ADR 0005 D5），**运行态 Helper 永不读取私钥**；
   3. 写入最小配置（`exposure=loopback`，或用户选择的网卡或 overlay）；
   4. 注册 Helper 和 Agent 的托管（D2）；
   5. 启动 agent，并引导用户授予 OS 权限（TCC），只提示，不绕过；
-  6. 显示配对码和 SPKI 指纹。
+  6. 若需立即配对，调起一次性 `rwi-agent --pair-listen` 显示 8 位配对码和 SPKI 指纹。
   
   不需要编辑 JSON，不需要 SSH，不需要 Python 或 PowerShell 脚本（ADR 0002 禁止它们充当后端桥）。
 - **借助远程桌面工具的首次引导**：
@@ -164,7 +166,10 @@ sequenceDiagram
 ### D7. 更新策略和用户确认
 
 - 用 `update_policy` 控制，取值 `manual`、`notify`（**默认**）、`auto-process-hot`。冷更新**总是**需要用户确认。
-- 确认请求交给 OS 原生通知或确认对话框，或者用 `rwi-helper update apply --confirm`。**AI 模型不能替用户点击确认**：RWI 自己的输入工具在操作 Helper 确认对话框时一律拒绝，使用的是与 TCC 对话框相同的"需人工"语义。
+- 确认请求交给 OS 原生通知或模态确认对话框，或者交互式终端确认；**非交互式 CLI 传入 `--confirm` 一律不得跳过人工确认**。冷更新、安全下限覆写回滚以及高危能力 `grant`（`input` / `transfer` / `preempt`）必须携带以下二者之一：
+  1. 交互式 TTY 的当场一次性确认码输入（`isatty` 校验）；
+  2. 由 OS 原生模态对话框（`NSAlert` / `TaskDialog`）在人工点击后签发的短时单次 `consent_token`（TTL ≤ 60 s，绑定操作哈希与目标版本/主体）。
+- **AI 模型不能替用户点击确认**：RWI 自己的输入工具在操作 Helper 确认对话框时一律拒绝，使用的是与 TCC 对话框相同的"需人工"语义。
 - 被控端正处于活跃写租约时（ADR 0007），默认推迟进程热更新，直到租约空闲或用户强制执行。
 
 ## 3. 后果

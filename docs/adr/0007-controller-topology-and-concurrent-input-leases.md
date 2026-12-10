@@ -114,7 +114,7 @@ flowchart TB
 **信号**（按平台能力如实声明覆盖范围）：
 
 1. **人工 HID 事件**：
-   - macOS：对 HID 事件源取 `CGEventSourceSecondsSinceLastEventType`，把 RWI 自己投递的事件按事件源 PID 字段（`kCGEventSourceUnixProcessID`）[^cgpid] 精确排除，取代当前 50 ms 时间窗的近似做法；
+   - macOS：通过只读 `CGEventTap`（`kCGEventTapOptionListenOnly`，需 Input Monitoring / ListenEvent 授权）逐事件读取 `kCGEventSourceUnixProcessID` [^cgpid]：`0` 判定为硬件 HID 物理输入（能力声明中如实注明虚拟 HID 驱动或内核级远控守护进程亦可能呈现为 `0` 的边界），等于 `agent_pid`（辅以 RWI 自身事件 user-data 标记）则精确排除，其他非 `0` PID 归因为外部软件注入（`external_automation`）；`CGEventSourceSecondsSinceLastEventType` 仅返回距上次事件的 `CFTimeInterval` 秒数、不携带事件对象或 PID，仅在未启用 EventTap 时作为粗粒度补充信号，取代当前 50 ms 时间窗近似扣除；
    - Windows：低级钩子 `MSLLHOOKSTRUCT` 和 `KBDLLHOOKSTRUCT` 里的 `LLMHF_INJECTED` / `LLKHF_INJECTED` 标志，可以区分"物理输入"和"注入输入" [^llhook]。**其他 CUA 的注入输入会带这个标志但不是 RWI 发的，因此能被识别为外部自动化**；`GetLastInputInfo` [^glii] 只作为粗粒度的补充信号。
 2. **前台和焦点变化及其归因**：
    - macOS 用 `NSWorkspace` 的激活通知和 AX focused-window 通知；

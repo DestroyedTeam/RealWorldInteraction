@@ -69,11 +69,12 @@ flowchart LR
 ### D3. Agent 反向出站：TCP 方向与 TLS 角色解耦
 
 - **TCP 由谁发起，和 TLS 里谁当 server、谁当 client 是两回事。** 反向模式下，agent 主动发起 TCP 连接，连到操控方的 rendezvous 监听器（或盲中继）；连上之后**仍由 agent 当 TLS server、adapter 当 TLS client**。这样现有的 verifier、SNI、客户端证书强制和 pin 逻辑可以原样复用，授权语义也不变（ADR 0002 §3.4 已要求"身份、授权、路由语义不变"）。
-- 第一阶段（R1）用**预拨连接池**：agent 维持 k 条（默认 2，上限 8）空闲的反向 TCP 连接，挂在 rendezvous 上。adapter 每发一个请求就取走一条，按现有"一连接一请求"或 keepalive ALPN 语义使用；agent 发现池子少了就补拨，补拨用指数退避加抖动。这样**不引入新的多路复用协议**，不确定结果、不重放等语义也不变。
+- 第一阶段（R1）用**预拨连接池**：agent 维持 k 条（默认 2，上限 8）空闲的反向连接，挂在 rendezvous 上。adapter 每发一个请求就取走一条，按现有"一连接一请求"或 keepalive ALPN 语义使用；agent 发现池子少了就补拨，补拨用指数退避加抖动。这样**不引入新的多路复用协议**，不确定结果、不重放等语义也不变。
+- **反嗅探与反连接池耗尽（DoS）硬约束**：**禁止在不可信网络上以明文发送长期静态 `rendezvous_id`**。`PARK` 与 `CLAIM` 控制前导必须经由外层 TLS（`rwi-rendezvous-v1`）或已加密 overlay 传输，且 `CLAIM` 必须携带由已配对操控方签名的短时认领票据（覆盖 `rendezvous_id + claim_nonce + issued_at + expiry`，有效期 ≤ 30 s，rendezvous 侧做 nonce 防重放校验）；`PARK` 同样携带被控端 rendezvous 密钥签名或准入凭证。外层 TLS 与认领鉴权只防 DoS 与未授权拼接，**不替代内层端到端 RWI mTLS 1.3 + SPKI pin**。
 - 第二阶段（R2，需要另行评审）可以评估 QUIC（RFC 9000）[^quic] 的流多路复用，或者 WebSocket（RFC 6455）[^ws] 封装，用来穿过只放行 443 的出口。两者都只作为**外层承载**，内层仍是 D1 的 RWI TLS（双层 TLS），外层 TLS 不参与 RWI 授权。
 - 盲中继（`rwi-relay`，自托管、可选）：
-  - 只按一次性 rendezvous token 把两条出站 TCP 拼接起来，**不终结内层 TLS，不解析 RWI 帧，不保存业务数据**；
-  - 中继自己的准入（relay token 或 relay mTLS）只用于防滥用和计量，**不是 RWI 授权**；
+  - 在外层 TLS 通道上校验 `PARK` 与签名 `CLAIM` 后，将两条出站连接按 `rendezvous_id` 拼接为字节隧道，**不终结内层 RWI TLS，不解析 RWI 帧，不保存业务数据**；
+  - 中继自己的准入（外层 TLS + relay token 或签名 `CLAIM`）只用于防连接池耗尽滥用和计量，**不是 RWI 授权**；
   - 中继看得到的只有元数据：来源 IP、时长、字节数，必须写进隐私说明。
 - 反向会话的上线和下线只影响 Transport 层状态（ADR 0002 §6），**不会让操作重放**；重连之后只做 Describe 和状态恢复。
 
@@ -81,7 +82,7 @@ flowchart LR
 
 - agent 配置新增 `exposure` 字段：`loopback`（默认）、`interface:<name>`、`cidr:<a.b.c.d/n>`、`overlay:<name>`、`any`。
   - `any` 必须显式配置，并且会在 Describe 的能力和告警中回报 `exposure_any_warning`；
-  - 拒绝"省略字段却监听 `0.0.0.0`"这种隐式行为。这一条需要 Thread 2/5 以后在 `config.rs` 里实现，本 ADR 只规定契约。
+  - 拒绝"省略字段却监听 `0.0.0.0`"这种隐式行为。这一条在 Phase 1 研发阶段于 `config.rs` 落地，本 ADR 只规定契约。
 - TLS 握手前的防护：每个来源 IP 的握手速率上限、握手超时（建议 ≤ 5 s）、并发握手上限独立于现有的 32 连接信号量，以及失败计数退避。这些都在握手阶段完成，不影响已认证的连接。
 - 反向模式下 agent **不监听任何非 loopback 端口**，对外入站暴露为零。
 
@@ -91,10 +92,11 @@ flowchart LR
 
 1. **私钥不出生成它的设备。** 每个端点（agent、adapter 或 controller 实例）在本机生成自己的长期身份密钥，以及一个只给自己签发 leaf 的本地 CA（path-length 0）。对端只保存**这个 CA 证书、当前 SPKI pin 和下一个 SPKI pin**。
 2. **配对 = 交换"CA 证书 + pin"，并且经过认证的带外确认。** 默认用一次性配对码加 PAKE：
-   - 协议用 SPAKE2，RFC 9382 [^spake2]；
-   - 被控端的 Helper 或 CLI 显示 8 位配对码，有效期 5 分钟，只能用一次，失败 3 次即作废；
-   - 操控方输入配对码，双方协商出共享密钥，再交换并互相确认各自的 CA 证书和 SPKI；
-   - 配对码可以通过 UU 远程、向日葵、ToDesk、RustDesk 或口头传递。**这些远程工具只是人工带外渠道，不进入 RWI 架构**（见 ADR 0006 §D6）。
+   - 协议用 SPAKE2，RFC 9382 [^spake2]；固定双方角色标识（`idA = "rwi-controller-v1"`、`idB = "rwi-target-v1"`），完整握手转录 `TT`（含角色、公开值与共享秘密）同时用于**显式双向密钥确认（Key Confirmation）**以及后续证书/授权交换的 **AEAD AAD 绑定**；密钥确认未通过前绝不发送证书或写入信任库；
+   - 被控端通过一次性配对命令（由 `rwi-agent --pair-listen` / 独立一次性配对工具执行，运行态 Helper 不碰私钥，见 ADR 0006 §D1）生成并显示 8 位配对码，有效期 5 分钟，只能用一次，失败 3 次即作废；
+   - 双方完成密钥确认并交换 CA 证书与 SPKI 后，被控端在写入 `principals` 前必须展示由转录派生的 SAS 指纹与对端标签，经本机用户显式确认（交互式 TTY 或 OS 原生模态对话框）方才落盘；
+   - **纯 NAT 后（T4-only，零入站）目标的首次配对**：在尚无持久化 `rendezvous_id` 前，支持两条等价路径——(a) 反向一次性配对槽：被控端在生成 8 位配对码时同时生成一个一次性 `pair_slot`（有效期 5 分钟、单次使用），主动经外层 TLS 外拨到操控方 rendezvous 或用户自托管盲中继挂起，操控方凭 `pair_slot` 接入并走完 SPAKE2 + Key Confirmation 后再下发持久化 `rendezvous_id` 与双方证书；(b) 离线公钥包交换（仅含 CA 证书与 SPKI pin，**不含任何私钥**）；
+   - 配对码（及 T4-only 的 `pair_slot`）可以通过 UU 远程、向日葵、ToDesk、RustDesk 或口头传递。**这些远程工具只是人工带外渠道，不进入 RWI 架构**（见 ADR 0006 §D6）。
 3. 备选方式：双方各显示一个 SAS 指纹（例如 6 组 emoji 或数字）由人工比对，或者用已有的私有 bundle 离线导入（兼容现有流程，但升级版 bundle **不再包含任何私钥**）。
 4. 迁移：现有的 renewable 配对保持可用，但标记为 `legacy_centralized_ca`，Describe 回报告警。迁移工具会为每个端点重新生成密钥、执行一次 D5 配对、删除被控端上的 CA 私钥，并留下审计记录。
 
@@ -136,7 +138,7 @@ flowchart LR
 - **文件传输**：内容寻址加分块加断点续传（schema 见设计文档 §6）。
   - 单块原始 512 KiB，base64 后约 683 KiB，低于现有 1 MiB 请求帧上限；
   - 每块带 SHA-256，`commit` 时校验整个文件的 SHA-256，然后**原子 rename** 到被控端配置的 `transfer_roots`（inbox/outbox 沙箱目录）；
-  - 禁止写任意路径、禁止跟随符号链接或 reparse point、禁止执行；
+  - 禁止写任意路径、禁止跟随符号链接或 reparse point、禁止执行；实现必须使用固定目录句柄加防跟踪打开原语（Unix `O_DIRECTORY | O_NOFOLLOW` + `openat`/`renameat`，Windows `FILE_FLAG_OPEN_REPARSE_POINT` + 句柄相对校验与提交），杜绝校验与提交之间的 TOCTOU 路径逃逸；
   - 收到的文件打上 OS 来源标记：macOS 的 `com.apple.quarantine` 扩展属性，Windows 的 Mark-of-the-Web `Zone.Identifier`。具体 API 在实现时按官方文档核实；
   - 传输走**独立的连接或通道**，不和状态、取消、控制请求挤在同一个不可抢占的队列里（ADR 0002 §4）；
   - 有配额：单文件上限、每日字节数、并发会话数。
@@ -160,7 +162,7 @@ flowchart LR
   - 不出现在 RWI 架构图、产品依赖图、profile schema、配对流程或传输分级里；
   - RWI 不依赖它们才能联网、认证、更新或中继。
 - 远程桌面工具（UU 远程、向日葵、ToDesk、RustDesk）同样只是**首次引导的人工载体**（ADR 0006）。
-- 建议的门禁（实现由 Thread 2 负责，本 ADR 只提出要求）：`tools/check_architecture.py` 增加规则，`crates/` 里出现 `magpie` 标识即判为违规。
+- 建议的门禁（在 Phase 0 架构治理门禁阶段落地，本 ADR 只提出要求）：`tools/check_architecture.py` 增加规则，`crates/` 里出现 `magpie` 标识即判为违规。
 
 ## 3. 后果
 
