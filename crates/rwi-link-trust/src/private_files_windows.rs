@@ -378,12 +378,33 @@ mod tests {
             .find(|tok| tok.starts_with("S-1-"))
             .expect("current user SID")
             .to_owned();
-        let status = Command::new("icacls")
+        let inheritance = Command::new("icacls")
             .arg(dir)
-            .args(["/inheritance:r", "/grant:r", &format!("*{sid}:(OI)(CI)F")])
+            .arg("/inheritance:r")
             .status()
-            .expect("icacls");
-        assert!(status.success(), "icacls lock failed");
+            .expect("icacls disable inheritance");
+        assert!(inheritance.success(), "icacls inheritance removal failed");
+        // GitHub's runner temp ACL may carry SYSTEM/Administrators entries as
+        // explicit ACEs even after inheritance is disabled. Remove them so the
+        // fixture exactly matches the production single-user ACL contract.
+        let remove_broad = Command::new("icacls")
+            .arg(dir)
+            .args(["/remove:g", "*S-1-5-18", "*S-1-5-32-544"])
+            .status()
+            .expect("icacls remove broad principals");
+        assert!(remove_broad.success(), "icacls broad ACE removal failed");
+        let grant_user = Command::new("icacls")
+            .arg(dir)
+            .args(["/grant:r", &format!("*{sid}:(OI)(CI)F")])
+            .status()
+            .expect("icacls grant current user");
+        assert!(grant_user.success(), "icacls user grant failed");
+        let set_owner = Command::new("icacls")
+            .arg(dir)
+            .args(["/setowner", &format!("*{sid}")])
+            .status()
+            .expect("icacls set current user owner");
+        assert!(set_owner.success(), "icacls owner update failed");
     }
 
     fn canonical_dos_path(path: &Path) -> PathBuf {
@@ -414,15 +435,6 @@ mod tests {
         let priv_dir_alias = root.join("priv");
         std::fs::create_dir(&priv_dir_alias).expect("create priv dir");
         lock_user_only_dir(&priv_dir_alias);
-        let acl = Command::new("icacls")
-            .arg(&priv_dir_alias)
-            .output()
-            .expect("icacls inspect private dir");
-        eprintln!(
-            "private directory ACL stdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&acl.stdout),
-            String::from_utf8_lossy(&acl.stderr)
-        );
         // Resolve the directory itself to its long DOS path. On GitHub's Windows
         // runners, canonicalizing only the temp root can still leave child paths
         // in 8.3 form, while GetFinalPathNameByHandleW returns the long form.
