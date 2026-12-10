@@ -585,3 +585,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "ax_walk_comprehensive_tests.rs"]
+mod ax_walk_comprehensive_tests;

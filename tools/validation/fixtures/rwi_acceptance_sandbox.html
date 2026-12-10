@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RWI Acceptance Sandbox</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; }
+    body { max-width: 44rem; margin: 3rem auto; padding: 0 1rem; background: #17211b; color: #e8f3ec; }
+    main { border: 1px solid #527565; border-radius: 12px; padding: 1.5rem; }
+    label { display: block; margin-top: 1rem; }
+    input[type="text"] { width: 100%; box-sizing: border-box; padding: .65rem; margin-top: .4rem; }
+    button { margin: 1rem .5rem 0 0; padding: .6rem 1rem; }
+    #oracle { min-height: 1.5rem; margin-top: 1.25rem; font-family: ui-monospace, monospace; }
+    [data-status="nonce_required"] { color: #ffb4a2; }
+    [data-status="confirmed"] { color: #9ff2bb; }
+  </style>
+</head>
+<body>
+  <main id="sandbox" data-route="acceptance">
+    <h1>RWI Acceptance Sandbox</h1>
+    <p>Temporary offline fixture. Confirmation requires a non-empty nonce.</p>
+    <form id="acceptance-form" novalidate>
+      <label for="nonce">Acceptance nonce</label>
+      <input id="nonce" name="nonce" type="text" autocomplete="off" required>
+      <label><input id="confirm" type="checkbox"> I confirm this disposable fixture action</label>
+      <button id="submit" type="submit">Submit</button>
+      <button id="undo" type="button">Undo</button>
+    </form>
+    <output id="oracle" aria-live="polite" data-status="idle">ORACLE_REJECTED: idle</output>
+  </main>
+  <script type="module">
+    import { initialState, reduce, oracle } from './rwi_acceptance_sandbox.mjs';
+
+    let state = { ...initialState };
+    const nonce = document.querySelector('#nonce');
+    const confirm = document.querySelector('#confirm');
+    const form = document.querySelector('#acceptance-form');
+    const undo = document.querySelector('#undo');
+    const output = document.querySelector('#oracle');
+    const root = document.querySelector('#sandbox');
+
+    function render() {
+      confirm.checked = state.checked;
+      output.textContent = oracle(state);
+      output.dataset.status = state.status;
+      root.dataset.route = state.route;
+      document.title = state.confirmed ? 'CONFIRMED · RWI Acceptance Sandbox' : 'RWI Acceptance Sandbox';
+    }
+    function dispatch(event) {
+      state = reduce(state, event);
+      render();
+    }
+    nonce.addEventListener('input', () => dispatch({ type: 'set_nonce', value: nonce.value }));
+    confirm.addEventListener('change', () => dispatch({ type: 'toggle_checked', checked: confirm.checked }));
+    form.addEventListener('submit', (event) => { event.preventDefault(); dispatch({ type: 'submit' }); });
+    undo.addEventListener('click', () => dispatch({ type: 'undo' }));
+    window.__RWI_ACCEPTANCE_SANDBOX__ = { getState: () => ({ ...state }), dispatch };
+    render();
+  </script>
+</body>
+</html>

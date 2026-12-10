@@ -136,3 +136,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "geometry_comprehensive_tests.rs"]
+mod geometry_comprehensive_tests;

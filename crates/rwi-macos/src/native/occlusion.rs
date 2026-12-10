@@ -572,3 +572,7 @@ mod tests;
 
 #[cfg(test)]
 mod chrome_tests;
+
+#[cfg(test)]
+#[path = "occlusion_comprehensive_tests.rs"]
+mod occlusion_comprehensive_tests;

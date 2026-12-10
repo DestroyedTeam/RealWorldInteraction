@@ -420,3 +420,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "recovery_comprehensive_tests.rs"]
+mod recovery_comprehensive_tests;
