@@ -112,6 +112,23 @@ Renaming these would require a coordinated protocol/state migration, not a label
 change. Never reset a journal or create a second input domain during renaming.
 Historical evidence and raw session archives keep their original names and hashes.
 
+## Release artifacts (development candidates)
+
+`tools/package_rwi_release.py` assembles already-built binaries for
+`aarch64-apple-darwin`, `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`
+into a deterministic archive with `MANIFEST.json`, in-bundle `SHA256SUMS`, a
+sidecar `.sha256`, per-user install templates and the Codex plugin/Skills. The
+`release-artifacts.yml` workflow builds and uploads these as 14-day workflow
+artifacts with read-only repository permissions: it never creates a tag, a
+GitHub Release, a signature or a notarization. See
+[tools/release/INSTALL.md](tools/release/INSTALL.md).
+
+```sh
+cargo $(python3 tools/package_rwi_release.py --target aarch64-apple-darwin --print-cargo-args)
+python3 tools/package_rwi_release.py --target aarch64-apple-darwin \
+  --bin-dir target/aarch64-apple-darwin/release --out-dir work/dist --commit "$(git rev-parse HEAD)"
+```
+
 ## Codex Plugin
 
 Use the [Real World Interaction Plugin](integrations/codex/plugin/real-world-interaction/README.md) to manage MCP and platform Skills together. Direct MCP integration remains available for other Hosts.
