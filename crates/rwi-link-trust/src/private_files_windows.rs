@@ -1,11 +1,23 @@
 //! Windows native HANDLE + SID/ACL private-file reader for host `rwi-mcp` profiles
-//! and client mTLS identities. Mirrors Unix `openat(O_NOFOLLOW)` + owner/0o077 invariants.
-use crate::invalid;
+//! and client mTLS identities.
+//!
+//! Architecture boundary invariant: `rwi-link-trust`'s Windows target dependency is
+//! strictly limited to Win32 file/HANDLE/SID/ACL verification (mirroring Unix `libc`
+//! `openat(O_NOFOLLOW)` + owner/`0o077` checks). Never add `Win32_UI`, windowing,
+//! input, or desktop FFI to `rwi-link-trust`; path/ACL rules stay aligned with
+//! `rwi-windows::agent_contract`.
+use crate::{
+    invalid,
+    private_files_windows_policy::{
+        FileIdentitySnapshot, WindowsAclEvidence, WindowsAclScope, validate_ace_size,
+        validate_bounded_read, validate_local_dos_path,
+    },
+};
 use std::{
     ffi::c_void,
     fs::File,
     io::{self, Read},
-    mem::size_of,
+    mem::{offset_of, size_of},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
 };
@@ -72,28 +84,11 @@ fn raw(file: &File) -> HANDLE {
     HANDLE(file.as_raw_handle())
 }
 
-fn validate_local_dos_path(path: &Path) -> io::Result<String> {
+fn validated_dos_path(path: &Path) -> io::Result<String> {
     let text = path
         .to_str()
         .ok_or_else(|| invalid("trust_windows_path_not_utf8"))?;
-    let bytes = text.as_bytes();
-    if bytes.len() < 4
-        || !bytes[0].is_ascii_alphabetic()
-        || bytes[1] != b':'
-        || bytes[2] != b'\\'
-        || text.starts_with(r"\\")
-        || text.contains('/')
-        || text.ends_with('\\')
-        || text.contains('\0')
-    {
-        return Err(invalid("trust_windows_local_dos_path_required"));
-    }
-    for part in text[3..].split('\\') {
-        if part.is_empty() || part == "." || part == ".." {
-            return Err(invalid("trust_windows_path_traversal_refused"));
-        }
-    }
-    Ok(text.to_owned())
+    validate_local_dos_path(text)
 }
 
 fn final_path(file: &File) -> io::Result<String> {
@@ -107,7 +102,11 @@ fn final_path(file: &File) -> io::Result<String> {
     Ok(full.strip_prefix(r"\\?\").unwrap_or(&full).to_owned())
 }
 
-fn check_open_path(file: &File, expected: &str, directory: bool) -> io::Result<()> {
+fn check_open_path(
+    file: &File,
+    expected: &str,
+    directory: bool,
+) -> io::Result<FileIdentitySnapshot> {
     if unsafe { GetFileType(raw(file)) } != FILE_TYPE_DISK {
         return Err(invalid("trust_windows_not_local_disk"));
     }
@@ -134,10 +133,18 @@ fn check_open_path(file: &File, expected: &str, directory: bool) -> io::Result<(
     {
         return Err(invalid("trust_file_not_private_owned_regular_single_link"));
     }
-    Ok(())
+    Ok(FileIdentitySnapshot {
+        size: (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow),
+        mtime_high: info.ftLastWriteTime.dwHighDateTime,
+        mtime_low: info.ftLastWriteTime.dwLowDateTime,
+        volume_serial: info.dwVolumeSerialNumber,
+        index_high: info.nFileIndexHigh,
+        index_low: info.nFileIndexLow,
+        nlink: info.nNumberOfLinks,
+    })
 }
 
-fn open_literal(path: &str, directory: bool) -> io::Result<File> {
+fn open_literal(path: &str, directory: bool) -> io::Result<(File, FileIdentitySnapshot)> {
     let text = wide(path);
     let flags = FILE_FLAG_OPEN_REPARSE_POINT
         | if directory {
@@ -145,6 +152,8 @@ fn open_literal(path: &str, directory: bool) -> io::Result<File> {
         } else {
             FILE_FLAGS_AND_ATTRIBUTES(0)
         };
+    // Withhold FILE_SHARE_DELETE on pinned directories/ancestors to prevent
+    // rename/delete while open; files allow read-only sharing only.
     let share = if directory {
         FILE_SHARE_READ | FILE_SHARE_WRITE
     } else {
@@ -164,8 +173,8 @@ fn open_literal(path: &str, directory: bool) -> io::Result<File> {
     .map_err(|e| io::Error::other(format!("trust_open_private_file: {e}")))?;
     let owned = unsafe { OwnedHandle::from_raw_handle(handle.0) };
     let file = File::from(owned);
-    check_open_path(&file, path, directory)?;
-    Ok(file)
+    let snap = check_open_path(&file, path, directory)?;
+    Ok((file, snap))
 }
 
 fn current_user_sid() -> io::Result<Vec<u8>> {
@@ -201,7 +210,7 @@ fn current_user_sid() -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-fn check_private_acl(file: &File, expected_sid: &[u8], require_protected: bool) -> io::Result<()> {
+fn check_private_acl(file: &File, expected_sid: &[u8], scope: WindowsAclScope) -> io::Result<()> {
     let mut owner = PSID::default();
     let mut dacl = std::ptr::null_mut();
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
@@ -228,11 +237,12 @@ fn check_private_acl(file: &File, expected_sid: &[u8], require_protected: bool) 
     if owner.0.is_null()
         || dacl.is_null()
         || !unsafe { IsValidSid(owner) }.as_bool()
-        || unsafe { EqualSid(owner, expected) }.is_err()
         || !unsafe { IsValidAcl(dacl) }.as_bool()
-        || unsafe { (*dacl).AceCount } != 1
-        || (require_protected && (control & SE_DACL_PROTECTED.0) == 0)
     {
+        return Err(invalid("trust_windows_acl_not_user_only"));
+    }
+    let ace_count = unsafe { (*dacl).AceCount };
+    if ace_count != 1 {
         return Err(invalid("trust_windows_acl_not_user_only"));
     }
     let mut ace = std::ptr::null_mut::<c_void>();
@@ -241,15 +251,30 @@ fn check_private_acl(file: &File, expected_sid: &[u8], require_protected: bool) 
         return Err(invalid("trust_windows_acl_invalid"));
     }
     let header = unsafe { &*(ace.cast::<ACE_HEADER>()) };
-    if header.AceType != 0 || header.AceSize < size_of::<ACCESS_ALLOWED_ACE>() as u16 {
+    if header.AceType != 0 || usize::from(header.AceSize) < size_of::<ACCESS_ALLOWED_ACE>() {
         return Err(invalid("trust_windows_acl_not_user_only"));
     }
     let allowed = unsafe { &*(ace.cast::<ACCESS_ALLOWED_ACE>()) };
     let ace_sid = PSID((&allowed.SidStart as *const u32).cast_mut().cast());
-    if unsafe { EqualSid(ace_sid, expected) }.is_err() {
-        return Err(invalid("trust_windows_acl_not_user_only"));
+    if !unsafe { IsValidSid(ace_sid) }.as_bool() {
+        return Err(invalid("trust_windows_acl_invalid"));
     }
-    Ok(())
+    let sid_len = unsafe { GetLengthSid(ace_sid) } as usize;
+    validate_ace_size(
+        header.AceSize,
+        offset_of!(ACCESS_ALLOWED_ACE, SidStart),
+        sid_len,
+    )?;
+    WindowsAclEvidence {
+        owner_matches_user: unsafe { EqualSid(owner, expected) }.is_ok(),
+        ace_sid_matches_user: unsafe { EqualSid(ace_sid, expected) }.is_ok(),
+        dacl_protected: (control & SE_DACL_PROTECTED.0) != 0,
+        ace_count,
+        ace_type: header.AceType,
+        ace_flags: header.AceFlags,
+        ace_mask: allowed.Mask,
+    }
+    .validate(scope)
 }
 
 impl Reader {
@@ -278,24 +303,24 @@ impl Reader {
     }
 
     pub fn open(path: &Path) -> io::Result<Self> {
-        let path_str = validate_local_dos_path(path)?;
+        let path_str = validated_dos_path(path)?;
         let mut prefix = path_str[..3].to_owned();
         let root_w = wide(&prefix);
         if unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) } != 3 {
             return Err(invalid("trust_windows_local_fixed_drive_required"));
         }
-        let mut ancestors = vec![open_literal(&prefix, true)?];
+        let mut ancestors = vec![open_literal(&prefix, true)?.0];
         let parts: Vec<&str> = path_str[3..].split('\\').collect();
         for name in &parts[..parts.len() - 1] {
             if !prefix.ends_with('\\') {
                 prefix.push('\\');
             }
             prefix.push_str(name);
-            ancestors.push(open_literal(&prefix, true)?);
+            ancestors.push(open_literal(&prefix, true)?.0);
         }
         let user_sid = current_user_sid()?;
-        let dir = open_literal(&path_str, true)?;
-        check_private_acl(&dir, &user_sid, true)?;
+        let (dir, _) = open_literal(&path_str, true)?;
+        check_private_acl(&dir, &user_sid, WindowsAclScope::Directory)?;
         Ok(Self {
             _ancestors: ancestors,
             dir,
@@ -310,15 +335,77 @@ impl Reader {
             return Err(invalid("trust_reader_path_or_cap_invalid"));
         }
         check_open_path(&self.dir, &self.path_str, true)?;
-        check_private_acl(&self.dir, &self.user_sid, true)?;
-        let file_str = validate_local_dos_path(path)?;
-        let file = open_literal(&file_str, false)?;
-        check_private_acl(&file, &self.user_sid, false)?;
-        let mut out = Vec::new();
-        file.take(cap as u64 + 1).read_to_end(&mut out)?;
-        if out.len() > cap {
-            return Err(invalid("trust_private_file_size_limit"));
+        check_private_acl(&self.dir, &self.user_sid, WindowsAclScope::Directory)?;
+        let file_str = validated_dos_path(path)?;
+        let (file, before) = open_literal(&file_str, false)?;
+        check_private_acl(
+            &file,
+            &self.user_sid,
+            WindowsAclScope::FileInPinnedPrivateDirectory,
+        )?;
+        if before.size == 0 || before.size > cap as u64 {
+            return Err(invalid("trust_file_empty_or_oversize"));
         }
-        Ok(out)
+        let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(before.size as usize));
+        (&file).take(cap as u64 + 1).read_to_end(&mut bytes)?;
+        let after = check_open_path(&file, &file_str, false)?;
+        check_private_acl(
+            &file,
+            &self.user_sid,
+            WindowsAclScope::FileInPinnedPrivateDirectory,
+        )?;
+        check_open_path(&self.dir, &self.path_str, true)?;
+        check_private_acl(&self.dir, &self.user_sid, WindowsAclScope::Directory)?;
+        validate_bounded_read(&before, &after, bytes.len(), cap)?;
+        Ok(std::mem::take(&mut *bytes))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn lock_user_only_dir(dir: &Path) {
+        let whoami = Command::new("whoami")
+            .arg("/user")
+            .output()
+            .expect("whoami /user");
+        assert!(whoami.status.success());
+        let text = String::from_utf8_lossy(&whoami.stdout);
+        let sid = text
+            .split_whitespace()
+            .find(|tok| tok.starts_with("S-1-"))
+            .expect("current user SID")
+            .to_owned();
+        let status = Command::new("icacls")
+            .arg(dir)
+            .args(["/inheritance:r", "/grant:r", &format!("*{sid}:(OI)(CI)F")])
+            .status()
+            .expect("icacls");
+        assert!(status.success(), "icacls lock failed");
+    }
+
+    #[test]
+    fn windows_reader_rejects_unprotected_dir_and_reads_private_file() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        // Default temp directory inherits SYSTEM/Administrators ACEs -> must fail closed.
+        assert!(Reader::open(tmp.path()).is_err());
+
+        let priv_dir = tmp.path().join("priv");
+        std::fs::create_dir(&priv_dir).expect("create priv dir");
+        lock_user_only_dir(&priv_dir);
+
+        let file = priv_dir.join("profile.json");
+        std::fs::write(&file, b"{\"devices\":[]}").expect("write profile");
+        let empty = priv_dir.join("empty.json");
+        std::fs::write(&empty, b"").expect("write empty");
+
+        let reader = Reader::open(&priv_dir).expect("open private dir");
+        let data = reader.read(&file, 4096).expect("read private file");
+        assert_eq!(data, b"{\"devices\":[]}");
+        // Empty file and oversize cap must both fail closed.
+        assert!(reader.read(&empty, 4096).is_err());
+        assert!(reader.read(&file, 4).is_err());
     }
 }
