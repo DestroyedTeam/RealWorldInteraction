@@ -1,5 +1,6 @@
 pub(crate) mod activation;
 pub mod app_icon;
+mod ax_batch;
 mod ax_walk;
 mod backend;
 mod coverage;
@@ -603,10 +604,10 @@ fn element_description(el: &Cf) -> Result<AxElement> {
     element_description_observed(el).map(|(description, _)| description)
 }
 fn element_description_observed(el: &Cf) -> Result<(AxElement, objects::identity::Evidence)> {
-    let role = el.attr("AXRole")?.string()?;
-    let subrole_result = el.attr("AXSubrole").and_then(|value| value.string());
-    let subrole_read = objects::identity::ReadStatus::from_read(&subrole_result, "AXSubrole");
-    let subrole = match subrole_result {
+    let attrs = ax_batch::read_element_attrs(el)?;
+    let role = attrs.role;
+    let subrole_read = objects::identity::ReadStatus::from_read(&attrs.subrole_result, "AXSubrole");
+    let subrole = match attrs.subrole_result {
         Ok(value) => Some(value),
         Err(error) if ffi::attribute_is_absent(&error, "AXSubrole") => Some(String::new()),
         Err(_) => None,
@@ -615,17 +616,14 @@ fn element_description_observed(el: &Cf) -> Result<(AxElement, objects::identity
     // is not a failed AX read: ordinary NSTextView may have no subrole. Timeout,
     // invalid object/type and AXUnknown remain unknown; secure still wins.
     let text_class = TextClass::classify(&role, subrole.as_deref());
-    let r = ax_rect(el)?;
-    let identifier_result = el.attr("AXIdentifier").and_then(|value| value.string());
+    let r = attrs.rect;
     let identifier_read =
-        objects::identity::ReadStatus::from_read(&identifier_result, "AXIdentifier");
-    let native_id = identifier_result.unwrap_or_default();
-    let name = el
-        .attr("AXTitle")
-        .ok()
-        .and_then(|v| v.string().ok())
+        objects::identity::ReadStatus::from_read(&attrs.identifier_result, "AXIdentifier");
+    let native_id = attrs.identifier_result.unwrap_or_default();
+    let name = attrs
+        .title
         .filter(|s| !s.is_empty())
-        .or_else(|| el.attr("AXDescription").ok().and_then(|v| v.string().ok()))
+        .or_else(|| attrs.description.clone())
         .unwrap_or_default();
     let name = window_control_name(&role, subrole.as_deref(), name);
     // Bind native object identity to its real process birth, including hosted views.
@@ -640,40 +638,24 @@ fn element_description_observed(el: &Cf) -> Result<(AxElement, objects::identity
         subrole_read,
         identifier_read,
     );
+    // AXValue is strictly excluded from batched reads and only fetched on demand
+    // after TextClass::classify confirms the element is readable.
     let value = read_classified_value(text_class, || {
         el.attr("AXValue").ok().and_then(|v| scalar_ax_value(&v))
     });
     let (actions, actions_known) = ax_walk::passive_text::action_names_checked(el);
-    let enabled = el.attr("AXEnabled").ok().and_then(|v| v.boolean());
-    // Selection state is read only for roles that can carry it: an extra AX
-    // round-trip per element would blow the bounded walk's time budget and
-    // truncate later nodes (the toolbar row). The value reuses the classified
-    // text value above rather than asking AXValue a second time.
-    // Only anonymous elements pay for this read: icon-only buttons usually
-    // expose their function through AXDescription/AXHelp, while named controls
-    // already have a name and must not cost an extra AX round-trip.
+    let enabled = attrs.enabled;
     let ax_description = if name.trim().is_empty() {
-        ["AXDescription", "AXHelp"]
-            .iter()
-            .find_map(|key| {
-                el.attr(key)
-                    .ok()
-                    .and_then(|v| v.string().ok())
-                    .filter(|text| !text.trim().is_empty())
-            })
+        [attrs.description, attrs.help]
+            .into_iter()
+            .flatten()
+            .find(|text| !text.trim().is_empty())
             .map(|text| text.chars().take(64).collect::<String>())
     } else {
         None
     };
-    let ax_selected = if matches!(
-        role.as_str(),
-        "AXRadioButton" | "AXCheckBox" | "AXTab" | "AXMenuItem" | "AXRow" | "AXButton"
-    ) {
-        el.attr("AXSelected").ok().and_then(|v| v.boolean())
-    } else {
-        None
-    };
-    let ax_expanded = ax_walk::passive_text::read_ax_expanded(el, &role);
+    let ax_selected = attrs.selected;
+    let ax_expanded = attrs.expanded;
     let (ax_value, ax_value_truncated) = bounded_observed_ax_value(value.as_deref());
     Ok((
         AxElement {

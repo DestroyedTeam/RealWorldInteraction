@@ -40,7 +40,7 @@ impl NativeMac {
             };
             let p = key_payload.as_ref().expect("checked key payload");
             let (key, flags) = parse_chord(&p.key)?;
-            Some((prepared, before, key_events(key, flags, None)?))
+            Some((prepared, before, pid_chord_key_events(key, flags)?))
         } else {
             None
         };
@@ -92,7 +92,7 @@ impl NativeMac {
         } else {
             let p = key_payload.as_ref().expect("validated key chord");
             let (key, flags) = parse_chord(&p.key)?;
-            key_events(key, flags, None)?
+            pid_chord_key_events(key, flags)?
         };
         sequence.pair(
             expected,
