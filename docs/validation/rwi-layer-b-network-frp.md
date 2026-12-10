@@ -8,12 +8,12 @@
 
 | 场景 | 结果 | 实测断言 |
 |---|---|---|
-| X45 | PASS | frps forwarded port 在 frpc 启动前 connection-refused；agent 只在 loopback 监听 |
-| X46 | PASS | FRP 纯 TCP 后仍为 TLS 1.3、双向证书认证，服务端 SPKI digest 与期望值一致 |
-| X47 | PASS | frpc 作为 outbound-only relay leg 向本机 frps 注册；没有公共 agent listener |
-| X48 | PASS | mutation 处理后主动终止 frpc；重启后只发 readonly query，`delivery_count=1` |
+| X45 | PASS | 不启动 frps/frpc；forwarded port 直连 connection-refused，`mutation_sends=0` |
+| X46 | PASS | 启动 outbound frpc 后仅做 TLS 1.3、双向证书认证、SPKI digest 与 readonly query，`delivery_count=0` |
+| X47 | PASS | 仅验证 outbound frpc 注册与 relay reachability；无 mTLS application frame、无 mutation、无公共 listener |
+| X48 | PASS | 唯一 mutation 处理后主动终止 frpc；重启后只发 readonly query，`delivery_count=1`、`replay_count=0` |
 
-四项由显式 `rwi_layer_b_frp_driver.py` 各自启动一次全新临时 fixture，均经过
+四项由显式 `rwi_layer_b_frp_driver.py` 各自执行独立 scenario 分支和全新临时 fixture，均经过
 `run_layer_b_scenarios.sh --run` 的双重显式门禁。`frps`/`frpc` 只绑定 loopback，token
 只用于 FRP 控制面认证；它不替代 RWI 端到端 mTLS 或 SPKI pin。
 

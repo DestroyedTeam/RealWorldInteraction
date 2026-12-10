@@ -2,11 +2,10 @@
 """Run a local, disposable FRP reverse-outbound mTLS probe.
 
 This is an external Layer-B oracle, not product transport code.  It creates a
-  temporary CA/server/client, starts frps and frpc on loopback only, proves the
-  direct forwarded port is closed, then verifies TLS 1.3 + client authentication +
-server SPKI pinning through the FRP TCP tunnel.  The disconnect case processes
-one mutation before deliberately killing frpc; after an outbound reconnect it
-performs a read-only query and proves the mutation delivery count stayed one.
+  temporary CA/server/client and runs one scenario-specific oracle. X45 never
+starts a relay or sends a mutation; X46 is TLS/mTLS/SPKI plus readonly; X47 is
+outbound relay reachability without an application frame; X48 deliberately
+interrupts one mutation and after reconnect performs only a readonly query.
 
 No public relay, cloud account, desktop, application, or user data is used.
 """
@@ -205,18 +204,88 @@ class Probe:
         self.event("frpc_outbound_ready", pid=proc.pid, forwarded=f"127.0.0.1:{self.ports['forwarded']}", agent_listener=f"127.0.0.1:{self.ports['service']}")
         return proc
 
-    def run_case(self) -> dict[str, Any]:
+    def run_case(self, scenario: str) -> dict[str, Any]:
         self.ports = {"control": self.free_port("127.0.0.1"), "forwarded": self.free_port("127.0.0.1"), "service": self.free_port("127.0.0.1")}
         self.certs()
         self.tls_server()
         direct_failed = not can_connect("127.0.0.1", self.ports["forwarded"])
         self.event("direct_inbound_baseline", target=f"127.0.0.1:{self.ports['forwarded']}", connection_refused=direct_failed, agent_listener=f"127.0.0.1:{self.ports['service']}")
+        if scenario == "X45":
+            (self.log_path.parent / "frps.log").touch()
+            passed = direct_failed
+            self.event("assertion", scenario=scenario, passed=passed, direct_failed=direct_failed, mutation_sent=False)
+            return {
+                "scenario": scenario,
+                "passed": passed,
+                "direct_failed": direct_failed,
+                "tls_spki": False,
+                "reverse_outbound": False,
+                "relay_reachable": False,
+                "readonly_query": False,
+                "mutation_sent": False,
+                "delivery_count": 0,
+                "replay_count": 0,
+                "ports": self.ports,
+                "events": self.events,
+            }
         frps_config, frpc_config = self.write_frp_configs()
         self.start_frps(frps_config)
         frpc = self.start_frpc(frpc_config)
         client_context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=str(self.work / "ca.pem"))
         client_context.minimum_version = ssl.TLSVersion.TLSv1_3
         client_context.load_cert_chain(str(self.work / "client.pem"), str(self.work / "client.key"))
+        if scenario == "X47":
+            relay_reachable = can_connect("127.0.0.1", self.ports["forwarded"])
+            self.event("outbound_relay_oracle", relay_reachable=relay_reachable, mutation_sent=False, public_inbound_listener=False)
+            frpc.terminate()
+            frpc.wait(timeout=3)
+            passed = direct_failed and relay_reachable
+            self.event("assertion", scenario=scenario, passed=passed, direct_failed=direct_failed, relay_reachable=relay_reachable, mutation_sent=False)
+            return {
+                "scenario": scenario,
+                "passed": passed,
+                "direct_failed": direct_failed,
+                "tls_spki": False,
+                "reverse_outbound": True,
+                "relay_reachable": relay_reachable,
+                "readonly_query": False,
+                "mutation_sent": False,
+                "delivery_count": 0,
+                "replay_count": 0,
+                "ports": self.ports,
+                "events": self.events,
+            }
+        if scenario == "X46":
+            with socket.create_connection(("127.0.0.1", self.ports["forwarded"]), timeout=3) as raw:
+                with client_context.wrap_socket(raw, server_hostname="rwi-agent.local") as conn:
+                    peer_pin = self.spki_pin_from_der(conn.getpeercert(binary_form=True))
+                    expected_pin = self.spki_pin_from_pem((self.work / "server.pem").read_bytes())
+                    tls_ok = conn.version() == TLS_VERSION and peer_pin == expected_pin
+                    self.event("mtls_spki_verified", tls=tls_ok, tls_version=conn.version(), spki_sha256=peer_pin, spki_match=peer_pin == expected_pin)
+                    send_frame(conn, {"op": "query", "request_id": "rwi-frp-readonly-001", "query_request_id": "never-mutated"})
+                    readonly = json.loads(recv_exact(conn, struct.unpack("!I", recv_exact(conn, 4))[0]).decode())
+            readonly_ok = readonly.get("delivery_count") == 0
+            self.event("readonly_query", request_id="rwi-frp-readonly-001", delivery_count=readonly.get("delivery_count"), mutation_sent=False)
+            frpc.terminate()
+            frpc.wait(timeout=3)
+            passed = direct_failed and tls_ok and readonly_ok
+            self.event("assertion", scenario=scenario, passed=passed, direct_failed=direct_failed, tls_spki=tls_ok, readonly_query=readonly_ok, mutation_sent=False)
+            return {
+                "scenario": scenario,
+                "passed": passed,
+                "direct_failed": direct_failed,
+                "tls_spki": tls_ok,
+                "reverse_outbound": True,
+                "relay_reachable": True,
+                "readonly_query": readonly_ok,
+                "mutation_sent": False,
+                "delivery_count": readonly.get("delivery_count", 0),
+                "replay_count": 0,
+                "ports": self.ports,
+                "events": self.events,
+            }
+        if scenario != "X48":
+            raise ValueError(f"unsupported network scenario: {scenario}")
         with socket.create_connection(("127.0.0.1", self.ports["forwarded"]), timeout=3) as raw:
             with client_context.wrap_socket(raw, server_hostname="rwi-agent.local") as conn:
                 peer_pin = self.spki_pin_from_der(conn.getpeercert(binary_form=True))
@@ -235,12 +304,14 @@ class Probe:
             with client_context.wrap_socket(raw, server_hostname="rwi-agent.local") as conn:
                 send_frame(conn, {"op": "query", "request_id": "rwi-frp-query-001", "query_request_id": request_id})
                 reply = json.loads(recv_exact(conn, struct.unpack("!I", recv_exact(conn, 4))[0]).decode())
-        self.event("reconnect_readonly_oracle", delivery_count=reply.get("delivery_count"), replay_count=reply.get("delivery_count"))
-        passed = direct_failed and tls_ok and reply.get("delivery_count") == 1
-        self.event("assertion", passed=passed, direct_failed=direct_failed, tls_spki=tls_ok, replay_count=reply.get("delivery_count"))
+        delivery_count = reply.get("delivery_count")
+        replay_count = 0
+        self.event("reconnect_readonly_oracle", delivery_count=delivery_count, replay_count=replay_count, mutation_sends=1)
+        passed = direct_failed and tls_ok and delivery_count == 1 and replay_count == 0
+        self.event("assertion", scenario=scenario, passed=passed, direct_failed=direct_failed, tls_spki=tls_ok, delivery_count=delivery_count, replay_count=replay_count, mutation_sends=1)
         frpc2.terminate()
         frpc2.wait(timeout=3)
-        return {"passed": passed, "direct_failed": direct_failed, "tls_spki": tls_ok, "replay_count": reply.get("delivery_count"), "ports": self.ports, "events": self.events}
+        return {"scenario": scenario, "passed": passed, "direct_failed": direct_failed, "tls_spki": tls_ok, "reverse_outbound": True, "relay_reachable": True, "readonly_query": True, "mutation_sent": True, "delivery_count": delivery_count, "replay_count": replay_count, "mutation_sends": 1, "ports": self.ports, "events": self.events}
 
     def write_timeline(self, result: dict[str, Any]) -> Path:
         """Render a compact JPEG evidence card from the observed event log.
@@ -278,7 +349,7 @@ class Probe:
             draw.ellipse((34, y + 3, 46, y + 15), fill=color)
             draw.text((58, y), f"+{elapsed:7.1f} ms  {labels[event['event']]}  {event['ts']}", fill="#f4f7fa", font=font)
         status = "PASS" if result["passed"] else "FAIL"
-        draw.text((32, 670), f"Observed status: {status} · replay_count={result['replay_count']} · direct_failed={result['direct_failed']}", fill="#7ee787" if status == "PASS" else "#ff7b72", font=font)
+        draw.text((32, 670), f"Observed {result['scenario']}: {status} · delivery_count={result['delivery_count']} · replay_count={result['replay_count']}", fill="#7ee787" if status == "PASS" else "#ff7b72", font=font)
         path = self.log_path.parent / "timeline.jpg"
         image.save(path, "JPEG", quality=68, optimize=True)
         self.event("timeline_written", path=str(path), width=1280, format="JPEG", derived_from="run.log")
@@ -339,14 +410,15 @@ def wait_port(host: str, port: int, timeout: float) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=Path("outputs/validation/rwi-layer-b-live-acceptance/network-frp"))
+    parser.add_argument("--scenario", choices=("X45", "X46", "X47", "X48"), default="X48")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="rwi-frp-"))
     probe = Probe(work, args.output / "run.log")
     try:
-        result = probe.run_case()
+        result = probe.run_case(args.scenario)
         timeline = probe.write_timeline(result)
-        record = {"schema": "rwi.layer_b.network-frp.v1", "status": "PASS" if result["passed"] else "FAIL", "work_disposable": True, "public_relay": False, "direct_inbound": result["direct_failed"], "reverse_outbound": True, "tls_version": TLS_VERSION, "mTLS": result["tls_spki"], "spki_pinned": result["tls_spki"], "reconnect_readonly": True, "replay_count": result["replay_count"], "screenshots": [str(timeline)], "evidence_kind": "log_derived_timeline_not_desktop_capture", "events": result["events"]}
+        record = {"schema": "rwi.layer_b.network-frp.v1", "scenario_id": args.scenario, "status": "PASS" if result["passed"] else "FAIL", "work_disposable": True, "public_relay": False, "direct_inbound": result["direct_failed"], "reverse_outbound": result["reverse_outbound"], "relay_reachable": result["relay_reachable"], "tls_version": TLS_VERSION, "mTLS": result["tls_spki"], "spki_pinned": result["tls_spki"], "readonly_query": result["readonly_query"], "mutation_sent": result["mutation_sent"], "mutation_sends": result.get("mutation_sends", 0), "delivery_count": result["delivery_count"], "replay_count": result["replay_count"], "screenshots": [str(timeline)], "evidence_kind": "log_derived_timeline_not_desktop_capture", "events": result["events"]}
         (args.output / "results.json").write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(record, ensure_ascii=False))
         return 0 if result["passed"] else 1

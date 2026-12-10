@@ -251,14 +251,25 @@
       "network_attestation": {
         "attested": true,
         "controller": "local-macOS-fixture",
-        "relay": "frps-0.72.0-loopback",
-        "agent": "frpc-0.72.0-outbound-fixture",
-        "transport": "TCP-through-FRP-with-TLS1.3-mTLS-SPKI",
+        "relay": "not-started-direct-baseline",
+        "agent": "not-started-direct-baseline",
+        "transport": "direct-private-port-baseline",
         "public_relay": false,
         "direct_inbound_failed": true,
-        "replay_count": 1
+        "relay_reachable": false,
+        "mTLS": false,
+        "spki_pinned": false,
+        "mutation_sends": 0,
+        "delivery_count": 0,
+        "replay_count": 0
       },
-      "oracle": "run.log + frps/frpc logs independently confirm the loopback-only route; mutation delivery_count remains exactly one after reconnect",
+      "steps": [
+        {
+          "name": "direct_inbound_baseline",
+          "oracle_readback": true
+        }
+      ],
+      "oracle": "The forwarded endpoint is refused before any relay starts; this case sends no mutation.",
       "screenshots": [
         "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/timeline.jpg"
       ],
@@ -285,9 +296,28 @@
         "transport": "TCP-through-FRP-with-TLS1.3-mTLS-SPKI",
         "public_relay": false,
         "direct_inbound_failed": true,
-        "replay_count": 1
+        "relay_reachable": true,
+        "mTLS": true,
+        "spki_pinned": true,
+        "mutation_sends": 0,
+        "delivery_count": 0,
+        "replay_count": 0
       },
-      "oracle": "run.log + frps/frpc logs independently confirm the loopback-only route; mutation delivery_count remains exactly one after reconnect",
+      "steps": [
+        {
+          "name": "frp_outbound_ready",
+          "oracle_readback": true
+        },
+        {
+          "name": "frp_mtls_spki",
+          "oracle_readback": true
+        },
+        {
+          "name": "readonly_query",
+          "oracle_readback": true
+        }
+      ],
+      "oracle": "TLS 1.3, mTLS and SPKI are independently read back through pure TCP; the only application frame is readonly and delivery_count remains zero.",
       "screenshots": [
         "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X46/timeline.jpg"
       ],
@@ -314,9 +344,28 @@
         "transport": "TCP-through-FRP-with-TLS1.3-mTLS-SPKI",
         "public_relay": false,
         "direct_inbound_failed": true,
-        "replay_count": 1
+        "relay_reachable": true,
+        "mTLS": false,
+        "spki_pinned": false,
+        "mutation_sends": 0,
+        "delivery_count": 0,
+        "replay_count": 0
       },
-      "oracle": "run.log + frps/frpc logs independently confirm the loopback-only route; mutation delivery_count remains exactly one after reconnect",
+      "steps": [
+        {
+          "name": "frp_outbound_ready",
+          "oracle_readback": true
+        },
+        {
+          "name": "relay_reachable",
+          "oracle_readback": true
+        },
+        {
+          "name": "no_mutation",
+          "oracle_readback": true
+        }
+      ],
+      "oracle": "The outbound-only relay leg registers with local frps and reaches the private service; no mutation is sent and no public listener is opened.",
       "screenshots": [
         "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X47/timeline.jpg"
       ],
@@ -343,9 +392,32 @@
         "transport": "TCP-through-FRP-with-TLS1.3-mTLS-SPKI",
         "public_relay": false,
         "direct_inbound_failed": true,
-        "replay_count": 1
+        "relay_reachable": true,
+        "mTLS": true,
+        "spki_pinned": true,
+        "mutation_sends": 1,
+        "delivery_count": 1,
+        "replay_count": 0
       },
-      "oracle": "run.log + frps/frpc logs independently confirm the loopback-only route; mutation delivery_count remains exactly one after reconnect",
+      "steps": [
+        {
+          "name": "direct_inbound_baseline",
+          "oracle_readback": true
+        },
+        {
+          "name": "frp_mtls_spki",
+          "oracle_readback": true
+        },
+        {
+          "name": "single_mutation_delivery",
+          "oracle_readback": true
+        },
+        {
+          "name": "reconnect_readonly_no_replay",
+          "oracle_readback": true
+        }
+      ],
+      "oracle": "One mutation is delivered once; after frpc termination and restart, only a readonly query is sent, delivery_count remains one and replay_count is zero.",
       "screenshots": [
         "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X48/timeline.jpg"
       ],
@@ -365,11 +437,17 @@
     "public_relay_used": false,
     "desktop_side_effects": false,
     "forbidden_application_contact": 0,
-    "replay_count_after_reconnect": 1,
-    "evidence_kind": "log_derived_timeline_not_desktop_capture"
+    "replay_count_after_reconnect": 0,
+    "evidence_kind": "log_derived_timeline_not_desktop_capture",
+    "mutation_sends_by_scenario": {
+      "X45": 0,
+      "X46": 0,
+      "X47": 0,
+      "X48": 1
+    }
   },
   "notes": [
-    "X45-X48 each ran with a fresh local loopback frps/frpc/mTLS fixture.",
+    "X45-X48 were executed as four distinct scenario branches: X45 no relay/no mutation; X46 TLS/mTLS/SPKI readonly; X47 outbound relay reachability without mutation; X48 one mutation followed by readonly reconnect.",
     "X47 is an external relay fixture and does not prove production RWI Agent reverse-attach.",
     "No public ECS/VPS was contacted."
   ],

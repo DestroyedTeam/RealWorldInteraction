@@ -75,7 +75,7 @@ Layer B 是 ADR 0002 所述的测试/调用层业务场景与独立预言机集�
 | 多窗焦点竞争、后台窗口与停靠面板 | M05、M06、M10、W03、W11、W14、X03、X04 | `rwi-core/comprehensive_core_c,d`、`rwi-agent/comprehensive_config_a,b`、`rwi-windows/comprehensive_policy_a` | lease/owner/desktop/session 绑定不串线；后台切换不偷焦点、不重放 |
 | 断线重连、跨机路由与一次性输入 | X01、X02、X03、X04、X05、X08 | `rwi-link-trust/comprehensive_pinning_a,b`、`rwi-native-link/comprehensive_transport_a,b`、`rwi-core/comprehensive_catalog` | 断线后不重放 mutation；设备错误隔离；证书/帧/身份失败可诊断；反向 relay 只在明确 nonce/pin/role 下建立 |
 | Nexusoid/VM/模拟器多跳、循环反控与图状拓扑 | X11–X44 | `rwi-core/tests/comprehensive_virtual_targets.rs`、`rwi-link-trust`、`rwi-native-link`、`rwi-agent` | 每一跳 host/guest/session/seat/desktop/epoch 独立绑定；内层动作不越界；断线不重放；安装/回滚只发生在 disposable snapshot |
-| 隔离网段、FRP 纯 TCP、mTLS/SPKI、反向外拨与断线不重放 | X45–X48 | `tools/validation/rwi_layer_b_frp_probe.py`、`tools/validation/rwi_layer_b_frp_driver.py`、`rwi-native-link` no-replay 回归 | 直连基线拒止；frpc 仅向本机 frps 外拨；端到端 TLS 1.3/mTLS/SPKI 保持；重连只读查询且 mutation delivery_count 恒为 1；本地 fixture 不等同于生产 RWI Agent reverse attach |
+| 隔离网段、FRP 纯 TCP、mTLS/SPKI、反向外拨与断线不重放 | X45–X48 | `tools/validation/rwi_layer_b_frp_probe.py`、`tools/validation/rwi_layer_b_frp_driver.py`、`rwi-native-link` no-replay 回归 | X45–X47 分别拒止直连、只读验证或 relay reachability 且不发 mutation；X48 单次 mutation 后只读重连，delivery_count=1/replay_count=0；本地 fixture 不等同于生产 RWI Agent reverse attach |
 
 Layer B runner 只校验上述规格与显式 driver 合约；它不自行发现、激活、截图、注入输入、唤醒 VM 或重试。所有场景均拒绝包含 WeChat/Weixin/WXWork/WeCom/WeCom 包标识的清单内容；runner 还用固定常量、NFKC 与零宽字符剥离做离线否定回归。
 

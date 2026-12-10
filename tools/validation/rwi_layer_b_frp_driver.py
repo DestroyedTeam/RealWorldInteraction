@@ -41,7 +41,7 @@ def main() -> int:
     case_dir.mkdir(parents=True, exist_ok=True)
     probe = root / "tools/validation/rwi_layer_b_frp_probe.py"
     result = subprocess.run(
-        [sys.executable, str(probe), "--output", str(case_dir)],
+        [sys.executable, str(probe), "--output", str(case_dir), "--scenario", scenario_id],
         text=True,
         capture_output=True,
         check=False,
@@ -66,20 +66,20 @@ def main() -> int:
         "network_attestation": {
             "attested": True,
             "controller": "local-macOS-fixture",
-            "relay": "frps-0.72.0-loopback",
-            "agent": "frpc-0.72.0-outbound-fixture",
-            "transport": "TCP-through-FRP-with-TLS1.3-mTLS-SPKI",
+            "relay": "not-started-direct-baseline" if scenario_id == "X45" else "frps-0.72.0-loopback",
+            "agent": "not-started-direct-baseline" if scenario_id == "X45" else "frpc-0.72.0-outbound-fixture",
+            "transport": "direct-private-port-baseline" if scenario_id == "X45" else "TCP-through-FRP-with-TLS1.3-mTLS-SPKI",
             "public_relay": False,
             "direct_inbound_failed": probe_result["direct_inbound"],
+            "relay_reachable": probe_result["relay_reachable"],
+            "mTLS": probe_result["mTLS"],
+            "spki_pinned": probe_result["spki_pinned"],
+            "mutation_sends": probe_result["mutation_sends"],
+            "delivery_count": probe_result["delivery_count"],
             "replay_count": probe_result["replay_count"],
         },
-        "steps": [
-            {"name": "direct_inbound_baseline", "oracle_readback": probe_result["direct_inbound"]},
-            {"name": "frp_mtls_spki", "oracle_readback": probe_result["mTLS"] and probe_result["spki_pinned"]},
-            {"name": "reverse_outbound_fixture", "oracle_readback": probe_result["reverse_outbound"]},
-            {"name": "reconnect_no_replay", "oracle_readback": probe_result["replay_count"] == 1},
-        ],
-        "oracle": "run.log + frps/frpc logs independently confirm the loopback-only route; mutation delivery_count remains exactly one after reconnect",
+        "steps": [],
+        "oracle": "",
         "screenshots": [str(timeline)],
         "evidence": {
             "results": str((case_dir / "results.json").resolve()),
@@ -89,6 +89,31 @@ def main() -> int:
             "timeline_kind": "log_derived_timeline_not_desktop_capture",
         },
     }
+    if scenario_id == "X45":
+        result_record["steps"] = [{"name": "direct_inbound_baseline", "oracle_readback": probe_result["direct_inbound"] and not probe_result["mutation_sent"]}]
+        result_record["oracle"] = "The forwarded endpoint is refused before any relay starts; this case sends no mutation."
+    elif scenario_id == "X46":
+        result_record["steps"] = [
+            {"name": "frp_outbound_ready", "oracle_readback": probe_result["reverse_outbound"]},
+            {"name": "frp_mtls_spki", "oracle_readback": probe_result["mTLS"] and probe_result["spki_pinned"]},
+            {"name": "readonly_query", "oracle_readback": probe_result["readonly_query"] and probe_result["delivery_count"] == 0},
+        ]
+        result_record["oracle"] = "TLS 1.3, mTLS and SPKI are independently read back through pure TCP; the only application frame is readonly and delivery_count remains zero."
+    elif scenario_id == "X47":
+        result_record["steps"] = [
+            {"name": "frp_outbound_ready", "oracle_readback": probe_result["reverse_outbound"]},
+            {"name": "relay_reachable", "oracle_readback": probe_result["relay_reachable"]},
+            {"name": "no_mutation", "oracle_readback": not probe_result["mutation_sent"] and probe_result["delivery_count"] == 0},
+        ]
+        result_record["oracle"] = "The outbound-only relay leg registers with local frps and reaches the private service; no mutation is sent and no public listener is opened."
+    else:
+        result_record["steps"] = [
+            {"name": "direct_inbound_baseline", "oracle_readback": probe_result["direct_inbound"]},
+            {"name": "frp_mtls_spki", "oracle_readback": probe_result["mTLS"] and probe_result["spki_pinned"]},
+            {"name": "single_mutation_delivery", "oracle_readback": probe_result["mutation_sends"] == 1 and probe_result["delivery_count"] == 1},
+            {"name": "reconnect_readonly_no_replay", "oracle_readback": probe_result["readonly_query"] and probe_result["replay_count"] == 0},
+        ]
+        result_record["oracle"] = "One mutation is delivered once; after frpc termination and restart, only a readonly query is sent, delivery_count remains one and replay_count is zero."
     output = evidence / f"{scenario_id}-driver-result.json"
     output.write_text(json.dumps(result_record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result_record, ensure_ascii=False))

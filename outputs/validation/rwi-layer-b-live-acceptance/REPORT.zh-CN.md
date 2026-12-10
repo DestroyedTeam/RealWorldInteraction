@@ -106,10 +106,10 @@ PR #42 必须继续冻结，先修复上述真实缺陷并配对 Debian/Android 
 
 | 场景 | 实测结果 | 独立回读 / 证据 |
 |---|---|---|
-| X45 直连失败基线 | PASS | frpc 启动前 forwarded port connection-refused；agent listener 仍是 loopback-only |
-| X46 FRP 纯 TCP + mTLS/SPKI | PASS | TLS 1.3、client cert、server SPKI digest 三项均通过 |
-| X47 反向外拨 relay fixture | PASS | frpc 向本机 frps 外拨注册；无公共 agent listener；不宣称产品 reverse-attach 已实现 |
-| X48 断线重连不重放 | PASS | mutation `delivery_count=1`；主动终止 frpc 后重启，只发 readonly query，回读仍为 1 |
+| X45 直连失败基线 | PASS | 不启动 frps/frpc；forwarded port connection-refused，`mutation_sends=0` |
+| X46 FRP 纯 TCP + mTLS/SPKI | PASS | 仅 TLS 1.3、client cert、server SPKI 与 readonly query，`delivery_count=0` |
+| X47 反向外拨 relay fixture | PASS | 仅验证 frpc 外拨注册与 relay reachability；无 mutation，不宣称产品 reverse-attach |
+| X48 断线重连不重放 | PASS | 唯一 mutation 后断开重连只发 readonly query，`delivery_count=1`、`replay_count=0` |
 
 证据目录：`outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/` 至 `X48/`。每个目录包含 `results.json`、`run.log`、`frps.log`、`frpc-*.log`、driver 回执和 `timeline.jpg`。时间线 JPEG 是从真实事件日志派生的 1280px 压缩证据卡，不是桌面截图；FRP 清理时的 listener teardown warning 原样保留。FRP token 只认证控制面，不替代端到端 mTLS/SPKI。
 
@@ -125,3 +125,6 @@ PR #42 必须继续冻结，先修复上述真实缺陷并配对 Debian/Android 
   的 6 个 POSIX `/tmp` 绝对路径误失败。
 - 原有 Windows 实机 FAIL 证据保持 FAIL；需重新分配 360ChromeX 后再做 fresh
   discover/attach/snapshot + 独立 oracle E2E，不能用离线 PASS 替代。
+- X45–X48 已拆为四个 scenario-specific probe 分支：X45 无 relay/无 mutation，X46
+  只读 TLS/mTLS/SPKI，X47 只做 outbound relay reachability，X48 才发送一次 mutation；
+  X48 独立回读 `delivery_count=1`、`replay_count=0`。

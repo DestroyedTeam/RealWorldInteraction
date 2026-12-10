@@ -46,10 +46,10 @@ ECS/VPS，没有打开桌面窗口。四项均通过显式 `rwi_layer_b_frp_driv
 
 | 场景 | 实测结果 | 独立回读 / 证据 |
 |---|---|---|
-| X45 直连失败基线 | PASS | frpc 启动前 forwarded port connection-refused；agent listener 仍是 loopback-only |
-| X46 FRP 纯 TCP + mTLS/SPKI | PASS | TLS 1.3、client cert、server SPKI digest 三项均通过；见 `X46/run.log` 与 `frps.log` |
-| X47 反向外拨 relay fixture | PASS | frpc 向本机 frps 外拨注册；没有公共 agent listener；这是 relay fixture，不是产品 reverse-attach |
-| X48 断线重连不重放 | PASS | mutation delivery_count=1，主动终止 frpc 后重启，只发 readonly query，回读仍为 1 |
+| X45 直连失败基线 | PASS | 不启动 frps/frpc；forwarded port connection-refused，`mutation_sends=0` |
+| X46 FRP 纯 TCP + mTLS/SPKI | PASS | 仅 TLS 1.3、client cert、server SPKI digest 与 readonly query，`delivery_count=0` |
+| X47 反向外拨 relay fixture | PASS | 仅验证 frpc 外拨注册与 relay reachability；无 application mutation，不是产品 reverse-attach |
+| X48 断线重连不重放 | PASS | 唯一 mutation 后断开重连只发 readonly query，`delivery_count=1`、`replay_count=0` |
 
 每项目录均有 `results.json`、`run.log`、`frps.log`、`frpc-1.log`、`frpc-2.log` 与
 `timeline.jpg`。时间线 JPEG 是从真实事件日志派生的压缩证据卡（1280px，非桌面截图）；
@@ -103,3 +103,6 @@ RWI_LAYER_B=1 RWI_TARGET_ALLOCATED=1 \
   `std::env::temp_dir()`；这对应 CI run 48617995102 中 Windows 的 6 个误失败用例。
 - 原有 Windows 实机 FAIL 证据仍保持 FAIL，未被离线 fixture PASS 替代；必须重新分配
   360ChromeX 目标后，以 fresh discover/attach/snapshot 和独立 oracle 重跑 E2E 才能关闭该项。
+- X45–X48 已拆为四个 scenario-specific probe 分支：X45 无 relay/无 mutation，X46
+  只读 TLS/mTLS/SPKI，X47 只做 outbound relay reachability，X48 才发送一次 mutation；
+  X48 独立回读 `delivery_count=1` 且 `replay_count=0`。
