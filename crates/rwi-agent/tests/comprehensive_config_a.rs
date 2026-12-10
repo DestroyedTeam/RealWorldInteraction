@@ -35,8 +35,12 @@ fn agent_valid_platform_0() {
 #[test]
 fn agent_valid_platform_1() {
     let c = base(PlatformPolicy::MacOs {
-        user_uid: 501,
-        authorized_display: None,
+        user_uid: 502,
+        authorized_display: Some(DisplayPolicy {
+            built_in: false,
+            id: Some(1),
+            place_on_bind: false,
+        }),
     });
     assert!(c.validate().is_ok());
 }
@@ -66,7 +70,7 @@ fn agent_valid_platform_3() {
 #[test]
 fn agent_valid_platform_4() {
     let c = base(PlatformPolicy::Windows {
-        user_sid: "S-1-5-18".into(),
+        user_sid: "S-1-5-21-42".into(),
         privilege: "admin".into(),
     });
     assert!(c.validate().is_ok());
