@@ -40,8 +40,10 @@ use std::{
 };
 use uuid::Uuid;
 pub use visual::*;
+pub mod activity_debounce;
 pub mod device;
 pub mod drag_between;
+pub mod fault_class;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
 pub mod input_trajectory;

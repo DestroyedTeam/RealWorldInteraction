@@ -445,7 +445,17 @@ impl NativeMac {
         let (plan, sample, attempted) = once(
             || {
                 let fresh = self.semantic_focus_sample(target, Some(expected), None)?;
-                Ok((refine_plan(ceiling, &fresh.facts)?, fresh))
+                let plan = refine_plan(ceiling, &fresh.facts)?;
+                if plan == FocusWritePlan::SetAXFocusedTrueOnce
+                    && fresh.foreground.identity.pid == self.pid
+                {
+                    crate::activity::require_settled(
+                        crate::activity::ActivitySource::SessionStrict,
+                        "macos_semantic_focus_user_active_debounce",
+                        "Foreground app focus yields to sustained or unknown input.",
+                    )?;
+                }
+                Ok((plan, fresh))
             },
             |approved, sample| {
                 // Re-read the actual exact object at the Native write boundary; the
@@ -493,9 +503,9 @@ impl NativeMac {
                     && crate::activity::seconds_since_user_input()
                         .is_none_or(|seconds| seconds < 1.2)
                 {
-                    return Err(fault(
-                        "user_active",
-                        "Recent/unknown activity may affect this foreground app-focus resource; no setter.",
+                    return Err(crate::activity::user_active_fault(
+                        "Recent/unknown activity conflicts with this foreground app-focus resource.",
+                        None,
                     ));
                 }
                 fresh.foreground = foreground;

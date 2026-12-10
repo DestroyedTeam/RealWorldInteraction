@@ -370,20 +370,25 @@ impl NativeMac {
             // Foreground changes affect the global keyboard receiver, unlike scoped
             // background pointer actions. Yield to recent HID input everywhere.
             if crate::activity::seconds_since_hid_input().is_none_or(|s| s < 1.2) {
-                return Err(fault(
-                    "user_active",
-                    "Explicit foreground yields to recent/unknown HID input; never replay.",
+                return Err(crate::activity::user_active_fault(
+                    "Explicit foreground yields to recent/unknown HID input.",
+                    None,
                 ));
             }
             Ok(())
         };
-        check()?;
+        crate::activity::debounced(
+            crate::activity::ActivitySource::Hid,
+            "macos_foreground_activation_user_active_debounce",
+            "Explicit foreground yields to sustained or unknown HID input.",
+            &check,
+        )?;
         let before = foreground_state()?;
         if &before != expected {
-            return Err(fault(
+            return Err(super::occlusion::with_foreground_modal_diagnostic(fault(
                 "foreground_changed",
                 "Foreground changed after the supplied observation; no focus request sent.",
-            ));
+            )));
         }
         let row = self.window_record()?;
         let app = unsafe { Cf::owned(ffi::AXUIElementCreateApplication(self.pid as i32))? };
@@ -430,10 +435,10 @@ impl NativeMac {
             let same_target_app =
                 observed_fg.pid == self.pid && observed_fg.process_start == self.process;
             if observed_fg != before && !same_target_app {
-                return Err(fault(
+                return Err(super::occlusion::with_foreground_modal_diagnostic(fault(
                     "foreground_changed",
                     "Foreground changed at the dispatch boundary; no further request sent.",
-                ));
+                )));
             }
             let current_row = self.window_record()?;
             let current_window = self.resolve_window_element(&app, current_row.rect)?;

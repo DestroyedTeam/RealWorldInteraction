@@ -109,20 +109,26 @@ pub(crate) fn post(
         }
         crate::session::require_keyboard_event_input_unlocked()?;
         if crate::activity::seconds_since_hid_input().is_none_or(|s| s < 1.2) {
-            return Err(fault(
-                "user_active",
-                "Global keys yield to recent/unknown HID activity; no replay.",
+            return Err(crate::activity::user_active_fault(
+                "Global keys yield to recent/unknown HID activity.",
+                None,
             ));
         }
         if activation::foreground_state()? != *expected {
-            return Err(fault(
+            return Err(super::occlusion::with_foreground_modal_diagnostic(fault(
                 "foreground_changed",
                 "Global keyboard receiver changed; no further down event.",
-            ));
+            )));
         }
         Ok(())
     };
-    check()?;
+    // Debounce only before the first event; mid-chord checks stay immediate.
+    crate::activity::debounced(
+        crate::activity::ActivitySource::Hid,
+        "macos_foreground_keyboard_user_active_debounce",
+        "Global keys yield to sustained or unknown HID activity.",
+        &check,
+    )?;
     // This is a global operation, unlike isolated background input. Do not
     // combine this chord with already-held human/unknown keys or buttons.
     crate::recovery::input_resources(uid)?;
