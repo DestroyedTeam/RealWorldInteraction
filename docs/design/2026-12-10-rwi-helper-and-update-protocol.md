@@ -149,7 +149,7 @@
 5. **有界下载**：流式写入 `staging/<tx-id>/`，字节数超过 `artifact.size` 或全局上限（默认 128 MiB）立即中止删除。
 6. **完整性**：校验压缩包 `sha256`，解压后禁止 zip-slip（拒绝绝对路径、`..`、symlink），再校验主二进制 `exe_sha256`。
 7. **OS 签名与 DR 本地复核**：
-   - macOS：调用 `SecStaticCodeCreateWithPath` + `SecStaticCodeCheckValidityWithErrors` 验证 `bundle_id`（`com.destroyedteam.real-world-interaction.agent`）与 `expected_os_signature`（默认 `macos_ad_hoc` 核对 `cdhash`；本机自签名重签模式核对 Designated Requirement）；再比对新包与当前已安装 `active/RWI Agent.app` 的实际 DR（`SecCodeCopyDesignatedRequirement`）。**在默认 ad-hoc 签名模式下，每次更新的 `cdhash`/DR 必然变化，因此本地复核自动将其归类为 `cold` 并向用户提示可能需要重新授予 TCC**（即使 manifest 声明 `process-hot` 也不豁免）；仅当自用机以同一本机自签名证书重签且 DR 完全一致时才保持 `process-hot`。
+   - macOS：调用 `SecStaticCodeCreateWithPath` + `SecStaticCodeCheckValidityWithErrors` 验证 `bundle_id`（`com.destroyedteam.real-world-interaction.agent`），并通过 `SecCodeCopySigningInformation(kSecCSSigningInformation)` 读取 `kSecCodeInfoUnique`（CDHash）与签名字典（2026-12-11 macOS 27.3 实测确认：ad-hoc 签名 bundle 不含显式 `designated =>` blob，`codesign -dr -` 仅打印注释态 `# designated => cdhash H"..."`，故不可仅靠解析显式 DR blob 判定）；再比对新包与当前已安装 `active/RWI Agent.app` 的实际 CDHash/DR。**在默认 ad-hoc 签名模式下，每次更新的 `cdhash`/DR 必然变化，因此本地复核自动将其归类为 `cold` 并向用户提示可能需要重新授予 TCC**（即使 manifest 声明 `process-hot` 也不豁免）；仅当自用机以同一本机自签名证书重签且 DR 完全一致时才保持 `process-hot`。
    - Windows：若 `signer_thumbprint` 非空，调用 `WinVerifyTrust` 核对 Authenticode 链与指纹。
 8. **协议与迁移门控**：若 `min_helper_version > current_helper_version` 或 `state_migration != "none"` 或 `device_protocol_version` 跨大版本，强制归为 `cold`。
 

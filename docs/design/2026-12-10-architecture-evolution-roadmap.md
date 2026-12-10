@@ -1,6 +1,6 @@
 # 架构演进路线图（ADR 0005 – ADR 0008）
 
-日期：2026-12-10。状态：**提议（Proposed）**，综合 [ADR 0005](../adr/0005-cross-network-transport-and-auxiliary-channels.md)、[ADR 0006](../adr/0006-rwi-helper-supervisor-and-signed-updates.md)、[ADR 0007](../adr/0007-controller-topology-and-concurrent-input-leases.md) 与 [ADR 0008](../adr/0008-vm-emulator-targets-and-perception-middle-layer.md) 的分阶段落地里程碑与协作边界。本路线图不代表任何里程碑已开始编码或通过验收。
+日期：2026-12-10（2026-12-11 补录 5 端点真机架构前提实证与用户 Q4/Q5/Q9 拍板）。状态：**提议（Proposed）**，综合 [ADR 0005](../adr/0005-cross-network-transport-and-auxiliary-channels.md)、[ADR 0006](../adr/0006-rwi-helper-supervisor-and-signed-updates.md)、[ADR 0007](../adr/0007-controller-topology-and-concurrent-input-leases.md) 与 [ADR 0008](../adr/0008-vm-emulator-targets-and-perception-middle-layer.md) 的分阶段落地里程碑与协作边界。五端点真实环境前提实证见 [2026-12-11 架构前提实证验收报告](../validation/2026-12-11-adr-0005-0008-live-acceptance.md)。本路线图不代表任何研发里程碑已开始编码或通过完整产品验收。
 
 ## 1. 架构演进总览与依赖关系
 

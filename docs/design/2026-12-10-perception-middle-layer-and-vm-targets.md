@@ -32,8 +32,8 @@ Tier G（guest agent）、Tier P（平台协议通道）与 Tier H（宿主画�
 
 | 平台 | Guest 侧证据 | 宿主侧证据 | 达成 `correlated` 条件 |
 |---|---|---|---|
-| Windows VM | WMI COM 原生 FFI 读取 `Win32_ComputerSystemProduct.UUID`（SMBIOS UUID） | 虚拟化平台只读元数据（Parallels / UTM / QEMU config UUID） | 归一化 UUID 字节相等且目标 VM 处于运行态 |
-| Debian VM | 读取 `/sys/class/dmi/id/product_uuid`（只读文件） | 同上 | 同上 |
+| Windows VM | WMI COM 原生 FFI 读取 `Win32_ComputerSystemProduct.UUID`（SMBIOS UUID；Win11 24H2+ 已无 `wmic.exe`；Parallels Win11 ARM64 实测与宿主 UUID 大小写无关精确匹配） | 虚拟化平台只读元数据（Parallels / UTM / QEMU config UUID） | 归一化 UUID 字节相等且目标 VM 处于运行态 |
+| Debian VM | 尝试只读 `/sys/class/dmi/id/product_uuid`（2026-12-11 Debian 13 实测该文件默认 `0400 root:root`，非 root `systemd --user` agent 读得 `EACCES`）；无读权限时严禁提权，改为读取非 root 可见的 `org.freedesktop.hostname1`（`Chassis="vm"`、`HardwareVendor`、`VSockCID`）并降级为 `unbound`/`asserted` | 同上 | 仅当管理员经 udev 规则或只读受限途径授权读取 `product_uuid` 且归一化相等时晋升 `correlated` |
 | Android 模拟器 | ADB 读取 `ro.boot.qemu` / `ro.kernel.qemu` + `ro.boot.serialno` + AVD 名称 | 本机 ADB server 返回的 `emulator-<port>` serial | 确认 `ro.boot.qemu == "1"` 且 serial 命中 policy 白名单 |
 
 - **实体机硬拒规则（Fail-Closed）**：必须**同时满足** `serial.starts_with("emulator-")` **且** `ro.boot.qemu == "1"`（或 `ro.kernel.qemu == "1"`）方才放行；只要**任一条件不满足**（`!serial.starts_with("emulator-") || ro.boot.qemu != "1"`），一律拒绝暴露为 target 并返回 `physical_mobile_out_of_scope`。
@@ -49,12 +49,12 @@ Tier G（guest agent）、Tier P（平台协议通道）与 Tier H（宿主画�
 
 ## 3. Debian VM（`rwi-linux`）驱动架构蓝图
 
-仅在进入实际实现阶段时按 ADR 0001/0002 引入 `crates/rwi-linux/`，全程纯 Rust + 原生 FFI/socket，禁止 Python/shell 桥：
+仅在进入实际实现阶段时按 ADR 0001/0002 引入 `crates/rwi-linux/`，全程纯 Rust + 原生 FFI/socket，禁止 Python/shell 桥。2026-12-11 在真实 `Debian 13 (trixie)` Parallels VM 上实测确认：默认交互会话为 **GNOME Wayland**（`Type=wayland`、`pipewire 1.4.2`、`libei1 1.3.901`、`at-spi2-core 2.56.2`、`Xwayland`），且默认仅预装 `xdg-desktop-portal-gtk`、未预装 `xdg-desktop-portal-gnome`：
 
-| 阶段 | 显示协议 | 截图与坐标 | 语义树（L2） | 输入路径 | 能力诚实声明边界 |
+| 路线 | 显示协议与适用前提 | 截图与坐标 | 语义树（L2） | 输入路径 | 能力诚实声明边界 |
 |---|---|---|---|---|---|
-| **Phase 1** | X11（Debian VM 默认优先验证路线） | XShm / XComposite / XGetImage + RandR 显示拓扑与缩放 | AT-SPI2 over D-Bus（`zbus` + `atspi` 纯 Rust 客户端） | XTest（前台 `Desktop:X`）；AT-SPI `Action`（逐项实测是否后台隔离） | X11 无硬件安全桌面隔离时如实声明 |
-| **Phase 2** | Wayland / GNOME | xdg-desktop-portal `ScreenCast` + PipeWire | AT-SPI2 over D-Bus | Portal `RemoteDesktop` + `libei` | Wayland 不公开全局窗口几何表时，对应字段声明 `unavailable`，不猜测坐标 |
+| **Wayland / GNOME（Debian 13 默认主路线）** | GNOME Wayland 默认会话（需安装 `xdg-desktop-portal-gnome`） | xdg-desktop-portal `ScreenCast` + PipeWire | AT-SPI2 over D-Bus（`zbus` + `atspi`，Debian 13 实测 `org.a11y.Bus` 在线） | Portal `RemoteDesktop` + `libei` | 若仅装 `xdg-desktop-portal-gtk` 缺 GNOME 后端，`doctor` 与能力声明必须回报 `portal_backend_missing`；Wayland 无全局窗口几何表时声明 `unavailable`，不猜测坐标 |
+| **X11（显式 Xorg 会话并列路线）** | 仅当 VM 显式选择 X11 会话（或仅操作 XWayland 窗口） | XShm / XComposite / XGetImage + RandR 显示拓扑与缩放 | AT-SPI2 over D-Bus（同上） | XTest（前台 `Desktop:X`）；AT-SPI `Action`（逐项实测是否后台隔离） | X11 无硬件安全桌面隔离时如实声明；原生 Wayland 窗口下不可用 |
 
 - 托管与更新：复用 ADR 0006（`systemd --user` 独立 unit 管理 `rwi-helper` 与 `rwi-agent`）；跨网传输与配对复用 ADR 0005。
 
@@ -83,7 +83,9 @@ sequenceDiagram
   AG-->>MCP: Observation {display_generation, elements, view_mapping}
 ```
 
-- **L1 节点映射**：`uiautomator` XML 属性 → 统一 `ElementNode`：
+- **L1 节点映射与 Wire 尾行裁剪**：
+  - 2026-12-11 `emulator-5554` 实测确认 `exec:uiautomator dump /dev/stdout` 会在 `</hierarchy>` 后附带非 XML 尾行 `UI hierchary dumped to: /dev/stdout\n`（实测耗时约 `2.24 s`，而 `exec:screencap -p` 约 `0.71 s`）；客户端解析前**必须截取 `<hierarchy` 至最后一个 `</hierarchy>`**，否则标准 XML 解析器将报错；
+  - `uiautomator` XML 属性 → 统一 `ElementNode`：
   - `resource-id` → `native_id`
   - `class` → `role`（归一化映射表，如 `android.widget.Button` → `button`）
   - `text` / `content-desc` → `name` / `value`

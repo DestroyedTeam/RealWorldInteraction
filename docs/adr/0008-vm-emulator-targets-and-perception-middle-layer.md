@@ -60,7 +60,10 @@ flowchart TB
 
 ### D2. 宿主与 guest 的身份绑定：证据分级
 
-- guest agent 回报 VM 平台标识：Windows 用 SMBIOS UUID（`Win32_ComputerSystemProduct.UUID`，经 WMI COM 原生 FFI 读取），Linux 读 `/sys/class/dmi/id/product_uuid`。宿主侧通过平台提供的接口读取 VM UUID。
+- guest agent 回报 VM 平台标识：
+  - Windows 用 SMBIOS UUID（`Win32_ComputerSystemProduct.UUID`，经 WMI COM 原生 FFI 读取；2026-12-11 Win11 VM 实测确认 `wmic.exe` 已移除，且 WMI/CIM 返回的 `1D91CE65-B3EF-4BDD-A60C-5E556EE4AD4A` 与 Parallels 宿主 UUID 大小写无关精确匹配，无混合端序字节翻转）；
+  - Linux 优先尝试只读 `/sys/class/dmi/id/product_uuid`（2026-12-11 Debian 13 VM 实测确认其值与 Parallels 宿主 UUID 精确一致，但默认权限为 `0400 root:root`，非 root 的 `systemd --user` agent 读取会得 `EACCES`；此时禁止提权至 root，改为结合非 root 可读的 `org.freedesktop.hostname1` D-Bus 虚拟化属性 `Chassis="vm"` / `HardwareVendor` / `VSockCID` 并诚实降级为 `binding_evidence: "unbound"` 或 `"asserted"`，仅在管理员经 udev 规则或只读 helper 显式授权读取 `product_uuid` 时方可晋升 `correlated`）。
+  宿主侧通过平台提供的接口读取 VM UUID。
 - 绑定的证据分级：
   - `unbound`：默认；
   - `asserted`：配置文件里声明了，但没有核对；
@@ -72,9 +75,10 @@ flowchart TB
 ### D3. Debian VM：Linux guest agent 按能力分级
 
 - 新增 Linux 平台驱动（未来的 `rwi-linux` crate，等有真实实现时再加入 workspace，ADR 0001/0002 §9），**纯 Rust 加原生 FFI**：
-  - **X11（第一阶段）**：截图用 XGetImage 或 XShm、XComposite；输入用 XTest；窗口表用 EWMH。
-  - **语义树**：AT-SPI2 走 D-Bus，可以用纯 Rust 的 `atspi` crate 族（基于 `zbus`）[^atspi][^atspi2]。
-  - **Wayland/GNOME（第二阶段）**：用 portal 的 ScreenCast 和 RemoteDesktop，加 PipeWire 和 libei（ADR 0002 §8 已有定位）。全局窗口表或坐标无法证明时，标为 `unavailable`，不伪造。
+  - **2026-12-11 Debian 13 (trixie) VM 实测校正**：默认桌面会话已是 **GNOME Wayland（`Type=wayland`、`pipewire 1.4.2`、`libei1 1.3.901`、`at-spi2-core 2.56.2`、`Xwayland`）**而非原生 Xorg，且默认未预装 `xdg-desktop-portal-gnome`（仅装 `xdg-desktop-portal-gtk`，无法支撑 GNOME Wayland ScreenCast/RemoteDesktop）。因此路线按真实环境调整为：
+  - **Wayland / GNOME Portal（Debian 13 默认主路线）**：用 `xdg-desktop-portal` 的 ScreenCast 和 RemoteDesktop，加 PipeWire 和 libei（ADR 0002 §8 已有定位）；`rwi-helper doctor` 必须检查 `xdg-desktop-portal-gnome` 是否就位，缺失时诚实回报 `portal_backend_missing`；全局窗口表或坐标无法证明时，标为 `unavailable`，不伪造。
+  - **X11（显式 Xorg 会话并列路线）**：仅当目标 VM 显式切换到 X11 会话（或仅针对 XWayland 窗口）时启用：截图用 XGetImage 或 XShm、XComposite；输入用 XTest；窗口表用 EWMH。
+  - **语义树（两条路线共用）**：AT-SPI2 走 D-Bus（Debian 13 实测 `org.a11y.Bus` 与 `org.freedesktop.a11y.Manager` 已随普通用户会话在线），可以用纯 Rust 的 `atspi` crate 族（基于 `zbus`）[^atspi][^atspi2]。
 - 安装和更新沿用 ADR 0006（systemd `--user`），配对沿用 ADR 0005。
 
 ### D4. Android 模拟器：Tier P，ADB 原生协议驱动
@@ -82,9 +86,9 @@ flowchart TB
 - **宿主 agent 新增 `android-adb` 驱动**，每个获准的模拟器 serial 映射为一个独立的 target（`DeviceKind::AndroidEmulator`），拥有自己的资源域，不占用宿主的 `DesktopDomain`。
 - **不去调用 `adb` 命令行子进程**：AGENTS.md 和 ADR 0002 禁止隐形子进程桥。改为用 Rust 实现 ADB host 协议客户端，与本机的 adb server（`127.0.0.1:5037`）通信。协议按 AOSP `packages/modules/adb` 的文档（OVERVIEW / SERVICES）[^adbproto] 实现。adb server 的生命周期属于用户安装的 SDK，不属于 RWI。**连接前必须核验 `127.0.0.1:5037` 监听进程归属同一 OS 用户 UID/SID**（无法证明或跨用户时 fail-closed 拒绝，防止共享主机上的本地端口劫持）。
 - 观察：
-  - `uiautomator dump` 得到视图层级 XML，每个节点带 `resource-id`、`text`、`content-desc`、`bounds`、`clickable` 等字段 [^uia-android]，映射成统一元素图（D6）里 `source=adb_uiautomator` 的 L1 节点；
-  - 截图用 `screencap`；
-  - 已知的限制要如实回报：dump 耗时在百毫秒到秒级，动画期间可能失败；`FLAG_SECURE` 窗口不能截图 [^flagsecure]。
+  - `uiautomator dump /dev/stdout` 得到视图层级 XML，每个节点带 `resource-id`、`text`、`content-desc`、`bounds`、`clickable` 等字段 [^uia-android]，映射成统一元素图（D6）里 `source=adb_uiautomator` 的 L1 节点；**2026-12-11 `emulator-5554` 实测确认**：Android 会在 `</hierarchy>` 后追加非 XML 状态尾行 `UI hierchary dumped to: /dev/stdout\n`（且单次 dump 实测耗时约 `2.24 s`），解析器必须严格截取 `<hierarchy` 至 `</hierarchy>` 区间，否则将触发 XML 解析失败；
+  - 截图用 `exec:screencap -p`（`emulator-5554` 实测约 `0.71 s`）；
+  - 已知的限制要如实回报：dump 耗时在秒级，动画期间可能失败；`FLAG_SECURE` 窗口不能截图 [^flagsecure]。
 - 输入：`input tap`、`swipe`、`text`、`keyevent`，坐标空间是 `android_display_px`。每次派发都要先校验 display 尺寸和方向的 generation，并按 ADR 0002 §6 记入不重放账本。**`input text` 经 Android `/bin/sh` 解释执行，必须实施严格可见 ASCII 字符白名单、空格转 `%s` 与零 shell 元字符注入防护**（拒绝 `;`、`|`、`&`、`$`、反引号、换行、NUL 等任何可触发 shell 解释的字符，无法安全表示的字符 fail-closed 拒绝，不静默丢字）。
 - 后续可选：在设备端放一个 UiAutomator2 或 AccessibilityService 辅助组件，以获得更快的树和事件。它是 Android 侧的声明壳，受 ADR 0002 §11.3 约束（只能调用 Rust 核心，业务和截图输入逻辑不能偷偷迁过去），**需要单独评审，不进入首批里程碑**。
 - 安全：ADB 等同于设备上的 shell。驱动只能操作 policy 白名单里的模拟器 serial；`shell` 能力**不暴露**成通用 exec，只使用上面列出的固定服务（ADR 0005 D8 的 exec 预留规则同样适用）。
