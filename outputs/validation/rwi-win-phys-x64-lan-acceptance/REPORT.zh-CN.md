@@ -176,3 +176,9 @@
 | 10 | `screenshots/10-chain2-winrar-after.jpg` | `1280×821` · 53 KB | 阶段五·链 2：`WinRAR` 完成 `set_text` 路径注入与 `UIAInvoke(OK)` 解压后的主界面复核画面（磁盘 SHA-256 100% 匹配） |
 
 完整脱敏结构化数据见同目录 [`metrics.json`](./metrics.json)。
+
+## 七、本轮续验范围与环境状态（与既有 E2E 证据分开）
+
+2026-12-11 03:25（Asia/Singapore）对实体目标 win-phys-x64 执行只读 computer.targets 能力核对：设备/服务为 available / healthy，平台 windows、执行架构 x86_64；但 computer.launch_application 虽已实现，当前不可用，精确原因为 application_policy_not_configured；输入能力 input=false、input_grant=null，且未选定窗口（window_selected=false）。因此本轮未尝试安装、启动应用或执行 GUI 输入，状态记为 SKIPPED_ENV（环境策略/授权缺失，不是应用测试失败）。没有据此声称本轮安装或 GUI PASS。
+
+本报告第五节的 360ChromeX 与 WinRAR 两条多步 E2E、独立 Oracle 与第六节 10 张截图属于此前已完成的验收运行记录，并非本轮新执行；本轮重新打开报告与 metrics，并对截图 01–10 逐张复核：10/10 JPEG 完整解码、均不超过 1280px，画面与索引说明一致。

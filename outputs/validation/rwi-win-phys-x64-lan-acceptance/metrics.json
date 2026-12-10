@@ -1019,5 +1019,32 @@
       "wechat_interactions": 0,
       "screenshots_verified_jpeg_le_1280px": 10
     }
+  },
+  "continuation_scope_check": {
+    "observed_at": "2026-12-11T03:25:06.701+08:00",
+    "source": "RWI computer.targets(device_id=win-phys-x64), read-only",
+    "device_availability": "available",
+    "service": "healthy",
+    "platform": "windows",
+    "execution_arch": "x86_64",
+    "application_launch": {
+      "implemented": true,
+      "available": false,
+      "reason": "application_policy_not_configured"
+    },
+    "input": {
+      "available": false,
+      "input_grant": null,
+      "window_selected": false,
+      "reason": "input=false; no input grant; selected-window prerequisite unmet"
+    },
+    "status": "SKIPPED_ENV",
+    "operations_attempted": [],
+    "interpretation": "No app installation, launch, or GUI input was attempted in this continuation; this is an environment/policy limitation, not a product-test failure.",
+    "historical_evidence_separation": {
+      "360ChromeX_chain": "Previously completed acceptance record; not rerun now.",
+      "WinRAR_chain": "Previously completed acceptance record; not rerun now.",
+      "screenshots": "10/10 reopened, full decoded, and visually reviewed; all JPEG and <=1280px."
+    }
   }
 }
