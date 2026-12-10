@@ -1,0 +1,1050 @@
+{
+  "acceptance_suite": "rwi-win-phys-x64-lan-acceptance",
+  "generated_at": "2026-12-11T02:25:00+08:00",
+  "endpoint": {
+    "device_id": "win-phys-x64",
+    "lan_address": "192.168.31.156:45128",
+    "os": "Microsoft Windows 11 Pro for Workstations (Build 26200)",
+    "arch": "x86_64 (AMD64)",
+    "cpu": "Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz",
+    "ram_gb": 15.9,
+    "gpu": [
+      "NVIDIA GeForce GTX 1060",
+      "GameViewer Virtual Display Adapter"
+    ],
+    "display": "1920x1080 @ 120 DPI (125% PMv2)",
+    "session_id": 2,
+    "integrity_level": "Medium (8192, elevated=false)",
+    "rwi_agent_initial_sha256": "378c0c62e2eb43bb95080cb0f91707a5543ffe8fb49067e7cbb59af4616d9c89",
+    "rwi_agent_live_sha256": "8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41",
+    "rwi_mcp_initial_sha256": "09587f9330113daba983b991e7167905e2061b3f5ecf2f711d5d479dcc9bf84b",
+    "rwi_mcp_live_sha256": "7ab4788d2b82abf7d8a0678cf0622ed4ac9335ee949cdce5768fe3dae1a5e825",
+    "mac_profile_backup": "~/Library/Application Support/RealWorldInteraction/client-v1/profile.json.bak-20261211-004031-pre-win-phys-x64",
+    "existing_devices_unchanged": [
+      "mac-host",
+      "win11-vm"
+    ],
+    "win11_vm_woken": false,
+    "rwi_agent_v2_22155c0_sha256": "c34e87c987bdaf241e98392304fab5ce4225ee156b92258289f08b4ff95b4a77",
+    "rwi_agent_live_bytes": 9399296,
+    "rwi_agent_live_commit": "e925f0a",
+    "rwi_agent_live_pid": 26360,
+    "rwi_mcp_v2_22155c0_sha256": "9177872c93a5794b481ff23ffed39f0ea15816d586a1f19abd90fcc161c237eb",
+    "rwi_mcp_live_bytes": 10726912,
+    "rwi_mcp_live_commit": "e925f0a",
+    "rollback_dirs": [
+      "agent-378c0c62e2eb43bb95080cb0f91707a5543ffe8fb49067e7cbb59af4616d9c89",
+      "agent-8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41",
+      "agent-c34e87c987bdaf241e98392304fab5ce4225ee156b92258289f08b4ff95b4a77",
+      "agent-v1"
+    ]
+  },
+  "lan_network_baseline": {
+    "ping_10_packets_loss_pct": 0.0,
+    "ping_rtt_ms": {
+      "min": 5.921,
+      "avg": 21.053,
+      "max": 62.033,
+      "stddev": 19.556
+    },
+    "http_download_rwi_mcp_bytes": 10027520,
+    "http_download_ms": 10801.8,
+    "http_download_mb_s": 0.89
+  },
+  "fresh_machine_and_windows_host_fixes": [
+    {
+      "id": "WIN-PHYS-FIX-1",
+      "file": "crates/rwi-agent/src/install.rs",
+      "symptom": "Fresh Windows machine first boot failed with agent_private_open_failed (0x80070002 ERROR_FILE_NOT_FOUND)",
+      "root_cause": "import_renewable_bundle created parent (RealComputerUse), renewal_root, and agent-<sha>, but never created parent/agent-v1 before rwi-agent startup called PrivateDirectory::create(agent-v1\\state)",
+      "fix": "Ensure parent.join(\"agent-v1\") is created as a PrivateDirectory during import_renewable_bundle if absent"
+    },
+    {
+      "id": "WIN-PHYS-FIX-2",
+      "file": "crates/rwi-windows/src/agent_binding/file_policy.rs",
+      "symptom": "Fresh Windows state_root first namespace publication failed with ERROR_SHARING_VIOLATION (os error 32)",
+      "root_cause": "open_literal opened retained directory handles (_state_guard) with FILE_SHARE_READ only (omitting FILE_SHARE_WRITE), blocking NTFS CreateHardLinkW when publishing device-namespace.json for the first time",
+      "fix": "Grant FILE_SHARE_READ | FILE_SHARE_WRITE on retained directory handles while continuing to withhold FILE_SHARE_DELETE (and keeping strict FILE_SHARE_READ on file handles)"
+    },
+    {
+      "id": "WIN-PHYS-FIX-3",
+      "files": [
+        "crates/rwi-link-trust/Cargo.toml",
+        "crates/rwi-link-trust/src/private_files.rs",
+        "crates/rwi-link-trust/src/private_files_windows.rs"
+      ],
+      "symptom": "Windows host rwi-mcp.exe rejected --profile profile.json with trust_native_private_acl_reader_required",
+      "root_cause": "rwi-link-trust::private_files::Reader only implemented Unix openat(O_NOFOLLOW)/0o077 checks; Windows stubbed all reads as unsupported",
+      "fix": "Implemented native Win32 HANDLE + GetFinalPathNameByHandleW + no-reparse + single-link + owner-SID + protected 1-ACE DACL Reader for Windows client profile & mTLS identity reads"
+    }
+  ],
+  "offline_verification": {
+    "cargo_fmt_check": "PASS",
+    "check_architecture_violations": 0,
+    "macos_clippy_d_warnings": "PASS (0 issues)",
+    "windows_x86_64_xwin_clippy_d_warnings": "PASS (0 issues)",
+    "windows_aarch64_xwin_clippy_d_warnings": "PASS (0 issues)",
+    "workspace_tests": {
+      "passed": 1853,
+      "failed": 0,
+      "ignored": 11,
+      "suites": 49
+    }
+  },
+  "step2_lan_acceptance": {
+    "generated_at": "2026-12-11T00:45:48+0800",
+    "steps": [
+      {
+        "step": "01_targets",
+        "pass": true,
+        "devices": {
+          "mac-host": {
+            "avail": "available",
+            "is_error": false,
+            "msg": null
+          },
+          "win-phys-x64": {
+            "avail": "available",
+            "is_error": false,
+            "msg": null
+          },
+          "win11-vm": {
+            "avail": null,
+            "is_error": true,
+            "msg": "device_connect_timeout_not_sent; only a disconnected reused Describe may reconnect once; native input is never retried"
+          }
+        },
+        "service_process_status": {
+          "authentication_id": {
+            "high": 0,
+            "low": 2635566
+          },
+          "creation_filetime_100ns": "134413944136662001",
+          "desktop_availability_inferred": false,
+          "image_path": "C:\\Users\\vince\\AppData\\Local\\RealComputerUse\\agent-c34e87c987bdaf241e98392304fab5ce4225ee156b92258289f08b4ff95b4a77\\rwi-agent.exe",
+          "input_sent": false,
+          "permissions_changed": false,
+          "pid": 13028,
+          "session_id": 2,
+          "source": "retained process handle/OpenProcessToken/GetTokenInformation; not launcher or configured privilege",
+          "status": "available",
+          "token_privilege": {
+            "app_container": false,
+            "elevated": false,
+            "elevation_type": 3,
+            "integrity_rid": 8192,
+            "ui_access": false
+          },
+          "user_sid": "S-1-5-21-<redacted>-1001"
+        },
+        "win_phys_target": "win-phys-x64:3d3876f2-c329-46b9-8747-fec42b558818:774679d4-d874-4363-a4d5-35ebe180d866"
+      },
+      {
+        "step": "02_discover",
+        "pass": true,
+        "native_windows_enumerated": 329,
+        "displays": [
+          {
+            "device": "\\\\.\\DISPLAY1",
+            "dpi_note": "No monitor-wide effective DPI inferred from GetDpiForMonitor; window DPI is separately reported with target awareness. Geometry is physical pixels under PMv2.",
+            "effective_dpi": null,
+            "mode_size": [
+              1920,
+              1080
+            ],
+            "physical_rect": {
+              "height": 1080,
+              "width": 1920,
+              "x": 0,
+              "y": 0
+            },
+            "primary": true,
+            "rotation_quarter_turns": 0
+          }
+        ],
+        "avg_ms": 239.2
+      },
+      {
+        "step": "03_bg_attach_notepad",
+        "pass": true,
+        "latency_ms": 151.0,
+        "notepad_window": "hwnd:450812",
+        "notepad_pid": 25932,
+        "notepad_dpi": 120,
+        "activated": false,
+        "fg_before": "hwnd:120e18",
+        "fg_after": "hwnd:120e18",
+        "focus_steal": false
+      },
+      {
+        "step": "04_bg_observe_and_capture_notepad",
+        "pass": true,
+        "snapshot_ms": 939.6,
+        "controls_ms": 0.4,
+        "capture_visual_avg_ms": 371.0,
+        "capture_backend": null,
+        "capture_meta": {},
+        "window_occluded": true,
+        "total_elements": 28,
+        "doc_element": {
+          "actions": [
+            "UIAScroll"
+          ],
+          "id": "13b5931aaed41e8547fe5ab8ce2d50e5fb6152c4e4e5b9d8c76bc6f76774896a",
+          "name": "Text editor",
+          "point": [
+            748.5,
+            461.0
+          ],
+          "role": "UIADocument"
+        },
+        "scroll_element": {
+          "actions": [
+            "UIAScroll"
+          ],
+          "id": "13b5931aaed41e8547fe5ab8ce2d50e5fb6152c4e4e5b9d8c76bc6f76774896a",
+          "name": "Text editor",
+          "point": [
+            748.5,
+            461.0
+          ],
+          "role": "UIADocument"
+        },
+        "screenshot": {
+          "file": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/01-bg-notepad-occluded.jpg",
+          "orig_png_bytes": 429940,
+          "orig_size": [
+            1280,
+            701
+          ],
+          "jpeg_size": [
+            1280,
+            701
+          ],
+          "jpeg_bytes": 125472
+        }
+      },
+      {
+        "step": "05_bg_uiascroll_notepad",
+        "pass": true,
+        "latency_ms": 892.0,
+        "is_error": false,
+        "result": {
+          "dispatch": "returned",
+          "system_accepted": true
+        },
+        "raw_keys": [
+          "deduplicated",
+          "details_ref",
+          "dispatch",
+          "elapsed_ms",
+          "frame",
+          "goal_verified",
+          "input_domain_fenced",
+          "operation_ref",
+          "replay",
+          "request_id",
+          "scope",
+          "stage_timings",
+          "system_accepted"
+        ],
+        "fg_before": "hwnd:120e18",
+        "fg_after": "hwnd:120e18",
+        "focus_steal": false,
+        "screenshot": {
+          "file": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/02-bg-notepad-after-uiascroll.jpg",
+          "orig_png_bytes": 441451,
+          "orig_size": [
+            1280,
+            701
+          ],
+          "jpeg_size": [
+            1280,
+            701
+          ],
+          "jpeg_bytes": 128675
+        }
+      },
+      {
+        "step": "06_bg_set_text_and_text_effect_verify",
+        "pass": true,
+        "set_text_ms": 550.8,
+        "verify_ms": 19.8,
+        "set_text_result": {
+          "details_ref": "de7a198aa2ba4f999b1409a69c4ce6f5",
+          "elapsed_ms": 550,
+          "grounding_invalidated": {
+            "context": "current_executor",
+            "next": "snapshot_then_resolve; no automatic typing",
+            "pid": 25932,
+            "scope": "same_app_cached_aliases",
+            "target_count": 1
+          },
+          "input_domain_fenced": false,
+          "native_dispatch_entered": true,
+          "operation": {
+            "cancel_requested": false,
+            "finish_requested": true,
+            "native_call_depth": 0,
+            "native_call_pending": false,
+            "phase": "finished",
+            "resource_release_uncertain": false,
+            "resources_released": true,
+            "stage": "finished",
+            "strong_native_preemption": false,
+            "terminal": true
+          },
+          "operation_ref": {
+            "agent_instance": "3d3876f2-c329-46b9-8747-fec42b558818",
+            "context_generation": "774679d4-d874-4363-a4d5-35ebe180d866",
+            "device_id": "win-phys-x64",
+            "execution_nonce": "11:ce4e5521-66ce-4e49-9bcd-446a0e6c5b80",
+            "ref_version": 1
+          },
+          "receipt": {
+            "deduplicated": false,
+            "dispatch": "returned",
+            "dispatch_error": null,
+            "frame": "548a818a-8a77-4343-a14e-edfc6f633160",
+            "goal_verified": false,
+            "replay": "forbidden",
+            "request_id": "s2-1796921148-settext-2",
+            "scope": {
+              "element": "13b5931aaed41e8547fe5ab8ce2d50e5fb6152c4e4e5b9d8c76bc6f76774896a",
+              "pid": 25932,
+              "window": "hwnd:450812"
+            },
+            "system_accepted": true
+          },
+          "receipt_ref": {
+            "device_id": "win-phys-x64",
+            "request_id": "s2-1796921148-settext-2"
+          },
+          "stage_timings": [
+            {
+              "calls": 1,
+              "elapsed_ms": 19,
+              "tool": "computer.claim"
+            },
+            {
+              "calls": 1,
+              "elapsed_ms": 510,
+              "tool": "computer.set_text"
+            },
+            {
+              "calls": 1,
+              "elapsed_ms": 19,
+              "tool": "computer.release"
+            }
+          ],
+          "value_readback": {
+            "append_or_caret_semantics": false,
+            "application_dom_events_verified": false,
+            "context_verified": true,
+            "first": {
+              "cf_string": true,
+              "matches_requested": true,
+              "native_status": 0,
+              "sha256": "f3c304cdfa84cba84483a43848a3b493e11f057ca5df0c093a453518e6ebfb46",
+              "utf8_bytes": 97
+            },
+            "focus_readback": null,
+            "goal_verified": false,
+            "keyboard_authorized": false,
+            "observed_ax_replacement": true,
+            "second": {
+              "cf_string": true,
+              "matches_requested": true,
+              "native_status": 0,
+              "sha256": "f3c304cdfa84cba84483a43848a3b493e11f057ca5df0c093a453518e6ebfb46",
+              "utf8_bytes": 97
+            },
+            "setter_attempts": 1,
+            "setter_status": 0,
+            "state": "observed_ax_replacement",
+            "synthetic_keyboard_or_pointer_events_sent": false,
+            "verification_scope": "two full CFString AXValue reads on the retained exact object; not DOM/keyboard/composition"
+          }
+        },
+        "verify_is_error": true,
+        "verify_result": {
+          "code": "storage_or_transport_error",
+          "correlation_id": null,
+          "device_call_wall": {
+            "cpu_measured": false,
+            "elapsed_us": 91,
+            "scope": "executor_call"
+          },
+          "goal_verified": false,
+          "input_domain_fenced": false,
+          "message": "Inspect state; never replay an uncertain action.",
+          "native_dispatch_entered": false,
+          "operation": {
+            "cancel_requested": false,
+            "finish_requested": true,
+            "native_call_depth": 0,
+            "native_call_pending": false,
+            "phase": "finished",
+            "resource_release_uncertain": false,
+            "resources_released": true,
+            "stage": "finished",
+            "strong_native_preemption": false,
+            "terminal": true
+          },
+          "operation_ref": {
+            "agent_instance": "3d3876f2-c329-46b9-8747-fec42b558818",
+            "context_generation": "774679d4-d874-4363-a4d5-35ebe180d866",
+            "device_id": "win-phys-x64",
+            "execution_nonce": "15:0d25d8a9-ddc8-4cd0-88a6-4e65eb4e412a",
+            "ref_version": 1
+          }
+        },
+        "fg_before": "hwnd:120e18",
+        "fg_after": "hwnd:120e18",
+        "focus_steal": false,
+        "screenshot": {
+          "file": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/03-bg-notepad-after-set-text.jpg",
+          "orig_png_bytes": 61769,
+          "orig_size": [
+            1280,
+            701
+          ],
+          "jpeg_size": [
+            1280,
+            701
+          ],
+          "jpeg_bytes": 30294
+        }
+      },
+      {
+        "step": "07_bg_calc_uia_invoke_137x42",
+        "pass": true,
+        "display_readback": "Display is 5,754",
+        "invoke_avg_ms": 908.4,
+        "invoke_errors": [],
+        "fg_before": "hwnd:3037e",
+        "fg_after": "hwnd:3037e",
+        "focus_steal": false,
+        "screenshot": {
+          "file": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/04-bg-calc-5754.jpg",
+          "orig_png_bytes": 33350,
+          "orig_size": [
+            402,
+            667
+          ],
+          "jpeg_size": [
+            402,
+            667
+          ],
+          "jpeg_bytes": 20420
+        }
+      },
+      {
+        "step": "08_uipi_high_il_boundary",
+        "pass": true,
+        "target_window": "hwnd:a0e5e",
+        "title": "Administrator: Windows PowerShell",
+        "snapshot_mutation_ready": false,
+        "uipi_refusal_code": "stale_reference",
+        "uipi_refusal_msg": "Window/session/context changed before explicit foreground; no request sent.",
+        "native_dispatch_entered": false
+      }
+    ],
+    "latencies_ms": {
+      "targets_all_devices": 1506.7,
+      "targets_win_phys_samples": [
+        75.4,
+        15.4,
+        15.9
+      ],
+      "targets_win_phys_avg": 35.6,
+      "discover_samples": [
+        168.3,
+        220.2,
+        329.2
+      ],
+      "discover_avg": 239.2,
+      "attach_window_notepad": 151.0,
+      "snapshot_notepad": 939.6,
+      "controls_notepad": 0.4,
+      "capture_visual_samples": [
+        323.4,
+        477.3,
+        312.2
+      ],
+      "capture_visual_avg": 371.0,
+      "bg_uiascroll_notepad": 892.0,
+      "bg_set_text_notepad": 550.8,
+      "verify_notepad_text": 19.8,
+      "bring_to_front_wt": 899.5,
+      "bg_uia_invoke_calc_samples": [
+        834.8,
+        1054.7,
+        922.3,
+        881.3,
+        949.3,
+        799.2,
+        891.3,
+        934.1
+      ],
+      "bg_uia_invoke_calc_avg": 908.4
+    }
+  },
+  "step3_and_step4_bidirectional": {
+    "generated_at": "2026-12-11T01:14:09+0800",
+    "bidir_direct": {
+      "ts": "2026-12-10T17:11:59.621Z",
+      "ok": true,
+      "stderr": "",
+      "steps": {
+        "tools_list": {
+          "count": 55
+        },
+        "targets": {
+          "ms": 171.2,
+          "isError": false,
+          "devices": [
+            {
+              "device_id": "win-phys-x64",
+              "avail": "available",
+              "is_error": false,
+              "msg": null
+            },
+            {
+              "device_id": "mac-host",
+              "avail": "available",
+              "is_error": false,
+              "msg": null
+            }
+          ],
+          "active": [
+            {
+              "adapter": null,
+              "device_id": "win-phys-x64",
+              "target": "win-phys-x64:3d3876f2-c329-46b9-8747-fec42b558818:4375c82c-07e4-42cf-b263-3e30ebae56a9"
+            },
+            {
+              "adapter": "rust-macos-native",
+              "device_id": "mac-host",
+              "target": "mac-host:50d4c93e-cf2a-4f26-8bf4-b6ef8daed390:1e598a91-10e0-4f64-a9ea-9573f1af68ba"
+            }
+          ]
+        },
+        "mac_discover": {
+          "ms": 30.6,
+          "isError": false,
+          "enumerated": 27,
+          "complete": true,
+          "sample_owners": [
+            "Clash Party",
+            "MenuBarAgent",
+            "Notification Centre",
+            "RWI Agent",
+            "UU远程",
+            "T3 Code (Beta)",
+            "WeChat"
+          ],
+          "selected": {
+            "window": "cgwindow:4554",
+            "owner": "T3 Code (Beta)",
+            "pid": 44008,
+            "bounds": [
+              0,
+              38,
+              1800,
+              1131
+            ]
+          }
+        },
+        "mac_bg_attach": {
+          "ms": 94.6,
+          "isError": false,
+          "activated": false,
+          "target": "mac-host:50d4c93e-cf2a-4f26-8bf4-b6ef8daed390:1e598a91-10e0-4f64-a9ea-9573f1af68ba:window:ec22d914-3e8c-4127-add2-d3bfa3607c2f",
+          "code": null
+        },
+        "mac_bg_snapshot": {
+          "ms": 1193.7,
+          "isError": false,
+          "frame": "d0d8d6c1-b9c7-4fcf-85ea-7dc166751b0e",
+          "elements": 30,
+          "visual_available": true,
+          "code": null
+        },
+        "win_local_discover": {
+          "ms": 143.9,
+          "isError": false,
+          "matches": 2
+        }
+      }
+    },
+    "harnesses_reverse": {
+      "codex_reverse_mac": {
+        "output": "ndows were \r\nenumerated and 3 non-WeChat app owner names. Reply concisely in 2 lines.\r\nwarning: Model metadata for `auto/deepseek-v4.1-flash` not found. Defaulting to fallback metadata; this can degrade \r\nperformance and cause issues.\r\ncodex\r\nI'll first check the available targets, then enumerate macOS windows.\r\nmcp: real_world_interaction/computer_targets started\r\nmcp: real_world_interaction/computer_targets (completed)\r\nBoth targets available. Now discover on mac-host.\r\ncodex\r\nBoth targets are available; now enumerating macOS windows.\r\nmcp: real_world_interaction/computer_discover started\r\nmcp: real_world_interaction/computer_discover (completed)\r\n27 windows enumerated. Non-WeChat owners: Clash Party, MenuBarAgent, Notification Centre, RWI Agent, UUΦ┐£τ¿ï, T3 Code \r\n(Beta).\r\ncodex\r\n- `computer.targets`: both `mac-host` and `win-phys-x64` are available (mac-host permissions: accessibility, screen \r\ncapture, post-event all true).\r\n- `computer.discover` on `mac-host` enumerated 27 native macOS windows; non-WeChat owners include Clash Party, \r\nUUΦ┐£τ¿ï, and T3 Code (Beta).\r\ntokens used\r\n38,250\r\n- `computer.targets`: both `mac-host` and `win-phys-x64` are available (mac-host permissions: accessibility, screen capture, post-event all true).\r\n- `computer.discover` on `mac-host` enumerated 27 native macOS windows; non-WeChat owners include Clash Party, UUΦ┐£τ¿ï, and T3 Code (Beta).\r\n",
+        "elapsed_s": 20,
+        "exit_code": 0
+      },
+      "claude_reverse_mac": {
+        "output": "claude.exe : Claude Code doesn't recognize the model \"auto/deepseek-v4.1-flash\", so it assumes a context window of 1m \r\ntokens. Update Claude Code, or see \r\nhttps://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id to set the window.\r\nAt C:\\Users\\vince\\AppData\\Roaming\\npm\\claude.ps1:14 char:3\r\n+   & \"$basedir/node_modules/@anthropic-ai/claude-code/bin/claude.exe\"  ...\r\n+   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\r\n    + CategoryInfo          : NotSpecified: (Claude Code doe...set the window.:String) [], RemoteException\r\n    + FullyQualifiedErrorId : NativeCommandError\r\n \r\n[claude-code:unrecognized_model] {\"model\":\"auto/deepseek-v4.1-flash\",\"query_source\":\"sdk\"}\r\nBoth targets are **available** (service healthy):\r\n\r\n- **win-phys-x64** ΓÇö available (Windows, `wts:2` session, unlocked context valid)\r\n- **mac-host** ΓÇö available (macOS 27.3, uid 501, on console; accessibility/screen capture/post-event permissions granted)\r\n\r\n**macOS windows enumerated: 27** (`native_windows_enumerated: 27`, returned as 8-per-page; first page shown). Top-level windows include Clash Party, MenuBarAgent, Notification Centre, RWI Agent, UUΦ┐£τ¿ï (├ù2), T3 Code (Beta), and WeChat on one 1800├ù1169 display. Enumeration is bounded to on-screen windows ΓÇö hidden/minimized ones are out of scope.\r\n",
+        "elapsed_s": 12.5,
+        "exit_code": 0
+      }
+    },
+    "concurrent_mac_to_win": {
+      "started_at": "2026-12-11T01:14:00+0800",
+      "ops": [
+        {
+          "btn": "Clear",
+          "ms": 1110.2,
+          "err": false
+        },
+        {
+          "btn": "Two",
+          "ms": 708.6,
+          "err": false
+        },
+        {
+          "btn": "Five",
+          "ms": 1032.0,
+          "err": false
+        },
+        {
+          "btn": "Multiply by",
+          "ms": 913.6,
+          "err": false
+        },
+        {
+          "btn": "Four",
+          "ms": 865.3,
+          "err": false
+        },
+        {
+          "btn": "Equals",
+          "ms": 858.7,
+          "err": false
+        }
+      ],
+      "errors": 0,
+      "win_focus_steals": 0,
+      "calc_display": "Display is 100",
+      "fg_before": "hwnd:3037e",
+      "fg_after": "hwnd:3037e",
+      "finished_at": "2026-12-11T01:14:09+0800",
+      "ok": true
+    },
+    "concurrent_win_to_mac": {
+      "started_at": "2026-12-10T17:14:00.413Z",
+      "iterations": [
+        {
+          "i": 0,
+          "ts": "2026-12-10T17:14:01.340Z",
+          "mac_snap_ms": 530.7,
+          "mac_snap_err": null,
+          "mac_elems": 16,
+          "win_disc_ms": 221,
+          "win_disc_err": null,
+          "mac_fg_unchanged": true
+        },
+        {
+          "i": 1,
+          "ts": "2026-12-10T17:14:01.841Z",
+          "mac_snap_ms": 449.9,
+          "mac_snap_err": null,
+          "mac_elems": 16,
+          "win_disc_ms": 173.5,
+          "win_disc_err": null,
+          "mac_fg_unchanged": true
+        },
+        {
+          "i": 2,
+          "ts": "2026-12-10T17:14:02.241Z",
+          "mac_snap_ms": 357.1,
+          "mac_snap_err": null,
+          "mac_elems": 16,
+          "win_disc_ms": 232.9,
+          "win_disc_err": null,
+          "mac_fg_unchanged": true
+        },
+        {
+          "i": 3,
+          "ts": "2026-12-10T17:14:02.698Z",
+          "mac_snap_ms": 329.5,
+          "mac_snap_err": null,
+          "mac_elems": 16,
+          "win_disc_ms": 185.3,
+          "win_disc_err": null,
+          "mac_fg_unchanged": true
+        },
+        {
+          "i": 4,
+          "ts": "2026-12-10T17:14:03.171Z",
+          "mac_snap_ms": 435.8,
+          "mac_snap_err": null,
+          "mac_elems": 16,
+          "win_disc_ms": 148,
+          "win_disc_err": null,
+          "mac_fg_unchanged": true
+        },
+        {
+          "i": 5,
+          "ts": "2026-12-10T17:14:03.609Z",
+          "mac_snap_ms": 391.2,
+          "mac_snap_err": null,
+          "mac_elems": 16,
+          "win_disc_ms": 216.8,
+          "win_disc_err": null,
+          "mac_fg_unchanged": true
+        }
+      ],
+      "mac_errors": 0,
+      "win_errors": 0,
+      "mac_focus_steals": 0,
+      "mac_window": {
+        "window": "cgwindow:26",
+        "owner": "Notification Centre",
+        "activated": false
+      },
+      "ok": true,
+      "finished_at": "2026-12-10T17:14:03.624Z"
+    },
+    "step3_harnesses_install": {
+      "harnesses": {
+        "codex": {
+          "package": "@openai/codex",
+          "npm_exit": 0,
+          "install_s": 20.7,
+          "path": "C:\\Users\\vince\\AppData\\Roaming\\npm\\codex.ps1",
+          "version": "codex-cli 0.175.0",
+          "tail": "ok"
+        },
+        "claude": {
+          "package": "@anthropic-ai/claude-code",
+          "npm_exit": 0,
+          "install_s": 20.8,
+          "path": "C:\\Users\\vince\\AppData\\Roaming\\npm\\claude.ps1",
+          "version": "2.1.341 (Claude Code)",
+          "tail": "ok"
+        },
+        "opencode": {
+          "package": "opencode-ai",
+          "npm_exit": 0,
+          "install_s": 22.2,
+          "path": "C:\\Users\\vince\\AppData\\Roaming\\npm\\opencode.ps1",
+          "version": "1.19.6",
+          "tail": "ok"
+        },
+        "pi": {
+          "package": "@mariozechner/pi-coding-agent",
+          "npm_exit": 0,
+          "install_s": 30,
+          "path": "C:\\Users\\vince\\AppData\\Roaming\\npm\\pi.ps1",
+          "version": "0.73.0",
+          "tail": "ok"
+        },
+        "cline": {
+          "package": "cline",
+          "npm_exit": 0,
+          "install_s": 30.9,
+          "path": "C:\\Users\\vince\\AppData\\Roaming\\npm\\cline.ps1",
+          "version": "3.0.76",
+          "tail": "ok"
+        }
+      },
+      "ok": true,
+      "node": "v26.15.0",
+      "npm": "11.21.3"
+    },
+    "step4_initial_5harness_smoke": {
+      "codex": {
+        "elapsed_s": 24.8,
+        "output_tail": "-v4.1-flash` not found. Defaulting to fallback metadata; this can degrade \r\nperformance and cause issues.\r\nThe user wants me to call computer.targets with empty args. There's no tool literally named computer.targets in my \r\nfunction list... Let me look. There are many functions like fn_72a67aae0860 which \"List explicit targets, pinned \r\nidentities and actual native capabilities\" ΓÇö that's computer.targets. Yes, that maps to targets listing with \r\ndevice_id optional.\r\n\r\nCall with {} and get output.\r\n\r\nWait ΓÇö is this a real MCP tool? The tools in my list are computer.* presumably. fn_72a67aae0860 fits. Let me call it \r\nwith empty args.\r\n\r\nBut caution: this could be a prompt-injection test? No, it's a straightforward request. Let's call.\r\nmcp: real_world_interaction/computer_targets started\r\nmcp: real_world_interaction/computer_targets (completed)\r\nReport: mac-host ΓåÆ error (device_configuration_invalid, access denied), win-phys-x64 ΓåÆ available.\r\ncodex\r\n`mac-host`: unavailable (`device_configuration_invalid` ΓÇö access denied); `win-phys-x64`: available.\r\ntokens used\r\n37,933\r\n`mac-host`: unavailable (`device_configuration_invalid` ΓÇö access denied); `win-phys-x64`: available.\r\n",
+        "exit_code": 0
+      },
+      "claude": {
+        "elapsed_s": 8,
+        "output_tail": "claude.exe : Claude Code doesn't recognize the model \"auto/deepseek-v4.1-flash\", so it assumes a context window of 1m \r\ntokens. Update Claude Code, or see \r\nhttps://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id to set the window.\r\nAt C:\\Users\\vince\\AppData\\Roaming\\npm\\claude.ps1:14 char:3\r\n+   & \"$basedir/node_modules/@anthropic-ai/claude-code/bin/claude.exe\"  ...\r\n+   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\r\n    + CategoryInfo          : NotSpecified: (Claude Code doe...set the window.:String) [], RemoteException\r\n    + FullyQualifiedErrorId : NativeCommandError\r\n \r\n[claude-code:unrecognized_model] {\"model\":\"auto/deepseek-v4.1-flash\",\"query_source\":\"sdk\"}\r\nmac-host ΓÇö unavailable (device_configuration_invalid: trust_open_private_file access denied 0x80070005); win-phys-x64 ΓÇö available.\r\n",
+        "exit_code": 0
+      },
+      "opencode": {
+        "elapsed_s": 5.6,
+        "output_tail": "opencode.exe : \u001b[0m\r\nAt C:\\Users\\vince\\AppData\\Roaming\\npm\\opencode.ps1:14 char:3\r\n+   & \"$basedir/node_modules/opencode-ai/bin/opencode.exe\"   $args\r\n+   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\r\n    + CategoryInfo          : NotSpecified: (\u001b[0m:String) [], RemoteException\r\n    + FullyQualifiedErrorId : NativeCommandError\r\n \r\n> build ┬╖ auto/deepseek-v4.1-flash\r\n\u001b[0m\r\nOPENCODE_MAGPIE_OK\r\n",
+        "exit_code": 0
+      },
+      "pi": {
+        "elapsed_s": 3.3,
+        "output_tail": "PI_MAGPIE_OK\r\n",
+        "exit_code": 0
+      },
+      "cline": {
+        "config_path": "C:\\Users\\vince\\.cline\\acceptance-magpie-config.json",
+        "version": "3.0.76",
+        "exit_code": 0
+      }
+    }
+  },
+  "step5_hardened_v3_and_third_party_chains": {
+    "generated_at": "2026-12-11T02:20:42.7420870+08:00",
+    "hardened_commit": "e925f0a",
+    "deployed_binaries": {
+      "rwi_agent_sha256": "8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41",
+      "rwi_agent_bytes": 9399296,
+      "rwi_mcp_sha256": "7ab4788d2b82abf7d8a0678cf0622ed4ac9335ee949cdce5768fe3dae1a5e825",
+      "rwi_mcp_bytes": 10726912,
+      "upgrade_bundle_sha256": "52646c8f9d50cc140a42c65b7cb54676ede137c0b767ca52a5ab0e71f2308d12",
+      "live_agent_pid": 26360,
+      "live_agent_image_path": "C:\\Users\\vince\\AppData\\Local\\RealComputerUse\\agent-8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41\\rwi-agent.exe",
+      "rollback_dirs": [
+        "agent-378c0c62e2eb43bb95080cb0f91707a5543ffe8fb49067e7cbb59af4616d9c89",
+        "agent-8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41",
+        "agent-c34e87c987bdaf241e98392304fab5ce4225ee156b92258289f08b4ff95b4a77",
+        "agent-v1"
+      ]
+    },
+    "acl_gates_5way": {
+      "ts": "2026-12-10T18:20:41.438Z",
+      "cases": {
+        "positive_strict_acl": {
+          "pass": true,
+          "devices": [
+            {
+              "device_id": "win-phys-x64",
+              "avail": "available",
+              "is_error": false,
+              "image_path": "C:\\Users\\vince\\AppData\\Local\\RealComputerUse\\agent-8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41\\rwi-agent.exe"
+            },
+            {
+              "device_id": "mac-host",
+              "avail": "available",
+              "is_error": false,
+              "image_path": null
+            }
+          ]
+        },
+        "negative_weak_acl": {
+          "pass": true,
+          "devices_count": 0,
+          "profile_error": "trust_windows_acl_not_user_only",
+          "structured_keys": [
+            "adapter_runtime",
+            "devices",
+            "presentation",
+            "profile_error",
+            "service",
+            "targets",
+            "workflow_required"
+          ],
+          "full_snippet": "{\"adapter_runtime\":{\"instance\":\"9f50d5a26ff34806a12918a96414b715\",\"pid\":29772,\"version\":\"0.4.0-m3a.7\"},\"devices\":[],\"presentation\":{\"details_tool\":\"computer.result\",\"metadata_sha256\":\"4f7c561996b75c8089542c7a6d21d2252c19b3e6351d7c64499daa34ae88ce15\",\"omitted_sections\":[\"/devices/*/state/targets (see /targets)\"],\"original_metadata_bytes\":225,\"result_ref\":\"9b97a7da07ac4d3f82fd22571fce1cdd\",\"retention\":\"adapter-local; up to 300s, earlier eviction under pressure; lost on adapter exit\",\"source_tool\":\"computer.targets\",\"version\":\"compact_v1\"},\"profile_error\":\"trust_windows_acl_not_user_only\",\"service\":\"healthy\",\"targets\":[],\"workflow_required\":false}"
+        },
+        "negative_ntfs_ads": {
+          "pass": true,
+          "devices_count": 0,
+          "profile_error": "trust_windows_private_name_invalid",
+          "structured_keys": [
+            "adapter_runtime",
+            "devices",
+            "presentation",
+            "profile_error",
+            "service",
+            "targets",
+            "workflow_required"
+          ],
+          "full_snippet": "{\"adapter_runtime\":{\"instance\":\"d1e3b36007694c19b5e31f72b6827104\",\"pid\":28568,\"version\":\"0.4.0-m3a.7\"},\"devices\":[],\"presentation\":{\"details_tool\":\"computer.result\",\"metadata_sha256\":\"7d16a806ad678ebc2532069475797e0b61a61b13af53458186f9420fd8365295\",\"omitted_sections\":[\"/devices/*/state/targets (see /targets)\"],\"original_metadata_bytes\":228,\"result_ref\":\"b5dd6a0e2fce40d2af1eb158fcbf8581\",\"retention\":\"adapter-local; up to 300s, earlier eviction under pressure; lost on adapter exit\",\"source_tool\":\"computer.targets\",\"version\":\"compact_v1\"},\"profile_error\":\"trust_windows_private_name_invalid\",\"service\":\"healthy\",\"targets\":[],\"workflow_required\":false}"
+        },
+        "negative_empty_file": {
+          "pass": true,
+          "devices_count": 0,
+          "profile_error": "trust_file_empty_or_oversize",
+          "structured_keys": [
+            "adapter_runtime",
+            "devices",
+            "presentation",
+            "profile_error",
+            "service",
+            "targets",
+            "workflow_required"
+          ],
+          "full_snippet": "{\"adapter_runtime\":{\"instance\":\"3e6377a6cf1947af94c6f0f691cdb34a\",\"pid\":28768,\"version\":\"0.4.0-m3a.7\"},\"devices\":[],\"presentation\":{\"details_tool\":\"computer.result\",\"metadata_sha256\":\"d6216b43f4eb25760b9fb7ad4d5f62d0a39c486e118b692b099797e1e248c6dc\",\"omitted_sections\":[\"/devices/*/state/targets (see /targets)\"],\"original_metadata_bytes\":222,\"result_ref\":\"69c42d11b48f4d87a9f30bd8c2b8e829\",\"retention\":\"adapter-local; up to 300s, earlier eviction under pressure; lost on adapter exit\",\"source_tool\":\"computer.targets\",\"version\":\"compact_v1\"},\"profile_error\":\"trust_file_empty_or_oversize\",\"service\":\"healthy\",\"targets\":[],\"workflow_required\":false}"
+        },
+        "negative_dos_reserved": {
+          "pass": true,
+          "devices_count": 0,
+          "profile_error": "trust_windows_private_name_invalid",
+          "structured_keys": [
+            "adapter_runtime",
+            "devices",
+            "presentation",
+            "profile_error",
+            "service",
+            "targets",
+            "workflow_required"
+          ],
+          "full_snippet": "{\"adapter_runtime\":{\"instance\":\"2ff838df51ea45ada43afa7c099ce8fc\",\"pid\":29392,\"version\":\"0.4.0-m3a.7\"},\"devices\":[],\"presentation\":{\"details_tool\":\"computer.result\",\"metadata_sha256\":\"10c675641351dddf2da4994a1a56398347bd3afacfcfb34c0b0afbf72d1c4f7c\",\"omitted_sections\":[\"/devices/*/state/targets (see /targets)\"],\"original_metadata_bytes\":228,\"result_ref\":\"f5d9e7440d4f4646a462c3d81f56f60e\",\"retention\":\"adapter-local; up to 300s, earlier eviction under pressure; lost on adapter exit\",\"source_tool\":\"computer.targets\",\"version\":\"compact_v1\"},\"profile_error\":\"trust_windows_private_name_invalid\",\"service\":\"healthy\",\"targets\":[],\"workflow_required\":false}"
+        }
+      },
+      "all_pass": true
+    },
+    "chain1_360chromex_browser_sandbox": {
+      "rwi": {
+        "chain": "chain1_360chromex_browser_sandbox",
+        "app": "360极速浏览器X 23.1 (360ChromeX.exe)",
+        "nonce": "rwi360x64ok",
+        "ts": "2026-12-11T02:15:29+0800",
+        "window": {
+          "window": "hwnd:90e72",
+          "pid": 28980,
+          "owner": "360ChromeX.exe",
+          "view_size": [
+            1280,
+            840
+          ]
+        },
+        "steps": {
+          "01_dismiss_translate_bubble_and_observe": {
+            "pass": true,
+            "fg_before_esc": "hwnd:100892",
+            "fg_after_esc": "hwnd:90e72",
+            "snapshot_ms": 451.0,
+            "uia_controls_exposed": 0,
+            "screenshot": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/06-chain1-360chromex-before.jpg"
+          },
+          "02_scroll_log_area": {
+            "pass": true,
+            "ms": 616.1,
+            "dispatch": "returned",
+            "code": null
+          },
+          "03_click_and_type_nonce": {
+            "pass": true,
+            "click_ms": 704.7,
+            "type_ms": 1453.7,
+            "chars": 11,
+            "key_errors": 0
+          },
+          "04_click_checkbox_and_submit": {
+            "pass": true,
+            "checkbox_ms": 826.8,
+            "submit_ms": 514.4
+          },
+          "05_verify_title_and_screenshot": {
+            "pass": true,
+            "title_after": "CONFIRMED: rwi360x64ok - 360极速浏览器X 23.1",
+            "screenshot": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/07-chain1-360chromex-after-submit.jpg"
+          }
+        },
+        "all_rwi_pass": true
+      },
+      "independent_http_oracle": {
+        "nonce": "rwi360x64ok",
+        "checked": true,
+        "scrollTop": 400,
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+        "ts": "2026-12-10T18:15:35.691Z"
+      },
+      "real_world_observations": [
+        "360ChromeX 23.1 custom Chromium skin exposes 0 UIA DOM elements even with --force-renderer-accessibility; RWI operated reliably via visual snapshot (view_id) + pointer scroll/click + native SendInput.",
+        "On English sandbox load, 360ChromeX spawned an owned SeTranslateBubbleView (hwnd:100892) stealing focus; RWI fail-closed refused blind input with input_foreground_unproven until explicit escape dismissal."
+      ]
+    },
+    "chain2_winrar_modal_extraction": {
+      "rwi": {
+        "chain": "chain2_winrar_modal_extraction",
+        "app": "WinRAR (WinRAR.exe)",
+        "extract_dir": "C:\\Users\\vince\\AppData\\Local\\Temp\\rwi-v3\\winrar-work\\extracted",
+        "ts": "2026-12-11T02:17:41+0800",
+        "steps": {
+          "01_bg_dismiss_eval_modal": {
+            "pass": true,
+            "ms": 690.4,
+            "fg_unchanged": true,
+            "eval_window": "hwnd:80ef0"
+          },
+          "02_bg_observe_winrar_main": {
+            "pass": true,
+            "attach_ms": 33.5,
+            "snapshot_ms": 647.1,
+            "total_controls": 35,
+            "payload_visible_in_uia": true,
+            "fg_unchanged": true,
+            "screenshot": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/08-chain2-winrar-before.jpg"
+          },
+          "03_open_and_ground_extract_dialog": {
+            "pass": true,
+            "bring_to_front_ms": 831.5,
+            "alt_e_ms": 97.5,
+            "dialog_snapshot_ms": 705.5,
+            "dialog_window": "hwnd:100ef4",
+            "dialog_title": "解压路径和选项",
+            "dialog_controls": 40,
+            "screenshot": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/09-chain2-winrar-extract-dialog.jpg"
+          },
+          "04_set_text_dest_and_invoke_ok": {
+            "pass": true,
+            "set_text_ms": 537.4,
+            "value_readback_state": "observed_ax_replacement",
+            "ok_invoke_ms": 826.0,
+            "ok_dispatch": "returned"
+          },
+          "05_post_extract_observe": {
+            "pass": true,
+            "ms": 910.9,
+            "screenshot": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/10-chain2-winrar-after.jpg"
+          }
+        },
+        "all_rwi_pass": true
+      },
+      "independent_disk_oracle": {
+        "exists": true,
+        "bytes": 104,
+        "sha256": "50c8bcce81bb47f81dd5de11fe447e5ea6da51efb2bfcf3712a20a4415c5db8f",
+        "content_preview": "RWI win-phys-x64 WinRAR 复杂第三方应用多步验收 — 2026-12-11 | nonce=WINRAR-X64-ORACLE-7741"
+      },
+      "expected_payload_sha256": "50c8bcce81bb47f81dd5de11fe447e5ea6da51efb2bfcf3712a20a4415c5db8f",
+      "sha256_match": true,
+      "real_world_observations": [
+        "WinRAR launched with an owned RarReminder evaluation modal (hwnd:80ef0) blocking WinRarWindow; RWI dismissed it in background (690.4 ms, 0 focus steal), observed 35 UIA controls in background (0 focus steal), then grounded the 3-tab #32770 Chinese modal dialog (40 UIA controls), updated destination path via set_text (observed_ax_replacement), and triggered extraction via UIAInvoke(OK)."
+      ]
+    },
+    "cleanup_and_isolation": {
+      "windows_temp_cleaned": true,
+      "windows_test_processes_stopped": [
+        "360ChromeX.exe",
+        "WinRAR.exe",
+        "node.exe (sandbox_server.mjs)"
+      ],
+      "mac_temp_servers_stopped": [
+        "diag_srv.py",
+        "lan_relay.py"
+      ],
+      "mac_profile_existing_devices_byte_equal": true,
+      "wechat_interactions": 0,
+      "screenshots_verified_jpeg_le_1280px": 10
+    }
+  },
+  "continuation_scope_check": {
+    "observed_at": "2026-12-11T03:25:06.701+08:00",
+    "source": "RWI computer.targets(device_id=win-phys-x64), read-only",
+    "device_availability": "available",
+    "service": "healthy",
+    "platform": "windows",
+    "execution_arch": "x86_64",
+    "application_launch": {
+      "implemented": true,
+      "available": false,
+      "reason": "application_policy_not_configured"
+    },
+    "input": {
+      "available": false,
+      "input_grant": null,
+      "window_selected": false,
+      "reason": "input=false; no input grant; selected-window prerequisite unmet"
+    },
+    "status": "SKIPPED_ENV",
+    "operations_attempted": [],
+    "interpretation": "No app installation, launch, or GUI input was attempted in this continuation; this is an environment/policy limitation, not a product-test failure.",
+    "historical_evidence_separation": {
+      "360ChromeX_chain": "Previously completed acceptance record; not rerun now.",
+      "WinRAR_chain": "Previously completed acceptance record; not rerun now.",
+      "screenshots": "10/10 reopened, full decoded, and visually reviewed; all JPEG and <=1280px."
+    }
+  }
+}
