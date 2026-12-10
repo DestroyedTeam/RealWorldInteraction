@@ -177,6 +177,7 @@ impl NativeWindows {
             ));
         }
         let window = self.current()?;
+        crate::window_ready_policy::check_semantic_window_enabled(&window.window, window.enabled)?;
         let epoch = window.native_epoch.as_deref().ok_or_else(|| {
             fault(
                 "window_epoch_unknown",
@@ -242,6 +243,7 @@ impl NativeWindows {
             ));
         }
         let window = self.current()?;
+        crate::window_ready_policy::check_semantic_window_enabled(&window.window, window.enabled)?;
         let epoch = window.native_epoch.as_deref().ok_or_else(|| {
             fault(
                 "window_epoch_unknown",
@@ -323,6 +325,7 @@ impl NativeWindows {
             ));
         }
         let window = self.current()?;
+        crate::window_ready_policy::check_semantic_window_enabled(&window.window, window.enabled)?;
         let auth = self.semantic_mutation_available();
         uia::actions::select_window_local_execute(
             hwnd(&window.window)?,

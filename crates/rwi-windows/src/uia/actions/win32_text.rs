@@ -4,9 +4,12 @@ use super::*;
 use crate::input::Counters;
 use rwi_core::set_text::{SetTextReadback, TextValueRead};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetDlgCtrlID, GetParent, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SMTO_BLOCK,
-    SendMessageTimeoutW, WM_COMMAND, WM_GETTEXT, WM_GETTEXTLENGTH, WM_SETTEXT,
+    ES_PASSWORD, GWL_STYLE, GetClassNameW, GetDlgCtrlID, GetParent, GetWindowLongW,
+    GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_COMMAND,
+    WM_GETTEXT, WM_GETTEXTLENGTH, WM_SETTEXT,
 };
+
+const _: () = assert!(ES_PASSWORD as u32 == crate::text_effect_policy::WIN32_ES_PASSWORD);
 
 fn hwnd_class_of_pid(hwnd: HWND, pid: u32) -> Option<String> {
     if hwnd.0.is_null() {
@@ -34,6 +37,22 @@ pub(super) fn is_win32_text_class(hwnd: HWND, pid: u32) -> bool {
                 .get(..8)
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("RichEdit"))
     })
+}
+
+/// Optional Win32 defense-in-depth (`P3-016`): only when the element owns a
+/// same-process native `Edit` or `RichEdit*` HWND, check `GWL_STYLE & ES_PASSWORD`.
+/// Controls without a native text child HWND (Chromium/Edge/Electron/WinUI)
+/// return `false` and rely on UIA `CurrentIsPassword`.
+pub(super) fn is_win32_password_edit_hwnd(e: &IUIAutomationElement, pid: u32) -> bool {
+    let Ok(raw) = (unsafe { e.CurrentNativeWindowHandle() }) else {
+        return false;
+    };
+    let h = HWND(raw.0);
+    if !is_win32_text_class(h, pid) {
+        return false;
+    }
+    let style = unsafe { GetWindowLongW(h, GWL_STYLE) } as u32;
+    crate::text_effect_policy::has_win32_es_password_style(style)
 }
 
 pub(super) fn native_win32_text_hwnd(

@@ -102,6 +102,7 @@ pub(crate) fn dispatch(
         first_batch: true,
         current_point: target.point,
         owned_left: false,
+        left_press_dispatched: false,
         trajectory_clock: Instant::now(),
         scope,
         last_clock: now_ms(),
@@ -154,6 +155,7 @@ struct NativeSink<'a> {
     first_batch: bool,
     current_point: [f64; 2],
     owned_left: bool,
+    left_press_dispatched: bool,
     trajectory_clock: Instant,
     scope: InputScope,
     last_clock: u64,
@@ -310,15 +312,21 @@ impl Sink for NativeSink<'_> {
             // Release-only cleanup is intentionally allowed after cancellation
             // when at least one event entered the OS input stream (inserted > 0).
             // Never retry a down event or replay an uncertain gesture.
-            let released = if crate::window_ready_policy::should_post_release_cleanup(
-                inserted,
-                releases.len(),
-            ) {
-                self.counters.release_cleanup_calls += 1;
-                unsafe { SendInput(&releases, size_of::<INPUT>() as i32) }
-            } else {
-                0
-            };
+            let (released, release_win32_error) =
+                if crate::window_ready_policy::should_post_release_cleanup(inserted, releases.len())
+                {
+                    self.counters.release_cleanup_calls += 1;
+                    unsafe { SetLastError(WIN32_ERROR(0)) };
+                    let r = unsafe { SendInput(&releases, size_of::<INPUT>() as i32) };
+                    let err = if r != releases.len() as u32 {
+                        Some(unsafe { GetLastError().0 })
+                    } else {
+                        None
+                    };
+                    (r, err)
+                } else {
+                    (0, None)
+                };
             self.counters.release_events_inserted += u64::from(released);
             return Err(crate::window_ready_policy::sendinput_partial_fault(
                 "SendInput",
@@ -327,6 +335,7 @@ impl Sink for NativeSink<'_> {
                 released,
                 releases.len(),
                 win32_error,
+                release_win32_error,
             ));
         }
         match batch {
@@ -522,12 +531,19 @@ pub(crate) fn send_balanced_chord(keys: &[u16], counters: &mut Counters) -> Resu
     counters.events_inserted += u64::from(inserted);
     drop(call);
     if inserted != events.len() as u32 {
-        let released =
+        let (released, release_win32_error) =
             if crate::window_ready_policy::should_post_release_cleanup(inserted, releases.len()) {
                 counters.release_cleanup_calls += 1;
-                unsafe { SendInput(&releases, size_of::<INPUT>() as i32) }
+                unsafe { SetLastError(WIN32_ERROR(0)) };
+                let r = unsafe { SendInput(&releases, size_of::<INPUT>() as i32) };
+                let err = if r != releases.len() as u32 {
+                    Some(unsafe { GetLastError().0 })
+                } else {
+                    None
+                };
+                (r, err)
             } else {
-                0
+                (0, None)
             };
         counters.release_events_inserted += u64::from(released);
         return Err(crate::window_ready_policy::sendinput_partial_fault(
@@ -537,6 +553,7 @@ pub(crate) fn send_balanced_chord(keys: &[u16], counters: &mut Counters) -> Resu
             released,
             releases.len(),
             win32_error,
+            release_win32_error,
         ));
     }
     Ok(inserted)
