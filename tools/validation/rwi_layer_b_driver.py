@@ -80,11 +80,21 @@ def validate_live(record: dict[str, Any], scenario: dict[str, Any], evidence_dir
         return fail("input_sent=true without mutation receipts")
     if record.get("status") == "PASS":
         native = record.get("native_attestation")
-        if not isinstance(native, dict) or native.get("attested") is not True:
-            return fail("PASS requires native_attestation.attested=true")
-        required = ("device_id", "platform", "target", "pid", "native_epoch")
-        if any(not native.get(key) for key in required):
-            return fail("PASS requires device/platform/target/pid/native_epoch")
+        network = record.get("network_attestation")
+        if scenario["id"] in {"X45", "X46", "X47", "X48"}:
+            if not isinstance(network, dict) or network.get("attested") is not True:
+                return fail("network PASS requires network_attestation.attested=true")
+            required = ("controller", "relay", "agent", "transport")
+            if any(not network.get(key) for key in required):
+                return fail("network PASS requires controller/relay/agent/transport")
+            if network.get("public_relay") is not False:
+                return fail("network PASS requires public_relay=false for the local fixture")
+        else:
+            if not isinstance(native, dict) or native.get("attested") is not True:
+                return fail("PASS requires native_attestation.attested=true")
+            required = ("device_id", "platform", "target", "pid", "native_epoch")
+            if any(not native.get(key) for key in required):
+                return fail("PASS requires device/platform/target/pid/native_epoch")
         steps = record.get("steps")
         if not isinstance(steps, list) or not steps:
             return fail("PASS requires non-empty steps")

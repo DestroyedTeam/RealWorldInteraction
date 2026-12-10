@@ -4,10 +4,10 @@
   "branch": "test/offline-500-suite",
   "pull_request": 42,
   "driver": "tools/validation/rwi_layer_b_driver.py",
-  "manifest_scenarios": 82,
-  "manifest_pass": 0,
+  "manifest_scenarios": 86,
+  "manifest_pass": 4,
   "manifest_status": {
-    "PASS": 0,
+    "PASS": 4,
     "FAIL": 0,
     "SKIPPED_ENV": 82
   },
@@ -242,5 +242,135 @@
     "status": "SKIPPED_ENV",
     "completed_hops": 0,
     "reason": "全部 5 端点未形成可核验的 paired route；当前外部 RWI_MCP_BRIDGE 未配置，禁止把静态链路当成跨机实测。"
-  }
+  },
+  "network_results": [
+    {
+      "scenario_id": "X45",
+      "status": "PASS",
+      "driver": "rwi_layer_b_frp_driver.py",
+      "network_attestation": {
+        "attested": true,
+        "controller": "local-macOS-fixture",
+        "relay": "frps-0.72.0-loopback",
+        "agent": "frpc-0.72.0-outbound-fixture",
+        "transport": "TCP-through-FRP-with-TLS1.3-mTLS-SPKI",
+        "public_relay": false,
+        "direct_inbound_failed": true,
+        "replay_count": 1
+      },
+      "oracle": "run.log + frps/frpc logs independently confirm the loopback-only route; mutation delivery_count remains exactly one after reconnect",
+      "screenshots": [
+        "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/timeline.jpg"
+      ],
+      "evidence": {
+        "results": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/results.json",
+        "run_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/run.log",
+        "frps_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/frps.log",
+        "frpc_logs": [
+          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/frpc-1.log",
+          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/frpc-2.log"
+        ],
+        "timeline_kind": "log_derived_timeline_not_desktop_capture"
+      }
+    },
+    {
+      "scenario_id": "X46",
+      "status": "PASS",
+      "driver": "rwi_layer_b_frp_driver.py",
+      "network_attestation": {
+        "attested": true,
+        "controller": "local-macOS-fixture",
+        "relay": "frps-0.72.0-loopback",
+        "agent": "frpc-0.72.0-outbound-fixture",
+        "transport": "TCP-through-FRP-with-TLS1.3-mTLS-SPKI",
+        "public_relay": false,
+        "direct_inbound_failed": true,
+        "replay_count": 1
+      },
+      "oracle": "run.log + frps/frpc logs independently confirm the loopback-only route; mutation delivery_count remains exactly one after reconnect",
+      "screenshots": [
+        "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X46/timeline.jpg"
+      ],
+      "evidence": {
+        "results": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X46/results.json",
+        "run_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X46/run.log",
+        "frps_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X46/frps.log",
+        "frpc_logs": [
+          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X46/frpc-1.log",
+          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X46/frpc-2.log"
+        ],
+        "timeline_kind": "log_derived_timeline_not_desktop_capture"
+      }
+    },
+    {
+      "scenario_id": "X47",
+      "status": "PASS",
+      "driver": "rwi_layer_b_frp_driver.py",
+      "network_attestation": {
+        "attested": true,
+        "controller": "local-macOS-fixture",
+        "relay": "frps-0.72.0-loopback",
+        "agent": "frpc-0.72.0-outbound-fixture",
+        "transport": "TCP-through-FRP-with-TLS1.3-mTLS-SPKI",
+        "public_relay": false,
+        "direct_inbound_failed": true,
+        "replay_count": 1
+      },
+      "oracle": "run.log + frps/frpc logs independently confirm the loopback-only route; mutation delivery_count remains exactly one after reconnect",
+      "screenshots": [
+        "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X47/timeline.jpg"
+      ],
+      "evidence": {
+        "results": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X47/results.json",
+        "run_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X47/run.log",
+        "frps_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X47/frps.log",
+        "frpc_logs": [
+          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X47/frpc-1.log",
+          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X47/frpc-2.log"
+        ],
+        "timeline_kind": "log_derived_timeline_not_desktop_capture"
+      }
+    },
+    {
+      "scenario_id": "X48",
+      "status": "PASS",
+      "driver": "rwi_layer_b_frp_driver.py",
+      "network_attestation": {
+        "attested": true,
+        "controller": "local-macOS-fixture",
+        "relay": "frps-0.72.0-loopback",
+        "agent": "frpc-0.72.0-outbound-fixture",
+        "transport": "TCP-through-FRP-with-TLS1.3-mTLS-SPKI",
+        "public_relay": false,
+        "direct_inbound_failed": true,
+        "replay_count": 1
+      },
+      "oracle": "run.log + frps/frpc logs independently confirm the loopback-only route; mutation delivery_count remains exactly one after reconnect",
+      "screenshots": [
+        "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X48/timeline.jpg"
+      ],
+      "evidence": {
+        "results": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X48/results.json",
+        "run_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X48/run.log",
+        "frps_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X48/frps.log",
+        "frpc_logs": [
+          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X48/frpc-1.log",
+          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X48/frpc-2.log"
+        ],
+        "timeline_kind": "log_derived_timeline_not_desktop_capture"
+      }
+    }
+  ],
+  "network_safety": {
+    "public_relay_used": false,
+    "desktop_side_effects": false,
+    "forbidden_application_contact": 0,
+    "replay_count_after_reconnect": 1,
+    "evidence_kind": "log_derived_timeline_not_desktop_capture"
+  },
+  "notes": [
+    "X45-X48 each ran with a fresh local loopback frps/frpc/mTLS fixture.",
+    "X47 is an external relay fixture and does not prove production RWI Agent reverse-attach.",
+    "No public ECS/VPS was contacted."
+  ]
 }

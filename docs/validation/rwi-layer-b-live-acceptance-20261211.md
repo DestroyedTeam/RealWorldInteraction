@@ -2,7 +2,7 @@
 
 - 日期：2026-12-11
 - 分支 / PR：test/offline-500-suite / PR #42（暂停合入）
-- 验收结论：BLOCKED_ENV；真实 Layer B 完成数 0/82，不得宣称通过
+- 验收结论：BLOCKED_ENV；真实 Layer B 完成数 **4/86**。X45–X48 为本机隔离 FRP fixture 实测 PASS；其余 82 项仍不得宣称通过
 - driver：tools/validation/rwi_layer_b_driver.py
 - 证据目录：work/layer-b-live-evidence/
 - 截图约束：已保存 2 张关键步骤 JPEG，均 <=1280px、<2MB；没有把不可见窗口或静态清单算作动作成功。
@@ -38,28 +38,46 @@ macOS 发现结果里出现了一个被固定拒止的微信族窗口。本次�
 
 证据截图：[20261211T-parallels-pre.jpg](../../work/layer-b-live-evidence/20261211T-parallels-pre.jpg)
 
-## 3. 指标
+## 3. 新增本机隔离网络 / FRP 实测（X45–X48）
+
+本轮在 macOS 本机只启动 loopback disposable `frps 0.72.0` / `frpc 0.72.0`，没有连接公网
+ECS/VPS，没有打开桌面窗口。四项均通过显式 `rwi_layer_b_frp_driver.py` 与
+`run_layer_b_scenarios.sh --run` 真跑，每项使用新的临时 CA、server/client 证书、端口与进程：
+
+| 场景 | 实测结果 | 独立回读 / 证据 |
+|---|---|---|
+| X45 直连失败基线 | PASS | frpc 启动前 forwarded port connection-refused；agent listener 仍是 loopback-only |
+| X46 FRP 纯 TCP + mTLS/SPKI | PASS | TLS 1.3、client cert、server SPKI digest 三项均通过；见 `X46/run.log` 与 `frps.log` |
+| X47 反向外拨 relay fixture | PASS | frpc 向本机 frps 外拨注册；没有公共 agent listener；这是 relay fixture，不是产品 reverse-attach |
+| X48 断线重连不重放 | PASS | mutation delivery_count=1，主动终止 frpc 后重启，只发 readonly query，回读仍为 1 |
+
+每项目录均有 `results.json`、`run.log`、`frps.log`、`frpc-1.log`、`frpc-2.log` 与
+`timeline.jpg`。时间线 JPEG 是从真实事件日志派生的压缩证据卡（1280px，非桌面截图）；
+FRP 清理时产生的 listener teardown warning 原样保留。token 只认证 FRP 控制面，不替代
+端到端 mTLS/SPKI。完整边界说明见 [`rwi-layer-b-network-frp.md`](rwi-layer-b-network-frp.md)。
+
+## 4. 指标
 
 | 指标 | 数值 |
 |---|---:|
-| Layer B 清单场景 | 82 |
-| 真实 PASS | 0 |
+| Layer B 清单场景 | 86 |
+| 真实 PASS | 4（X45–X48，本机网络 fixture） |
 | 已完成的真实跨机/多跳 mutation | 0 |
 | 真实 RWI MCP 观察/绑定链 | 2 |
-| SKIPPED_ENV | 82（未满足第三方应用/guest-agent/授权 relay 前置条件） |
+| SKIPPED_ENV | 82（未满足第三方应用/guest-agent/授权 relay/真实跨机网络前置条件） |
 | 微信族接触 | 0（发现但未绑定/未操作/未截图） |
 | 输入注入 mutation | 0 |
 | 失败后重放 | 0 |
-| 截图 | 2 张 JPEG，均 <=1280px |
+| 截图/证据图 | 2 张桌面观察 JPEG + 4 张日志派生 timeline JPEG，均 <=1280px |
 
-## 4. 未完成与原因（如实记录）
+## 5. 未完成与原因（如实记录）
 
 - Windows 实体机缺少当前可绑定的目标第三方复杂应用窗口；仅有系统/隐藏窗口，不满足主体覆盖前置条件。
 - macOS Parallels guest surface 当前被 UU远程遮挡；没有 guest-agent / simulator / Debian 13 可证明的独立绑定，不执行猜测性键鼠。
 - 当前 Host 没有可执行的 RWI_MCP_BRIDGE 外部 stdio 客户端，因此 driver 已实现为 fail-closed bridge contract；无 bridge 时输出 SKIPPED_ENV，绝不将静态清单/聊天回执升级为实机 PASS。
 - 因此 PR #42 仍应保持冻结，等待 Track C 分配不遮挡的 macOS/Parallels/guest 或 Windows 第三方应用与可审计 RWI bridge 后再复验。
 
-## 5. 复验命令
+## 6. 复验命令
 
 ~~~bash
 # 默认零桌面副作用
@@ -72,4 +90,4 @@ RWI_LAYER_B=1 RWI_TARGET_ALLOCATED=1 \
   bash tools/validation/run_layer_b_scenarios.sh --run X39
 ~~~
 
-本报告只把真实 MCP 的发现、固定绑定、快照、独立遮挡 oracle 计为观察证据；它没有把 0/82 说成通过，也没有触碰微信族应用。
+本报告只把真实 MCP 的发现、固定绑定、快照、独立遮挡 oracle 计为观察证据；它没有把其余 82 项说成通过，也没有触碰微信族应用。

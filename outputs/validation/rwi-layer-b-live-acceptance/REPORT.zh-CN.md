@@ -5,7 +5,7 @@
 - PR：[#42](https://github.com/DestroyedTeam/RealWorldInteraction/pull/42)（继续冻结，不合入）
 - driver：tools/validation/rwi_layer_b_driver.py
 - 结构化结果：results.json
-- 结论：**真实 Layer B 清单 0/82 PASS；清单 82 项均为 SKIPPED_ENV；新增实机记录 3 条（1 FAIL、2 SKIPPED_ENV）。**
+- 结论：**真实 Layer B 清单 4/86 PASS（新增 X45–X48；其余 82 项仍未通过）；清单 82 项均为 SKIPPED_ENV；新增实机记录 3 条（1 FAIL、2 SKIPPED_ENV）。**
 
 ## 1. 端点核验
 
@@ -58,15 +58,15 @@
 
 | 指标 | 结果 |
 |---|---:|
-| Layer B manifest 场景 | 82 |
-| manifest PASS | 0 |
+| Layer B manifest 场景 | 86 |
+| manifest PASS | 4（X45–X48 本机网络 fixture） |
 | 新增真实操作链/护栏记录 | 3 |
 | 新增真实链 PASS / FAIL / SKIPPED_ENV | 0 / 1 / 2 |
 | SKIPPED_ENV 端点组 | 5 |
 | 输入重放 | 0 |
 | 未经独立 Oracle 的成功计数 | 0 |
 | 禁接触应用族绑定/操作/截图 | 0 |
-| 输出截图 | 3 张 JPEG，<=1280px（其中 1 张为 Vivaldi 阻塞证据） |
+| 输出截图/证据图 | 3 张既有桌面 JPEG + 4 张日志派生 timeline JPEG，均 <=1280px |
 
 发现桌面上存在禁接触应用族窗口，但本轮没有绑定、聚焦、截图或发送输入。
 
@@ -98,3 +98,19 @@ PR #42 必须继续冻结，先修复上述真实缺陷并配对 Debian/Android 
 - 该记录标为 **SKIPPED_ENV**，证实 VM 当前不是可安全接管的干净临时 shell。
 
 本轮新增实机记录为 3 条：原有 Windows 360ChromeX 一条 **FAIL**，Vivaldi 一条 **SKIPPED_ENV**，Win11 VM 安全护栏一条 **SKIPPED_ENV**。未将任何系统回执冒充业务成功。
+
+
+## 7. 本轮新增本机隔离网络 / FRP 实测（X45–X48）
+
+在 macOS 本机只启动 loopback disposable `frps 0.72.0` / `frpc 0.72.0`，未连接公网 ECS/VPS，未打开桌面窗口。四项均通过显式 `rwi_layer_b_frp_driver.py` 与 `run_layer_b_scenarios.sh --run` 真跑，每项使用新的临时 CA、server/client 证书、端口与进程：
+
+| 场景 | 实测结果 | 独立回读 / 证据 |
+|---|---|---|
+| X45 直连失败基线 | PASS | frpc 启动前 forwarded port connection-refused；agent listener 仍是 loopback-only |
+| X46 FRP 纯 TCP + mTLS/SPKI | PASS | TLS 1.3、client cert、server SPKI digest 三项均通过 |
+| X47 反向外拨 relay fixture | PASS | frpc 向本机 frps 外拨注册；无公共 agent listener；不宣称产品 reverse-attach 已实现 |
+| X48 断线重连不重放 | PASS | mutation `delivery_count=1`；主动终止 frpc 后重启，只发 readonly query，回读仍为 1 |
+
+证据目录：`outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/` 至 `X48/`。每个目录包含 `results.json`、`run.log`、`frps.log`、`frpc-*.log`、driver 回执和 `timeline.jpg`。时间线 JPEG 是从真实事件日志派生的 1280px 压缩证据卡，不是桌面截图；FRP 清理时的 listener teardown warning 原样保留。FRP token 只认证控制面，不替代端到端 mTLS/SPKI。
+
+本轮仍没有真实 Windows/Parallels/Debian/Android、物理隔离网段或生产 RWI reverse attach 的可审计执行条件；这些继续诚实记为 `SKIPPED_ENV` / `BLOCKED_ENV`。

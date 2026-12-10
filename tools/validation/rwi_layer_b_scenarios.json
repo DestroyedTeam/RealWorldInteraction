@@ -2,7 +2,7 @@
   "schema": "rwi.layer_b.scenarios.v1",
   "default_mode": "offline_layer_a_only",
   "layer": "B",
-  "count": 82,
+  "count": 86,
   "safety": {
     "requires_explicit_trigger": true,
     "requires_allocated_target": true,
@@ -1694,6 +1694,94 @@
       "action": "Observe guest, restore snapshot to change generation, then attempt the old reference before taking a fresh observation",
       "oracle": "Old route/window/epoch is rejected; a fresh UUID/generation observation is required and no stale action reaches the guest",
       "isolation": "Use disposable snapshot and temp profile; restore/delete after the case and release host lease.",
+      "destructive": false
+    },
+    {
+      "id": "X45",
+      "platform": "cross-platform",
+      "controller_platform": "macOS",
+      "target_platform": "macOS",
+      "route": [
+        "macOS controller",
+        "isolated loopback agent"
+      ],
+      "tier": "G",
+      "app_family": "network_transport",
+      "debug_session": false,
+      "application": "macOS isolated-network RWI agent fixture",
+      "ui_stack": "TCP reachability oracle",
+      "feature": "Reject direct inbound access before the reverse relay exists",
+      "preconditions": "Disposable loopback agent bound to a private fixture port; no public listener or cloud relay",
+      "action": "Probe the forwarded endpoint before frpc starts, then record the agent-only listener separately",
+      "oracle": "The direct endpoint is connection-refused while the agent listener remains private; no mutation is sent",
+      "isolation": "Use loopback-only ports, disposable certificates and temporary logs; delete all state after the case.",
+      "destructive": false
+    },
+    {
+      "id": "X46",
+      "platform": "cross-platform",
+      "controller_platform": "macOS",
+      "target_platform": "macOS",
+      "route": [
+        "macOS controller",
+        "local frps",
+        "outbound frpc",
+        "mTLS agent fixture"
+      ],
+      "tier": "P",
+      "app_family": "network_transport",
+      "debug_session": false,
+      "application": "macOS local FRP TCP relay fixture",
+      "ui_stack": "FRP TCP plus TLS 1.3 mTLS/SPKI",
+      "feature": "Preserve end-to-end mTLS and server SPKI pinning through pure TCP forwarding",
+      "preconditions": "Loopback-only frps/frpc 0.72 fixture, disposable CA and client/server certificates",
+      "action": "Connect through the forwarded port, verify TLS version, client certificate and server SPKI digest, then query the fixture",
+      "oracle": "TLS is 1.3, client authentication succeeds, and the observed server SPKI digest equals the expected certificate key digest",
+      "isolation": "Use only local processes and temporary certificates/configuration; no public relay, account or user data.",
+      "destructive": false
+    },
+    {
+      "id": "X47",
+      "platform": "cross-platform",
+      "controller_platform": "macOS",
+      "target_platform": "macOS",
+      "route": [
+        "outbound-only agent fixture",
+        "local frps",
+        "macOS controller"
+      ],
+      "tier": "P",
+      "app_family": "network_transport",
+      "debug_session": false,
+      "application": "macOS outbound-only relay fixture",
+      "ui_stack": "reverse outbound TCP attach",
+      "feature": "Exercise an outbound-only relay leg without opening an agent listener to the controller",
+      "preconditions": "Disposable local frps and frpc processes; agent service is loopback-only and no public relay is configured",
+      "action": "Start frpc as the outbound leg, accept the controller connection only at the local relay port, and read one reversible fixture result",
+      "oracle": "The outbound leg registers with frps, the controller reaches the service only through that relay, and no public listener is exposed",
+      "isolation": "Use loopback-only endpoints, a temporary relay token and disposable fixture state; stop all processes after the case.",
+      "destructive": false
+    },
+    {
+      "id": "X48",
+      "platform": "cross-platform",
+      "controller_platform": "macOS",
+      "target_platform": "macOS",
+      "route": [
+        "macOS controller",
+        "frps/frpc relay",
+        "loopback agent fixture"
+      ],
+      "tier": "P",
+      "app_family": "network_transport",
+      "debug_session": false,
+      "application": "macOS FRP reconnect fixture",
+      "ui_stack": "disconnect injection and durable no-replay oracle",
+      "feature": "Reconnect after a tunnel loss without replaying the mutation",
+      "preconditions": "Disposable fixture with request identity and delivery ledger; mutation reply can be deliberately interrupted",
+      "action": "Deliver one mutation, terminate frpc before its reply, restart the outbound leg, then issue only a readonly query",
+      "oracle": "The query reports delivery_count exactly one; reconnect does not resend the mutation or create a second receipt",
+      "isolation": "Use temporary request IDs, certificates, process logs and loopback ports; no desktop action or user data.",
       "destructive": false
     }
   ]

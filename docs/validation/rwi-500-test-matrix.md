@@ -3,8 +3,8 @@
 ## 验收结果
 
 - Layer A 新增独立可执行测试：**678**（21 个集成测试文件 579 + 6 个 macOS 私有策略文件 99；最低门槛 500，不设上限）。
-- Layer B 新增显式触发真实应用/跨机场景规格：**82**（按实际场景增长，不设上限）。
-- 矩阵总量：**760** 个独立验证项（678 + 82）；Layer B 不计入默认 `cargo test`，因此不改变离线门禁。
+- Layer B 新增显式触发真实应用/跨机场景规格：**86**（按实际场景增长，不设上限）。
+- 矩阵总量：**764** 个独立验证项（678 + 86）；Layer B 不计入默认 `cargo test`，因此不改变离线门禁。
 - 全 workspace 通过：**2524 passed, 11 ignored**（70 suites）。基线运行结果为 1846 passed、11 ignored，因此本轮新增精确为 **678**。
 - 运行环境：`T3CODE_THREAD_ID="thread:delegated-task:test" RWI_COMPANION_LIVE=off`。
 - Layer A 为全离线 Rust 单元/集成测试；默认不激活窗口、不截屏、不注入真实输入、不唤醒 VM。
@@ -50,18 +50,18 @@ macOS 覆盖几何、捕获、AX/WebKit、遮挡、recovery 与停止排空。�
 | rwi-macos | `crates/rwi-macos/src/native/semantic_focus/set_text/webkit_guard_comprehensive_tests.rs` | 22 | WebKit/semantic focus/set_text guard |
 | **合计** | 21 个新增集成测试文件 + 6 个 macOS 私有策略文件 | **678** | 正例、负例、边界、故障输入、嵌套身份 |
 
-## Layer B：真实应用与具体功能验收（82 项）
+## Layer B：真实应用与具体功能验收（86 项）
 
 Layer B 是 ADR 0002 所述的测试/调用层业务场景与独立预言机集合，不会被默认 `cargo test` 自动触发。每一项都有具体应用、UI 技术栈、前置条件、动作、独立回读预言机、临时沙箱和清理要求；主体覆盖异构第三方 UI，而不是只覆盖系统自带应用。 场景数量只设最低门槛，不设上限；新增循环操控、反向操控、重复入环、扇出/汇聚、角色反转与多跳故障注入，均要求每一跳独立身份和独立 Oracle。
 
-本轮重心核对：原有 48 项中 **38 项（79.2%）** 面向复杂第三方应用；新增 34 项全部面向 Nexusoid Debugging、跨主机桥接、Parallels/模拟器/Debian 13、多跳断线、循环操控、图状拓扑、反向 relay、调试状态与并发窗口。系统自带应用与简单 OS 对话框仍仅作最小基线。所有 82 项都使用同一隔离契约：新建临时文档/项目/profile 或可回滚 VM snapshot，禁止用户数据与凭据，完成后关闭并清理。
+本轮重心核对：原有 48 项中 **38 项（79.2%）** 面向复杂第三方应用；新增 34 项全部面向 Nexusoid Debugging、跨主机桥接、Parallels/模拟器/Debian 13、多跳断线、循环操控、图状拓扑、反向 relay、调试状态与并发窗口；另新增 X45–X48 四项本机隔离网段/FRP 传输验收。系统自带应用与简单 OS 对话框仍仅作最小基线。所有 86 项都使用同一隔离契约：新建临时文档/项目/profile、可回滚 VM snapshot 或 disposable network fixture，禁止用户数据与凭据，完成后关闭并清理。
 
 | 分组 | 场景数 | 覆盖应用/边界 |
 |---|---:|---|
 | macOS | 20 | Vivaldi、VS Code、Obsidian、Notion、Postman、Wireshark、OBS、Blender、GIMP、Figma、LibreOffice、Firefox、Chrome、Safari，以及少量 TextEdit/Calculator/Finder 基线 |
 | Windows | 18 | Vivaldi、VS Code、Obsidian、Edge、Firefox、Wireshark、OBS、Blender、LibreOffice、Qt Creator、IntelliJ、Flutter、WinUI/WebView2，以及 Notepad/Calculator/Paint/Explorer/Print 基线 |
-| 跨机/虚拟化 | 44 | LAN 双向、双设备并发、后台多窗、断线重连、Parallels、Debian 13、模拟器、Nexusoid 多跳、循环/图状操控与跨平台 Save/Open |
-| **Layer B 合计** | **82** | 真实应用具体功能、独立回读、失败/断线/多窗口/虚拟化边界 |
+| 跨机/虚拟化/隔离网络 | 48 | LAN 双向、双设备并发、后台多窗、断线重连、Parallels、Debian 13、模拟器、Nexusoid 多跳、循环/图状操控、FRP 与 no-replay |
+| **Layer B 合计** | **86** | 真实应用具体功能、独立回读、失败/断线/多窗口/虚拟化/隔离网络边界 |
 
 ### 复杂应用陷阱与 Layer A 对抗回归映射
 
@@ -75,6 +75,7 @@ Layer B 是 ADR 0002 所述的测试/调用层业务场景与独立预言机集�
 | 多窗焦点竞争、后台窗口与停靠面板 | M05、M06、M10、W03、W11、W14、X03、X04 | `rwi-core/comprehensive_core_c,d`、`rwi-agent/comprehensive_config_a,b`、`rwi-windows/comprehensive_policy_a` | lease/owner/desktop/session 绑定不串线；后台切换不偷焦点、不重放 |
 | 断线重连、跨机路由与一次性输入 | X01、X02、X03、X04、X05、X08 | `rwi-link-trust/comprehensive_pinning_a,b`、`rwi-native-link/comprehensive_transport_a,b`、`rwi-core/comprehensive_catalog` | 断线后不重放 mutation；设备错误隔离；证书/帧/身份失败可诊断；反向 relay 只在明确 nonce/pin/role 下建立 |
 | Nexusoid/VM/模拟器多跳、循环反控与图状拓扑 | X11–X44 | `rwi-core/tests/comprehensive_virtual_targets.rs`、`rwi-link-trust`、`rwi-native-link`、`rwi-agent` | 每一跳 host/guest/session/seat/desktop/epoch 独立绑定；内层动作不越界；断线不重放；安装/回滚只发生在 disposable snapshot |
+| 隔离网段、FRP 纯 TCP、mTLS/SPKI、反向外拨与断线不重放 | X45–X48 | `tools/validation/rwi_layer_b_frp_probe.py`、`tools/validation/rwi_layer_b_frp_driver.py`、`rwi-native-link` no-replay 回归 | 直连基线拒止；frpc 仅向本机 frps 外拨；端到端 TLS 1.3/mTLS/SPKI 保持；重连只读查询且 mutation delivery_count 恒为 1；本地 fixture 不等同于生产 RWI Agent reverse attach |
 
 Layer B runner 只校验上述规格与显式 driver 合约；它不自行发现、激活、截图、注入输入、唤醒 VM 或重试。所有场景均拒绝包含 WeChat/Weixin/WXWork/WeCom/WeCom 包标识的清单内容；runner 还用固定常量、NFKC 与零宽字符剥离做离线否定回归。
 
@@ -89,6 +90,12 @@ bash tools/validation/run_layer_b_scenarios.sh --list macOS
 RWI_LAYER_B=1 RWI_TARGET_ALLOCATED=1 \\
   RWI_LAYER_B_DRIVER=/absolute/path/to/authorized-driver \\
   bash tools/validation/run_layer_b_scenarios.sh --run M01
+
+# 本轮实测的本机隔离网络 fixture（不接触公网 ECS/VPS）：
+RWI_LAYER_B=1 RWI_TARGET_ALLOCATED=1 \\
+  RWI_LAYER_B_DRIVER="$PWD/tools/validation/rwi_layer_b_frp_driver.py" \\
+  RWI_LAYER_B_EVIDENCE_DIR="$PWD/outputs/validation/rwi-layer-b-live-acceptance/network-frp" \\
+  bash tools/validation/run_layer_b_scenarios.sh --run X48
 ```
 
 `run_layer_b_scenarios.sh` 的默认路径只有清单校验/列举；没有 AppleScript、PowerShell、窗口激活、截屏、真实输入或 VM 唤醒桥接。driver 必须自行提供目标绑定、一次性动作、独立 oracle 回读和清理证据。
