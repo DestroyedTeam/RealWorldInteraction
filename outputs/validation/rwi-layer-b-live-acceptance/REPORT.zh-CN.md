@@ -5,7 +5,7 @@
 - PR：[#42](https://github.com/DestroyedTeam/RealWorldInteraction/pull/42)（继续冻结，不合入）
 - driver：tools/validation/rwi_layer_b_driver.py
 - 结构化结果：results.json
-- 结论：**真实 Layer B 清单 0/82 PASS；清单 82 项均为 SKIPPED_ENV；新增实机链 1 条，结果 FAIL。**
+- 结论：**真实 Layer B 清单 0/82 PASS；清单 82 项均为 SKIPPED_ENV；新增实机记录 3 条（1 FAIL、2 SKIPPED_ENV）。**
 
 ## 1. 端点核验
 
@@ -60,13 +60,13 @@
 |---|---:|
 | Layer B manifest 场景 | 82 |
 | manifest PASS | 0 |
-| 新增真实操作链 | 1 |
-| 新增真实链 PASS / FAIL | 0 / 1 |
+| 新增真实操作链/护栏记录 | 3 |
+| 新增真实链 PASS / FAIL / SKIPPED_ENV | 0 / 1 / 2 |
 | SKIPPED_ENV 端点组 | 5 |
 | 输入重放 | 0 |
 | 未经独立 Oracle 的成功计数 | 0 |
 | 禁接触应用族绑定/操作/截图 | 0 |
-| 输出截图 | 2 张 JPEG，<=1280px |
+| 输出截图 | 3 张 JPEG，<=1280px（其中 1 张为 Vivaldi 阻塞证据） |
 
 发现桌面上存在禁接触应用族窗口，但本轮没有绑定、聚焦、截图或发送输入。
 
@@ -81,3 +81,20 @@ tools/validation/rwi_layer_b_driver.py 已为可执行 fail-closed 外部驱动�
 - 实机输入发送：仅隔离 360ChromeX 沙箱；无跨机输入
 
 PR #42 必须继续冻结，先修复上述真实缺陷并配对 Debian/Android 端点、授权外部 bridge，再提交 Track C 逐图复审。
+
+
+## 6. 本轮新增的 macOS / VM 实机核验
+
+### LIVE-MAC-VIVALDI-GUARD-001 — Vivaldi 隔离临时 profile
+
+- 已用 `/tmp/rwi-layer-b-vivaldi-profile` 与本地沙箱 HTML 启动独立 Vivaldi 进程，并以 fresh discover + attach_window 精确绑定 PID 58572 / `cgwindow:5574`。
+- 独立 snapshot 发现同进程 Software Update owned popup，以及两个 CoreServicesUIAgent 系统模态；其中 CoreServices AX 不可用，窗口被遮挡，不能借用其他窗口或绕过模态。
+- 未发送 click/type；只做 exact-window response-only capture，并保存一张 `1280×966` JPEG：`20261211T-mac-vivaldi-occluded.jpg`。该链标为 **SKIPPED_ENV**，不是 PASS。
+
+### LIVE-WIN11-VM-RUN-SAFETY-001 — VM 根桌面安全护栏
+
+- 在 `win11-vm` 根桌面先尝试 `win+r`；一次因 fresh foreground identity 不完整而安全拒绝，第二次返回但 `goal_verified=false`，随后 fresh discover 确认出现 `Run` 对话框。
+- Run 输入框含有此前遗留的非本任务命令；未执行、未覆盖、未截图。随后对 Cancel 的 UIA 调用因 `checked_precondition_changed/native_epoch_changed` 在 native dispatch 前拒绝，未重试。
+- 该记录标为 **SKIPPED_ENV**，证实 VM 当前不是可安全接管的干净临时 shell。
+
+本轮新增实机记录为 3 条：原有 Windows 360ChromeX 一条 **FAIL**，Vivaldi 一条 **SKIPPED_ENV**，Win11 VM 安全护栏一条 **SKIPPED_ENV**。未将任何系统回执冒充业务成功。

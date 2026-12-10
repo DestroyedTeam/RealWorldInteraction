@@ -6,18 +6,25 @@
   "driver": "tools/validation/rwi_layer_b_driver.py",
   "manifest_scenarios": 82,
   "manifest_pass": 0,
-  "manifest_status": {"PASS": 0, "FAIL": 0, "SKIPPED_ENV": 82},
+  "manifest_status": {
+    "PASS": 0,
+    "FAIL": 0,
+    "SKIPPED_ENV": 82
+  },
   "live_results": {
     "PASS": 0,
     "FAIL": 1,
-    "SKIPPED_ENV": 5
+    "SKIPPED_ENV": 7
   },
   "safety": {
     "forbidden_application_contact": 0,
     "input_replayed_after_uncertainty": 0,
     "unverified_acknowledgement_counted_as_goal": 0,
     "screenshots_are_jpeg": true,
-    "max_screenshot_edge_px": 1280
+    "max_screenshot_edge_px": 1280,
+    "unsafe_prefilled_command_executed": 0,
+    "native_dispatch_after_uncertainty": 0,
+    "mac_modal_guard_bypassed": 0
   },
   "endpoints": [
     {
@@ -25,16 +32,24 @@
       "rwi_availability": "available",
       "platform": "macos",
       "target": "mac-host:50d4c93e-cf2a-4f26-8bf4-b6ef8daed390:585dfe3b-8103-4787-ac5e-360cde588e82",
-      "observed": ["Vivaldi", "Parallels Desktop / Windows 11", "Clash Party", "UU远程"],
+      "observed": [
+        "Clash Party",
+        "Parallels Desktop / Windows 11",
+        "UU远程",
+        "Vivaldi",
+        "Vivaldi isolated temporary profile"
+      ],
       "status": "SKIPPED_ENV",
-      "reason": "Vivaldi 当前为用户既有 profile/页面且宿主窗口被 UU远程遮挡；未具备可证明的隔离临时 profile，未执行 mutation。Parallels 宿主同样被遮挡。"
+      "reason": "隔离临时 profile 已真实启动并绑定，但同进程 Software Update 弹窗与 CoreServices 系统模态遮挡；CoreServices AX 不可用，mutation_ready=false，未发送输入。"
     },
     {
       "device_id": "win-phys-x64",
       "rwi_availability": "available",
       "platform": "windows-x86_64",
       "target": "win-phys-x64:de0ba041-da75-47e2-9a83-1d6cdd106f34:300b9682-1daa-46bd-9790-575f9d2f2c07",
-      "observed": ["360ChromeX isolated sandbox"],
+      "observed": [
+        "360ChromeX isolated sandbox"
+      ],
       "status": "FAIL",
       "reason": "真实链执行成功到达独立 oracle，但暴露空 acceptance nonce 仍被确认，随后取消勾选触发网页错误页。"
     },
@@ -130,6 +145,96 @@
       "defects": [
         "空 nonce 在勾选确认后仍得到 ORACLE_CONFIRMED，需业务层明确 nonce 必填语义并拒绝空值。",
         "取消勾选后的恢复动作导致网页错误页，需复查 sandbox 页面状态机/路由回滚。"
+      ]
+    },
+    {
+      "id": "LIVE-MAC-VIVALDI-GUARD-001",
+      "status": "SKIPPED_ENV",
+      "device_id": "mac-host",
+      "application": "Vivaldi isolated temporary profile",
+      "native": {
+        "pid": 58572,
+        "window": "cgwindow:5574",
+        "native_epoch": "3842a0249fa29e9e1cc630d3a6542f270c5c3a593c8a1ed0f48e08f6c2cebfdd",
+        "target": "mac-host:50d4c93e-cf2a-4f26-8bf4-b6ef8daed390:585dfe3b-8103-4787-ac5e-360cde588e82:window:272b622b-ebc2-42ff-a1a3-53e8fb78700e",
+        "attested": true
+      },
+      "steps": [
+        {
+          "step": "fresh_discover_attach",
+          "result": "PASS",
+          "oracle_readback": "fresh discover matched Vivaldi PID 58572, cgwindow:5574, exact native_epoch; attach returned fixed target",
+          "input_sent": false
+        },
+        {
+          "step": "snapshot_modal_guard",
+          "result": "SKIPPED_ENV",
+          "oracle_readback": "same-window snapshot reported window_occluded=true, system_modal_present=true, CoreServicesUIAgent interruption, and Vivaldi Software Update owned popup; mutation_ready=true only before interruption revalidation, no safe mutation authority",
+          "input_sent": false
+        },
+        {
+          "step": "capture_visual",
+          "result": "PASS",
+          "oracle_readback": "exact-window ScreenCaptureKit capture returned 1280x966 PNG; screenshot converted to 1280x966 JPEG; separate modal pixels excluded and no input authority inferred",
+          "input_sent": false
+        },
+        {
+          "step": "mutation",
+          "result": "FAIL_SAFE",
+          "oracle_readback": "no click/type dispatched because the independent modal/occlusion guard failed; no fallback or replay",
+          "input_sent": false
+        }
+      ],
+      "screenshots": [
+        "outputs/validation/rwi-layer-b-live-acceptance/20261211T-mac-vivaldi-occluded.jpg"
+      ],
+      "defects": [
+        "Vivaldi isolated startup exposed an updater popup and two CoreServices modal windows whose AX binding was unavailable; the app window could not be safely mutated.",
+        "This is an environment/driver blocker, not a claimed application PASS."
+      ]
+    },
+    {
+      "id": "LIVE-WIN11-VM-RUN-SAFETY-001",
+      "status": "SKIPPED_ENV",
+      "device_id": "win11-vm",
+      "application": "Windows 11 VM desktop Run dialog safety guard",
+      "native": {
+        "pid": 6260,
+        "window": "hwnd:2303ba",
+        "native_epoch": "069c2caaa352ea99d993019cc97bd7d8dca903d534a98b2ea523ae3aaa9988b1",
+        "target": "win11-vm:e3093cf5-31cb-47b2-a70e-367433740dd9:05fb3b12-1682-4a83-9b1e-65c485f35851:window:b583015b-bb9f-48a2-b588-93d122fba64b",
+        "attested": true
+      },
+      "steps": [
+        {
+          "step": "root_foreground_preflight",
+          "result": "FAIL_SAFE",
+          "oracle_readback": "first win+r refused with foreground_identity_unavailable; native input sent=false",
+          "input_sent": false
+        },
+        {
+          "step": "run_dialog_discovery",
+          "result": "PASS",
+          "oracle_readback": "second hotkey returned with goal_verified=false; fresh discover then matched visible Run hwnd:2303ba / explorer.exe",
+          "input_sent": true
+        },
+        {
+          "step": "prefilled_command_guard",
+          "result": "SKIPPED_ENV",
+          "oracle_readback": "fresh snapshot found an unrelated pre-existing command in the Run edit; it was not executed or overwritten",
+          "input_sent": false
+        },
+        {
+          "step": "cancel_attempt",
+          "result": "FAIL_SAFE",
+          "oracle_readback": "UIA Cancel action was rejected before native dispatch by checked_precondition_changed/native_epoch_changed; no retry",
+          "input_sent": false
+        }
+      ],
+      "screenshots": [],
+      "defects": [
+        "The VM desktop was not a clean disposable shell: Run contained a pre-existing unrelated command. The safety guard correctly refused to execute or overwrite it.",
+        "No third-party application was installed or launched on this VM in this attempt."
       ]
     }
   ],
