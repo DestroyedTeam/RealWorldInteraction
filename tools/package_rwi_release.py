@@ -240,6 +240,7 @@ def package_release(target, bin_dir, out_dir, *, commit=None, version=None,
         templates = root / "tools/release"
         shutil.copy2(templates / spec["installer"], staging / spec["installer"])
         shutil.copy2(templates / "INSTALL.md", staging / "INSTALL.md")
+        shutil.copy2(templates / "THIRD_PARTY_NOTICES.md", staging / "THIRD_PARTY_NOTICES.md")
         for extra in spec["extras"]:
             (staging / "templates").mkdir(exist_ok=True)
             shutil.copy2(templates / extra, staging / "templates" / extra)

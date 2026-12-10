@@ -18,7 +18,7 @@ or GitHub Release is created by that pipeline.
 | `install-macos.sh` / `install-windows.ps1` | Per-user installer templates (verify + copy only) |
 | `templates/*.plist.template` (macOS) | LaunchAgent template; never loaded automatically |
 | `integrations/codex/…`, `tools/package_rwi_plugin.py` | Codex plugin + Skills, and the MCP registration helper |
-| `MANIFEST.json`, `SHA256SUMS` | Per-file SHA-256 inventory; the archive also has a sidecar `.sha256` |
+| `MANIFEST.json`, `SHA256SUMS`, `THIRD_PARTY_NOTICES.md` | Per-file SHA-256 inventory (with archive sidecar `.sha256`) and third-party crate license summary (including `jpeg-encoder` MIT/Apache-2.0) |
 
 ## Verify the download
 
@@ -71,10 +71,15 @@ session/desktop it controls; a service session cannot drive the user desktop.
 
 ## Upgrade and rollback
 
-Re-run the installer with `--replace` / `-Replace`; the previous `bin/` (and the
-macOS app) moves to `<prefix>/rollback/<UTC time>/`. Stop the running agent before
-replacing it and restart it yourself afterwards. Pairing profiles, private
-configs, journals and Host MCP entries are never touched by the installer.
+Re-run the installer with `--replace` / `-Replace`. Both installers copy the new
+files into a staging directory first before moving the previous `bin/` to
+`<prefix>/rollback/<UTC time>/`. On macOS, the previous `RWI Agent.app` is
+archived as `<prefix>/rollback/<UTC time>/RWI-Agent-app.tar.gz` (and the loose
+`.app` removed) so macOS LaunchServices does not accumulate duplicate privacy
+entries, and `<prefix>/logs` is pre-created for the LaunchAgent template. Stop
+the running agent before replacing it and restart it yourself afterwards.
+Pairing profiles, private configs, journals and Host MCP entries are never
+touched by the installer.
 
 ## After installing
 

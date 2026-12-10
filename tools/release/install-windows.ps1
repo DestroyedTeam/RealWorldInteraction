@@ -35,28 +35,48 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 }
 
 $bundle = Split-Path -Parent $MyInvocation.MyCommand.Path
+$bundleRoot = [System.IO.Path]::GetFullPath($bundle).TrimEnd('\') + '\'
 $sums = Join-Path $bundle 'SHA256SUMS'
-if (-not (Test-Path $sums) -or -not (Test-Path (Join-Path $bundle 'MANIFEST.json'))) {
+if (-not (Test-Path -LiteralPath $sums) -or -not (Test-Path -LiteralPath (Join-Path $bundle 'MANIFEST.json'))) {
   throw 'Run from an extracted release bundle.'
 }
 $count = 0
 foreach ($line in Get-Content -LiteralPath $sums) {
   if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { throw "Malformed SHA256SUMS line: $line" }
   $expected = $Matches[1]; $relative = $Matches[2]
-  if ($relative -match '(^|/)\.\.(/|$)' -or [System.IO.Path]::IsPathRooted($relative)) { throw "Unsafe path: $relative" }
-  $file = Join-Path $bundle ($relative -replace '/', '\')
-  $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($relative -match '(^|[\\/])\.\.([\\/]|$)' -or $relative -match '^[\\/]' -or $relative -match '^[A-Za-z]:' -or [System.IO.Path]::IsPathRooted($relative)) {
+    throw "Unsafe path: $relative"
+  }
+  $candidate = Join-Path $bundle ($relative -replace '/', '\')
+  $fullPath = [System.IO.Path]::GetFullPath($candidate)
+  if (-not $fullPath.StartsWith($bundleRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "Path escapes bundle root: $relative"
+  }
+  $item = Get-Item -LiteralPath $fullPath -Force
+  if ($item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+    throw "Non-regular or reparse-point entry in SHA256SUMS: $relative"
+  }
+  $dir = $item.Directory
+  while ($null -ne $dir -and $dir.FullName.Length -ge $bundleRoot.TrimEnd('\').Length) {
+    if ($dir.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+      throw "Reparse-point directory in SHA256SUMS path: $relative"
+    }
+    if ($dir.FullName.Equals($bundleRoot.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) { break }
+    $dir = $dir.Parent
+  }
+  $actual = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($actual -ne $expected) { throw "Checksum mismatch: $relative" }
   $count++
 }
+if ($count -le 0) { throw 'SHA256SUMS is empty.' }
 Write-Host "Bundle integrity verified: $count files."
 
 $sourceBin = Join-Path $bundle 'bin'
 foreach ($exe in 'rwi-mcp.exe', 'rwi-agent.exe') {
-  if (-not (Test-Path (Join-Path $sourceBin $exe))) { throw "Bundle is missing bin\$exe" }
+  if (-not (Test-Path -LiteralPath (Join-Path $sourceBin $exe))) { throw "Bundle is missing bin\$exe" }
 }
 $targetBin = Join-Path $InstallDir 'bin'
-if ((Test-Path $targetBin) -and -not $Replace) {
+if ((Test-Path -LiteralPath $targetBin) -and -not $Replace) {
   Write-Error "An installation already exists under $InstallDir; re-run with -Replace."
   exit 3
 }
@@ -64,19 +84,21 @@ Write-Host "Install directory: $InstallDir"
 if ($DryRun) { Write-Host 'Dry run: nothing written.'; exit 0 }
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-if (Test-Path $targetBin) {
-  $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
-  $rollback = Join-Path $InstallDir "rollback\$stamp"
-  New-Item -ItemType Directory -Force -Path $rollback | Out-Null
-  Move-Item -LiteralPath $targetBin -Destination $rollback
-  Write-Host "Previous installation moved to $rollback"
-}
+# Copy into staging BEFORE moving any existing live installation so a copy
+# failure never leaves the install directory broken.
 $staging = Join-Path $InstallDir ('.install-' + [guid]::NewGuid().ToString('N'))
 try {
   Copy-Item -LiteralPath $sourceBin -Destination $staging -Recurse
+  if (Test-Path -LiteralPath $targetBin) {
+    $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+    $rollback = Join-Path $InstallDir "rollback\$stamp"
+    New-Item -ItemType Directory -Force -Path $rollback | Out-Null
+    Move-Item -LiteralPath $targetBin -Destination (Join-Path $rollback 'bin')
+    Write-Host "Previous installation moved to $rollback"
+  }
   Move-Item -LiteralPath $staging -Destination $targetBin
 } finally {
-  if (Test-Path $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+  if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
 }
 Copy-Item -LiteralPath (Join-Path $bundle 'MANIFEST.json') -Destination (Join-Path $InstallDir 'MANIFEST.json') -Force
 

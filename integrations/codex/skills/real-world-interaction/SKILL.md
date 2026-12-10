@@ -61,16 +61,19 @@ subagents/delegation:
 
 ## Keep images small by default
 
-- Overview screenshots/snapshot previews default to a compressed (JPEG) preview
-  with a bounded long edge (about 1024–1280 px). Use that for layout reasoning
-  and target selection; do not ask for 2048 px or lossless PNG overviews by habit.
+- Overview screenshots/snapshot previews default to a compressed JPEG preview
+  (`quality: 70`) with bounded long edges (`computer.snapshot`: `1280` px;
+  `computer.capture_visual`: `1024` px; uncropped `computer.image`: `1200` px).
+  Use that for layout reasoning and target selection; do not ask for 2048 px or
+  lossless PNG overviews by habit.
 - Only when small text, icons or exact pixels matter, request a region crop in
   ORIGINAL coordinates through `computer.image` (`crop=[x,y,width,height]`), which
   stays native-resolution and lossless (`format: "png"`). Crop the smallest region
   that answers the question.
-- Prefer element/text projections (compact snapshot, `summary` paging, delta
-  summaries when advertised) over images whenever the answer is in the AX/UIA
-  tree. Emit each image once; never re-emit old screenshots into new turns.
+- Prefer element/text projections (compact snapshot, `summary` paging,
+  `max_element_bytes`, and `diff_from: "last"` delta summaries) over images
+  whenever the answer is in the AX/UIA tree. Emit each image once; never re-emit
+  old screenshots into new turns.
 
 ## Select the intended resource
 
@@ -244,14 +247,17 @@ RWI errors carry a stable `code` and, where applicable, a structured
 different situations must not be confused:
 
 1. **Transient input occupancy** — `native_input_resources_held`,
-   `user_active` (classification `transient_input_held` / `user_active`,
-   `recoverable: true`). A key, mouse button or modifier is momentarily down, or
-   someone used the mouse/keyboard a moment ago. RWI already debounces brief
-   blips before reporting. This is **not** a ban: wait `retry_after_ms`,
-   re-observe and retry the same intent with a new `request_id`. Never inject
-   key-up/button-up "cleanup" yourself and never replay an uncertain action. If
-   it keeps recurring, a human is actively using the machine: pause and tell the
-   user rather than fighting for control.
+   `physical_input_active`, `user_input_active`, `user_active` (classification
+   `transient_input_held` / `user_active`, `recoverable: true`). A key, mouse
+   button or modifier is momentarily down, or someone used the mouse/keyboard a
+   moment ago. On macOS, RWI already runs a bounded 1.2s / 2.5s read-only
+   activity debounce before yielding `user_active`; on Windows, RWI currently
+   performs point-in-time held key/button occupancy classification without a
+   debounce loop. This is **not** a ban: wait `retry_after_ms`, re-observe and
+   retry the same intent with a new `request_id`. Never inject key-up/button-up
+   "cleanup" yourself and never replay an uncertain action. If it keeps
+   recurring, a human is actively using the machine: pause and tell the user
+   rather than fighting for control.
 2. **External modal / OS consent dialog** — classification
    `external_modal_detected` or `user_consent_dialog_required`. Another app or
    the OS (TCC privacy prompt, SecurityAgent password sheet, an installer or

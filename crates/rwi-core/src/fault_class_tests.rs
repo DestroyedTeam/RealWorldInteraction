@@ -110,6 +110,46 @@ fn policy_and_explicit_source_classification_are_never_overridden() {
         classify("principal_denied", Some(&modal)),
         Some(FaultClass::PolicyDenied)
     );
+    // Regression (T2-P1-001): conflicting diagnostic.classification / retry_after_ms
+    // can NEVER downgrade a PolicyDenied code to recoverable.
+    for code in [
+        "permission_denied",
+        "sensitive_target_refused",
+        "principal_denied",
+        "existing_window_not_authorized",
+    ] {
+        let conflicting = json!({
+            "classification": "user_active",
+            "recoverable": true,
+            "retry_after_ms": 500,
+            "rwi_policy_denial": false,
+            "system_modal_present": true
+        });
+        assert_eq!(
+            classify(code, Some(&conflicting)),
+            Some(FaultClass::PolicyDenied)
+        );
+
+        let mut payload =
+            json!({"code": code, "message": "denied", "diagnostic": conflicting.clone()});
+        assert_eq!(
+            annotate_error_data(&mut payload),
+            Some(FaultClass::PolicyDenied)
+        );
+        assert_eq!(payload["diagnostic"][CLASSIFICATION], "policy_denied");
+        assert_eq!(payload["diagnostic"][RECOVERABLE], false);
+        assert_eq!(payload["diagnostic"][RWI_POLICY_DENIAL], true);
+        assert!(payload["diagnostic"].get(RETRY_AFTER_MS).is_none());
+
+        let mut err = fault(code, "denied");
+        err.diagnostic = Some(Box::new(conflicting));
+        assert_eq!(annotate_fault(&mut err), Some(FaultClass::PolicyDenied));
+        let d = err.diagnostic.as_deref().unwrap();
+        assert_eq!(d[CLASSIFICATION], "policy_denied");
+        assert_eq!(d[RECOVERABLE], false);
+        assert_eq!(d[RWI_POLICY_DENIAL], true);
+        assert!(d.get(RETRY_AFTER_MS).is_none());
+    }
     let explicit = json!({"classification":"transient_input_held","system_modal_present":true});
     assert_eq!(
         classify("foreground_changed", Some(&explicit)),

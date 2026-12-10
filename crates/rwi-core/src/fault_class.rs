@@ -231,18 +231,20 @@ pub fn class_from_modal_evidence(evidence: &Value) -> Option<FaultClass> {
 }
 
 /// Pure: full classification for an error code plus its optional diagnostic.
-/// An explicit `diagnostic.classification` set at the source always wins.
+/// Genuine RWI policy denials (`PolicyDenied`) can never be downgraded by any
+/// diagnostic field. Otherwise an explicit `diagnostic.classification` set at
+/// the source wins over inferred modal evidence.
 pub fn classify(code: &str, diagnostic: Option<&Value>) -> Option<FaultClass> {
+    let by_code = class_for_code(code);
+    if by_code == Some(FaultClass::PolicyDenied) {
+        return by_code;
+    }
     if let Some(explicit) = diagnostic
         .and_then(|d| d.get(CLASSIFICATION))
         .and_then(Value::as_str)
         .and_then(FaultClass::parse)
     {
         return Some(explicit);
-    }
-    let by_code = class_for_code(code);
-    if by_code == Some(FaultClass::PolicyDenied) {
-        return by_code;
     }
     if modal_evidence_applies(code)
         && let Some(modal) = diagnostic.and_then(class_from_modal_evidence)
@@ -270,7 +272,10 @@ pub fn annotate_value(diagnostic: &mut Value, class: FaultClass, retry_after_ms:
     let map = object(diagnostic);
     map.insert(CLASSIFICATION.into(), json!(class.as_str()));
     map.insert(RECOVERABLE.into(), json!(class.recoverable()));
-    match retry_after_ms.or_else(|| class.default_retry_after_ms()) {
+    match (class != FaultClass::PolicyDenied)
+        .then(|| retry_after_ms.or_else(|| class.default_retry_after_ms()))
+        .flatten()
+    {
         Some(ms) => {
             map.insert(RETRY_AFTER_MS.into(), json!(ms));
         }

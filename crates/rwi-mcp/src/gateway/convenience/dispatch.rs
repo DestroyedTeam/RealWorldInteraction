@@ -345,6 +345,11 @@ impl Gateway {
                     call("computer.image", a.with_encoding(json!({"target":a.target,"frame":d["frame"],"artifact_id":d["artifact_id"],"max_edge":a.max_edge})), false).await
                 };
                 if image.is_error {
+                    if let Some(ref_id) = details.as_deref()
+                        && let Ok(mut cache) = self.presentation.lock()
+                    {
+                        cache.mark_snapshot_preview_failed(ref_id);
+                    }
                     return DeviceResult {
                         is_error: true,
                         data: json!({"code":"snapshot_preview_failed","observation_ref":details,"frame":d["frame"],"preview_error":image.data,"goal_verified":false}),
@@ -390,6 +395,15 @@ impl Gateway {
                     );
                 }
                 budget_snapshot_elements(&mut result.data, a.max_element_bytes);
+                let budget_truncated = result.data.get("element_budget").is_some();
+                let diff_eligible = result.data["blocked"] != json!(true)
+                    && result.data["input_domain_fenced"] != json!(true)
+                    && result.data["visual_only"] != json!(true);
+                if let Some(ref_id) = details.as_deref()
+                    && let Ok(mut cache) = self.presentation.lock()
+                {
+                    cache.mark_snapshot_delivered(ref_id, diff_eligible, budget_truncated);
+                }
                 result
             }
             "computer.click" => {

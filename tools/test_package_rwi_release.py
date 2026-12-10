@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -71,9 +73,12 @@ class ReleasePackagingTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
             for required in ("templates/com.destroyedteam.real-world-interaction.agent.plist.template",
                              "tools/sign_rwi_macos_app.sh", "integrations/macos/assets/RWI.icns",
-                             "tools/package_rwi_plugin.py", "LICENSE",
+                             "tools/package_rwi_plugin.py", "LICENSE", "THIRD_PARTY_NOTICES.md",
                              "integrations/codex/skills/real-world-interaction/SKILL.md"):
                 self.assertIn(prefix + required, names)
+            notices = tar.extractfile(prefix + "THIRD_PARTY_NOTICES.md").read().decode()
+            self.assertIn("jpeg-encoder", notices)
+            self.assertIn("MIT OR Apache-2.0", notices)
             self.assertFalse(any("__pycache__" in n for n in names))
 
     def test_windows_zip_targets_are_exe_only_and_platform_specific(self):
@@ -123,6 +128,89 @@ class ReleasePackagingTests(unittest.TestCase):
 
     def test_workspace_version_matches_cargo_manifest(self):
         self.assertRegex(release.workspace_version(), r"^\d+\.\d+\.\d+")
+
+    def test_windows_installer_guards_backslash_traversal_escapes_and_staging_order(self):
+        script = (release.ROOT / "tools/release/install-windows.ps1").read_text(encoding="utf-8")
+        # Both `/` and `\` traversal segments plus rooted/drive paths must be rejected.
+        self.assertIn(r"(^|[\\/])\.\.([\\/]|$)", script)
+        self.assertIn("GetFullPath($candidate)", script)
+        self.assertIn("StartsWith($bundleRoot", script)
+        self.assertIn("ReparsePoint", script)
+        # Staging copy must happen BEFORE moving the existing live targetBin to rollback.
+        self.assertLess(
+            script.index("Copy-Item -LiteralPath $sourceBin -Destination $staging"),
+            script.index("Move-Item -LiteralPath $targetBin -Destination (Join-Path $rollback 'bin')"),
+        )
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS installer runtime test")
+    def test_macos_installer_rejects_traversal_and_archives_rollback_app(self):
+        target = "aarch64-apple-darwin"
+        result = release.package_release(target, self._bins(target), self.out, version="9.9.9-test")
+        extract_root = self.root / "extract"
+        extract_root.mkdir()
+        with tarfile.open(result["archive"]) as tar:
+            tar.extractall(extract_root, filter="data")
+        bundle = extract_root / "rwi-9.9.9-test-aarch64-apple-darwin"
+        installer = bundle / "install-macos.sh"
+        installer.chmod(0o755)
+        prefix = self.root / "install-prefix"
+
+        # 1. Clean install creates bin, RWI Agent.app, and logs/ directory.
+        proc = subprocess.run(
+            [str(installer), "--prefix", str(prefix)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((prefix / "bin/rwi-mcp").is_file())
+        self.assertTrue((prefix / "RWI Agent.app/Contents/MacOS/rwi-agent").is_file())
+        self.assertTrue((prefix / "logs").is_dir())
+
+        # 2. --replace archives previous RWI Agent.app as a tarball (no loose .app in rollback/).
+        proc = subprocess.run(
+            [str(installer), "--prefix", str(prefix), "--replace"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rollbacks = list((prefix / "rollback").iterdir())
+        self.assertEqual(len(rollbacks), 1)
+        rb = rollbacks[0]
+        self.assertTrue((rb / "bin/rwi-mcp").is_file())
+        self.assertTrue((rb / "RWI-Agent-app.tar.gz").is_file())
+        self.assertFalse((rb / "RWI Agent.app").exists())
+
+        # 3. Adversarial SHA256SUMS entries: ../, ..\, /abs, and symlink escape MUST fail.
+        outside = self.root / "outside.txt"
+        outside.write_text("secret", encoding="utf-8")
+        outside_sha = hashlib.sha256(outside.read_bytes()).hexdigest()
+        symlink_entry = bundle / "escape-link"
+        symlink_entry.symlink_to(outside)
+        original_sums = (bundle / "SHA256SUMS").read_text(encoding="utf-8")
+        for bad_rel in (
+            "../../outside.txt",
+            r"..\..\outside.txt",
+            str(outside),
+            "escape-link",
+        ):
+            (bundle / "SHA256SUMS").write_text(
+                original_sums + f"{outside_sha}  {bad_rel}\n", encoding="utf-8"
+            )
+            bad = subprocess.run(
+                [str(installer), "--prefix", str(prefix), "--dry-run"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0, f"expected rejection for {bad_rel!r}")
+        (bundle / "SHA256SUMS").write_text(original_sums, encoding="utf-8")
+        symlink_entry.unlink()
+
+        # 4. Verify staging happens before live move in install-macos.sh.
+        script = installer.read_text(encoding="utf-8")
+        self.assertLess(
+            script.index('cp -R "$app" "$staging/$app"'),
+            script.index('mv "$prefix/bin" "$rollback/bin"'),
+        )
 
 
 if __name__ == "__main__":
