@@ -416,3 +416,7 @@ pub(super) fn require_webkit_focus_guard(
         detect_webkit_web_area_native(element, window, owner_pid)
     })
 }
+
+#[cfg(test)]
+#[path = "webkit_guard_comprehensive_tests.rs"]
+mod webkit_guard_comprehensive_tests;
