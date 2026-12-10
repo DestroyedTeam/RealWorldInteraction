@@ -276,11 +276,9 @@
       "evidence": {
         "results": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/results.json",
         "run_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/run.log",
-        "frps_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/frps.log",
-        "frpc_logs": [
-          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/frpc-1.log",
-          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/frpc-2.log"
-        ],
+        "frps_log": null,
+        "frpc_logs": [],
+        "relay_logs_absent": true,
         "timeline_kind": "log_derived_timeline_not_desktop_capture"
       }
     },
@@ -326,9 +324,9 @@
         "run_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X46/run.log",
         "frps_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X46/frps.log",
         "frpc_logs": [
-          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X46/frpc-1.log",
-          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X46/frpc-2.log"
+          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X46/frpc-1.log"
         ],
+        "relay_logs_absent": false,
         "timeline_kind": "log_derived_timeline_not_desktop_capture"
       }
     },
@@ -374,9 +372,9 @@
         "run_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X47/run.log",
         "frps_log": "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X47/frps.log",
         "frpc_logs": [
-          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X47/frpc-1.log",
-          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X47/frpc-2.log"
+          "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X47/frpc-1.log"
         ],
+        "relay_logs_absent": false,
         "timeline_kind": "log_derived_timeline_not_desktop_capture"
       }
     },
@@ -429,6 +427,7 @@
           "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X48/frpc-1.log",
           "/Users/vincentadamnemessis/.t3/worktrees/Real World Interaction/t3-92423c59-526e76d39ebfcd22/outputs/validation/rwi-layer-b-live-acceptance/network-frp/X48/frpc-2.log"
         ],
+        "relay_logs_absent": false,
         "timeline_kind": "log_derived_timeline_not_desktop_capture"
       }
     }
