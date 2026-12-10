@@ -1,0 +1,1142 @@
+{
+  "schema": "rwi.research.sources.v1",
+  "generated": "2026-12-10",
+  "topic": "video stream / animation capture and real-time game interaction",
+  "deliverable": "docs/research/2026-12-10-video-stream-animation-and-game-interaction-survey.md",
+  "evidence_levels": {
+    "A": "vendor doc, peer-reviewed paper, or official source code",
+    "B": "official project page, blog, or repository",
+    "C": "derived calculation in this report",
+    "D": "engineering estimate / target, not measured"
+  },
+  "count": 64,
+  "sources": [
+    {
+      "id": "S01",
+      "title": "SCStreamConfiguration",
+      "publisher": "Apple",
+      "type": "vendor_doc",
+      "url": "https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Output configuration for a ScreenCaptureKit stream",
+        "Supports width/height, sourceRect/destinationRect, pixelFormat, queueDepth, minimumFrameInterval"
+      ],
+      "key_data": {
+        "platform": "macOS 12.3+",
+        "framework": "ScreenCaptureKit"
+      }
+    },
+    {
+      "id": "S02",
+      "title": "minimumFrameInterval",
+      "publisher": "Apple",
+      "type": "vendor_doc",
+      "url": "https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/minimumframeinterval",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Desired minimum time between frame updates, in seconds",
+        "Default 0 means maximum supported frame rate",
+        "60 fps is expressed as CMTime(value:1,timescale:60)"
+      ],
+      "key_data": {
+        "default": 0,
+        "example_60fps": "1/60"
+      }
+    },
+    {
+      "id": "S03",
+      "title": "queueDepth",
+      "publisher": "Apple",
+      "type": "vendor_doc",
+      "url": "https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/queuedepth",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Maximum number of frames the queue stores",
+        "Default minimum is three frames",
+        "Do not exceed eight frames"
+      ],
+      "key_data": {
+        "default_min": 3,
+        "hard_max": 8
+      }
+    },
+    {
+      "id": "S04",
+      "title": "pixelFormat",
+      "publisher": "Apple",
+      "type": "vendor_doc",
+      "url": "https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/pixelformat",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Supported formats: BGRA, l10r, 420v, 420f",
+        "420v/420f are two-plane YCbCr 4:2:0 video/full range"
+      ],
+      "key_data": {
+        "formats": [
+          "BGRA",
+          "l10r",
+          "420v",
+          "420f"
+        ]
+      }
+    },
+    {
+      "id": "S05",
+      "title": "Meet ScreenCaptureKit (WWDC22)",
+      "publisher": "Apple",
+      "type": "conference_talk",
+      "url": "https://developer.apple.com/videos/play/wwdc2022/10155/",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "ScreenCaptureKit is a high-performance screen capture framework",
+        "States lower overhead than OBS's CGWindowListCreateImage-based capture"
+      ],
+      "key_data": {
+        "quote": "ScreenCaptureKit has lower overhead than OBS's CGWindowListCreateImage-based capture"
+      }
+    },
+    {
+      "id": "S06",
+      "title": "Screen capture (Windows.Graphics.Capture)",
+      "publisher": "Microsoft",
+      "type": "vendor_doc",
+      "url": "https://learn.microsoft.com/en-us/windows/uwp/audio-video-camera/screen-capture",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "GraphicsCapturePicker returns a GraphicsCaptureItem",
+        "Direct3D11CaptureFramePool is created with a D3D device, BGRA8 format, desired frame count, and size",
+        "System draws a yellow notification border; user consent is required",
+        "TryGetNextFrame checks out a frame; disposal checks it back in"
+      ],
+      "key_data": {
+        "pixel_format": "DXGI_FORMAT_B8G8R8A8_UNORM",
+        "consent": "system picker + yellow border"
+      }
+    },
+    {
+      "id": "S07",
+      "title": "Direct3D11CaptureFramePool.Create",
+      "publisher": "Microsoft",
+      "type": "api_doc",
+      "url": "https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframepool.create",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Creates a frame pool with a specified number of buffers",
+        "Buffer count is an integer chosen by the app"
+      ],
+      "key_data": {
+        "buffers": "any integer"
+      }
+    },
+    {
+      "id": "S08",
+      "title": "GraphicsCaptureSession.MinUpdateInterval",
+      "publisher": "Microsoft",
+      "type": "api_doc",
+      "url": "https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.minupdateinterval",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Minimum update interval property exists for WGC sessions",
+        "Allows callers to request a lower interval than the default"
+      ],
+      "key_data": {
+        "platform": "Windows 11 26100+"
+      }
+    },
+    {
+      "id": "S09",
+      "title": "Desktop Duplication API",
+      "publisher": "Microsoft",
+      "type": "vendor_doc",
+      "url": "https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "AcquireNextFrame returns the current desktop image",
+        "GetFrameDirtyRects returns non-overlapping updated rectangles",
+        "GetFrameMoveRects returns moved regions",
+        "OS may coalesce updates when buffers overflow"
+      ],
+      "key_data": {
+        "format": "DXGI_FORMAT_B8G8R8A8_UNORM"
+      }
+    },
+    {
+      "id": "S10",
+      "title": "About Raw Input",
+      "publisher": "Microsoft",
+      "type": "vendor_doc",
+      "url": "https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Raw Input delivers device-specific data via WM_INPUT",
+        "Applications must register devices to receive raw input"
+      ],
+      "key_data": {
+        "message": "WM_INPUT"
+      }
+    },
+    {
+      "id": "S11",
+      "title": "MOUSEINPUT structure",
+      "publisher": "Microsoft",
+      "type": "api_doc",
+      "url": "https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-mouseinput",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Without MOUSEEVENTF_ABSOLUTE, dx/dy are relative to the previous event",
+        "Relative motion is subject to mouse speed and two threshold values",
+        "MOUSEEVENTF_ABSOLUTE uses normalized 0-65535 desktop coordinates"
+      ],
+      "key_data": {
+        "relative": "dx/dy since last event",
+        "absolute": "0..65535"
+      }
+    },
+    {
+      "id": "S12",
+      "title": "CGEventField",
+      "publisher": "Apple",
+      "type": "vendor_doc",
+      "url": "https://developer.apple.com/documentation/coregraphics/cgeventfield",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Defines kCGMouseEventDeltaX and kCGMouseEventDeltaY fields for mouse events"
+      ],
+      "key_data": {
+        "fields": [
+          "kCGMouseEventDeltaX",
+          "kCGMouseEventDeltaY"
+        ]
+      }
+    },
+    {
+      "id": "S13",
+      "title": "FFmpeg filters documentation",
+      "publisher": "FFmpeg",
+      "type": "vendor_doc",
+      "url": "https://ffmpeg.org/ffmpeg-filters.html",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "select filter supports the scene variable",
+        "scene score compares against a threshold",
+        "0.3 to 0.5 is generally a sane scene threshold range",
+        "tile filter creates a mosaic"
+      ],
+      "key_data": {
+        "sane_scene_range": "0.3-0.5",
+        "tile_example": "select='gt(scene,0.4)',scale=160:120,tile"
+      }
+    },
+    {
+      "id": "S14",
+      "title": "HWAccelIntro",
+      "publisher": "FFmpeg",
+      "type": "wiki",
+      "url": "https://trac.ffmpeg.org/wiki/HWAccelIntro",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Lists hardware acceleration backends including VideoToolbox, NVENC, QSV, VAAPI"
+      ],
+      "key_data": {
+        "backends": [
+          "VideoToolbox",
+          "NVENC",
+          "QSV",
+          "VAAPI"
+        ]
+      }
+    },
+    {
+      "id": "S15",
+      "title": "OpenCV video/tracking.hpp",
+      "publisher": "OpenCV",
+      "type": "source_code",
+      "url": "https://github.com/opencv/opencv/blob/4.x/modules/video/include/opencv2/video/tracking.hpp",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "calcOpticalFlowFarneback implements Farneback 2003",
+        "DISOpticalFlow implements Dense Inverse Search (Kroeger 2016)",
+        "DIS has presets and supports initial flow"
+      ],
+      "key_data": {
+        "algorithms": [
+          "Farneback",
+          "DIS"
+        ]
+      }
+    },
+    {
+      "id": "S16",
+      "title": "OpenCV video/background_segm.hpp",
+      "publisher": "OpenCV",
+      "type": "source_code",
+      "url": "https://github.com/opencv/opencv/blob/4.x/modules/video/include/opencv2/video/background_segm.hpp",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "createBackgroundSubtractorMOG2 implements Gaussian mixture background subtraction",
+        "createBackgroundSubtractorKNN implements KNN background subtraction (Zivkovic 2006)",
+        "Both support shadow detection"
+      ],
+      "key_data": {
+        "algorithms": [
+          "MOG2",
+          "KNN"
+        ]
+      }
+    },
+    {
+      "id": "S17",
+      "title": "Image Quality Assessment: From Error Visibility to Structural Similarity",
+      "publisher": "IEEE TIP",
+      "type": "paper",
+      "url": "https://doi.org/10.1109/TIP.2003.819861",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Introduces SSIM for image quality assessment",
+        "Combines luminance, contrast, and structure comparison"
+      ],
+      "key_data": {
+        "year": 2004,
+        "authors": [
+          "Wang",
+          "Bovik",
+          "Sheikh",
+          "Simoncelli"
+        ]
+      }
+    },
+    {
+      "id": "S18",
+      "title": "Two-Frame Motion Estimation Based on Polynomial Expansion",
+      "publisher": "SCIA",
+      "type": "paper",
+      "url": "https://doi.org/10.1007/3-540-45103-X_50",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Introduces the polynomial expansion two-frame motion estimation used by Farneback optical flow"
+      ],
+      "key_data": {
+        "year": 2003,
+        "author": "Gunnar Farneback"
+      }
+    },
+    {
+      "id": "S19",
+      "title": "Fast Optical Flow using Dense Inverse Search",
+      "publisher": "ECCV",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/1603.03590",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Introduces Dense Inverse Search (DIS) optical flow",
+        "Provides fast dense flow with quality/speed presets"
+      ],
+      "key_data": {
+        "year": 2016
+      }
+    },
+    {
+      "id": "S20",
+      "title": "Video understanding (Gemini 3/4)",
+      "publisher": "Google",
+      "type": "vendor_doc",
+      "url": "https://docs.cloud.google.com/gemini/platform/models/capabilities/video-understanding",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Default video sampling is 1 fps",
+        "Default resolution is 70 tokens per frame; high is 280",
+        "Custom fps supports >0 and <=24",
+        "Gemini 3+ context is 1,048,576 tokens",
+        "Pre-Gemini-3 models use 258 tokens/frame default, 66 low",
+        "Fast action may lose detail at 1 fps"
+      ],
+      "key_data": {
+        "tokens_per_frame_default": 70,
+        "tokens_per_frame_high": 280,
+        "default_fps": 1,
+        "max_fps": 24,
+        "context": 1048576,
+        "legacy_tokens": 258
+      }
+    },
+    {
+      "id": "S21",
+      "title": "Vision",
+      "publisher": "Anthropic",
+      "type": "vendor_doc",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/vision",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Images are processed as 28x28 pixel patches",
+        "Cost is ceil(width/28)*ceil(height/28) visual tokens",
+        "1000x1000 = 1,296 tokens",
+        "1920x1080 standard downsizes to 1456x819 and costs 1,560",
+        "High-resolution tier costs 2,691 for the same 1920x1080",
+        "Up to 600 images per request; 128 MB request limit"
+      ],
+      "key_data": {
+        "patch": 28,
+        "1000x1000": 1296,
+        "1920x1080_standard": 1560,
+        "1920x1080_high": 2691,
+        "max_images": 600,
+        "max_request_mb": 128
+      }
+    },
+    {
+      "id": "S22",
+      "title": "Images and vision",
+      "publisher": "OpenAI",
+      "type": "vendor_doc",
+      "url": "https://developers.openai.com/api/docs/guides/images-vision",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Patch-based tokenization uses 32x32 patches",
+        "Patch count is ceil(width/32)*ceil(height/32)",
+        "Model multiplier applies (example 1.2)",
+        "1024x1024 = 1,229 tokens",
+        "2048x2048 with 2500 patch budget = 3,000 tokens",
+        "30,000 patches per image hard limit"
+      ],
+      "key_data": {
+        "patch": 32,
+        "multiplier_example": 1.2,
+        "1024x1024": 1229,
+        "2048x2048": 3000,
+        "max_patches": 30000
+      }
+    },
+    {
+      "id": "S23",
+      "title": "Cradle: Empowering Foundation Agents Towards General Computer Control",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2403.03186",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "General Computer Control setting uses screenshots as input and keyboard/mouse as output",
+        "Six modules: information gathering, self-reflection, task inference, skill curation, action planning, memory",
+        "Evaluated on four commercial games, five software applications, and OSWorld"
+      ],
+      "key_data": {
+        "arxiv": "2403.03186",
+        "year": 2024
+      }
+    },
+    {
+      "id": "S24",
+      "title": "Cradle repository",
+      "publisher": "BAAI-Agents",
+      "type": "github",
+      "url": "https://github.com/BAAI-Agents/Cradle",
+      "accessed": "2026-12-10",
+      "evidence_level": "B",
+      "claims": [
+        "Open-source implementation of Cradle"
+      ],
+      "key_data": {}
+    },
+    {
+      "id": "S25",
+      "title": "SIMA 2: A Generalist Embodied Agent for Virtual Worlds",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2512.04797",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Built on a Gemini foundation model",
+        "Acts in a wide variety of 3D virtual worlds",
+        "Handles language and image instructions",
+        "Open-ended self-improvement via generated tasks and rewards"
+      ],
+      "key_data": {
+        "arxiv": "2512.04797",
+        "year": 2025
+      }
+    },
+    {
+      "id": "S26",
+      "title": "UI-TARS: Pioneering Automated GUI Interaction with Native Agents",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2501.12326",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Screenshot-only native GUI agent",
+        "OSWorld 24.6 with 50 steps, 22.7 with 15 steps",
+        "Claude baseline 22.0 and 14.9",
+        "AndroidWorld 46.6 vs GPT-4o 34.5"
+      ],
+      "key_data": {
+        "osworld_50": 24.6,
+        "osworld_15": 22.7,
+        "androidworld": 46.6
+      }
+    },
+    {
+      "id": "S27",
+      "title": "UI-TARS repository",
+      "publisher": "ByteDance",
+      "type": "github",
+      "url": "https://github.com/bytedance/UI-TARS",
+      "accessed": "2026-12-10",
+      "evidence_level": "B",
+      "claims": [
+        "Open-source UI-TARS implementation"
+      ],
+      "key_data": {}
+    },
+    {
+      "id": "S28",
+      "title": "OmniParser for Pure Vision Based GUI Agent",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2408.00203",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Parses UI screenshots into structured elements",
+        "Fine-tunes detection and caption models for interactable regions",
+        "Improves GPT-4V action grounding"
+      ],
+      "key_data": {
+        "arxiv": "2408.00203"
+      }
+    },
+    {
+      "id": "S29",
+      "title": "OmniParser repository",
+      "publisher": "Microsoft",
+      "type": "github",
+      "url": "https://github.com/microsoft/OmniParser",
+      "accessed": "2026-12-10",
+      "evidence_level": "B",
+      "claims": [
+        "Open-source screen parsing implementation"
+      ],
+      "key_data": {}
+    },
+    {
+      "id": "S30",
+      "title": "OSWorld: Benchmarking Multimodal Agents for Open-Ended Tasks in Real Computer Environments",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2404.07972",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Real computer environment across Ubuntu, Windows, macOS",
+        "369 computer tasks involving real web and desktop apps",
+        "Execution-based evaluation"
+      ],
+      "key_data": {
+        "tasks": 369
+      }
+    },
+    {
+      "id": "S31",
+      "title": "OSWorld repository",
+      "publisher": "xlang-ai",
+      "type": "github",
+      "url": "https://github.com/xlang-ai/OSWorld",
+      "accessed": "2026-12-10",
+      "evidence_level": "B",
+      "claims": [
+        "Open-source benchmark environment"
+      ],
+      "key_data": {}
+    },
+    {
+      "id": "S32",
+      "title": "Voyager: An Open-Ended Embodied Agent with Large Language Models",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2305.16291",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Automatic curriculum, skill library, iterative prompting",
+        "3.3x more unique items, 2.3x longer distances, 15.3x faster tech tree milestones"
+      ],
+      "key_data": {
+        "items": 3.3,
+        "distance": 2.3,
+        "tech_tree": 15.3
+      }
+    },
+    {
+      "id": "S33",
+      "title": "Voyager repository",
+      "publisher": "MineDojo",
+      "type": "github",
+      "url": "https://github.com/MineDojo/Voyager",
+      "accessed": "2026-12-10",
+      "evidence_level": "B",
+      "claims": [
+        "Open-source Voyager implementation"
+      ],
+      "key_data": {}
+    },
+    {
+      "id": "S34",
+      "title": "Video PreTraining (VPT): Learning to Act by Watching Unlabeled Online Videos",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2206.11795",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Uses native human interface: mouse and keyboard at 20 Hz",
+        "Pretrains behavioral prior from unlabeled video",
+        "Fine-tunes with imitation and reinforcement learning"
+      ],
+      "key_data": {
+        "action_hz": 20
+      }
+    },
+    {
+      "id": "S35",
+      "title": "NitroGen: An Open Foundation Model for Generalist Gaming Agents",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2601.02427",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Trained on 40,000 hours of gameplay videos across more than 1,000 games",
+        "Vision-action model trained with behavior cloning",
+        "Up to 52% relative improvement over models trained from scratch"
+      ],
+      "key_data": {
+        "hours": 40000,
+        "games": 1000,
+        "relative_improvement": 0.52
+      }
+    },
+    {
+      "id": "S36",
+      "title": "NitroGen repository",
+      "publisher": "MineDojo",
+      "type": "github",
+      "url": "https://github.com/MineDojo/NitroGen",
+      "accessed": "2026-12-10",
+      "evidence_level": "B",
+      "claims": [
+        "Open-source dataset/evaluation/model release"
+      ],
+      "key_data": {
+        "stars_approx": 2272
+      }
+    },
+    {
+      "id": "S37",
+      "title": "JARVIS-1: Open-World Multi-task Agents with Memory-Augmented Multimodal Language Models",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2311.05997",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Multimodal memory and goal-conditioned controllers",
+        "Plans are dispatched to low-level controllers in Minecraft"
+      ],
+      "key_data": {
+        "arxiv": "2311.05997"
+      }
+    },
+    {
+      "id": "S38",
+      "title": "Diffusion Models Are Real-Time Game Engines",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2408.14837",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "GameNGen runs DOOM at 20 frames per second on a single TPU",
+        "Next-frame PSNR 29.4",
+        "Stable over multi-minute play sessions"
+      ],
+      "key_data": {
+        "fps": 20,
+        "psnr": 29.4
+      }
+    },
+    {
+      "id": "S39",
+      "title": "π0: A Vision-Language-Action Flow Model for General Robot Control",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2410.24164",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Action chunking with flow matching controls robots at up to 50 Hz",
+        "50 Hz robots run inference every 0.5 s after 25 actions",
+        "20 Hz robots run inference every 0.8 s after 16 actions",
+        "Executes action chunks open-loop"
+      ],
+      "key_data": {
+        "max_hz": 50,
+        "replan_50hz_ms": 500,
+        "chunk_50hz": 25,
+        "replan_20hz_ms": 800,
+        "chunk_20hz": 16
+      }
+    },
+    {
+      "id": "S40",
+      "title": "openpi",
+      "publisher": "Physical Intelligence",
+      "type": "github",
+      "url": "https://github.com/Physical-Intelligence/openpi",
+      "accessed": "2026-12-10",
+      "evidence_level": "B",
+      "claims": [
+        "Open-source π0 implementation and checkpoints"
+      ],
+      "key_data": {}
+    },
+    {
+      "id": "S41",
+      "title": "GR00T N1: An Open Foundation Model for Generalist Humanoid Robots",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2503.14734",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Dual-system architecture: System 2 vision-language module and System 1 diffusion transformer",
+        "System 1 generates motor actions in real time",
+        "Modules jointly trained end-to-end"
+      ],
+      "key_data": {
+        "arxiv": "2503.14734"
+      }
+    },
+    {
+      "id": "S42",
+      "title": "Isaac-GR00T",
+      "publisher": "NVIDIA",
+      "type": "github",
+      "url": "https://github.com/NVIDIA/Isaac-GR00T",
+      "accessed": "2026-12-10",
+      "evidence_level": "B",
+      "claims": [
+        "Open foundation model repository for humanoid robots"
+      ],
+      "key_data": {}
+    },
+    {
+      "id": "S43",
+      "title": "Helix: A Vision-Language-Action Model for Generalist Humanoid Control",
+      "publisher": "Figure",
+      "type": "blog",
+      "url": "https://www.figure.ai/news/helix",
+      "accessed": "2026-12-10",
+      "evidence_level": "B",
+      "claims": [
+        "System 2 VLM operates at 7-9 Hz",
+        "System 1 visuomotor policy operates at 200 Hz",
+        "Decoupled architecture lets each system run at its optimal timescale"
+      ],
+      "key_data": {
+        "s2_hz": "7-9",
+        "s1_hz": 200
+      }
+    },
+    {
+      "id": "S44",
+      "title": "Set-of-Mark Prompting Unleashes Extraordinary Visual Grounding in GPT-4V",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2310.11441",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Overlays regions with alphanumeric marks and boxes",
+        "Improves visual grounding for GPT-4V",
+        "Uses off-the-shelf segmentation models"
+      ],
+      "key_data": {
+        "arxiv": "2310.11441"
+      }
+    },
+    {
+      "id": "S45",
+      "title": "VideoAgent: Long-form Video Understanding with Large Language Model as Agent",
+      "publisher": "arXiv",
+      "type": "paper",
+      "url": "https://arxiv.org/abs/2403.10517",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "LLM iteratively identifies and compiles crucial information",
+        "Uses 8.4 frames on EgoSchema and 8.2 on NExT-QA on average",
+        "Achieves 54.1% and 71.3% zero-shot accuracy"
+      ],
+      "key_data": {
+        "egoschema_frames": 8.4,
+        "nextqa_frames": 8.2,
+        "egoschema_acc": 54.1,
+        "nextqa_acc": 71.3
+      }
+    },
+    {
+      "id": "S46",
+      "title": "Replay Buffer (OBS wiki)",
+      "publisher": "OBS Project",
+      "type": "vendor_doc",
+      "url": "https://obsproject.com/wiki/Replay-Buffer",
+      "accessed": "2026-12-10",
+      "evidence_level": "B",
+      "claims": [
+        "OBS supports a replay buffer that keeps recent footage in memory for later saving"
+      ],
+      "key_data": {}
+    },
+    {
+      "id": "S47",
+      "title": "Live encoder settings, bitrates, and resolutions",
+      "publisher": "YouTube Help",
+      "type": "vendor_doc",
+      "url": "https://support.google.com/youtube/answer/2853702",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "1080p60 standard frame rate range is 4-12 Mbps",
+        "1440p30 is 5-15 Mbps",
+        "4K60 is 20-51 Mbps"
+      ],
+      "key_data": {
+        "1080p60_mbps": "4-12",
+        "1440p30_mbps": "5-15",
+        "4k60_mbps": "20-51"
+      }
+    },
+    {
+      "id": "S48",
+      "title": "opencv crate",
+      "publisher": "crates.io",
+      "type": "package_registry",
+      "url": "https://crates.io/crates/opencv",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Rust bindings for OpenCV",
+        "Version 0.102.0",
+        "5,474,887 downloads"
+      ],
+      "key_data": {
+        "version": "0.102.0",
+        "downloads": 5474887
+      }
+    },
+    {
+      "id": "S49",
+      "title": "imageproc crate",
+      "publisher": "crates.io",
+      "type": "package_registry",
+      "url": "https://crates.io/crates/imageproc",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Image processing operations in Rust",
+        "Version 0.27.0",
+        "16,354,210 downloads"
+      ],
+      "key_data": {
+        "version": "0.27.0",
+        "downloads": 16354210
+      }
+    },
+    {
+      "id": "S50",
+      "title": "windows-capture crate",
+      "publisher": "crates.io",
+      "type": "package_registry",
+      "url": "https://crates.io/crates/windows-capture",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Windows screen capture library for Rust",
+        "Version 2.0.1",
+        "3,685,790 downloads"
+      ],
+      "key_data": {
+        "version": "2.0.1",
+        "downloads": 3685790
+      }
+    },
+    {
+      "id": "S51",
+      "title": "scap crate",
+      "publisher": "crates.io",
+      "type": "package_registry",
+      "url": "https://crates.io/crates/scap",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Cross-platform screen capture library for Rust",
+        "Version 0.1.0-beta.1",
+        "89,142 downloads"
+      ],
+      "key_data": {
+        "version": "0.1.0-beta.1",
+        "downloads": 89142
+      }
+    },
+    {
+      "id": "S52",
+      "title": "xcap crate",
+      "publisher": "crates.io",
+      "type": "package_registry",
+      "url": "https://crates.io/crates/xcap",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Cross-platform screen capture library for Rust",
+        "Version 0.10.0",
+        "3,476,807 downloads"
+      ],
+      "key_data": {
+        "version": "0.10.0",
+        "downloads": 3476807
+      }
+    },
+    {
+      "id": "S53",
+      "title": "image_compare crate",
+      "publisher": "crates.io",
+      "type": "package_registry",
+      "url": "https://crates.io/crates/image_compare",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Image comparison library providing SSIM and RMS",
+        "Version 0.5.0",
+        "2,533,889 downloads"
+      ],
+      "key_data": {
+        "version": "0.5.0",
+        "downloads": 2533889
+      }
+    },
+    {
+      "id": "S54",
+      "title": "img_hash crate",
+      "publisher": "crates.io",
+      "type": "package_registry",
+      "url": "https://crates.io/crates/img_hash",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Perceptual hashing and difference calculation for images",
+        "Version 3.2.0",
+        "274,809 downloads"
+      ],
+      "key_data": {
+        "version": "3.2.0",
+        "downloads": 274809
+      }
+    },
+    {
+      "id": "S55",
+      "title": "ffmpeg-next crate",
+      "publisher": "crates.io",
+      "type": "package_registry",
+      "url": "https://crates.io/crates/ffmpeg-next",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Safe FFmpeg wrapper",
+        "Version 9.1.0",
+        "9,839,406 downloads"
+      ],
+      "key_data": {
+        "version": "9.1.0",
+        "downloads": 9839406
+      }
+    },
+    {
+      "id": "S56",
+      "title": "RWI performance measurements",
+      "publisher": "Real World Interaction",
+      "type": "internal_doc",
+      "url": "docs/performance.md",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Synthetic observe P50/P95 are 0.0103/0.0240 ms",
+        "Native capture/AX verify latency remains null",
+        "Synthetic observe does not equal screenshot speed"
+      ],
+      "key_data": {
+        "synthetic_observe_p50_ms": 0.0103,
+        "synthetic_observe_p95_ms": 0.024,
+        "native_latency": "null"
+      }
+    },
+    {
+      "id": "S57",
+      "title": "macOS capture implementation",
+      "publisher": "Real World Interaction",
+      "type": "source_code",
+      "url": "crates/rwi-macos/src/capture.rs",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Uses ScreenCaptureKit SCScreenshotManager for single-frame capture",
+        "Older systems retain SCStreamConfiguration capture path"
+      ],
+      "key_data": {}
+    },
+    {
+      "id": "S58",
+      "title": "Windows WGC capture implementation",
+      "publisher": "Real World Interaction",
+      "type": "source_code",
+      "url": "crates/rwi-windows/src/capture_wgc.rs",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Uses Windows.Graphics.Capture frame pool and D3D11 staging for single-frame capture",
+        "Read-only; never activates or moves windows"
+      ],
+      "key_data": {}
+    },
+    {
+      "id": "S59",
+      "title": "RGB raster comparison",
+      "publisher": "Real World Interaction",
+      "type": "source_code",
+      "url": "crates/rwi-imaging/src/compare.rs",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "Per-pixel absolute channel tolerance comparison",
+        "Returns changed_pixels, total_pixels, changed_ratio, dimensions_changed",
+        "No tiling, ROI, SSIM, or optical flow"
+      ],
+      "key_data": {}
+    },
+    {
+      "id": "S60",
+      "title": "Visual capture limits",
+      "publisher": "Real World Interaction",
+      "type": "source_code",
+      "url": "crates/rwi-core/src/visual.rs",
+      "accessed": "2026-12-10",
+      "evidence_level": "A",
+      "claims": [
+        "MAX_VISUAL_SOURCE_PIXELS = 16,000,000",
+        "MAX_VISUAL_PNG_BYTES = 4 MB",
+        "max_edge must be 64..=2048; default 1024"
+      ],
+      "key_data": {
+        "max_pixels": 16000000,
+        "max_png_bytes": 4194304,
+        "max_edge_default": 1024
+      }
+    },
+    {
+      "id": "S61",
+      "title": "BattlEye",
+      "publisher": "BattlEye",
+      "type": "vendor_site",
+      "url": "https://www.battleye.com/",
+      "accessed": "2026-12-10",
+      "evidence_level": "B",
+      "claims": [
+        "Anti-cheat claims state-of-the-art detection and permanent bans",
+        "States there is no such thing as an undetectable private hack"
+      ],
+      "key_data": {}
+    },
+    {
+      "id": "S62",
+      "title": "[WGC] Screen capture capped at 60fps on Win11 24H2+ due to missing MinUpdateInterval configuration (issue 565075148)",
+      "publisher": "Chromium issue tracker",
+      "type": "issue",
+      "url": "https://issues.chromium.org/issues/565075148",
+      "accessed": "2026-12-10",
+      "evidence_level": "B",
+      "claims": [
+        "WGC default compositor throttle is ~16.6 ms (~60 Hz) on Windows 11 24H2+",
+        "Measured ~53.3 FPS on a 4K ~160 Hz display when requesting 60 or 120 FPS",
+        "MinUpdateInterval (IGraphicsCaptureSession6) must be set explicitly for higher rates"
+      ],
+      "key_data": {
+        "issue": 565075148,
+        "default_ms": 16.6,
+        "measured_fps": 53.3,
+        "build": 26100
+      }
+    },
+    {
+      "id": "S63",
+      "title": "ADR 0003：执行引用与耐久请求身份分离",
+      "publisher": "Real World Interaction",
+      "type": "internal_adr",
+      "url": "docs/adr/0003-execution-reference-and-durable-request-identity.md",
+      "accessed": "2026-12-11",
+      "evidence_level": "A",
+      "claims": [
+        "operation_ref is a service-issued execution instance reference",
+        "request_id is a durable logical side-effect identity",
+        "dedupe namespace is device plus authenticated principal",
+        "read-only executions also carry execution identity"
+      ],
+      "key_data": {
+        "request_id": "durable side-effect",
+        "operation_ref": "service-issued execution ref"
+      }
+    },
+    {
+      "id": "S64",
+      "title": "AUDIT-20261211-002：T4 独立终审裁决（REJECT/BLOCK）",
+      "publisher": "RWI Track C",
+      "type": "audit_report",
+      "url": "work/governance/audits/AUDIT-20261211-002.md",
+      "accessed": "2026-12-11",
+      "evidence_level": "A",
+      "claims": [
+        "P1 worktree isolation violation required moving files back to the assigned worktree",
+        "P2-1 required request_id/operation_ref on write tools and Identity/display_generation/window_generation/assurance:derived on stream responses",
+        "P2-2 required read-only observe_stream to use ViewGate instead of a write lease",
+        "D3 relative pointer is conditionally approved as opt-in and must not block P0-P2"
+      ],
+      "key_data": {
+        "verdict": "REJECT (BLOCK)",
+        "p1": 1,
+        "p2": 2
+      }
+    }
+  ]
+}
