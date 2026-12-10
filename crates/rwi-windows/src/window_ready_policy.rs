@@ -54,8 +54,19 @@ pub(crate) fn should_post_release_cleanup(inserted: u32, release_len: usize) -> 
     inserted > 0 && release_len > 0
 }
 
+/// Only post synthetic `MOUSEEVENTF_LEFTUP` during drag release cleanup when
+/// `press_left` actually inserted at least one event into the OS input stream
+/// (`RWI-TICKET-20261209-015`). When `press_left` failed before `SendInput` or
+/// `SendInput` returned `0`, skipping `LEFTUP` avoids injecting an orphan click
+/// release.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn should_release_drag_left(left_press_dispatched: bool) -> bool {
+    left_press_dispatched
+}
+
 /// Build an `input_partial_unconfirmed` fault carrying `win32_error` from
-/// `GetLastError()` and exact insertion/cleanup counts. Never authorizes replay.
+/// `GetLastError()`, optional `release_win32_error` if cleanup short-wrote, and
+/// exact insertion/cleanup counts. Never authorizes replay.
 pub(crate) fn sendinput_partial_fault(
     kind: &str,
     inserted: u32,
@@ -63,16 +74,22 @@ pub(crate) fn sendinput_partial_fault(
     released: u32,
     release_requested: usize,
     win32_error: u32,
+    release_win32_error: Option<u32>,
 ) -> Fault {
     let release_cleanup_attempted = should_post_release_cleanup(inserted, release_requested);
+    let release_suffix = match release_win32_error {
+        Some(code) => format!(" (release_win32_error={code})"),
+        None => String::new(),
+    };
     let mut err = fault(
         "input_partial_unconfirmed",
         &format!(
-            "{kind} inserted {inserted}/{requested} events (win32_error={win32_error}); release-only cleanup inserted {released}/{release_requested}. Effect and UIPI cause are not inferred. No replay."
+            "{kind} inserted {inserted}/{requested} events (win32_error={win32_error}); release-only cleanup inserted {released}/{release_requested}{release_suffix}. Effect and UIPI cause are not inferred. No replay."
         ),
     );
     err.diagnostic = Some(Box::new(json!({
         "win32_error": win32_error,
+        "release_win32_error": release_win32_error,
         "inserted": inserted,
         "requested": requested,
         "release_cleanup_attempted": release_cleanup_attempted,
@@ -138,23 +155,163 @@ mod tests {
         assert!(!should_post_release_cleanup(0, 2));
         assert!(!should_post_release_cleanup(1, 0));
         assert!(should_post_release_cleanup(1, 2));
+        assert!(!should_release_drag_left(false));
+        assert!(should_release_drag_left(true));
 
-        let zero = sendinput_partial_fault("SendInput", 0, 4, 0, 2, 5);
+        let zero = sendinput_partial_fault("SendInput", 0, 4, 0, 2, 5, None);
         assert_eq!(zero.code, "input_partial_unconfirmed");
         let zdiag = zero.diagnostic.as_deref().unwrap();
         assert_eq!(zdiag["win32_error"], 5);
+        assert!(zdiag["release_win32_error"].is_null());
         assert_eq!(zdiag["inserted"], 0);
         assert_eq!(zdiag["release_cleanup_attempted"], false);
         assert_eq!(zdiag["replay_allowed"], false);
 
-        let partial = sendinput_partial_fault("SendInput", 2, 4, 2, 2, 1816);
+        let partial = sendinput_partial_fault("SendInput", 2, 4, 2, 2, 1816, None);
         let pdiag = partial.diagnostic.as_deref().unwrap();
         assert_eq!(pdiag["win32_error"], 1816);
+        assert!(pdiag["release_win32_error"].is_null());
         assert_eq!(pdiag["release_cleanup_attempted"], true);
         assert_eq!(pdiag["released"], 2);
+
+        let partial_release_short = sendinput_partial_fault("SendInput", 2, 4, 1, 2, 1816, Some(5));
+        let rdiag = partial_release_short.diagnostic.as_deref().unwrap();
+        assert_eq!(rdiag["win32_error"], 1816);
+        assert_eq!(rdiag["release_win32_error"], 5);
+        assert_eq!(rdiag["released"], 1);
+        assert!(
+            partial_release_short
+                .next_step
+                .contains("release_win32_error=5")
+        );
 
         let rel = drag_release_fault(5);
         assert_eq!(rel.code, "drag_release_unconfirmed");
         assert_eq!(rel.diagnostic.as_deref().unwrap()["win32_error"], 5);
+    }
+
+    #[test]
+    fn drag_trajectory_skips_leftup_when_press_inserted_zero_and_releases_when_nonzero() {
+        use rwi_core::{
+            input_trajectory::{TrajectorySink, execute},
+            trajectory::{DragPath, Waypoint},
+        };
+
+        #[derive(Clone, Copy)]
+        enum PressMode {
+            FailBeforeSendInput,
+            InsertedZero,
+            InsertedPartial,
+            InsertedFullThenMoveFails,
+        }
+
+        struct MockDragSink {
+            mode: PressMode,
+            now: u64,
+            left_press_dispatched: bool,
+            release_sendinput_calls: u64,
+        }
+
+        impl TrajectorySink for MockDragSink {
+            fn now_ms(&self) -> u64 {
+                self.now
+            }
+            fn sleep_ms(&mut self, ms: u64) {
+                self.now += ms;
+            }
+            fn validate_point(&mut self, _: [f64; 2]) -> Result<()> {
+                Ok(())
+            }
+            fn guard_point(&mut self, _: [f64; 2], _: bool) -> Result<()> {
+                Ok(())
+            }
+            fn press_left(&mut self, _: [f64; 2]) -> Result<()> {
+                match self.mode {
+                    PressMode::FailBeforeSendInput => {
+                        Err(fault("operation_cancelled", "cancelled before SendInput"))
+                    }
+                    PressMode::InsertedZero => {
+                        let inserted = 0u32;
+                        if inserted > 0 {
+                            self.left_press_dispatched = true;
+                        }
+                        Err(sendinput_partial_fault(
+                            "Drag SendInput",
+                            0,
+                            2,
+                            0,
+                            0,
+                            5,
+                            None,
+                        ))
+                    }
+                    PressMode::InsertedPartial => {
+                        let inserted = 1u32;
+                        if inserted > 0 {
+                            self.left_press_dispatched = true;
+                        }
+                        Err(sendinput_partial_fault(
+                            "Drag SendInput",
+                            1,
+                            2,
+                            0,
+                            0,
+                            5,
+                            None,
+                        ))
+                    }
+                    PressMode::InsertedFullThenMoveFails => {
+                        self.left_press_dispatched = true;
+                        Ok(())
+                    }
+                }
+            }
+            fn move_held(&mut self, _: [f64; 2]) -> Result<()> {
+                Err(sendinput_partial_fault("Drag move", 0, 1, 0, 0, 5, None))
+            }
+            fn release_left(&mut self) -> Result<()> {
+                if !should_release_drag_left(self.left_press_dispatched) {
+                    return Ok(());
+                }
+                self.left_press_dispatched = false;
+                self.release_sendinput_calls += 1;
+                Ok(())
+            }
+        }
+
+        let path = DragPath {
+            waypoints: vec![
+                Waypoint {
+                    offset: [0.0, 0.0],
+                    at_ms: 0,
+                },
+                Waypoint {
+                    offset: [20.0, 0.0],
+                    at_ms: 16,
+                },
+            ],
+        };
+
+        for (mode, expected_releases, expected_code) in [
+            (PressMode::FailBeforeSendInput, 0, "operation_cancelled"),
+            (PressMode::InsertedZero, 0, "input_partial_unconfirmed"),
+            (PressMode::InsertedPartial, 1, "input_partial_unconfirmed"),
+            (
+                PressMode::InsertedFullThenMoveFails,
+                1,
+                "input_partial_unconfirmed",
+            ),
+        ] {
+            let mut sink = MockDragSink {
+                mode,
+                now: 0,
+                left_press_dispatched: false,
+                release_sendinput_calls: 0,
+            };
+            let err = execute(&path, [100.0, 100.0], &mut sink).unwrap_err();
+            assert_eq!(err.code, expected_code);
+            assert_eq!(sink.release_sendinput_calls, expected_releases);
+            assert!(!sink.left_press_dispatched);
+        }
     }
 }

@@ -28,6 +28,17 @@ pub(crate) enum ValueSource {
     TextPattern,
 }
 
+/// Win32 `ES_PASSWORD` edit-control window style bit (`0x0020`) used for
+/// optional same-process `Edit`/`RichEdit*` defense-in-depth (`P3-016`).
+pub(crate) const WIN32_ES_PASSWORD: u32 = 0x0020;
+
+/// Returns `true` when a Win32 `Edit`/`RichEdit*` `GWL_STYLE` has `ES_PASSWORD`
+/// set. Only consulted when a same-process native text child HWND exists.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn has_win32_es_password_style(style: u32) -> bool {
+    (style & WIN32_ES_PASSWORD) != 0
+}
+
 /// Strictly fail-closed gate: only `EditableClass::PlainEditable` may proceed
 /// to value/selection readback. Passwords (`Secure`), non-text controls,
 /// read-only fields, and unknown controls refuse with `NotPlainField`.
@@ -264,5 +275,14 @@ mod tests {
             unreachable!("not called")
         });
         assert_eq!(pre_err.reason, Some(Reason::SelectionUnknown));
+    }
+
+    #[test]
+    fn win32_es_password_style_bit_detects_password_edits_without_false_positives() {
+        assert!(has_win32_es_password_style(WIN32_ES_PASSWORD));
+        assert!(has_win32_es_password_style(0x5001_0020));
+        assert!(!has_win32_es_password_style(0));
+        // Typical Win32 multiline RichEdit/Notepad style bits (ES_MULTILINE|ES_AUTOVSCROLL|ES_AUTOHSCROLL|ES_WANTRETURN).
+        assert!(!has_win32_es_password_style(0x5020_10C4));
     }
 }

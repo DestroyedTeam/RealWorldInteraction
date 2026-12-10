@@ -97,9 +97,24 @@ where
     block
 }
 
+/// Build a sanitized UTF-16 environment block from OS environment pairs
+/// (`std::env::vars_os()`), safely skipping any non-Unicode / lone UTF-16
+/// surrogate entries instead of panicking (`RWI-TICKET-20261209-015`).
+pub(super) fn build_sanitized_environment_block_os<I>(vars: I) -> Vec<u16>
+where
+    I: IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+{
+    build_sanitized_environment_block(vars.into_iter().filter_map(|(k, v)| {
+        match (k.into_string(), v.into_string()) {
+            (Ok(key), Ok(val)) => Some((key, val)),
+            _ => None,
+        }
+    }))
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn current_sanitized_environment_block() -> Vec<u16> {
-    build_sanitized_environment_block(std::env::vars())
+    build_sanitized_environment_block_os(std::env::vars_os())
 }
 
 #[cfg(test)]
@@ -157,5 +172,51 @@ mod tests {
         let block = build_sanitized_environment_block([("RWI_SECRET", "1"), ("HTTP_PROXY", "x")]);
         assert_eq!(block, vec![0, 0]);
         assert!(decode_block(&block).is_empty());
+    }
+
+    #[test]
+    fn case_insensitive_sorting_orders_path_before_pathext_and_programdata() {
+        // Case-sensitive ASCII would wrongly place PATHEXT ('A'=65) before Path ('a'=97).
+        let block = build_sanitized_environment_block([
+            ("PROGRAMFILES", r"C:\Program Files"),
+            ("PATHEXT", ".COM;.EXE"),
+            ("ProgramData", r"C:\ProgramData"),
+            ("path", r"C:\old"),
+            ("Path", r"C:\Windows\System32"),
+        ]);
+        let entries = decode_block(&block);
+        assert_eq!(
+            entries,
+            vec![
+                r"Path=C:\Windows\System32",
+                "PATHEXT=.COM;.EXE",
+                r"ProgramData=C:\ProgramData",
+                r"PROGRAMFILES=C:\Program Files",
+            ]
+        );
+    }
+
+    #[test]
+    fn vars_os_skips_non_unicode_entries_without_panicking() {
+        use std::ffi::OsString;
+
+        #[cfg(unix)]
+        let invalid_os = || -> OsString {
+            use std::os::unix::ffi::OsStringExt;
+            OsString::from_vec(vec![b'b', b'a', b'd', 0xff, 0xfe])
+        };
+        #[cfg(windows)]
+        let invalid_os = || -> OsString {
+            use std::os::windows::ffi::OsStringExt;
+            OsString::from_wide(&[b'b' as u16, 0xD800])
+        };
+
+        let block = build_sanitized_environment_block_os([
+            (invalid_os(), OsString::from("ignored-key")),
+            (OsString::from("TEMP"), invalid_os()),
+            (OsString::from("WINDIR"), OsString::from(r"C:\Windows")),
+            (OsString::from("RWI_SECRET"), OsString::from("nope")),
+        ]);
+        assert_eq!(decode_block(&block), vec![r"WINDIR=C:\Windows"]);
     }
 }

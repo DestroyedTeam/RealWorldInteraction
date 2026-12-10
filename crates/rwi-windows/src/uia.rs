@@ -197,38 +197,31 @@ impl Client {
         root: &IUIAutomationElement,
         element: &IUIAutomationElement,
     ) -> Result<()> {
-        let start = Instant::now();
-        let mut current = element.clone();
-        for _ in 0..=crate::uia_semantics::UIA_TREE_RAW_MAX_DEPTH {
-            checkpoint("uia_root_ancestry")?;
-            if start.elapsed() > Duration::from_millis(1500) {
-                break;
-            }
-            let _call = native_call("uia_root_ancestry_native")?;
-            if api("uia_ancestry_compare", unsafe {
-                self.automation.CompareElements(root, &current)
-            })?
-            .as_bool()
-            {
-                return Ok(());
-            }
-            match self.related(&current, 2)? {
-                Some(parent) => current = parent,
-                None => {
-                    return Err(fault(
-                        "uia_wrong_root",
-                        "Focused/value element is not a descendant of the allocated native window.",
-                    ));
-                }
-            }
-        }
-        Err(fault(
-            "uia_ancestry_incomplete",
-            &format!(
-                "Could not attest element ancestry within {} levels / 1500 ms; no input.",
-                crate::uia_semantics::UIA_TREE_RAW_MAX_DEPTH
-            ),
-        ))
+        self.under_root_until(root, element, Instant::now() + Duration::from_millis(1500))
+    }
+    fn under_root_until(
+        &self,
+        root: &IUIAutomationElement,
+        element: &IUIAutomationElement,
+        deadline: Instant,
+    ) -> Result<()> {
+        crate::uia_ancestry::walk_under_root_until(
+            element.clone(),
+            crate::uia_semantics::UIA_TREE_RAW_MAX_DEPTH,
+            || Instant::now() >= deadline,
+            || checkpoint("uia_root_ancestry"),
+            |current| {
+                let _call = native_call("uia_root_ancestry_native")?;
+                Ok(api("uia_ancestry_compare", unsafe {
+                    self.automation.CompareElements(root, current)
+                })?
+                .as_bool())
+            },
+            |current| {
+                let _call = native_call("uia_root_ancestry_native")?;
+                self.related(current, 2)
+            },
+        )
     }
     // Preserve S_OK + null (end of tree) separately from E_POINTER/provider
     // errors; the ergonomic Windows wrapper maps both to an Error.
