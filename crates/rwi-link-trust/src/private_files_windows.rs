@@ -411,24 +411,26 @@ mod tests {
             "unexpected error for unprotected dir: {unprotected_err}"
         );
 
-        let priv_dir = root.join("priv");
-        std::fs::create_dir(&priv_dir).expect("create priv dir");
-        lock_user_only_dir(&priv_dir);
-        let acl = Command::new("icacls")
-            .arg(&priv_dir)
-            .output()
-            .expect("icacls inspect private dir");
-        eprintln!(
-            "private directory ACL: {}",
-            String::from_utf8_lossy(&acl.stdout)
-        );
+        let priv_dir_alias = root.join("priv");
+        std::fs::create_dir(&priv_dir_alias).expect("create priv dir");
+        lock_user_only_dir(&priv_dir_alias);
+        // Resolve the directory itself to its long DOS path. On GitHub's Windows
+        // runners, canonicalizing only the temp root can still leave child paths
+        // in 8.3 form, while GetFinalPathNameByHandleW returns the long form.
+        let priv_dir = canonical_dos_path(&priv_dir_alias);
+        if priv_dir_alias != priv_dir {
+            assert!(
+                Reader::open(&priv_dir_alias).is_err(),
+                "the production reader must reject an 8.3 path alias"
+            );
+        }
 
         let file = priv_dir.join("profile.json");
         std::fs::write(&file, b"{\"devices\":[]}").expect("write profile");
         let empty = priv_dir.join("empty.json");
         std::fs::write(&empty, b"").expect("write empty");
 
-        let reader = Reader::open(&priv_dir).expect("open private dir");
+        let reader = Reader::open(&priv_dir).expect("open canonical private dir");
         let data = reader.read(&file, 4096).expect("read private file");
         assert_eq!(data, b"{\"devices\":[]}");
         // Empty file, oversize cap, ADS, and DOS reserved names must all fail closed.
