@@ -70,8 +70,9 @@
     "check_architecture_violations": 0,
     "macos_clippy_d_warnings": "PASS (0 issues)",
     "windows_x86_64_xwin_clippy_d_warnings": "PASS (0 issues)",
+    "windows_aarch64_xwin_clippy_d_warnings": "PASS (0 issues)",
     "workspace_tests": {
-      "passed": 1846,
+      "passed": 1853,
       "failed": 0,
       "ignored": 11,
       "suites": 49

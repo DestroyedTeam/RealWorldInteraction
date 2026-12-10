@@ -31,8 +31,8 @@
 - `cargo fmt --all -- --check`：**PASS**
 - `python3 tools/check_architecture.py --workspace . --rules architecture/baseline.json`：**PASS（`0` 违规，未新增债务文件）**
 - macOS Host `cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings`：**PASS（`0` 告警）**
-- Windows `x86_64-pc-windows-msvc` `cargo xwin clippy -p rwi-link-trust -p rwi-windows -p rwi-agent -p rwi-mcp --all-targets --locked --offline -- -D warnings`：**PASS（`0` 告警）**
-- `T3CODE_THREAD_ID="thread:delegated-task:test" RWI_COMPANION_LIVE=off cargo test --workspace --locked --offline`：**`1,846 passed, 0 failed, 11 ignored`（49 suites）**
+- Windows `x86_64-pc-windows-msvc` & `aarch64-pc-windows-msvc` `cargo xwin clippy -p rwi-link-trust -p rwi-windows -p rwi-agent --all-targets --locked --offline -- -D warnings`（含 `x86_64` `rwi-mcp`）：**PASS（`0` 告警）**
+- `T3CODE_THREAD_ID="thread:delegated-task:test" RWI_COMPANION_LIVE=off cargo test --workspace --locked --offline`：**`1,853 passed, 0 failed, 11 ignored`（49 suites，含新增 7 项跨平台回归单测 + 2 项 Windows 原生单测）**
 
 ---
 
@@ -76,6 +76,10 @@
 | 3 | **OpenCode CLI**（`opencode-ai`） | `1.19.6` | `22.2 s` | **PASS（`5.6 s`，`OPENCODE_MAGPIE_OK`）** | 已写入 `~/.config/opencode/opencode.json` 接入 `rwi-mcp.exe` |
 | 4 | **Pi Coding Agent CLI**（`@mariozechner/pi-coding-agent`） | `0.73.0` | `30.0 s` | **PASS（`3.3 s`，`PI_MAGPIE_OK`）** | 已写入 `~/.pi/agent/models.json` |
 | 5 | **Cline CLI**（`cline`） | `3.0.76` | `30.9 s` | 已完成安装与 Magpie 配置落盘 | 配置文件 `~/.cline/acceptance-magpie-config.json` |
+
+> **实测日志口径补充说明**：
+> 1. `metrics.json` 中 Codex CLI（`Model metadata for auto/deepseek-v4.1-flash not found`）与 Claude Code CLI（`Claude Code doesn't recognize the model "auto/deepseek-v4.1-flash"`）打印的告警仅为客户端对 Magpie 自定义模型 ID 的上下文窗口元数据提示，实际推理与 MCP `computer.targets` / `computer.discover` 工具调用均经 Mac Magpie 代理按 `auto/deepseek-v4.1-flash` 完整走通；
+> 2. `mac-host` `computer.discover` 的只读窗口枚举结果中被动列出了宿主机原本已打开的 `WeChat` 窗口名称，属于系统窗口清单如实上报；本轮全部脚本与人工操作均严格遵守红线，对微信未做任何绑定、点击、输入或截屏交互。
 
 ### 2. 反向控 Mac 安全边界与端到端 mTLS 架构
 - **零侵入 Mac `RWI Agent.app`**：Mac 端 `rwi-agent` 全程保持原有 `127.0.0.1:45129` 监听与签名/TCC 权限零修改。
