@@ -414,6 +414,15 @@ mod tests {
         let priv_dir_alias = root.join("priv");
         std::fs::create_dir(&priv_dir_alias).expect("create priv dir");
         lock_user_only_dir(&priv_dir_alias);
+        let acl = Command::new("icacls")
+            .arg(&priv_dir_alias)
+            .output()
+            .expect("icacls inspect private dir");
+        eprintln!(
+            "private directory ACL stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&acl.stdout),
+            String::from_utf8_lossy(&acl.stderr)
+        );
         // Resolve the directory itself to its long DOS path. On GitHub's Windows
         // runners, canonicalizing only the temp root can still leave child paths
         // in 8.3 form, while GetFinalPathNameByHandleW returns the long form.
