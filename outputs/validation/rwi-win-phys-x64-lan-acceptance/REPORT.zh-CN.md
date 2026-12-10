@@ -1,0 +1,113 @@
+# 实体 Windows 11 x86_64（`win-phys-x64`）RWI 局域网部署、实机对比与多 Harness 双向控制验收报告
+
+- **验收日期**：2026-12-10 ~ 2026-12-11（UTC+8）
+- **分支与代码基线**：`feat/win-phys-lan-acceptance`（基于 `origin/main` @ `5916a67`，含实机暴露的 3 项原生 Rust 修复）
+- **被测实体机（`win-phys-x64`）**：
+  - 硬件：`Intel(R) Core(TM) i7-8750H @ 2.20GHz`（`x86_64` / `AMD64`）、`15.9 GB RAM`、`NVIDIA GeForce GTX 1060` + `GameViewer Virtual Display Adapter`
+  - 系统：`Microsoft Windows 11 Pro for Workstations`（Build `26200`），`1920×1080` @ 120 DPI（125% PMv2），Interactive Session `2`，Medium IL（`8192`，`elevated: false`）
+  - 局域网地址：`192.168.31.156:45128`（Windows 入站防火墙规则 `RWI-Agent-TCP-45128-Mac-LAN` 严格限定源 IP `192.168.31.174`、端口 TCP `45128` 与目标可执行文件路径）
+- **编译与部署产物精确 SHA-256（`x86_64-pc-windows-msvc`）**：
+  - `rwi-agent.exe`（初版基线，保留作可逆回滚目录）：`378c0c62e2eb43bb95080cb0f91707a5543ffe8fb49067e7cbb59af4616d9c89`
+  - `rwi-agent.exe`（修复 BUG-1/BUG-2 上线版）：`c34e87c987bdaf241e98392304fab5ce4225ee156b92258289f08b4ff95b4a77`（`%LOCALAPPDATA%\RealComputerUse\agent-c34e87...\rwi-agent.exe`）
+  - `rwi-mcp.exe`（初版）：`09587f9330113daba983b991e7167905e2061b3f5ecf2f711d5d479dcc9bf84b`
+  - `rwi-mcp.exe`（修复 BUG-3 Windows 原生 ACL 读取器上线版）：`9177872c93a5794b481ff23ffed39f0ea15816d586a1f19abd90fcc161c237eb`（`%LOCALAPPDATA%\RealWorldInteraction\client-v1\bin\rwi-mcp.exe`）
+- **Mac 既有生产配置保护**：
+  - 修改前自动备份：`~/Library/Application Support/RealWorldInteraction/client-v1/profile.json.bak-20261211-004031-pre-win-phys-x64`
+  - `mac-host`（`127.0.0.1:45129`）与 `win11-vm`（`10.211.55.3:45128`）条目字节级零改动；全程未唤醒 `win11-vm`；全程未接触微信（WeChat）；验收结束后已关闭所有临时中继与 HTTP 引导服务并清除临时密文与传输密钥。
+
+---
+
+## 一、全新实体机与 Windows Host 实机暴露的 3 项原生 Rust 缺陷与修复
+
+在从未安装过旧版 `agent-v1` 的全新实体 Windows 11 `x86_64` 上执行首次冷装机与 Windows 侧 `rwi-mcp.exe` 反向启动时，暴露出 3 项此前在既有 `win11-vm` 环境中被历史状态掩盖的真实产品缺陷（均以纯 Rust 原生修复，零脚本桥接）：
+
+| 编号 | 涉及文件 | 实机原始报错现象 | 根因定位 | 原生 Rust 修复 |
+|---|---|---|---|---|
+| **WIN-PHYS-FIX-1** | `crates/rwi-agent/src/install.rs` | 全新机器完成 `--import-bundle-transfer` 后首次启动 `rwi-agent.exe --config agent.json` 立即退出：`agent_private_open_failed: Native Windows error 0x80070002`（`ERROR_FILE_NOT_FOUND`） | `import_renewable_bundle` 仅创建了 `RealComputerUse`、`renewable-win11` 和 `agent-<sha>`，遗漏创建 `agent-v1` 父目录；启动时 `PrivateDirectory::create(agent-v1\state)` 逐级以 `OPEN_EXISTING` 校验祖先目录时在缺失的 `agent-v1` 失败（`win11-vm` 因历史安装已存在该目录而未触发） | 在 `import_renewable_bundle` 中检查并调用 `PrivateDirectory::create(&parent.join("agent-v1"))` |
+| **WIN-PHYS-FIX-2** | `crates/rwi-windows/src/agent_binding/file_policy.rs` | 补齐 `agent-v1` 目录后首次启动写入 `service.lock` 与 `namespace-attempt-*.pending` 后报错退出：`The process cannot access the file because it is being used by another process. (os error 32)`，未能生成 `device-namespace.json` | `main.rs` 持有 `_state_guard`（通过 `open_literal(..., true)` 打开 `state_root`），原代码对目录句柄仅授 `FILE_SHARE_READ` 而未授 `FILE_SHARE_WRITE`，阻塞了 NTFS `CreateHardLinkW` 首次原子发布 `device-namespace.json`（`win11-vm` 因已有 `device-namespace.json` 走了早退分支而未触发） | 对目录句柄授予 `FILE_SHARE_READ \| FILE_SHARE_WRITE`，**继续严禁 `FILE_SHARE_DELETE`** 以保留防删改/防重解析替换不变量；文件句柄保持严格 `FILE_SHARE_READ` |
+| **WIN-PHYS-FIX-3** | `crates/rwi-link-trust/Cargo.toml`、`src/private_files.rs`、`src/private_files_windows.rs` | Windows 端 `rwi-mcp.exe --profile profile.json` 启动加载私有配置与 mTLS 身份时被 `trust_native_private_acl_reader_required` 拒绝 | `rwi-link-trust::private_files::Reader` 仅实现了 `#[cfg(unix)]`（`openat(O_NOFOLLOW)` + uid/`0o077`），Windows 端全部为 fail-closed 占位实现 | 在 `rwi-link-trust` 补齐 `#[cfg(windows)]` 原生 Win32 `Reader`：`GetDriveTypeW == DRIVE_FIXED` + 逐级 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄锚定 + `GetFinalPathNameByHandleW` 字面路径核验 + 单硬链接检查 + `GetSecurityInfo` 所有者 SID 与受保护单 ACE 用户独占 DACL 校验（与 Unix 严格同级，不放宽安全边界） |
+
+### 离线回归门禁（5/5 全绿）
+- `cargo fmt --all -- --check`：**PASS**
+- `python3 tools/check_architecture.py --workspace . --rules architecture/baseline.json`：**PASS（`0` 违规，未新增债务文件）**
+- macOS Host `cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings`：**PASS（`0` 告警）**
+- Windows `x86_64-pc-windows-msvc` `cargo xwin clippy -p rwi-link-trust -p rwi-windows -p rwi-agent -p rwi-mcp --all-targets --locked --offline -- -D warnings`：**PASS（`0` 告警）**
+- `T3CODE_THREAD_ID="thread:delegated-task:test" RWI_COMPANION_LIVE=off cargo test --workspace --locked --offline`：**`1,846 passed, 0 failed, 11 ignored`（49 suites）**
+
+---
+
+## 二、局域网跨机实测（`win-phys-x64` vs `win11-vm` 对比）
+
+### 1. 网络基线与大文件/剪贴板/命令通道体验实录
+- **Wi-Fi 局域网 RTT（10 包 `ping 192.168.31.156`）**：`min 5.92 ms / avg 21.05 ms / max 62.03 ms / stddev 19.56 ms`，丢包率 `0.0%`。
+- **局域网大文件吞吐**：通过 Mac 临时只读 HTTP 下发 `rwi-mcp.exe`（`10,027,520 B` / `9.56 MiB`，SHA-256 校验通过）耗时 **`10,801.8 ms`（`0.89 MB/s`）**。
+- **真实痛点与瓶颈观察（诚实记录）**：
+  1. **Wi-Fi 带宽成为视觉帧回传主瓶颈**：单帧 `1280×701` Notepad PNG 约 `430 KB`，在 `~0.89 MB/s` 真实 Wi-Fi 吞吐下，单次 LAN 抓帧 `capture_visual` 均值 `371.0 ms`（相比 `win11-vm` 本机虚拟网卡显著偏高），说明后续在无线 LAN 场景下自适应 JPEG/WebP 或有界增量帧压缩收益极高。
+  2. **`WindowsTerminal.exe` 画布控件未在 UIA 投影暴露**：`WindowsTerminal.exe` 的 `snapshot`/`controls` 仅返回 `11` 个壳层控件（标题栏按钮、标签页、滚动条按钮），终端文本输入区（`TermControl`）未暴露为可 `type_text` 元素，导致纯 RWI 下驱动终端需走 `press_hotkey` 或外部命令通道。
+  3. **跨机引导与剪贴板同步延迟**：UU远程跨机剪贴板同步存在约 `1–2 s` 异步延迟（紧邻 `pbcopy` 立即发 `ctrl+v` 会落空，留出 `~1.5–2.0 s` 等待后稳定粘贴）；此外 RWI 按架构不包含隐藏命令/文件传输通道，首次冷装机及批量运维仍需显式外部通道（如临时源 IP 锁定的 HTTP / OpenSSH）协同，印证了“GUI 与终端并行互补”的设计定位。
+  4. **细节观察（非阻塞）**：Windows `set_text` 后台回读成功（`state: "observed_ax_replacement"`，双次 SHA-256 一致），但 `verification_scope` 文案仍沿用 macOS 措辞 `"two full CFString AXValue reads..."`；另外对 WinUI3 Notepad `RichEditD2DPT`（无 `ValuePattern`）调用独立 `computer.verify(predicate="element_value")` 返回 `storage_or_transport_error`（`91 µs`），而 `set_text` 自带的 `value_readback` 正确完成了双次一致性回读。
+
+### 2. 实体机 `win-phys-x64`（Wi-Fi LAN x86_64）vs `win11-vm`（本机虚网 ARM64）实测对比
+
+| 测项 | `win-phys-x64`（实体机 x86_64 · Wi-Fi LAN） | `win11-vm` 基线（ARM64 · 本机虚网） | 结果与观察 |
+|---|---|---|---|
+| `computer.targets`（单端） | **`35.6 ms`** 均值（3 次；首次冷连接 `168.5 ms`） | `~20–50 ms`（本机虚网） | **PASS**；`mac-host` 与 `win-phys-x64` 并存 `available`，`win11-vm` 未唤醒 |
+| `computer.discover`（全窗口枚举） | **`239.2 ms`** 均值（`329` 个原生窗口，`complete: true`） | `~120–215 ms`（`120` 个原生窗口） | **PASS**；实体机常驻进程/窗口数是 VM 的 `2.7×` |
+| 后台 `computer.attach_window`（遮挡 Notepad） | **`151.0 ms`**，`activated: false`，`focus_steal: false` | `activated: false`，`0` 抢焦点 | **PASS**；严格零抢焦点 |
+| 后台 `snapshot` / `controls`（遮挡 Notepad） | `snapshot` **`939.6 ms`**（28 控件 + 430 KB PNG）；`controls` **`0.4 ms`** | `snapshot` `~250–400 ms` | **PASS**；`window_occluded: true`，策略广告 `PrintWindow(PW_RENDERFULLCONTENT) -> WGC D3D11/WARP` |
+| 后台 `computer.capture_visual`（3 次均值） | **`371.0 ms`**（1280×701，430 KB PNG 经 0.89 MB/s Wi-Fi） | `~90–150 ms` | **PASS**；受 Wi-Fi 传输带宽主导 |
+| 后台 `UIAScroll`（Wave 8+9，120 行被遮挡 Notepad） | **`892.0 ms`**，`dispatch: "returned"`, `system_accepted: true`，**`0` 抢焦点** | 新增 Wave 8+9 特性 | **PASS**；前台始终保持 Calculator（`hwnd:120e18`），无焦点抖动 |
+| 后台 `set_text` + `value_readback`（被遮挡 Notepad 写入 97B 中英混合文本） | **`550.8 ms`**（`claim 19ms + set_text 510ms + release 19ms`），双次 SHA-256 匹配，**`0` 抢焦点** | `196 ms`（93B 中英混合，0 抢焦点） | **PASS**；`synthetic_keyboard_or_pointer_events_sent: false` |
+| 后台 `UIAInvoke`（被遮挡 Calculator `137 × 42 =`） | **8/8 步 `0` 错**，均耗时 **`908.4 ms`/步**，回读 **`Display is 5,754`**，**`0` 抢焦点** | `~235 ms`/步，回读 `Display is 5,754`，0 抢焦点 | **PASS**；前台哨兵始终保持 `WindowsTerminal.exe`（`hwnd:3037e`） |
+| UIPI High-IL 安全边界负例（`Administrator: Windows PowerShell`） | 只读观测 `mutation_ready: false`，写入前 fail-closed 拒绝（`native_dispatch_entered: false`） | `uipi_blocked: true` / `native_dispatch_entered: false` | **PASS**；中权代理未越权派发至高权窗口 |
+
+---
+
+## 三、实体 Windows 多 AI Harness 安装与双向控制实测
+
+> **明确边界声明**：本阶段在 Mac 侧临时启用的 Magpie 代理转发（`192.168.31.174:13333 -> 127.0.0.1:3333`）**仅作为验收便利手段**（避免在实体 Windows 上逐个 OAuth 登录各模型账号），**不属于 RWI 产品架构特性**，且已于验收完成后关闭。
+
+### 1. 实体 Windows 已安装并验收的 5 款 AI Harness（均使用 `$0` 免费优先路由 `auto/deepseek-v4.1-flash`）
+
+| 序号 | AI Harness | 安装版本 | 安装耗时 | Magpie 代理连通性 | RWI MCP 反向控 Mac 实测 |
+|---|---|---|---|---|---|
+| 1 | **OpenAI Codex CLI**（`@openai/codex`） | `codex-cli 0.175.0` | `20.7 s` | **PASS**（Responses API） | **PASS（`20.0 s`，`exit=0`）**：自主调用 `computer_targets` + `computer_discover(mac-host)`，准确回报双端 `available` 与 `27` 个 macOS 原生窗口 |
+| 2 | **Claude Code CLI**（`@anthropic-ai/claude-code`） | `2.1.341` | `20.8 s` | **PASS**（Anthropic Messages API） | **PASS（`12.5 s`，`exit=0`）**：自主调用 `computer.targets` + `computer.discover(mac-host)`，准确回报 `win-phys-x64` (`wts:2`) 与 `mac-host` (`macOS 27.3, uid 501`) 均 `available` 及 `27` 个 macOS 窗口 |
+| 3 | **OpenCode CLI**（`opencode-ai`） | `1.19.6` | `22.2 s` | **PASS（`5.6 s`，`OPENCODE_MAGPIE_OK`）** | 已写入 `~/.config/opencode/opencode.json` 接入 `rwi-mcp.exe` |
+| 4 | **Pi Coding Agent CLI**（`@mariozechner/pi-coding-agent`） | `0.73.0` | `30.0 s` | **PASS（`3.3 s`，`PI_MAGPIE_OK`）** | 已写入 `~/.pi/agent/models.json` |
+| 5 | **Cline CLI**（`cline`） | `3.0.76` | `30.9 s` | 已完成安装与 Magpie 配置落盘 | 配置文件 `~/.cline/acceptance-magpie-config.json` |
+
+### 2. 反向控 Mac 安全边界与端到端 mTLS 架构
+- **零侵入 Mac `RWI Agent.app`**：Mac 端 `rwi-agent` 全程保持原有 `127.0.0.1:45129` 监听与签名/TCC 权限零修改。
+- **受控源 IP 锁定的纯 TLS 透传**：验收期间在 Mac 临时启动 `lan_relay.py`（`192.168.31.174:45139 -> 127.0.0.1:45129`），**不做任何 TLS 终结**，在 `accept()` 层硬拒所有非 `192.168.31.156` 的局域网连接；Windows `rwi-mcp.exe` 与 Mac `rwi-agent` 之间维持完整端到端 mTLS + SPKI `agent_pin` + 固定 `SERVER_DNS_NAME` 双向校验。验收结束后已立即停止该中继进程。
+- **直连 `rwi-mcp.exe` 反向控 Mac 指标**：
+  - `tools/list`：`55` 项完整工具；
+  - `computer.targets`：**`171.2 ms`**（`win-phys-x64` 与 `mac-host` 双 `available`）；
+  - `mac-host` `computer.discover`：**`30.6 ms`**（`27` 个原生窗口，`complete: true`）；
+  - `mac-host` 后台 `computer.attach_window`：**`94.6 ms`**（`activated: false`，零抢 Mac 焦点，绑定 `T3 Code (Beta)`）；
+  - `mac-host` 后台 `computer.snapshot`：**`1,193.7 ms`**（`30` 个 macOS AX 元素 + `visual_available: true`）。
+
+### 3. 双端并发后台 UIA/AX 冲突实测（Mac ↔ Win 同时操作）
+在同一时间窗口内同步并发执行：
+- **方向 A（Mac → Win）**：Mac `rwi-mcp` 对实体 Windows 后台 `Calculator` 执行 `attach_window` + `snapshot` + 6 步 `UIAInvoke`（`Clear -> 2 -> 5 -> Multiply by -> 4 -> Equals`）+ 回读；
+- **方向 B（Win → Mac + 本地 Win）**：Windows `rwi-mcp.exe` 并发执行 6 轮 `mac-host` 后台 `snapshot`（`329.8–543.6 ms`，16 AX 元素）与 `win-phys-x64` `discover`（`96.5–233.1 ms`）。
+- **实测结果**：
+  - Mac → Win：`mac_ok: true`，Calculator 准确回读 **`Display is 100`**，**`0` 错误，`0` 次 Windows 焦点抢占**；
+  - Win → Mac + Win：`win_ok: true`（6/6 轮全过），**`0` Mac 错误、`0` Win 错误、`0` 次 Mac 焦点抢占**；
+  - 并发后台读写与单端租约语义操作互不干扰、无死锁、无状态破坏。
+
+---
+
+## 四、时间序脱敏实机截图索引（仅保留本机验收目录，不入 Git）
+
+所有截图均已按降本防膨胀规范缩放到 `<=1280px` JPEG（q=70），保存在 `outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/`：
+
+| 序号 | 文件名 | 验收阶段与画面说明 |
+|---|---|---|
+| 01 | `screenshots/01-bg-notepad-occluded.jpg` | 阶段二：后台 `attach_window` 观测被 Calculator 遮挡的 120 行 Notepad（完整无遮挡残影，前台保持 Calculator） |
+| 02 | `screenshots/02-bg-notepad-after-uiascroll.jpg` | 阶段二：对被遮挡 Notepad 执行后台 `UIAScroll`（`892.0 ms`，0 抢焦点）后的滚动位置实拍 |
+| 03 | `screenshots/03-bg-notepad-after-set-text.jpg` | 阶段二：对被遮挡 Notepad 执行后台 `set_text` 写入 97B 中英混合文本（`550.8 ms`，双次 SHA-256 一致，0 抢焦点）后的实拍 |
+| 04 | `screenshots/04-bg-calc-5754.jpg` | 阶段二：对被遮挡 Calculator 后台 8 步 `UIAInvoke` 计算 `137 × 42` 后的实拍（显示 `5,754`，前台保持 `WindowsTerminal`） |
+| 05 | `screenshots/05-mac-observing-win-harnesses-bidir.jpg` | 阶段三/四：Mac 端经 RWI 观测实体 Windows 终端完成多 Harness 反向控 Mac 与双向并发测验后的实拍 |
+
+完整脱敏结构化数据见同目录 [`metrics.json`](./metrics.json)。
