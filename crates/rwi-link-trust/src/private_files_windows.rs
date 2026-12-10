@@ -366,7 +366,16 @@ mod tests {
     use super::*;
     use std::process::Command;
 
-    fn lock_user_only_dir(dir: &Path) {
+    fn set_user_owner(path: &Path, sid: &str) {
+        let set_owner = Command::new("icacls")
+            .arg(path)
+            .args(["/setowner", &format!("*{sid}")])
+            .status()
+            .expect("icacls set current user owner");
+        assert!(set_owner.success(), "icacls owner update failed");
+    }
+
+    fn lock_user_only_dir(dir: &Path) -> String {
         let whoami = Command::new("whoami")
             .arg("/user")
             .output()
@@ -399,12 +408,8 @@ mod tests {
             .status()
             .expect("icacls grant current user");
         assert!(grant_user.success(), "icacls user grant failed");
-        let set_owner = Command::new("icacls")
-            .arg(dir)
-            .args(["/setowner", &format!("*{sid}")])
-            .status()
-            .expect("icacls set current user owner");
-        assert!(set_owner.success(), "icacls owner update failed");
+        set_user_owner(dir, &sid);
+        sid
     }
 
     fn canonical_dos_path(path: &Path) -> PathBuf {
@@ -434,7 +439,7 @@ mod tests {
 
         let priv_dir_alias = root.join("priv");
         std::fs::create_dir(&priv_dir_alias).expect("create priv dir");
-        lock_user_only_dir(&priv_dir_alias);
+        let user_sid = lock_user_only_dir(&priv_dir_alias);
         // Resolve the directory itself to its long DOS path. On GitHub's Windows
         // runners, canonicalizing only the temp root can still leave child paths
         // in 8.3 form, while GetFinalPathNameByHandleW returns the long form.
@@ -448,8 +453,12 @@ mod tests {
 
         let file = priv_dir.join("profile.json");
         std::fs::write(&file, b"{\"devices\":[]}").expect("write profile");
+        // Elevated CI tokens may create files with BUILTIN\Administrators as
+        // owner even when their inherited DACL is correctly user-only.
+        set_user_owner(&file, &user_sid);
         let empty = priv_dir.join("empty.json");
         std::fs::write(&empty, b"").expect("write empty");
+        set_user_owner(&empty, &user_sid);
 
         let reader = Reader::open(&priv_dir).expect("open canonical private dir");
         let data = reader.read(&file, 4096).expect("read private file");
