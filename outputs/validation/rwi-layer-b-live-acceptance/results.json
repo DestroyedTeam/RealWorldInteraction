@@ -372,5 +372,19 @@
     "X45-X48 each ran with a fresh local loopback frps/frpc/mTLS fixture.",
     "X47 is an external relay fixture and does not prove production RWI Agent reverse-attach.",
     "No public ECS/VPS was contacted."
-  ]
+  ],
+  "remediation": {
+    "sandbox_status": "OFFLINE_FIX_APPLIED_LIVE_E2E_PENDING",
+    "sandbox_fixture": "tools/validation/fixtures/rwi_acceptance_sandbox.html",
+    "sandbox_state_machine": "tools/validation/fixtures/rwi_acceptance_sandbox.mjs",
+    "offline_regression": "tools/validation/fixtures/rwi_acceptance_sandbox.test.mjs",
+    "offline_regression_result": "3 passed",
+    "live_fail_preserved": true,
+    "live_rerun_required": "fresh discover/attach/snapshot on an allocated 360ChromeX target",
+    "ci_failure_48617995102": {
+      "cause": "Windows path semantics made hard-coded POSIX /tmp state_root non-absolute; six valid rwi-agent config tests failed",
+      "fix": "use std::env::temp_dir() in crates/rwi-agent/tests/comprehensive_config_a.rs",
+      "workflow_regression": "node --test tools/validation/fixtures/rwi_acceptance_sandbox.test.mjs"
+    }
+  }
 }

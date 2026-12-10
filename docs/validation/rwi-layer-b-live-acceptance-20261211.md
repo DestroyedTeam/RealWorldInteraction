@@ -91,3 +91,15 @@ RWI_LAYER_B=1 RWI_TARGET_ALLOCATED=1 \
 ~~~
 
 本报告只把真实 MCP 的发现、固定绑定、快照、独立遮挡 oracle 计为观察证据；它没有把其余 82 项说成通过，也没有触碰微信族应用。
+
+## 7. 针对本次 FAIL 的修复
+
+- 新增 [`rwi_acceptance_sandbox.html`](../../tools/validation/fixtures/rwi_acceptance_sandbox.html)
+  与纯状态机 [`rwi_acceptance_sandbox.mjs`](../../tools/validation/fixtures/rwi_acceptance_sandbox.mjs)：
+  空白或全空格 nonce 在勾选/提交路径均拒绝，不再生成 `ORACLE_CONFIRMED: | checked=true`；
+  Undo 只回到固定 `acceptance` route，不触发错误页或隐式导航。
+- 新增 3 项离线回归，已观察 `3 passed`；GitHub workflow 现在在两端默认测试中显式执行该回归。
+- 修正 `rwi-agent` 配置集成测试把 POSIX `/tmp` 硬编码为绝对路径的问题，改用
+  `std::env::temp_dir()`；这对应 CI run 48617995102 中 Windows 的 6 个误失败用例。
+- 原有 Windows 实机 FAIL 证据仍保持 FAIL，未被离线 fixture PASS 替代；必须重新分配
+  360ChromeX 目标后，以 fresh discover/attach/snapshot 和独立 oracle 重跑 E2E 才能关闭该项。

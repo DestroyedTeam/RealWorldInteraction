@@ -114,3 +114,14 @@ PR #42 必须继续冻结，先修复上述真实缺陷并配对 Debian/Android 
 证据目录：`outputs/validation/rwi-layer-b-live-acceptance/network-frp/X45/` 至 `X48/`。每个目录包含 `results.json`、`run.log`、`frps.log`、`frpc-*.log`、driver 回执和 `timeline.jpg`。时间线 JPEG 是从真实事件日志派生的 1280px 压缩证据卡，不是桌面截图；FRP 清理时的 listener teardown warning 原样保留。FRP token 只认证控制面，不替代端到端 mTLS/SPKI。
 
 本轮仍没有真实 Windows/Parallels/Debian/Android、物理隔离网段或生产 RWI reverse attach 的可审计执行条件；这些继续诚实记为 `SKIPPED_ENV` / `BLOCKED_ENV`。
+
+## 8. 针对本次 FAIL 的修复
+
+- 新增 [`rwi_acceptance_sandbox.html`](../../../../tools/validation/fixtures/rwi_acceptance_sandbox.html)
+  与纯状态机 `rwi_acceptance_sandbox.mjs`：空白或全空格 nonce 在勾选/提交路径均拒绝，
+  Undo 只回到固定 `acceptance` route，不触发错误页或隐式导航。
+- 新增 3 项离线回归，实测 `3 passed`；GitHub workflow 已加入该回归。
+- `rwi-agent` 配置测试已改用 `std::env::temp_dir()`，修复 CI run 48617995102 中 Windows
+  的 6 个 POSIX `/tmp` 绝对路径误失败。
+- 原有 Windows 实机 FAIL 证据保持 FAIL；需重新分配 360ChromeX 后再做 fresh
+  discover/attach/snapshot + 独立 oracle E2E，不能用离线 PASS 替代。
