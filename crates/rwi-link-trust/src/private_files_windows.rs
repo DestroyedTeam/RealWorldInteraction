@@ -414,6 +414,11 @@ mod tests {
         let priv_dir = root.join("priv");
         std::fs::create_dir(&priv_dir).expect("create priv dir");
         lock_user_only_dir(&priv_dir);
+        let acl = Command::new("icacls")
+            .arg(&priv_dir)
+            .output()
+            .expect("icacls inspect private dir");
+        eprintln!("private directory ACL: {}", String::from_utf8_lossy(&acl.stdout));
 
         let file = priv_dir.join("profile.json");
         std::fs::write(&file, b"{\"devices\":[]}").expect("write profile");
