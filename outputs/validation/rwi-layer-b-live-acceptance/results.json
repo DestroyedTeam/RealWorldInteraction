@@ -1,0 +1,141 @@
+{
+  "schema": "rwi.layer_b.live-results.v2",
+  "run_id": "20261211-rwi-layer-b-live-acceptance-01",
+  "branch": "test/offline-500-suite",
+  "pull_request": 42,
+  "driver": "tools/validation/rwi_layer_b_driver.py",
+  "manifest_scenarios": 82,
+  "manifest_pass": 0,
+  "manifest_status": {"PASS": 0, "FAIL": 0, "SKIPPED_ENV": 82},
+  "live_results": {
+    "PASS": 0,
+    "FAIL": 1,
+    "SKIPPED_ENV": 5
+  },
+  "safety": {
+    "forbidden_application_contact": 0,
+    "input_replayed_after_uncertainty": 0,
+    "unverified_acknowledgement_counted_as_goal": 0,
+    "screenshots_are_jpeg": true,
+    "max_screenshot_edge_px": 1280
+  },
+  "endpoints": [
+    {
+      "device_id": "mac-host",
+      "rwi_availability": "available",
+      "platform": "macos",
+      "target": "mac-host:50d4c93e-cf2a-4f26-8bf4-b6ef8daed390:585dfe3b-8103-4787-ac5e-360cde588e82",
+      "observed": ["Vivaldi", "Parallels Desktop / Windows 11", "Clash Party", "UU远程"],
+      "status": "SKIPPED_ENV",
+      "reason": "Vivaldi 当前为用户既有 profile/页面且宿主窗口被 UU远程遮挡；未具备可证明的隔离临时 profile，未执行 mutation。Parallels 宿主同样被遮挡。"
+    },
+    {
+      "device_id": "win-phys-x64",
+      "rwi_availability": "available",
+      "platform": "windows-x86_64",
+      "target": "win-phys-x64:de0ba041-da75-47e2-9a83-1d6cdd106f34:300b9682-1daa-46bd-9790-575f9d2f2c07",
+      "observed": ["360ChromeX isolated sandbox"],
+      "status": "FAIL",
+      "reason": "真实链执行成功到达独立 oracle，但暴露空 acceptance nonce 仍被确认，随后取消勾选触发网页错误页。"
+    },
+    {
+      "device_id": "win11-vm",
+      "rwi_availability": "available",
+      "platform": "windows",
+      "target": "win11-vm:e3093cf5-31cb-47b2-a70e-367433740dd9:05fb3b12-1682-4a83-9b1e-65c485f35851",
+      "observed": [],
+      "status": "SKIPPED_ENV",
+      "reason": "fresh title/owner discovery 未返回可见、可绑定的第三方目标窗口；未猜测 guest 应用。"
+    },
+    {
+      "device_id": "debian13-vm",
+      "rwi_availability": "device_unknown",
+      "platform": null,
+      "target": null,
+      "observed": [],
+      "status": "SKIPPED_ENV",
+      "reason": "当前 RWI 网关返回 selected device_id is not paired。"
+    },
+    {
+      "device_id": "emulator-5554",
+      "rwi_availability": "device_unknown",
+      "platform": null,
+      "target": null,
+      "observed": [],
+      "status": "SKIPPED_ENV",
+      "reason": "当前 RWI 网关返回 selected device_id is not paired。"
+    }
+  ],
+  "chains": [
+    {
+      "id": "LIVE-WIN-360-NEG-001",
+      "status": "FAIL",
+      "device_id": "win-phys-x64",
+      "application": "360ChromeX isolated sandbox",
+      "native": {
+        "pid": 28980,
+        "window": "hwnd:90e72",
+        "native_epoch": "3e41580ce4856ad0fa3c9bb16ee944848ffcffcf169836388d2f59204d428526",
+        "target": "win-phys-x64:de0ba041-da75-47e2-9a83-1d6cdd106f34:300b9682-1daa-46bd-9790-575f9d2f2c07:window:b5217362-1ed9-49b0-b307-4b47f637c6ba",
+        "attested": true
+      },
+      "steps": [
+        {
+          "step": "discover_attach_front",
+          "result": "PASS",
+          "oracle_readback": "fresh discover matched owner 360ChromeX.exe, PID 28980, hwnd:90e72, native_epoch; attach returned fixed target; bring_to_front returned already_foreground",
+          "input_sent": false
+        },
+        {
+          "step": "focus_nonce_field",
+          "result": "PASS",
+          "oracle_readback": "coordinate click returned system_accepted=true; next native snapshot remained same PID/window and showed the field focus border",
+          "input_sent": true
+        },
+        {
+          "step": "type_nonce",
+          "result": "FAIL_SAFE",
+          "oracle_readback": "computer.act rejected before native dispatch with text_value_precondition_unavailable; no value revision existed; replay forbidden",
+          "input_sent": false
+        },
+        {
+          "step": "confirm_checkbox",
+          "result": "PASS",
+          "oracle_readback": "fresh snapshot showed checkbox checked=true",
+          "input_sent": true
+        },
+        {
+          "step": "submit_empty_nonce",
+          "result": "FAIL",
+          "oracle_readback": "fresh snapshot title became CONFIRMED and visible oracle readback was ORACLE_CONFIRMED: | checked=true although nonce was empty",
+          "input_sent": true
+        },
+        {
+          "step": "undo_checkbox",
+          "result": "FAIL",
+          "oracle_readback": "fresh snapshot title became 您访问的网页出错了！ - 360极速浏览器X 23.1",
+          "input_sent": true
+        },
+        {
+          "step": "browser_back_recovery",
+          "result": "FAIL_SAFE",
+          "oracle_readback": "stale_reference/native_epoch_changed; native_input_dispatched=false; no replay attempted",
+          "input_sent": false
+        }
+      ],
+      "screenshots": [
+        "outputs/validation/rwi-layer-b-live-acceptance/20261211T-win360-confirmed.jpg",
+        "outputs/validation/rwi-layer-b-live-acceptance/20261211T-win360-unchecked.jpg"
+      ],
+      "defects": [
+        "空 nonce 在勾选确认后仍得到 ORACLE_CONFIRMED，需业务层明确 nonce 必填语义并拒绝空值。",
+        "取消勾选后的恢复动作导致网页错误页，需复查 sandbox 页面状态机/路由回滚。"
+      ]
+    }
+  ],
+  "cross_host": {
+    "status": "SKIPPED_ENV",
+    "completed_hops": 0,
+    "reason": "全部 5 端点未形成可核验的 paired route；当前外部 RWI_MCP_BRIDGE 未配置，禁止把静态链路当成跨机实测。"
+  }
+}
