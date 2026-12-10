@@ -1,6 +1,6 @@
 {
   "acceptance_suite": "rwi-win-phys-x64-lan-acceptance",
-  "generated_at": "2026-12-11T01:15:00+08:00",
+  "generated_at": "2026-12-11T02:25:00+08:00",
   "endpoint": {
     "device_id": "win-phys-x64",
     "lan_address": "192.168.31.156:45128",
@@ -16,15 +16,28 @@
     "session_id": 2,
     "integrity_level": "Medium (8192, elevated=false)",
     "rwi_agent_initial_sha256": "378c0c62e2eb43bb95080cb0f91707a5543ffe8fb49067e7cbb59af4616d9c89",
-    "rwi_agent_live_sha256": "c34e87c987bdaf241e98392304fab5ce4225ee156b92258289f08b4ff95b4a77",
+    "rwi_agent_live_sha256": "8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41",
     "rwi_mcp_initial_sha256": "09587f9330113daba983b991e7167905e2061b3f5ecf2f711d5d479dcc9bf84b",
-    "rwi_mcp_live_sha256": "9177872c93a5794b481ff23ffed39f0ea15816d586a1f19abd90fcc161c237eb",
+    "rwi_mcp_live_sha256": "7ab4788d2b82abf7d8a0678cf0622ed4ac9335ee949cdce5768fe3dae1a5e825",
     "mac_profile_backup": "~/Library/Application Support/RealWorldInteraction/client-v1/profile.json.bak-20261211-004031-pre-win-phys-x64",
     "existing_devices_unchanged": [
       "mac-host",
       "win11-vm"
     ],
-    "win11_vm_woken": false
+    "win11_vm_woken": false,
+    "rwi_agent_v2_22155c0_sha256": "c34e87c987bdaf241e98392304fab5ce4225ee156b92258289f08b4ff95b4a77",
+    "rwi_agent_live_bytes": 9399296,
+    "rwi_agent_live_commit": "e925f0a",
+    "rwi_agent_live_pid": 26360,
+    "rwi_mcp_v2_22155c0_sha256": "9177872c93a5794b481ff23ffed39f0ea15816d586a1f19abd90fcc161c237eb",
+    "rwi_mcp_live_bytes": 10726912,
+    "rwi_mcp_live_commit": "e925f0a",
+    "rollback_dirs": [
+      "agent-378c0c62e2eb43bb95080cb0f91707a5543ffe8fb49067e7cbb59af4616d9c89",
+      "agent-8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41",
+      "agent-c34e87c987bdaf241e98392304fab5ce4225ee156b92258289f08b4ff95b4a77",
+      "agent-v1"
+    ]
   },
   "lan_network_baseline": {
     "ping_10_packets_loss_pct": 0.0,
@@ -767,6 +780,244 @@
         "version": "3.0.76",
         "exit_code": 0
       }
+    }
+  },
+  "step5_hardened_v3_and_third_party_chains": {
+    "generated_at": "2026-12-11T02:20:42.7420870+08:00",
+    "hardened_commit": "e925f0a",
+    "deployed_binaries": {
+      "rwi_agent_sha256": "8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41",
+      "rwi_agent_bytes": 9399296,
+      "rwi_mcp_sha256": "7ab4788d2b82abf7d8a0678cf0622ed4ac9335ee949cdce5768fe3dae1a5e825",
+      "rwi_mcp_bytes": 10726912,
+      "upgrade_bundle_sha256": "52646c8f9d50cc140a42c65b7cb54676ede137c0b767ca52a5ab0e71f2308d12",
+      "live_agent_pid": 26360,
+      "live_agent_image_path": "C:\\Users\\vince\\AppData\\Local\\RealComputerUse\\agent-8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41\\rwi-agent.exe",
+      "rollback_dirs": [
+        "agent-378c0c62e2eb43bb95080cb0f91707a5543ffe8fb49067e7cbb59af4616d9c89",
+        "agent-8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41",
+        "agent-c34e87c987bdaf241e98392304fab5ce4225ee156b92258289f08b4ff95b4a77",
+        "agent-v1"
+      ]
+    },
+    "acl_gates_5way": {
+      "ts": "2026-12-10T18:20:41.438Z",
+      "cases": {
+        "positive_strict_acl": {
+          "pass": true,
+          "devices": [
+            {
+              "device_id": "win-phys-x64",
+              "avail": "available",
+              "is_error": false,
+              "image_path": "C:\\Users\\vince\\AppData\\Local\\RealComputerUse\\agent-8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41\\rwi-agent.exe"
+            },
+            {
+              "device_id": "mac-host",
+              "avail": "available",
+              "is_error": false,
+              "image_path": null
+            }
+          ]
+        },
+        "negative_weak_acl": {
+          "pass": true,
+          "devices_count": 0,
+          "profile_error": "trust_windows_acl_not_user_only",
+          "structured_keys": [
+            "adapter_runtime",
+            "devices",
+            "presentation",
+            "profile_error",
+            "service",
+            "targets",
+            "workflow_required"
+          ],
+          "full_snippet": "{\"adapter_runtime\":{\"instance\":\"9f50d5a26ff34806a12918a96414b715\",\"pid\":29772,\"version\":\"0.4.0-m3a.7\"},\"devices\":[],\"presentation\":{\"details_tool\":\"computer.result\",\"metadata_sha256\":\"4f7c561996b75c8089542c7a6d21d2252c19b3e6351d7c64499daa34ae88ce15\",\"omitted_sections\":[\"/devices/*/state/targets (see /targets)\"],\"original_metadata_bytes\":225,\"result_ref\":\"9b97a7da07ac4d3f82fd22571fce1cdd\",\"retention\":\"adapter-local; up to 300s, earlier eviction under pressure; lost on adapter exit\",\"source_tool\":\"computer.targets\",\"version\":\"compact_v1\"},\"profile_error\":\"trust_windows_acl_not_user_only\",\"service\":\"healthy\",\"targets\":[],\"workflow_required\":false}"
+        },
+        "negative_ntfs_ads": {
+          "pass": true,
+          "devices_count": 0,
+          "profile_error": "trust_windows_private_name_invalid",
+          "structured_keys": [
+            "adapter_runtime",
+            "devices",
+            "presentation",
+            "profile_error",
+            "service",
+            "targets",
+            "workflow_required"
+          ],
+          "full_snippet": "{\"adapter_runtime\":{\"instance\":\"d1e3b36007694c19b5e31f72b6827104\",\"pid\":28568,\"version\":\"0.4.0-m3a.7\"},\"devices\":[],\"presentation\":{\"details_tool\":\"computer.result\",\"metadata_sha256\":\"7d16a806ad678ebc2532069475797e0b61a61b13af53458186f9420fd8365295\",\"omitted_sections\":[\"/devices/*/state/targets (see /targets)\"],\"original_metadata_bytes\":228,\"result_ref\":\"b5dd6a0e2fce40d2af1eb158fcbf8581\",\"retention\":\"adapter-local; up to 300s, earlier eviction under pressure; lost on adapter exit\",\"source_tool\":\"computer.targets\",\"version\":\"compact_v1\"},\"profile_error\":\"trust_windows_private_name_invalid\",\"service\":\"healthy\",\"targets\":[],\"workflow_required\":false}"
+        },
+        "negative_empty_file": {
+          "pass": true,
+          "devices_count": 0,
+          "profile_error": "trust_file_empty_or_oversize",
+          "structured_keys": [
+            "adapter_runtime",
+            "devices",
+            "presentation",
+            "profile_error",
+            "service",
+            "targets",
+            "workflow_required"
+          ],
+          "full_snippet": "{\"adapter_runtime\":{\"instance\":\"3e6377a6cf1947af94c6f0f691cdb34a\",\"pid\":28768,\"version\":\"0.4.0-m3a.7\"},\"devices\":[],\"presentation\":{\"details_tool\":\"computer.result\",\"metadata_sha256\":\"d6216b43f4eb25760b9fb7ad4d5f62d0a39c486e118b692b099797e1e248c6dc\",\"omitted_sections\":[\"/devices/*/state/targets (see /targets)\"],\"original_metadata_bytes\":222,\"result_ref\":\"69c42d11b48f4d87a9f30bd8c2b8e829\",\"retention\":\"adapter-local; up to 300s, earlier eviction under pressure; lost on adapter exit\",\"source_tool\":\"computer.targets\",\"version\":\"compact_v1\"},\"profile_error\":\"trust_file_empty_or_oversize\",\"service\":\"healthy\",\"targets\":[],\"workflow_required\":false}"
+        },
+        "negative_dos_reserved": {
+          "pass": true,
+          "devices_count": 0,
+          "profile_error": "trust_windows_private_name_invalid",
+          "structured_keys": [
+            "adapter_runtime",
+            "devices",
+            "presentation",
+            "profile_error",
+            "service",
+            "targets",
+            "workflow_required"
+          ],
+          "full_snippet": "{\"adapter_runtime\":{\"instance\":\"2ff838df51ea45ada43afa7c099ce8fc\",\"pid\":29392,\"version\":\"0.4.0-m3a.7\"},\"devices\":[],\"presentation\":{\"details_tool\":\"computer.result\",\"metadata_sha256\":\"10c675641351dddf2da4994a1a56398347bd3afacfcfb34c0b0afbf72d1c4f7c\",\"omitted_sections\":[\"/devices/*/state/targets (see /targets)\"],\"original_metadata_bytes\":228,\"result_ref\":\"f5d9e7440d4f4646a462c3d81f56f60e\",\"retention\":\"adapter-local; up to 300s, earlier eviction under pressure; lost on adapter exit\",\"source_tool\":\"computer.targets\",\"version\":\"compact_v1\"},\"profile_error\":\"trust_windows_private_name_invalid\",\"service\":\"healthy\",\"targets\":[],\"workflow_required\":false}"
+        }
+      },
+      "all_pass": true
+    },
+    "chain1_360chromex_browser_sandbox": {
+      "rwi": {
+        "chain": "chain1_360chromex_browser_sandbox",
+        "app": "360极速浏览器X 23.1 (360ChromeX.exe)",
+        "nonce": "rwi360x64ok",
+        "ts": "2026-12-11T02:15:29+0800",
+        "window": {
+          "window": "hwnd:90e72",
+          "pid": 28980,
+          "owner": "360ChromeX.exe",
+          "view_size": [
+            1280,
+            840
+          ]
+        },
+        "steps": {
+          "01_dismiss_translate_bubble_and_observe": {
+            "pass": true,
+            "fg_before_esc": "hwnd:100892",
+            "fg_after_esc": "hwnd:90e72",
+            "snapshot_ms": 451.0,
+            "uia_controls_exposed": 0,
+            "screenshot": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/06-chain1-360chromex-before.jpg"
+          },
+          "02_scroll_log_area": {
+            "pass": true,
+            "ms": 616.1,
+            "dispatch": "returned",
+            "code": null
+          },
+          "03_click_and_type_nonce": {
+            "pass": true,
+            "click_ms": 704.7,
+            "type_ms": 1453.7,
+            "chars": 11,
+            "key_errors": 0
+          },
+          "04_click_checkbox_and_submit": {
+            "pass": true,
+            "checkbox_ms": 826.8,
+            "submit_ms": 514.4
+          },
+          "05_verify_title_and_screenshot": {
+            "pass": true,
+            "title_after": "CONFIRMED: rwi360x64ok - 360极速浏览器X 23.1",
+            "screenshot": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/07-chain1-360chromex-after-submit.jpg"
+          }
+        },
+        "all_rwi_pass": true
+      },
+      "independent_http_oracle": {
+        "nonce": "rwi360x64ok",
+        "checked": true,
+        "scrollTop": 400,
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+        "ts": "2026-12-10T18:15:35.691Z"
+      },
+      "real_world_observations": [
+        "360ChromeX 23.1 custom Chromium skin exposes 0 UIA DOM elements even with --force-renderer-accessibility; RWI operated reliably via visual snapshot (view_id) + pointer scroll/click + native SendInput.",
+        "On English sandbox load, 360ChromeX spawned an owned SeTranslateBubbleView (hwnd:100892) stealing focus; RWI fail-closed refused blind input with input_foreground_unproven until explicit escape dismissal."
+      ]
+    },
+    "chain2_winrar_modal_extraction": {
+      "rwi": {
+        "chain": "chain2_winrar_modal_extraction",
+        "app": "WinRAR (WinRAR.exe)",
+        "extract_dir": "C:\\Users\\vince\\AppData\\Local\\Temp\\rwi-v3\\winrar-work\\extracted",
+        "ts": "2026-12-11T02:17:41+0800",
+        "steps": {
+          "01_bg_dismiss_eval_modal": {
+            "pass": true,
+            "ms": 690.4,
+            "fg_unchanged": true,
+            "eval_window": "hwnd:80ef0"
+          },
+          "02_bg_observe_winrar_main": {
+            "pass": true,
+            "attach_ms": 33.5,
+            "snapshot_ms": 647.1,
+            "total_controls": 35,
+            "payload_visible_in_uia": true,
+            "fg_unchanged": true,
+            "screenshot": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/08-chain2-winrar-before.jpg"
+          },
+          "03_open_and_ground_extract_dialog": {
+            "pass": true,
+            "bring_to_front_ms": 831.5,
+            "alt_e_ms": 97.5,
+            "dialog_snapshot_ms": 705.5,
+            "dialog_window": "hwnd:100ef4",
+            "dialog_title": "解压路径和选项",
+            "dialog_controls": 40,
+            "screenshot": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/09-chain2-winrar-extract-dialog.jpg"
+          },
+          "04_set_text_dest_and_invoke_ok": {
+            "pass": true,
+            "set_text_ms": 537.4,
+            "value_readback_state": "observed_ax_replacement",
+            "ok_invoke_ms": 826.0,
+            "ok_dispatch": "returned"
+          },
+          "05_post_extract_observe": {
+            "pass": true,
+            "ms": 910.9,
+            "screenshot": "outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/10-chain2-winrar-after.jpg"
+          }
+        },
+        "all_rwi_pass": true
+      },
+      "independent_disk_oracle": {
+        "exists": true,
+        "bytes": 104,
+        "sha256": "50c8bcce81bb47f81dd5de11fe447e5ea6da51efb2bfcf3712a20a4415c5db8f",
+        "content_preview": "RWI win-phys-x64 WinRAR 复杂第三方应用多步验收 — 2026-12-11 | nonce=WINRAR-X64-ORACLE-7741"
+      },
+      "expected_payload_sha256": "50c8bcce81bb47f81dd5de11fe447e5ea6da51efb2bfcf3712a20a4415c5db8f",
+      "sha256_match": true,
+      "real_world_observations": [
+        "WinRAR launched with an owned RarReminder evaluation modal (hwnd:80ef0) blocking WinRarWindow; RWI dismissed it in background (690.4 ms, 0 focus steal), observed 35 UIA controls in background (0 focus steal), then grounded the 3-tab #32770 Chinese modal dialog (40 UIA controls), updated destination path via set_text (observed_ax_replacement), and triggered extraction via UIAInvoke(OK)."
+      ]
+    },
+    "cleanup_and_isolation": {
+      "windows_temp_cleaned": true,
+      "windows_test_processes_stopped": [
+        "360ChromeX.exe",
+        "WinRAR.exe",
+        "node.exe (sandbox_server.mjs)"
+      ],
+      "mac_temp_servers_stopped": [
+        "diag_srv.py",
+        "lan_relay.py"
+      ],
+      "mac_profile_existing_devices_byte_equal": true,
+      "wechat_interactions": 0,
+      "screenshots_verified_jpeg_le_1280px": 10
     }
   }
 }

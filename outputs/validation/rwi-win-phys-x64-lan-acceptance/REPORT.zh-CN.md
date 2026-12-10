@@ -1,16 +1,19 @@
 # 实体 Windows 11 x86_64（`win-phys-x64`）RWI 局域网部署、实机对比与多 Harness 双向控制验收报告
 
 - **验收日期**：2026-12-10 ~ 2026-12-11（UTC+8）
-- **分支与代码基线**：`feat/win-phys-lan-acceptance`（基于 `origin/main` @ `5916a67`，含实机暴露的 3 项原生 Rust 修复）
+- **分支与代码基线**：`feat/win-phys-lan-acceptance`（基于 `origin/main` @ `5916a67`，含实机暴露的 3 项原生 Rust 修复与 `AUDIT-20261211-010` 安全加固 `e925f0a`）
 - **被测实体机（`win-phys-x64`）**：
   - 硬件：`Intel(R) Core(TM) i7-8750H @ 2.20GHz`（`x86_64` / `AMD64`）、`15.9 GB RAM`、`NVIDIA GeForce GTX 1060` + `GameViewer Virtual Display Adapter`
   - 系统：`Microsoft Windows 11 Pro for Workstations`（Build `26200`），`1920×1080` @ 120 DPI（125% PMv2），Interactive Session `2`，Medium IL（`8192`，`elevated: false`）
   - 局域网地址：`192.168.31.156:45128`（Windows 入站防火墙规则 `RWI-Agent-TCP-45128-Mac-LAN` 严格限定源 IP `192.168.31.174`、端口 TCP `45128` 与目标可执行文件路径）
 - **编译与部署产物精确 SHA-256（`x86_64-pc-windows-msvc`）**：
   - `rwi-agent.exe`（初版基线，保留作可逆回滚目录）：`378c0c62e2eb43bb95080cb0f91707a5543ffe8fb49067e7cbb59af4616d9c89`
-  - `rwi-agent.exe`（修复 BUG-1/BUG-2 上线版）：`c34e87c987bdaf241e98392304fab5ce4225ee156b92258289f08b4ff95b4a77`（`%LOCALAPPDATA%\RealComputerUse\agent-c34e87...\rwi-agent.exe`）
+  - `rwi-agent.exe`（`22155c0` 首发修复版，保留作可逆回滚目录）：`c34e87c987bdaf241e98392304fab5ce4225ee156b92258289f08b4ff95b4a77`
+  - **`rwi-agent.exe`（`e925f0a` 加固现网运行版，PID `26360`，`9,399,296 B`）**：`8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41`（`%LOCALAPPDATA%\RealComputerUse\agent-8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41\rwi-agent.exe`）
   - `rwi-mcp.exe`（初版）：`09587f9330113daba983b991e7167905e2061b3f5ecf2f711d5d479dcc9bf84b`
-  - `rwi-mcp.exe`（修复 BUG-3 Windows 原生 ACL 读取器上线版）：`9177872c93a5794b481ff23ffed39f0ea15816d586a1f19abd90fcc161c237eb`（`%LOCALAPPDATA%\RealWorldInteraction\client-v1\bin\rwi-mcp.exe`）
+  - `rwi-mcp.exe`（`22155c0` 首发 ACL 版）：`9177872c93a5794b481ff23ffed39f0ea15816d586a1f19abd90fcc161c237eb`
+  - **`rwi-mcp.exe`（`e925f0a` 加固现网运行版，`10,726,912 B`）**：`7ab4788d2b82abf7d8a0678cf0622ed4ac9335ee949cdce5768fe3dae1a5e825`（`%LOCALAPPDATA%\RealWorldInteraction\client-v1\bin\rwi-mcp.exe`）
+  - 可逆回滚目录保留：`agent-378c0c62...`、`agent-c34e87c9...`、`agent-8f70b5cc...`、`agent-v1`
 - **Mac 既有生产配置保护**：
   - 修改前自动备份：`~/Library/Application Support/RealWorldInteraction/client-v1/profile.json.bak-20261211-004031-pre-win-phys-x64`
   - `mac-host`（`127.0.0.1:45129`）与 `win11-vm`（`10.211.55.3:45128`）条目字节级零改动；全程未唤醒 `win11-vm`；全程未接触微信（WeChat）；验收结束后已关闭所有临时中继与 HTTP 引导服务并清除临时密文与传输密钥。
@@ -102,16 +105,74 @@
 
 ---
 
-## 四、时间序脱敏实机截图索引（仅保留本机验收目录，不入 Git）
+## 四、`e925f0a` 加固版二进制实机重部署与 5/5 原生安全门禁实测
 
-所有截图均已按降本防膨胀规范缩放到 `<=1280px` JPEG（q=70），保存在 `outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/`：
+针对 `AUDIT-20261211-010` 加固提交 `e925f0a`（新增 `private_files_windows_policy.rs` + 加固 `private_files_windows.rs` 的 NTFS ADS / DOS 保留名 / `IsValidSid` + `AceSize` + `AceFlags` + `ACCESS_MASK` / `Zeroizing` / 空文件拒止 / 读写前后 `BY_HANDLE_FILE_INFORMATION` 双复核），已重新交叉编译 `x86_64-pc-windows-msvc` release 二进制并实际部署到实体机 `192.168.31.156`：
 
-| 序号 | 文件名 | 验收阶段与画面说明 |
-|---|---|---|
-| 01 | `screenshots/01-bg-notepad-occluded.jpg` | 阶段二：后台 `attach_window` 观测被 Calculator 遮挡的 120 行 Notepad（完整无遮挡残影，前台保持 Calculator） |
-| 02 | `screenshots/02-bg-notepad-after-uiascroll.jpg` | 阶段二：对被遮挡 Notepad 执行后台 `UIAScroll`（`892.0 ms`，0 抢焦点）后的滚动位置实拍 |
-| 03 | `screenshots/03-bg-notepad-after-set-text.jpg` | 阶段二：对被遮挡 Notepad 执行后台 `set_text` 写入 97B 中英混合文本（`550.8 ms`，双次 SHA-256 一致，0 抢焦点）后的实拍 |
-| 04 | `screenshots/04-bg-calc-5754.jpg` | 阶段二：对被遮挡 Calculator 后台 8 步 `UIAInvoke` 计算 `137 × 42` 后的实拍（显示 `5,754`，前台保持 `WindowsTerminal`） |
-| 05 | `screenshots/05-mac-observing-win-harnesses-bidir.jpg` | 阶段三/四：Mac 端经 RWI 观测实体 Windows 终端完成多 Harness 反向控 Mac 与双向并发测验后的实拍 |
+- **实际部署状态**：
+  - `rwi-agent.exe` 通过 `--import-bundle-transfer`（升级包 SHA-256 `52646c8f9d50cc140a42c65b7cb54676ede137c0b767ca52a5ab0e71f2308d12`）部署至 `agent-8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41\rwi-agent.exe`（PID `26360`），`RWI-Interactive-Agent` 计划任务与防火墙规则 `RWI-Agent-TCP-45128-Mac-LAN` 已同步更新，旧版 `agent-378c0c62...` / `agent-c34e87c9...` 回滚目录完整保留。
+  - `rwi-mcp.exe`（`7ab4788d2b82abf7d8a0678cf0622ed4ac9335ee949cdce5768fe3dae1a5e825`）部署至 `%LOCALAPPDATA%\RealWorldInteraction\client-v1\bin\rwi-mcp.exe`。
+  - Mac 端与 Windows 端实测 `computer.targets` 均确认 `win-phys-x64` 运行镜像路径为 `agent-8f70b5ccc5aef8332320bb7f152b09d02888198525b31777d5c26a510695be41\rwi-agent.exe`（`availability: "available"`）。
+
+### 新版 `rwi-mcp.exe` 真实 Windows NTFS 5/5 安全门禁实测
+
+| 测例 | 构造条件（真实实体 Win11 NTFS） | 实际结果 | `devices` 数量 | `profile_error` |
+|---|---|---|---|---|
+| `positive_strict_acl` | 生产受保护单 ACE 私有目录 `%LOCALAPPDATA%\RealWorldInteraction\client-v1\profile.json` | **PASS**（`win-phys-x64` + `mac-host` 双 `available`，实证新 `agent-8f70b5cc...` 镜像） | `2` | `null` |
+| `negative_weak_acl` | `%TEMP%\rwi-weak-acl-test\profile.json`（授予 `Users:(R)` 弱权限） | **PASS（精准拒止）** | `0` | `trust_windows_acl_not_user_only` |
+| `negative_ntfs_ads` | 私有目录下 NTFS Alternate Data Stream `profile.json:hidden` | **PASS（精准拒止）** | `0` | `trust_windows_private_name_invalid` |
+| `negative_empty_file` | 私有目录下 `0` 字节私有文件 | **PASS（精准拒止）** | `0` | `trust_file_empty_or_oversize` |
+| `negative_dos_reserved` | 私有目录下 DOS 保留设备名 `...\CON` | **PASS（精准拒止）** | `0` | `trust_windows_private_name_invalid` |
+
+---
+
+## 五、复杂第三方应用完整多步操作链实测与独立 Oracle 回读
+
+为补足此前仅覆盖 Notepad/Calculator 系统应用的缺口，在实体 Windows 11 `x86_64` 上选用两款已安装的真实复杂第三方应用（严禁微信/企业微信，全程隔离临时目录与本地沙箱，测后完整清理），由 Mac 端经局域网驱动新版 `e925f0a` `rwi-agent.exe` 跑通两条完整多步操作链（观察 → 定位 → 后台/前台交互 → 独立 Oracle 回读）：
+
+### 操作链 1：`360极速浏览器X 23.1`（`360ChromeX.exe`）隔离沙箱页面多步交互 + 独立 HTTP Oracle
+
+- **隔离环境**：使用独立临时配置目录 `--user-data-dir=%TEMP%\rwi-v3\360-isolated-profile` 打开本机回环沙箱 `http://127.0.0.1:18991/sandbox.html`，严禁接触用户真实浏览器配置与网络会话。
+- **操作链路与实测耗时**：
+  1. **弹窗感知与基线观测**：首次加载英文沙箱页时，360ChromeX 自动弹出附属翻译气泡 `SeTranslateBubbleView`（`hwnd:100892`）抢占前台焦点，RWI 严格 fail-closed 拒绝对主窗口盲注输入（`input_foreground_unproven`）；经显式 `escape` 消除气泡后锚定主窗口 `hwnd:90e72`（PID `28980`），`snapshot` 耗时 **`451.0 ms`**（`1280×840`，截图 `06`）。
+  2. **区域滚轮滚动**：在日志区执行指针滚轮滚动，耗时 **`616.1 ms`**（`dispatch: "returned"`，页面 `scrollTop` 增至 `400`）。
+  3. **点击聚焦与原生键入**：点击 `RWI Nonce Input`（**`704.7 ms`**）并通过原生 `SendInput` 键入唯一验证码 `rwi360x64ok`（**`1,453.7 ms`**，`11` 字符，`0` 键错误）。
+  4. **复选框勾选与表单提交**：点击 `Confirm Isolated Acceptance` 复选框（**`826.8 ms`**）及 `Submit Acceptance Oracle` 按钮（**`514.4 ms`**）。
+  5. **回读与独立 HTTP Server Oracle**：浏览器标题实时更新为 `CONFIRMED: rwi360x64ok - 360极速浏览器X 23.1`（截图 `07`）；独立回环 HTTP Server 收到 `POST /submit` 落盘证据：`{"nonce":"rwi360x64ok","checked":true,"scrollTop":400,"ua":"...Chrome/132.0.0.0..."}`（**100% 匹配**）。
+- **实机洞察**：即便显式传入 `--force-renderer-accessibility`，`360极速浏览器X` 定制皮肤仍向 UIA 暴露 **`0`** 个 DOM 控件；RWI 依托视觉坐标投影（`view_id`）+ 物理输入通道与前台 fail-closed 护栏顺利完成了全链路闭环。
+
+### 操作链 2：`WinRAR`（`WinRAR.exe`）评估弹窗后台消除 + 三标签 `#32770` 模态解压 + 独立磁盘 SHA-256 Oracle
+
+- **隔离环境**：在 `%TEMP%\rwi-v3\winrar-work\test-bundle.zip` 构造隔离压缩包，内置 `rwi-winrar-payload.txt`（`104 B`，预期 SHA-256 `50c8bcce81bb47f81dd5de11fe447e5ea6da51efb2bfcf3712a20a4415c5db8f`）。
+- **操作链路与实测耗时**：
+  1. **后台零抢焦点消除评估弹窗**：WinRAR 启动时弹出附属模态框 `RarReminder`（`hwnd:80ef0`）阻塞主窗口，RWI 通过后台 `UIAInvoke("Close")` 静默关闭（**`690.4 ms`**，`fg_unchanged: true`，**`0` 抢焦点**）。
+  2. **后台绑定与 UIA 观测**：后台 `attach_window`（**`33.5 ms`**）+ `snapshot`（**`647.1 ms`**，`fg_unchanged: true`，**`0` 抢焦点**），观测到 `35` 个原生 UIA 控件并确认压缩包条目 `rwi-winrar-payload.txt` 可见（截图 `08`）。
+  3. **唤起并锚定三标签中文模态框**：`bring_to_front`（**`831.5 ms`**）+ `alt+e`（**`97.5 ms`**）唤起 WinRAR 复杂三标签（`常规`/`高级`/`选项`）`#32770` 模态对话框 `解压路径和选项`（`hwnd:100ef4`），`snapshot` 耗时 **`705.5 ms`**，枚举 **`40`** 个 UIA 控件（截图 `09`）。
+  4. **目标路径注入与触发解压**：对 `UIAEdit "目标路径(如果不存在将被创建)(P)"` 执行 `computer.set_text` 写入隔离解压目录（**`537.4 ms`**，`value_readback: observed_ax_replacement`），再通过 `UIAInvoke("OK")` 触发解压（**`826.0 ms`**，`dispatch: "returned"`），测后观测耗时 **`910.9 ms`**（截图 `10`）。
+  5. **独立磁盘文件系统 Oracle**：实机读取 `%TEMP%\rwi-v3\winrar-work\extracted\rwi-winrar-payload.txt`——`exists: true`、`bytes: 104`、SHA-256 `50c8bcce81bb47f81dd5de11fe447e5ea6da51efb2bfcf3712a20a4415c5db8f`（**字节级 100% 一致**）。
+
+### 测后清理与隔离复核
+- Windows 侧已停止 `360ChromeX.exe`、`WinRAR.exe`、`sandbox_server.mjs` 并删除 `%TEMP%\rwi-v3`（`cleanup_ok: true`）；
+- Mac 侧已停止全部临时 `diag_srv.py` 与 `lan_relay.py`（`ps` 验证 `0` 残留）；
+- Mac `~/Library/Application Support/RealWorldInteraction/client-v1/profile.json` 中 `mac-host` 与 `win11-vm` 经脚本比对与备份文件 **字节级完全一致**；全程 **`0`** 次微信/企业微信交互。
+
+---
+
+## 六、时间序脱敏实机截图索引（仅保留本机验收目录，不入 Git）
+
+所有截图均已按降本防膨胀规范缩放到 `<=1280px` JPEG（q=70），并经 `PIL.Image.verify()` + `load()`（`LOAD_TRUNCATED_IMAGES=False`）10/10 完整解码校验，保存在 `outputs/validation/rwi-win-phys-x64-lan-acceptance/screenshots/`：
+
+| 序号 | 文件名 | 尺寸 / 体积 | 验收阶段与画面说明 |
+|---|---|---|---|
+| 01 | `screenshots/01-bg-notepad-occluded.jpg` | `1280×701` · 125 KB | 阶段二：后台 `attach_window` 观测被 Calculator 遮挡的 120 行 Notepad（完整无遮挡残影，前台保持 Calculator） |
+| 02 | `screenshots/02-bg-notepad-after-uiascroll.jpg` | `1280×701` · 129 KB | 阶段二：对被遮挡 Notepad 执行后台 `UIAScroll`（`892.0 ms`，0 抢焦点）后的滚动位置实拍 |
+| 03 | `screenshots/03-bg-notepad-after-set-text.jpg` | `1280×701` · 30 KB | 阶段二：对被遮挡 Notepad 执行后台 `set_text` 写入 97B 中英混合文本（`550.8 ms`，双次 SHA-256 一致，0 抢焦点）后的实拍 |
+| 04 | `screenshots/04-bg-calc-5754.jpg` | `402×667` · 20 KB | 阶段二：对被遮挡 Calculator 后台 8 步 `UIAInvoke` 计算 `137 × 42` 后的实拍（显示 `5,754`，前台保持 `WindowsTerminal`） |
+| 05 | `screenshots/05-mac-observing-win-harnesses-bidir.jpg` | `1280×657` · 129 KB | 阶段三/四：Mac 端经 RWI 观测实体 Windows 终端完成多 Harness 反向控 Mac 与双向并发测验后的实拍 |
+| 06 | `screenshots/06-chain1-360chromex-before.jpg` | `1280×840` · 66 KB | 阶段五·链 1：`360极速浏览器X 23.1` 消除翻译气泡后加载隔离沙箱页基线画面（0 UIA 控件，视觉模式锚定） |
+| 07 | `screenshots/07-chain1-360chromex-after-submit.jpg` | `1280×840` · 67 KB | 阶段五·链 1：`360极速浏览器X 23.1` 滚轮滚动 + 原生键入 `rwi360x64ok` + 勾选提交后的成功确认画面（HTTP Oracle 实证） |
+| 08 | `screenshots/08-chain2-winrar-before.jpg` | `1280×821` · 49 KB | 阶段五·链 2：`WinRAR` 后台零抢焦点关闭 `RarReminder` 评估弹窗并后台观测 `test-bundle.zip` 压缩包内容（35 UIA 控件） |
+| 09 | `screenshots/09-chain2-winrar-extract-dialog.jpg` | `619×580` · 61 KB | 阶段五·链 2：`WinRAR` `alt+e` 唤起并锚定三标签 `#32770` 中文模态框 `解压路径和选项`（40 UIA 控件） |
+| 10 | `screenshots/10-chain2-winrar-after.jpg` | `1280×821` · 53 KB | 阶段五·链 2：`WinRAR` 完成 `set_text` 路径注入与 `UIAInvoke(OK)` 解压后的主界面复核画面（磁盘 SHA-256 100% 匹配） |
 
 完整脱敏结构化数据见同目录 [`metrics.json`](./metrics.json)。
