@@ -211,7 +211,6 @@ class Probe:
         direct_failed = not can_connect("127.0.0.1", self.ports["forwarded"])
         self.event("direct_inbound_baseline", target=f"127.0.0.1:{self.ports['forwarded']}", connection_refused=direct_failed, agent_listener=f"127.0.0.1:{self.ports['service']}")
         if scenario == "X45":
-            (self.log_path.parent / "frps.log").touch()
             passed = direct_failed
             self.event("assertion", scenario=scenario, passed=passed, direct_failed=direct_failed, mutation_sent=False)
             return {

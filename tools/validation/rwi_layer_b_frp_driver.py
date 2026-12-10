@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -38,6 +39,8 @@ def main() -> int:
     root = Path(__file__).resolve().parents[2]
     evidence = Path(os.environ.get("RWI_LAYER_B_EVIDENCE_DIR", "/tmp/rwi-layer-b-evidence")).resolve()
     case_dir = evidence / scenario_id
+    if case_dir.exists():
+        shutil.rmtree(case_dir)
     case_dir.mkdir(parents=True, exist_ok=True)
     probe = root / "tools/validation/rwi_layer_b_frp_probe.py"
     result = subprocess.run(
@@ -55,6 +58,8 @@ def main() -> int:
     if probe_result.get("status") != "PASS":
         return fail("local FRP probe did not pass")
     timeline = (case_dir / "timeline.jpg").resolve()
+    relay_logs = sorted(case_dir.glob("frpc-*.log"))
+    frps_log = case_dir / "frps.log"
     result_record = {
         "schema": "rwi.layer_b.driver-result.v1",
         "status": "PASS",
@@ -84,8 +89,9 @@ def main() -> int:
         "evidence": {
             "results": str((case_dir / "results.json").resolve()),
             "run_log": str((case_dir / "run.log").resolve()),
-            "frps_log": str((case_dir / "frps.log").resolve()),
-            "frpc_logs": [str(path.resolve()) for path in sorted(case_dir.glob("frpc-*.log"))],
+            "frps_log": None if scenario_id == "X45" else str(frps_log.resolve()),
+            "frpc_logs": [] if scenario_id == "X45" else [str(path.resolve()) for path in relay_logs],
+            "relay_logs_absent": scenario_id == "X45" and not frps_log.exists() and not relay_logs,
             "timeline_kind": "log_derived_timeline_not_desktop_capture",
         },
     }
