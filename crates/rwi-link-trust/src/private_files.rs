@@ -1,8 +1,10 @@
 //! Unix descriptor-relative private files. Windows uses the agent ACL/HANDLE
 //! importer callback; unsupported platforms fail closed rather than read keys.
+#[cfg(not(windows))]
 use crate::invalid;
 #[cfg(unix)]
 use std::path::PathBuf;
+#[cfg(not(windows))]
 use std::{io, path::Path};
 
 #[cfg(unix)]
@@ -290,13 +292,19 @@ mod unix {
 #[cfg(unix)]
 pub use unix::Reader;
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+#[path = "private_files_windows.rs"]
+mod windows;
+#[cfg(windows)]
+pub use windows::Reader;
+
+#[cfg(not(any(unix, windows)))]
 pub struct Reader;
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub struct Lock;
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 impl Reader {
     pub fn lock(&self) -> io::Result<Lock> {
         Err(invalid(

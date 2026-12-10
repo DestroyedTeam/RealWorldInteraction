@@ -95,13 +95,20 @@ pub(super) fn open_literal(path: &str, directory: bool) -> Result<File> {
         } else {
             FILE_FLAGS_AND_ATTRIBUTES(0)
         };
-    // No FILE_SHARE_WRITE or FILE_SHARE_DELETE: retained ancestors and file
-    // handles prevent replacement/reparse changes during the operation.
+    // Never grant FILE_SHARE_DELETE: retained ancestor and target handles
+    // prevent rename/delete/reparse replacement while pinned. Directories keep
+    // FILE_SHARE_WRITE so NTFS hard-link/rename publication inside a private
+    // state root (e.g. device-namespace.json) does not fail with ERROR_SHARING_VIOLATION.
+    let share = if directory {
+        FILE_SHARE_READ | FILE_SHARE_WRITE
+    } else {
+        FILE_SHARE_READ
+    };
     let handle = api("agent_private_open_failed", unsafe {
         CreateFileW(
             PCWSTR(text.as_ptr()),
             GENERIC_READ.0,
-            FILE_SHARE_READ,
+            share,
             None,
             OPEN_EXISTING,
             flags,

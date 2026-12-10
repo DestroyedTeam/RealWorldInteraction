@@ -1042,6 +1042,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
+ "windows",
  "x509-parser",
  "zeroize",
 ]

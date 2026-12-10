@@ -396,6 +396,10 @@ fn import_renewable_v2(
     if !parent.exists() {
         PrivateDirectory::create(parent).map_err(|e| io::Error::other(e.to_string()))?;
     }
+    let state_parent = parent.join("agent-v1");
+    if !state_parent.exists() {
+        PrivateDirectory::create(&state_parent).map_err(|e| io::Error::other(e.to_string()))?;
+    }
     if !renewal_root.exists() {
         let renewal =
             PrivateDirectory::create(&renewal_root).map_err(|e| io::Error::other(e.to_string()))?;

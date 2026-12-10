@@ -1,0 +1,324 @@
+//! Windows native HANDLE + SID/ACL private-file reader for host `rwi-mcp` profiles
+//! and client mTLS identities. Mirrors Unix `openat(O_NOFOLLOW)` + owner/0o077 invariants.
+use crate::invalid;
+use std::{
+    ffi::c_void,
+    fs::File,
+    io::{self, Read},
+    mem::size_of,
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    path::{Path, PathBuf},
+};
+use windows::{
+    Win32::{
+        Foundation::{CloseHandle, GENERIC_READ, HANDLE, HLOCAL, LocalFree, MAX_PATH},
+        Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
+        Security::{
+            ACCESS_ALLOWED_ACE, ACE_HEADER, CopySid, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
+            GetLengthSid, GetSecurityDescriptorControl, GetTokenInformation, IsValidAcl,
+            IsValidSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
+            TOKEN_QUERY, TOKEN_USER, TokenUser,
+        },
+        Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ,
+            FILE_SHARE_WRITE, FILE_TYPE_DISK, FileAttributeTagInfo, GetDriveTypeW,
+            GetFileInformationByHandle, GetFileInformationByHandleEx, GetFileType,
+            GetFinalPathNameByHandleW, OPEN_EXISTING, VOLUME_NAME_DOS,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    },
+    core::PCWSTR,
+};
+
+struct LocalMem(HLOCAL);
+impl Drop for LocalMem {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = LocalFree(Some(self.0));
+            }
+        }
+    }
+}
+
+struct TokenHandle(HANDLE);
+impl Drop for TokenHandle {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+pub struct Lock;
+
+pub struct Reader {
+    _ancestors: Vec<File>,
+    dir: File,
+    path: PathBuf,
+    path_str: String,
+    user_sid: Vec<u8>,
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(Some(0)).collect()
+}
+
+fn raw(file: &File) -> HANDLE {
+    HANDLE(file.as_raw_handle())
+}
+
+fn validate_local_dos_path(path: &Path) -> io::Result<String> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| invalid("trust_windows_path_not_utf8"))?;
+    let bytes = text.as_bytes();
+    if bytes.len() < 4
+        || !bytes[0].is_ascii_alphabetic()
+        || bytes[1] != b':'
+        || bytes[2] != b'\\'
+        || text.starts_with(r"\\")
+        || text.contains('/')
+        || text.ends_with('\\')
+        || text.contains('\0')
+    {
+        return Err(invalid("trust_windows_local_dos_path_required"));
+    }
+    for part in text[3..].split('\\') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err(invalid("trust_windows_path_traversal_refused"));
+        }
+    }
+    Ok(text.to_owned())
+}
+
+fn final_path(file: &File) -> io::Result<String> {
+    let mut buf = vec![0u16; MAX_PATH as usize * 4];
+    let len = unsafe { GetFinalPathNameByHandleW(raw(file), &mut buf, VOLUME_NAME_DOS) };
+    if len == 0 || len as usize >= buf.len() {
+        return Err(invalid("trust_windows_final_path_unavailable"));
+    }
+    let full = String::from_utf16(&buf[..len as usize])
+        .map_err(|_| invalid("trust_windows_final_path_invalid"))?;
+    Ok(full.strip_prefix(r"\\?\").unwrap_or(&full).to_owned())
+}
+
+fn check_open_path(file: &File, expected: &str, directory: bool) -> io::Result<()> {
+    if unsafe { GetFileType(raw(file)) } != FILE_TYPE_DISK {
+        return Err(invalid("trust_windows_not_local_disk"));
+    }
+    let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
+    unsafe {
+        GetFileInformationByHandleEx(
+            raw(file),
+            FileAttributeTagInfo,
+            (&mut tag as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    }
+    .map_err(|_| invalid("trust_windows_attributes_unavailable"))?;
+    if tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 || tag.ReparseTag != 0 {
+        return Err(invalid("trust_windows_reparse_refused"));
+    }
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(raw(file), &mut info) }
+        .map_err(|_| invalid("trust_windows_file_info_unavailable"))?;
+    let is_dir = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0) != 0;
+    if is_dir != directory
+        || !final_path(file)?.eq_ignore_ascii_case(expected)
+        || (!directory && info.nNumberOfLinks != 1)
+    {
+        return Err(invalid("trust_file_not_private_owned_regular_single_link"));
+    }
+    Ok(())
+}
+
+fn open_literal(path: &str, directory: bool) -> io::Result<File> {
+    let text = wide(path);
+    let flags = FILE_FLAG_OPEN_REPARSE_POINT
+        | if directory {
+            FILE_FLAG_BACKUP_SEMANTICS
+        } else {
+            FILE_FLAGS_AND_ATTRIBUTES(0)
+        };
+    let share = if directory {
+        FILE_SHARE_READ | FILE_SHARE_WRITE
+    } else {
+        FILE_SHARE_READ
+    };
+    let handle = unsafe {
+        CreateFileW(
+            PCWSTR(text.as_ptr()),
+            GENERIC_READ.0,
+            share,
+            None,
+            OPEN_EXISTING,
+            flags,
+            None,
+        )
+    }
+    .map_err(|e| io::Error::other(format!("trust_open_private_file: {e}")))?;
+    let owned = unsafe { OwnedHandle::from_raw_handle(handle.0) };
+    let file = File::from(owned);
+    check_open_path(&file, path, directory)?;
+    Ok(file)
+}
+
+fn current_user_sid() -> io::Result<Vec<u8>> {
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
+        .map_err(|_| invalid("trust_windows_token_unavailable"))?;
+    let _token = TokenHandle(token);
+    let mut needed = 0u32;
+    let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut needed) };
+    if needed == 0 || needed > 4096 {
+        return Err(invalid("trust_windows_token_user_unavailable"));
+    }
+    let mut buf = vec![0u8; needed as usize];
+    unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buf.as_mut_ptr().cast()),
+            needed,
+            &mut needed,
+        )
+    }
+    .map_err(|_| invalid("trust_windows_token_user_unavailable"))?;
+    let user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
+    let sid = user.User.Sid;
+    if sid.0.is_null() || !unsafe { IsValidSid(sid) }.as_bool() {
+        return Err(invalid("trust_windows_user_sid_invalid"));
+    }
+    let len = unsafe { GetLengthSid(sid) } as usize;
+    let mut out = vec![0u8; len];
+    unsafe { CopySid(len as u32, PSID(out.as_mut_ptr().cast()), sid) }
+        .map_err(|_| invalid("trust_windows_user_sid_copy_failed"))?;
+    Ok(out)
+}
+
+fn check_private_acl(file: &File, expected_sid: &[u8], require_protected: bool) -> io::Result<()> {
+    let mut owner = PSID::default();
+    let mut dacl = std::ptr::null_mut();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    unsafe {
+        GetSecurityInfo(
+            raw(file),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            Some(&mut dacl),
+            None,
+            Some(&mut descriptor),
+        )
+    }
+    .ok()
+    .map_err(|_| invalid("trust_windows_acl_unavailable"))?;
+    let _alloc = LocalMem(HLOCAL(descriptor.0));
+    let mut control = 0u16;
+    let mut revision = 0u32;
+    unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) }
+        .map_err(|_| invalid("trust_windows_acl_unavailable"))?;
+    let expected = PSID(expected_sid.as_ptr().cast_mut().cast());
+    if owner.0.is_null()
+        || dacl.is_null()
+        || !unsafe { IsValidSid(owner) }.as_bool()
+        || unsafe { EqualSid(owner, expected) }.is_err()
+        || !unsafe { IsValidAcl(dacl) }.as_bool()
+        || unsafe { (*dacl).AceCount } != 1
+        || (require_protected && (control & SE_DACL_PROTECTED.0) == 0)
+    {
+        return Err(invalid("trust_windows_acl_not_user_only"));
+    }
+    let mut ace = std::ptr::null_mut::<c_void>();
+    unsafe { GetAce(dacl, 0, &mut ace) }.map_err(|_| invalid("trust_windows_acl_invalid"))?;
+    if ace.is_null() {
+        return Err(invalid("trust_windows_acl_invalid"));
+    }
+    let header = unsafe { &*(ace.cast::<ACE_HEADER>()) };
+    if header.AceType != 0 || header.AceSize < size_of::<ACCESS_ALLOWED_ACE>() as u16 {
+        return Err(invalid("trust_windows_acl_not_user_only"));
+    }
+    let allowed = unsafe { &*(ace.cast::<ACCESS_ALLOWED_ACE>()) };
+    let ace_sid = PSID((&allowed.SidStart as *const u32).cast_mut().cast());
+    if unsafe { EqualSid(ace_sid, expected) }.is_err() {
+        return Err(invalid("trust_windows_acl_not_user_only"));
+    }
+    Ok(())
+}
+
+impl Reader {
+    pub fn lock(&self) -> io::Result<Lock> {
+        Err(invalid(
+            "trust_renewal_requires_native_private_file_support",
+        ))
+    }
+
+    pub fn replace(&self, _name: &str, _bytes: &[u8]) -> io::Result<()> {
+        Err(invalid(
+            "trust_renewal_requires_native_private_file_support",
+        ))
+    }
+
+    pub fn create(_path: &Path) -> io::Result<Self> {
+        Err(invalid(
+            "trust_private_provisioning_requires_unix_preparation_host",
+        ))
+    }
+
+    pub fn write_new(&self, _name: &str, _bytes: &[u8]) -> io::Result<()> {
+        Err(invalid(
+            "trust_private_provisioning_requires_unix_preparation_host",
+        ))
+    }
+
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let path_str = validate_local_dos_path(path)?;
+        let mut prefix = path_str[..3].to_owned();
+        let root_w = wide(&prefix);
+        if unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) } != 3 {
+            return Err(invalid("trust_windows_local_fixed_drive_required"));
+        }
+        let mut ancestors = vec![open_literal(&prefix, true)?];
+        let parts: Vec<&str> = path_str[3..].split('\\').collect();
+        for name in &parts[..parts.len() - 1] {
+            if !prefix.ends_with('\\') {
+                prefix.push('\\');
+            }
+            prefix.push_str(name);
+            ancestors.push(open_literal(&prefix, true)?);
+        }
+        let user_sid = current_user_sid()?;
+        let dir = open_literal(&path_str, true)?;
+        check_private_acl(&dir, &user_sid, true)?;
+        Ok(Self {
+            _ancestors: ancestors,
+            dir,
+            path: path.to_owned(),
+            path_str,
+            user_sid,
+        })
+    }
+
+    pub fn read(&self, path: &Path, cap: usize) -> io::Result<Vec<u8>> {
+        if path.parent() != Some(self.path.as_path()) || cap == 0 || cap > 1024 * 1024 {
+            return Err(invalid("trust_reader_path_or_cap_invalid"));
+        }
+        check_open_path(&self.dir, &self.path_str, true)?;
+        check_private_acl(&self.dir, &self.user_sid, true)?;
+        let file_str = validate_local_dos_path(path)?;
+        let file = open_literal(&file_str, false)?;
+        check_private_acl(&file, &self.user_sid, false)?;
+        let mut out = Vec::new();
+        file.take(cap as u64 + 1).read_to_end(&mut out)?;
+        if out.len() > cap {
+            return Err(invalid("trust_private_file_size_limit"));
+        }
+        Ok(out)
+    }
+}
