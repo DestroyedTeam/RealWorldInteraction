@@ -418,7 +418,10 @@ mod tests {
             .arg(&priv_dir)
             .output()
             .expect("icacls inspect private dir");
-        eprintln!("private directory ACL: {}", String::from_utf8_lossy(&acl.stdout));
+        eprintln!(
+            "private directory ACL: {}",
+            String::from_utf8_lossy(&acl.stdout)
+        );
 
         let file = priv_dir.join("profile.json");
         std::fs::write(&file, b"{\"devices\":[]}").expect("write profile");
