@@ -386,13 +386,32 @@ mod tests {
         assert!(status.success(), "icacls lock failed");
     }
 
+    fn canonical_dos_path(path: &Path) -> PathBuf {
+        let canon = std::fs::canonicalize(path).expect("canonicalize temp path");
+        let text = canon.to_str().expect("utf8 canonical path");
+        PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text))
+    }
+
     #[test]
     fn windows_reader_rejects_unprotected_dir_and_reads_private_file() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        // Default temp directory inherits SYSTEM/Administrators ACEs -> must fail closed.
-        assert!(Reader::open(tmp.path()).is_err());
+        // GitHub Actions `windows-latest` sets `%TEMP%` to an 8.3 short alias
+        // (`C:\Users\RUNNER~1\...`); canonicalize to the long DOS path so the
+        // test exercises ACL/read checks rather than rejecting 8.3 aliases.
+        let root = canonical_dos_path(tmp.path());
 
-        let priv_dir = tmp.path().join("priv");
+        // Default temp directory inherits SYSTEM/Administrators ACEs -> must fail closed.
+        let unprotected_err = Reader::open(&root)
+            .err()
+            .expect("unprotected temp dir must be rejected");
+        assert!(
+            unprotected_err
+                .to_string()
+                .contains("trust_windows_acl_not_user_only"),
+            "unexpected error for unprotected dir: {unprotected_err}"
+        );
+
+        let priv_dir = root.join("priv");
         std::fs::create_dir(&priv_dir).expect("create priv dir");
         lock_user_only_dir(&priv_dir);
 
@@ -404,8 +423,34 @@ mod tests {
         let reader = Reader::open(&priv_dir).expect("open private dir");
         let data = reader.read(&file, 4096).expect("read private file");
         assert_eq!(data, b"{\"devices\":[]}");
-        // Empty file and oversize cap must both fail closed.
-        assert!(reader.read(&empty, 4096).is_err());
-        assert!(reader.read(&file, 4).is_err());
+        // Empty file, oversize cap, ADS, and DOS reserved names must all fail closed.
+        assert!(
+            reader
+                .read(&empty, 4096)
+                .unwrap_err()
+                .to_string()
+                .contains("trust_file_empty_or_oversize")
+        );
+        assert!(
+            reader
+                .read(&file, 4)
+                .unwrap_err()
+                .to_string()
+                .contains("trust_file_empty_or_oversize")
+        );
+        assert!(
+            reader
+                .read(&priv_dir.join("profile.json:hidden"), 4096)
+                .unwrap_err()
+                .to_string()
+                .contains("trust_windows_private_name_invalid")
+        );
+        assert!(
+            reader
+                .read(&priv_dir.join("CON"), 4096)
+                .unwrap_err()
+                .to_string()
+                .contains("trust_windows_private_name_invalid")
+        );
     }
 }
