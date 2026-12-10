@@ -2,24 +2,24 @@
 use rwi_agent::config::{Config, DisplayPolicy, PlatformPolicy, Principal};
 use rwi_link_trust::{IdentityPaths, PeerPin};
 use std::net::SocketAddr;
-use std::path::PathBuf;
 
 fn pin(seed: &str) -> PeerPin {
     PeerPin::of_der(seed.as_bytes())
 }
 fn base(platform: PlatformPolicy) -> Config {
+    let temp = std::env::temp_dir();
     Config {
         version: 1,
         device_id: "device-1".into(),
         bind: SocketAddr::from(([127, 0, 0, 1], 8822)),
-        identity: IdentityPaths::in_profile(PathBuf::from("/tmp/rwi-agent-profile").as_path()),
+        identity: IdentityPaths::in_profile(temp.join("rwi-agent-profile").as_path()),
         principals: vec![Principal {
             certificate: pin("controller"),
             journal_identity: None,
             observe: true,
             input: true,
         }],
-        state_root: PathBuf::from("/tmp/rwi-agent-state"),
+        state_root: temp.join("rwi-agent-state"),
         platform,
     }
 }
