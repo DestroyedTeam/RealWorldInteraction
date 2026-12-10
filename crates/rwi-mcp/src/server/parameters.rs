@@ -209,10 +209,28 @@ pub(super) struct ImageArgs {
     pub(super) crop: Option<[u32; 4]>,
     #[serde(default = "edge")]
     pub(super) max_edge: u32,
+    /// Omitted: lossless png for a crop tile, lossy jpeg (quality 70) for
+    /// the uncropped preview. Mapping geometry is identical for both.
+    #[serde(default)]
+    pub(super) format: Option<rwi_core::ImageFormat>,
+    /// JPEG quality 40..=95 (default 70); rejected with png.
+    #[serde(default)]
+    #[schemars(range(min = 40, max = 95))]
+    pub(super) quality: Option<u8>,
     pub(super) operation_id: Option<String>,
 }
 fn edge() -> u32 {
     1200
+}
+impl ImageArgs {
+    pub(super) fn encoding(&self) -> rwi_core::Result<rwi_core::ImageEncoding> {
+        let default = if self.crop.is_some() {
+            rwi_core::ImageFormat::Png
+        } else {
+            rwi_core::ImageFormat::Jpeg
+        };
+        rwi_core::ImageEncoding::resolve(self.format, self.quality, default)
+    }
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

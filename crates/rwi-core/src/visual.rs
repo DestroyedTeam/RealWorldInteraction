@@ -3,10 +3,15 @@ use crate::{Engine, Identity, Result, digest, fault, lifecycle::WindowIdentity, 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+mod encoding;
+pub use encoding::*;
 
 pub const MAX_VISUAL_SOURCE_PIXELS: u64 = 16_000_000;
-pub const MAX_VISUAL_PNG_BYTES: usize = 4 * 1024 * 1024;
-pub const MAX_VISUAL_BASE64_BYTES: usize = MAX_VISUAL_PNG_BYTES.div_ceil(3) * 4;
+/// Encoded byte budget of one model-facing visual, whatever its container.
+pub const MAX_VISUAL_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+/// Legacy name of [`MAX_VISUAL_IMAGE_BYTES`]; also bounds lossless PNG.
+pub const MAX_VISUAL_PNG_BYTES: usize = MAX_VISUAL_IMAGE_BYTES;
+pub const MAX_VISUAL_BASE64_BYTES: usize = MAX_VISUAL_IMAGE_BYTES.div_ceil(3) * 4;
 pub const MAX_VISUAL_METADATA_BYTES: usize = 32 * 1024;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -162,21 +167,17 @@ fn validate_capture(v: &VisualCapture, options: VisualOptions) -> Result<()> {
             "Native window identity and requested feedback policy must remain explicit.",
         ));
     }
-    if v.png.len() > MAX_VISUAL_PNG_BYTES || v.png.len().div_ceil(3) * 4 > MAX_VISUAL_BASE64_BYTES {
+    if v.png.len() > MAX_VISUAL_IMAGE_BYTES || v.png.len().div_ceil(3) * 4 > MAX_VISUAL_BASE64_BYTES
+    {
         return Err(fault(
             "visual_transport_budget",
-            "Visual PNG exceeds 4 MiB or its separate base64 budget; request a smaller max_edge.",
+            "Visual image exceeds 4 MiB or its separate base64 budget; request a smaller max_edge or format=\"jpeg\".",
         ));
     }
     // Check declared format and dimensions without decoding a second raster.
-    if v.png.len() < 45
-        || &v.png[..8] != b"\x89PNG\r\n\x1a\n"
-        || &v.png[v.png.len() - 12..] != b"\0\0\0\0IEND\xaeB`\x82"
-        || v.png[8..12] != 13u32.to_be_bytes()
-        || &v.png[12..16] != b"IHDR"
-        || v.png[16..20] != w.to_be_bytes()
-        || v.png[20..24] != h.to_be_bytes()
-    {
+    // The native capture stage is always lossless PNG; JPEG is a later
+    // transport-only encoding of these validated pixels.
+    if !encoded_image_matches(&v.png, ImageFormat::Png, [w, h]) {
         return Err(fault(
             "invalid_visual_png",
             "Expected an encoded PNG whose IHDR matches the bounded visual dimensions.",

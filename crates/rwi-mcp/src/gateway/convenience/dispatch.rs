@@ -277,7 +277,30 @@ impl Gateway {
                 {
                     return invalid("diff_from must be nonempty and at most 128 bytes.");
                 }
-                let prev_for_diff = a.diff_from.as_deref().and_then(|base| {
+                if let Err(error) = validate_element_budget(a.max_element_bytes).and_then(|()| {
+                    rwi_core::ImageEncoding::resolve(
+                        a.format,
+                        a.quality,
+                        rwi_core::ImageFormat::Jpeg,
+                    )
+                    .map(drop)
+                    .map_err(|f| DeviceResult::error(&f.code, &f.next_step))
+                }) {
+                    return error;
+                }
+                // "last" resolves before this observation is retained, so the
+                // base is the previous snapshot of the same target and subtree.
+                let diff_base = a.diff_from.as_deref().map(|base| {
+                    (base == LAST_SNAPSHOT)
+                        .then(|| {
+                            self.presentation.lock().ok().and_then(|mut c| {
+                                c.last_observation_ref(&a.target, a.root_element.as_deref())
+                            })
+                        })
+                        .flatten()
+                        .unwrap_or_else(|| base.to_owned())
+                });
+                let prev_for_diff = diff_base.as_deref().and_then(|base| {
                     self.presentation
                         .lock()
                         .ok()
@@ -296,7 +319,9 @@ impl Gateway {
                     // repairs AX, retries input, nor creates a usable input frame.
                     let visual = call(
                         "computer.capture_visual",
-                        json!({"target":a.target,"max_edge":a.max_edge,"feedback":"exclude"}),
+                        a.with_encoding(
+                            json!({"target":a.target,"max_edge":a.max_edge,"feedback":"exclude"}),
+                        ),
                         false,
                     )
                     .await;
@@ -317,7 +342,7 @@ impl Gateway {
                         json!({"view_id":null,"mapping":null,"input_reference_available":false}),
                     )
                 } else {
-                    call("computer.image", json!({"target":a.target,"frame":d["frame"],"artifact_id":d["artifact_id"],"max_edge":a.max_edge}), false).await
+                    call("computer.image", a.with_encoding(json!({"target":a.target,"frame":d["frame"],"artifact_id":d["artifact_id"],"max_edge":a.max_edge})), false).await
                 };
                 if image.is_error {
                     return DeviceResult {
@@ -353,7 +378,7 @@ impl Gateway {
                 if let Some(root) = a.root_element.as_ref() {
                     result.data["root_element"] = json!(root);
                 }
-                if let Some(base_ref) = a.diff_from.as_deref() {
+                if let Some(base_ref) = diff_base.as_deref() {
                     apply_snapshot_diff(
                         &mut result.data,
                         base_ref,
@@ -364,6 +389,7 @@ impl Gateway {
                         a.limit,
                     );
                 }
+                budget_snapshot_elements(&mut result.data, a.max_element_bytes);
                 result
             }
             "computer.click" => {

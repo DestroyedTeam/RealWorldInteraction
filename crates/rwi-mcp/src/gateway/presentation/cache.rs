@@ -184,6 +184,26 @@ impl Presentation {
     /// Non-renewing lookup of a prior `computer.observe` entry for `SnapshotArgs.diff_from`.
     /// Returns `None` on expiry, eviction, or non-observation handle so the caller
     /// falls back cleanly to a full snapshot rather than failing.
+    /// Newest unexpired snapshot observation_ref of the same target handle and
+    /// requested subtree root, for `diff_from: "last"`. Window/epoch/limit
+    /// compatibility is still verified by the diff itself.
+    pub(in crate::gateway) fn last_observation_ref(
+        &mut self,
+        target: &str,
+        root_element: Option<&str>,
+    ) -> Option<String> {
+        self.prune();
+        self.entries
+            .iter()
+            .rev()
+            .find(|e| {
+                e.tool == "computer.observe"
+                    && e.target.as_deref() == Some(target)
+                    && e.root_element.as_deref() == root_element
+            })
+            .map(|e| e.id.clone())
+    }
+
     pub(in crate::gateway) fn observation_for_diff(
         &mut self,
         reference: &str,

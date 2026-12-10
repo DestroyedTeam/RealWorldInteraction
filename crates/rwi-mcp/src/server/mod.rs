@@ -153,6 +153,8 @@ impl Server {
                             artifact_id: aid,
                             crop: None,
                             max_edge: 1200,
+                            format: None,
+                            quality: None,
                             operation_id: None,
                         },
                     )?;
@@ -517,7 +519,7 @@ impl Server {
     }
     #[tool(
         name = "computer.image",
-        description = "Return a directly viewable mapped PNG preview or native-resolution tile from the preserved original. crop=[x,y,width,height] uses ORIGINAL pixels; max_edge=64..2048. Never labels downsampling as original success.",
+        description = "Return a directly viewable mapped preview or native-resolution tile from the preserved PNG original. crop=[x,y,width,height] uses ORIGINAL pixels; max_edge=64..2048. Uncropped previews default to format=jpeg (quality 40..95, default 70); crop tiles default to lossless png. Never labels downsampling as original success.",
         annotations(read_only_hint = true)
     )]
     async fn image(&self, Parameters(a): Parameters<ImageArgs>) -> CallToolResult {

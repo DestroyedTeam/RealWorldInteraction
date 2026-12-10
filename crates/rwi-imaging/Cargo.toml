@@ -7,5 +7,11 @@ license.workspace = true
 [dependencies]
 rwi-core = { path = "../rwi-core" }
 png = "=0.18.1"
+# Pure-Rust, zero-dependency baseline JPEG encoder for lossy overview views.
+jpeg-encoder = { version = "=0.7.1", default-features = false, features = ["std"] }
 serde.workspace = true
 sha2.workspace = true
+
+[dev-dependencies]
+# Pure-Rust decoder, used only to prove encoded JPEG views round-trip.
+jpeg-decoder = { version = "=0.3.2", default-features = false }

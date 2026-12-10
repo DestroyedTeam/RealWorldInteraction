@@ -35,11 +35,25 @@ pub struct CaptureVisualArgs {
     pub max_edge: u32,
     #[serde(default)]
     pub feedback: crate::VisualFeedbackMode,
+    /// Delivery container. Omitted: lossy `jpeg` overview (quality 70);
+    /// `png` returns the exact lossless capture bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<crate::ImageFormat>,
+    /// JPEG quality 40..=95 (default 70). Rejected with `format: "png"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 40, max = 95))]
+    pub quality: Option<u8>,
     #[serde(default, rename = "correlation_id", alias = "operation_id")]
     pub operation_id: Option<String>,
 }
 fn visual_edge() -> u32 {
     1024
+}
+impl CaptureVisualArgs {
+    /// Overview captures default to JPEG; exact-pixel callers ask for PNG.
+    pub fn encoding(&self) -> crate::Result<crate::ImageEncoding> {
+        crate::ImageEncoding::resolve(self.format, self.quality, crate::ImageFormat::Jpeg)
+    }
 }
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -313,12 +327,32 @@ pub struct ImageArgs {
     pub crop: Option<[u32; 4]>,
     #[serde(default = "edge")]
     pub max_edge: u32,
+    /// Delivery container. Omitted: lossless `png` for a `crop` tile (the
+    /// on-demand small-text path) and lossy `jpeg` (quality 70) for the
+    /// uncropped overview preview. Mapping geometry is identical for both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<crate::ImageFormat>,
+    /// JPEG quality 40..=95 (default 70). Rejected with `format: "png"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 40, max = 95))]
+    pub quality: Option<u8>,
     /// Correlation only; never an execution/query/cancellation identity.
     #[serde(default, rename = "correlation_id", alias = "operation_id")]
     pub operation_id: Option<String>,
 }
 fn edge() -> u32 {
     1200
+}
+impl ImageArgs {
+    /// Crop tiles keep exact pixels by default; overview previews are JPEG.
+    pub fn encoding(&self) -> crate::Result<crate::ImageEncoding> {
+        let default = if self.crop.is_some() {
+            crate::ImageFormat::Png
+        } else {
+            crate::ImageFormat::Jpeg
+        };
+        crate::ImageEncoding::resolve(self.format, self.quality, default)
+    }
 }
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

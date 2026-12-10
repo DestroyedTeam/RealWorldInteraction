@@ -40,6 +40,8 @@ async fn mcp_compat_explicit_anchor_on_unsupported_backend_has_no_strict_fallbac
             artifact_id: observed.artifact_id.unwrap(),
             crop: None,
             max_edge: 1200,
+            format: None,
+            quality: None,
             operation_id: None,
         }))
         .await;
@@ -223,6 +225,8 @@ async fn visual_only_image_tiles_remain_readable_without_resolvable_view_or_inpu
             artifact_id: aid,
             crop: Some([20, 10, 100, 80]),
             max_edge: 1200,
+            format: None,
+            quality: None,
             operation_id: None,
         }))
         .await;
@@ -274,6 +278,8 @@ async fn image_tool_emits_viewable_png_and_pixel_mapping_is_exact_frame_scoped()
             artifact_id: aid.clone(),
             crop: Some([20, 10, 100, 80]),
             max_edge: 1200,
+            format: None,
+            quality: None,
             operation_id: None,
         }))
         .await;
@@ -313,6 +319,66 @@ async fn image_tool_emits_viewable_png_and_pixel_mapping_is_exact_frame_scoped()
         }))
         .await;
     assert_eq!(wrong.structured_content.unwrap()["error"], "unknown_view");
+    // Uncropped overview previews default to JPEG; explicit PNG stays exact.
+    for (format, quality, mime) in [
+        (None, None, "image/jpeg"),
+        (Some(rwi_core::ImageFormat::Png), None, "image/png"),
+        (Some(rwi_core::ImageFormat::Jpeg), Some(90), "image/jpeg"),
+    ] {
+        let preview = server
+            .image(Parameters(ImageArgs {
+                target: "raster".into(),
+                frame: one.frame.clone(),
+                artifact_id: aid.clone(),
+                crop: None,
+                max_edge: 64,
+                format,
+                quality,
+                operation_id: None,
+            }))
+            .await;
+        let wire = serde_json::to_value(&preview).unwrap();
+        let image = wire["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["type"] == "image")
+            .unwrap();
+        assert_eq!(image["mimeType"], mime);
+        assert_eq!(wire["structuredContent"]["view_mime"], mime);
+        assert_eq!(
+            wire["structuredContent"]["view_quality"],
+            json!(quality.or((format.is_none()).then_some(70)))
+        );
+        let bytes = STANDARD.decode(image["data"].as_str().unwrap()).unwrap();
+        let declared = rwi_core::ImageFormat::Jpeg;
+        let size = [64, 32];
+        if mime == "image/png" {
+            assert_eq!(rwi_imaging::decode_original(&bytes).unwrap().size, size);
+        } else {
+            assert!(rwi_core::encoded_image_matches(&bytes, declared, size));
+        }
+        assert_eq!(
+            wire["structuredContent"]["mapping"]["view_size"],
+            json!(size)
+        );
+    }
+    let rejected = server
+        .image(Parameters(ImageArgs {
+            target: "raster".into(),
+            frame: one.frame.clone(),
+            artifact_id: aid.clone(),
+            crop: None,
+            max_edge: 64,
+            format: Some(rwi_core::ImageFormat::Jpeg),
+            quality: Some(20),
+            operation_id: None,
+        }))
+        .await;
+    assert_eq!(
+        rejected.structured_content.unwrap()["error"],
+        "invalid_image_quality"
+    );
     let engine = server.engine.lock().unwrap();
     assert_eq!(
         engine.original("raster", &one.frame, &aid).unwrap().0,
