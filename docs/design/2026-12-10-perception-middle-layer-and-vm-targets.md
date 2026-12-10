@@ -53,7 +53,7 @@ Tier G（guest agent）、Tier P（平台协议通道）与 Tier H（宿主画�
 
 | 路线 | 显示协议与适用前提 | 截图与坐标 | 语义树（L2） | 输入路径 | 能力诚实声明边界 |
 |---|---|---|---|---|---|
-| **Wayland / GNOME（Debian 13 默认主路线）** | GNOME Wayland 默认会话（需安装 `xdg-desktop-portal-gnome`） | xdg-desktop-portal `ScreenCast` + PipeWire | AT-SPI2 over D-Bus（`zbus` + `atspi`，Debian 13 实测 `org.a11y.Bus` 在线） | Portal `RemoteDesktop` + `libei` | 若仅装 `xdg-desktop-portal-gtk` 缺 GNOME 后端，`doctor` 与能力声明必须回报 `portal_backend_missing`；Wayland 无全局窗口几何表时声明 `unavailable`，不猜测坐标 |
+| **Wayland / GNOME（Debian 13 默认主路线）** | GNOME Wayland 默认会话（2026-12-11 实测安装 `xdg-desktop-portal-gnome` 48.0-2 后即解锁 `ScreenCast` / `RemoteDesktop` D-Bus 接口） | xdg-desktop-portal `ScreenCast` + PipeWire | AT-SPI2 over D-Bus（`zbus` + `atspi`；实测 GTK4 `gnome-text-editor` 48.3 叶子 `text` 深度达 **23 层**，遍历深度上限须 `>= 32`） | Portal `RemoteDesktop` + `libei`（及 AT-SPI2 语义动作如 `EditableText.insertText`） | 若仅装 `xdg-desktop-portal-gtk` 缺 GNOME 后端，`doctor` 与能力声明必须回报 `portal_backend_missing`；Wayland 无全局窗口几何表时声明 `unavailable`，不猜测坐标 |
 | **X11（显式 Xorg 会话并列路线）** | 仅当 VM 显式选择 X11 会话（或仅操作 XWayland 窗口） | XShm / XComposite / XGetImage + RandR 显示拓扑与缩放 | AT-SPI2 over D-Bus（同上） | XTest（前台 `Desktop:X`）；AT-SPI `Action`（逐项实测是否后台隔离） | X11 无硬件安全桌面隔离时如实声明；原生 Wayland 窗口下不可用 |
 
 - 托管与更新：复用 ADR 0006（`systemd --user` 独立 unit 管理 `rwi-helper` 与 `rwi-agent`）；跨网传输与配对复用 ADR 0005。
@@ -164,7 +164,7 @@ flowchart LR
 
 | 能力 | macOS | Windows | Linux（Phase 2） | 约束 |
 |---|---|---|---|---|
-| 本地 OCR | Vision `VNRecognizeTextRequest`（原生 ObjC/FFI，支持中英，fast/accurate 可选） | WinRT `Windows.Media.Ocr.OcrEngine`（`windows` crate 原生 FFI） | 评估 `ort` + 开源权重或 Tesseract 原生 C FFI | 100% 本机离线，绝不上传图像到云端 |
+| 本地 OCR | Vision `VNRecognizeTextRequest`（原生 ObjC/FFI；2026-12-11 实测冷态 `accurate` 44.1 s / 热态 179.4 ms，`fast` 冷态 223.1 ms / 热态 87.4 ms → **默认 `fast`，`accurate` 须异步预热**） | WinRT `Windows.Media.Ocr.OcrEngine`（`windows` crate 原生 FFI；实测冷态 39.6 ms / 热态 5.0 ms；须在能力中如实回报 `AvailableRecognizerLanguages`，不得假设中文包必装） | 评估 `ort` + 开源权重或 Tesseract 原生 C FFI | 100% 本机离线，绝不上传图像到云端；结果强制 `assurance: "derived"` |
 | 图标/控件检测 | 可选 Cargo feature `vision-onnx`（本地 ONNX Runtime） | 同左 | 同左 | 严查权重许可证：**拒绝 AGPL-3.0 权重**（如 OmniParser v2 原始 `icon_detect`），首选 MIT/Apache 许可权重（如 `icon_detect_v3` 或等效自审权重） |
 | 模型分发 | 经 ADR 0006 **数据热更新**签名包（Ed25519 + SHA-256）按需下载到 `models/` | 同左 | 同左 | 不硬编码进核心二进制，避免体积膨胀 |
 

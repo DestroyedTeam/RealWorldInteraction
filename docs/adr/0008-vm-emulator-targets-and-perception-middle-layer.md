@@ -76,9 +76,9 @@ flowchart TB
 
 - 新增 Linux 平台驱动（未来的 `rwi-linux` crate，等有真实实现时再加入 workspace，ADR 0001/0002 §9），**纯 Rust 加原生 FFI**：
   - **2026-12-11 Debian 13 (trixie) VM 实测校正**：默认桌面会话已是 **GNOME Wayland（`Type=wayland`、`pipewire 1.4.2`、`libei1 1.3.901`、`at-spi2-core 2.56.2`、`Xwayland`）**而非原生 Xorg，且默认未预装 `xdg-desktop-portal-gnome`（仅装 `xdg-desktop-portal-gtk`，无法支撑 GNOME Wayland ScreenCast/RemoteDesktop）。因此路线按真实环境调整为：
-  - **Wayland / GNOME Portal（Debian 13 默认主路线）**：用 `xdg-desktop-portal` 的 ScreenCast 和 RemoteDesktop，加 PipeWire 和 libei（ADR 0002 §8 已有定位）；`rwi-helper doctor` 必须检查 `xdg-desktop-portal-gnome` 是否就位，缺失时诚实回报 `portal_backend_missing`；全局窗口表或坐标无法证明时，标为 `unavailable`，不伪造。
+  - **Wayland / GNOME Portal（Debian 13 默认主路线）**：用 `xdg-desktop-portal` 的 ScreenCast 和 RemoteDesktop，加 PipeWire 和 libei（ADR 0002 §8 已有定位）；2026-12-11 实测确认安装 `xdg-desktop-portal-gnome`（48.0-2）并重启用户 portal 服务后，`org.freedesktop.portal.ScreenCast` 与 `org.freedesktop.portal.RemoteDesktop` 即在普通用户 D-Bus 在线；`rwi-helper doctor` 必须检查 `xdg-desktop-portal-gnome` 是否就位，缺失时诚实回报 `portal_backend_missing`；全局窗口表或坐标无法证明时，标为 `unavailable`，不伪造。
   - **X11（显式 Xorg 会话并列路线）**：仅当目标 VM 显式切换到 X11 会话（或仅针对 XWayland 窗口）时启用：截图用 XGetImage 或 XShm、XComposite；输入用 XTest；窗口表用 EWMH。
-  - **语义树（两条路线共用）**：AT-SPI2 走 D-Bus（Debian 13 实测 `org.a11y.Bus` 与 `org.freedesktop.a11y.Manager` 已随普通用户会话在线），可以用纯 Rust 的 `atspi` crate 族（基于 `zbus`）[^atspi][^atspi2]。
+  - **语义树（两条路线共用）**：AT-SPI2 走 D-Bus（Debian 13 实测 `org.a11y.Bus` 与 `org.freedesktop.a11y.Manager` 已随普通用户会话在线，且在 GTK4 `gnome-text-editor` 48.3 上实测通过 `EditableText.insertText` 完成纯 L2 语义编辑与回读；实测 GTK4/Adwaita 叶子 `text` 节点嵌套达 **23 层**，因此 AT-SPI2 遍历深度预算不得低于 `32`），可以用纯 Rust 的 `atspi` crate 族（基于 `zbus`）[^atspi][^atspi2]。
 - 安装和更新沿用 ADR 0006（systemd `--user`），配对沿用 ADR 0005。
 
 ### D4. Android 模拟器：Tier P，ADB 原生协议驱动
@@ -125,8 +125,9 @@ flowchart TB
 ### D6. L3 结构化视觉中间层：本地、按需、只作为派生证据
 
 - **OCR**：只做本机推理，不上传云端。
-  - macOS 用 Vision 框架的 `VNRecognizeTextRequest`，支持中英文识别，有 fast 和 accurate 两档 [^vision]；
-  - Windows 用 WinRT 的 `Windows.Media.Ocr.OcrEngine`，经 `windows` crate FFI 调用 [^winocr]；
+  - macOS 用 Vision 框架的 `VNRecognizeTextRequest`，支持中英文识别，有 fast 和 accurate 两档 [^vision]；**2026-12-11 macOS 27.3 实测**：`accurate` 首次冷启动（Neural Engine 模型加载）耗时高达 **`44.1 s`**（热态 `179.4 ms`），而 `fast` 冷态 `223.1 ms` / 热态 `87.4 ms`，因此默认必须采用 `fast` 档或在后台异步预热 `accurate`，严禁阻塞首次 `observe`；
+  - Windows 用 WinRT 的 `Windows.Media.Ocr.OcrEngine`，经 `windows` crate FFI 调用 [^winocr]；**2026-12-11 Win11 VM 实测**：冷态 `39.6 ms` / 热态 `5.0 ms`，但 `AvailableRecognizerLanguages` 默认可能仅含 `["en-US"]`（未预装中文 OCR 包），能力声明与 `doctor` 必须如实回报可用语言列表；
+  - 实测中双端 OCR 均出现字符微错（macOS `"Font size"` → `"-ont size"`，Windows `"L3"` → `"LB"`），进一步印证 L3 节点必须强制标为 `derived` 且不得单独充当派发前置条件；
   - Linux 在第二阶段评估本地 ONNX 推理（例如 `ort` crate 加 PaddleOCR 系模型），或 Tesseract 的原生 FFI。
 - **控件和图标检测**：轻量 YOLO 类检测器，用 ONNX 本地推理，思路参考 OmniParser [^omniparser]。
   - **许可证约束**：OmniParser v2 的原始 `icon_detect` 权重是 AGPL-3.0，替代权重 `icon_detect_v3` 是 MIT [^omni-hf]。RWI 源码是 GPL-3.0-only，模型权重作为数据单独分发；选型前必须做许可证审查，首选 MIT 或 Apache 许可的权重。

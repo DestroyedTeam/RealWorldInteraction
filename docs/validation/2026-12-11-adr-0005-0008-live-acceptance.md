@@ -3,7 +3,7 @@
 - **日期**：2026-12-11（UTC+8 01:55–02:05）
 - **分支 / 基准**：`docs/architecture-adr-evolution`（基于 `origin/main` `5916a67`，零修改 `crates/` 源码）
 - **安全边界**：全程只读/隔离探针，未改动任何现网生产服务（`RWI Agent.app`、`rwi-agent.exe`、LaunchAgent、计划任务、profile）；**严格 0 微信接触**（全部窗口与进程表均先校验无微信后才截图）；所有截图均压缩为 `<=1280px` JPEG 存于 `outputs/validation/2026-12-11-adr-0005-0008-live-acceptance/`（被 `.gitignore` 忽略，不提交原始大图入 Git）。
-- **结论摘要**：**全部 5 个真实在线端点均完成实测**，并在实测中主动捕获 **4 处 ADR 纸面前提与真实 OS 行为的偏差**，已全部如实回写修正至 ADR 0006/0008 及配套设计文档。
+- **结论摘要**：**全部 5 个真实在线端点均完成实测**，并依据用户最新授权在 `Debian 13` 补齐安装了 `xdg-desktop-portal-gnome` + `python3-pyatspi` + `gnome-text-editor` 完成真实 GNOME Wayland Portal 解锁与 GTK4 AT-SPI2 语义编辑闭环，同步完成 macOS Vision OCR（冷/热态）+ 内存 SoM 预览图与 Win11 原生 WinRT `Windows.Media.Ocr`（冷/热态）实测；全程主动捕获 **7 处 ADR 纸面前提与真实 OS 行为的偏差/工程边界**，已全部如实回写修正至 ADR 0006/0008 及配套设计文档。
 
 ## 1. 受测真实端点清单（5/5 在线实测）
 
@@ -61,6 +61,17 @@
 | N2 | 双控制器并发只读 `rwi-mcp` 观测（同时拉起 `controller-A` 与 `controller-B` 覆盖全部 3 个已配对端点） | **PASS**：`controller-A` 总耗时 `94.5 ms`、`controller-B` 总耗时 `109.7 ms`，并发总墙钟仅 **`113.5 ms`**（确认真实时间重叠）；双方对 `mac-host`、`win11-vm`、`win-phys-x64` 全部返回 `availability: available`、`service: healthy`、一致的 `instance` ID，零阻塞零错误；同时实证当前 Describe 尚无 `build_version`/`exe_sha256`/`interference_detection`/`concurrency_lanes` 字段（与 ADR 0006/0007 现状盘点完全一致） | 无 |
 | N3 | macOS 27.3 只读 `CGEventTap(kCGEventTapOptionListenOnly)` 与 `CGEventSourceSecondsSinceLastEventType` 实测 | **PASS**：`CGPreflightListenEventAccess() == true` 时 `CGEventTapCreate(kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly, ...)` 成功创建有效 Tap（`created: true`）；`CGEventSourceSecondsSinceLastEventType` 仅返回 `CFTimeInterval` 秒数（`192.828s` / `473.828s` / `4797.328s`），无事件对象或 PID | 实证与 ADR 0007 §D5（P2-1 修订后）完全一致 |
 
+### 2.5 补齐依赖后的深化实测（Debian 13 Portal+GTK4 AT-SPI2、macOS Vision OCR+SoM、Win11 WinRT OCR）
+
+证据文件：`08-macos-vision-ocr.json`、`08-macos-l3-vision-som-preview.jpg`、`09-win11-winrt-ocr.json`、`10-debian13-atspi-gtk.json`、`07-debian13-gtk-atspi.jpg`。
+
+| 步骤 | 实测对象与动作 | 结果 / 实测指标 | 发现问题与处置 |
+|---|---|---|---|
+| D1 | `Debian 13` 补装 `xdg-desktop-portal-gnome 48.0-2` + `python3-pyatspi 2.46.1-1` + `gnome-text-editor 48.3-3` 并重启用户 portal 服务 | **PASS**：重启 `xdg-desktop-portal.service` 后，`org.freedesktop.portal.ScreenCast` 与 `org.freedesktop.portal.RemoteDesktop` 立即在 `npqa` 用户 D-Bus 在线 | 直接实证补装 GNOME portal 后端是 Debian 13 Wayland 截图/远控的必要前置条件 |
+| D2 | `Debian 13` GNOME Wayland 隔离启动 GTK4 `gnome-text-editor --standalone /tmp/rwi-debian-atspi-probe.txt`，遍历 AT-SPI2 树并执行纯 L2 `EditableText.insertText` 语义编辑 + 独立回读 | **PASS（检出 GTK4 深度边界）**：遍历 `83` 个真实 AT-SPI2 节点，定位叶子 `text` 节点于 **`depth = 23`**，编辑前 `"RWI_DEBIAN13_INITIAL"` → `insertText("RWI_ATSPI_EDITED_OK")` 返回 `insert_ok: true` → 独立回读 `"RWI_DEBIAN13_INITIALRWI_ATSPI_EDITED_OK"`（`readback_matches: true`，零 XTest/HID），测后自动关闭窗口并删除临时文件 | **实测偏差 #5**：GTK4/Adwaita 叶子 `text` 深度达 **23 层**（原 14 层上限会漏检），已回写 ADR 0008 §D3 与感知设计 §3 要求 AT-SPI2 深度预算 `>= 32`；同时实测 `prlctl capture` 在未前台呈现的 Debian 13 VM 上返回 `Dec 10 6:11 PM` 冻结旧帧（`07-debian13-gtk-atspi.jpg`），进一步印证 Tier G 必要性 |
+| M1 | `mac-host` 原生 Apple Vision `VNRecognizeTextRequest`（`["en-US", "zh-Hans"]`）对 `04-android-text-readback.jpg` 做冷/热态实测 + 内存 SoM 渲染 | **PASS（检出冷态 44s 延迟与字符噪声）**：冷态 `.fast = 223.1 ms`（17 框）、**`.accurate = 44,126.1 ms`（44.1 s！）**（23 框）；热态 `.fast = 87.4 ms`、`.accurate = 179.4 ms`；内存渲染 `23` 个编号框生成 `08-macos-l3-vision-som-preview.jpg`（`64.1 KB`，零屏幕绘制）；观察到 `"Font size"` 被识为 `"-ont size"` | **实测偏差 #6**：已回写 ADR 0008 §D6 与感知设计 §6.1，强制默认使用 `fast`（或后台异步预热 `accurate`）防止首次 `observe` 卡顿 44 秒，并强化 `assurance: "derived"` 约束 |
+| W1 | `Windows 11` VM 原生 WinRT `Windows.Media.Ocr.OcrEngine` 离屏文本位图冷/热态实测 | **PASS（检出语言包边界与字符噪声）**：`cold_ocr_ms = 39.6 ms`、**`warm_ocr_ms = 5.0 ms`**，识别结果 `"RWI LB WinRT OCR Test 2026 Export PNG Display size"`（`"L3"` 误识为 `"LB"`）；`AvailableRecognizerLanguages = ["en-US"]`（未预装 `zh-Hans-CN`） | **实测偏差 #7**：已回写 ADR 0008 §D6 与感知设计 §6.1，要求能力声明与 `doctor` 如实回报可用 OCR 语言列表，不得假设中文 OCR 必装 |
+
 ## 3. 时间序实机截图证据索引（全部 `<=1280px` JPEG，0 微信）
 
 全部截图位于 `outputs/validation/2026-12-11-adr-0005-0008-live-acceptance/`：
@@ -71,13 +82,18 @@
 | 02 | `02-android-settings.jpg` | `emulator-5554` | `576x1280` / `40.5 KB` | 隔离打开 Android Settings（`64` XML 节点，定位 `search_bar` 框） |
 | 03 | `03-android-search-focused.jpg` | `emulator-5554` | `576x1280` / `31.0 KB` | 点击 `(540, 932)` 后 `EditText`（`open_search_view_edit_text`）聚焦就绪 |
 | 04 | `04-android-text-readback.jpg` | `emulator-5554` | `576x1280` / `45.9 KB` | 经白名单编码发送 `'Display%ssize'` 后，搜索框显示 `Display size` 且匹配独立 XML 回读（`Display size` / `Font size` 等搜索结果清晰可见） |
-| 05 | `05-debian13-vm.jpg` | `Debian 13` VM | `1280x777` / `12.6 KB` | Debian 13 (trixie) GNOME Wayland 桌面实况（顶部栏含无障碍与网络图标，0 微信） |
+| 05 | `05-debian13-vm.jpg` | `Debian 13` VM | `1280x777` / `12.6 KB` | Debian 13 (trixie) GNOME Wayland 桌面初始实况（顶部栏含无障碍与网络图标，0 微信） |
 | 06 | `06-win11-vm.jpg` | `Windows 11` VM | `1280x777` / `9.6 KB` | 后台未呈现状态下 `prlctl capture` 宿主截图呈黑屏残条，对照同时段在线健康的 Tier G `rwi-agent.exe`，实证 Tier H 局限 |
+| 07 | `07-debian13-gtk-atspi.jpg` | `Debian 13` VM | `1280x777` / `12.8 KB` | 同批 GTK4 `gnome-text-editor` AT-SPI2 语义编辑成功（见 `10-debian13-atspi-gtk.json`）期间宿主 `prlctl capture` 实拍，画面冻结在 `Dec 10 6:11 PM` 旧帧，进一步实证未前台呈现 VM 的宿主帧缓冲陈旧性 |
+| 08 | `08-macos-l3-vision-som-preview.jpg` | `mac-host`（L3 内存渲染） | `576x1280` / `64.1 KB` | 原生 Apple Vision `VNRecognizeTextRequest` 识别的 `23` 个派生文本节点及内存绘制的红框编号 SoM 预览图（用户屏幕零绘制；清晰展示 `Display size`、`Lock screen` 与 `#8` `"-ont size"` OCR 噪声） |
 
 ## 4. 回写修正汇总
 
-本次真机实证直接促成以下 4 处架构与设计文档的事实校准：
+本次真机实证直接促成以下 7 处架构与设计文档的事实校准：
 1. **ADR 0008 §D2 + 感知设计 §1.1**：修正 Linux `/sys/class/dmi/id/product_uuid` 默认 `0400 root:root` 导致非 root `rwi-agent` 读得 `EACCES` 的权限边界（严禁提权，降级 `unbound`/`asserted`）；记录 Windows 11 24H2+ 无 `wmic.exe` 且 WMI UUID 与 Parallels 宿主 UUID 精确匹配。
-2. **ADR 0008 §D3 + 感知设计 §3**：修正 Debian 13 (trixie) 默认桌面为 **GNOME Wayland** 而非 X11，且需检查 `xdg-desktop-portal-gnome` 缺失（回报 `portal_backend_missing`）。
+2. **ADR 0008 §D3 + 感知设计 §3**：修正 Debian 13 (trixie) 默认桌面为 **GNOME Wayland** 而非 X11；实测补装 `xdg-desktop-portal-gnome` 即可解锁 `ScreenCast`/`RemoteDesktop` D-Bus 接口，缺失时 `doctor` 须回报 `portal_backend_missing`。
 3. **ADR 0008 §D4 + 感知设计 §4.2**：补明 `uiautomator dump /dev/stdout` 尾行 `UI hierchary dumped to: /dev/stdout\n` 裁剪规则与实测秒级耗时（`~2.24 s` vs `screencap ~0.71 s`）。
 4. **Helper 设计 §2.3**：补明 macOS ad-hoc 签名无显式 `designated =>` blob，需通过 `SecCodeCopySigningInformation` 读 `kSecCodeInfoUnique`（CDHash）核验。
+5. **ADR 0008 §D3 + 感知设计 §3**：记录实测 GTK4/Adwaita 叶子 `text` 节点 AT-SPI2 嵌套达 **23 层**，规定 `rwi-linux` AT-SPI2 遍历深度预算 `>= 32`。
+6. **ADR 0008 §D6 + 感知设计 §6.1**：记录 macOS Vision OCR 冷态 `accurate` 耗时 **44.1 s**（热态 `179.4 ms`、`fast` 热态 `87.4 ms`），规定默认使用 `fast` 档或后台异步预热 `accurate`。
+7. **ADR 0008 §D6 + 感知设计 §6.1**：记录 Win11 WinRT `Windows.Media.Ocr` 热态 `5.0 ms` 但默认可能仅装 `["en-US"]`，规定能力面板与 `doctor` 如实回报 `AvailableRecognizerLanguages`；并由双端 OCR 实测字符微错进一步强化 `assurance: "derived"`。
