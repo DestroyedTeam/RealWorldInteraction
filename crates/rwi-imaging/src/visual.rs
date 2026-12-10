@@ -1,4 +1,4 @@
-//! Scale bounded raw RGB before its only PNG encoding; never decode an original.
+//! Scale bounded raw RGB before its only encoding; never decode an original.
 use super::*;
 pub fn resize_visual_rgb(size: [u32; 2], rgb: &[u8], max_edge: u32) -> Result<(Vec<u8>, [u32; 2])> {
     rwi_core::VisualOptions {
@@ -42,10 +42,22 @@ pub fn resize_visual_rgb(size: [u32; 2], rgb: &[u8], max_edge: u32) -> Result<(V
     Ok((sampled, output))
 }
 
+/// Lossless PNG visual (exact pixels); see [`encode_visual_rgb_as`].
 pub fn encode_visual_rgb(size: [u32; 2], rgb: &[u8], max_edge: u32) -> Result<(Vec<u8>, [u32; 2])> {
+    encode_visual_rgb_as(size, rgb, max_edge, rwi_core::ImageEncoding::PNG)
+}
+
+/// Resize once, then encode in the requested delivery container within the
+/// generic visual byte budget.
+pub fn encode_visual_rgb_as(
+    size: [u32; 2],
+    rgb: &[u8],
+    max_edge: u32,
+    encoding: rwi_core::ImageEncoding,
+) -> Result<(Vec<u8>, [u32; 2])> {
     let (sampled, output) = resize_visual_rgb(size, rgb, max_edge)?;
     Ok((
-        encode_rgb_limited(output, &sampled, rwi_core::MAX_VISUAL_PNG_BYTES)?,
+        encode::encode_rgb_as(output, &sampled, encoding, rwi_core::MAX_VISUAL_IMAGE_BYTES)?,
         output,
     ))
 }

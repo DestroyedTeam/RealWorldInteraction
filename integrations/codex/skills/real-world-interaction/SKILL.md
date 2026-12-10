@@ -38,6 +38,43 @@ file export and file reopening as separate acceptance nodes.
   authorization is not permission to perform the same denied action via SSH.
   After terminal changes affect a GUI resource, refresh its native binding/state.
 
+## Isolate multi-step GUI loops in a short-lived SubAgent
+
+Long observe → click → re-observe loops quickly fill a model context with
+screenshots, element trees and trial-and-error noise. When the Host supports
+subagents/delegation:
+
+- Delegate a bounded GUI goal ("open Settings and enable X; report the final
+  toggle state") to a short-lived SubAgent that owns the RWI calls for that loop.
+  Give it the exact device/window selection, the success predicate and the
+  stop conditions (unexpected dialog, permission prompt, ambiguous target).
+- The SubAgent returns only a compact structured result: `status`
+  (`done`/`blocked`/`needs_user`/`failed`), the verified predicate, the final
+  `operation_ref`s/`request_id`s, relevant artifact or file paths and any error
+  `code` + `classification`. It does not paste raw images or full element trees
+  back into the main session.
+- The main session keeps planning, user communication and cross-channel
+  (terminal/API) work. Do not run two SubAgents against the same desktop input
+  stream at once: one desktop has one input/focus stream.
+- Keep a single-step action (one click plus one verify) in the main session when
+  delegation overhead would exceed the context it saves.
+
+## Keep images small by default
+
+- Overview screenshots/snapshot previews default to a compressed JPEG preview
+  (`quality: 70`) with bounded long edges (`computer.snapshot`: `1280` px;
+  `computer.capture_visual`: `1024` px; uncropped `computer.image`: `1200` px).
+  Use that for layout reasoning and target selection; do not ask for 2048 px or
+  lossless PNG overviews by habit.
+- Only when small text, icons or exact pixels matter, request a region crop in
+  ORIGINAL coordinates through `computer.image` (`crop=[x,y,width,height]`), which
+  stays native-resolution and lossless (`format: "png"`). Crop the smallest region
+  that answers the question.
+- Prefer element/text projections (compact snapshot, `summary` paging,
+  `max_element_bytes`, and `diff_from: "last"` delta summaries) over images
+  whenever the answer is in the AX/UIA tree. Emit each image once; never re-emit
+  old screenshots into new turns.
+
 ## Select the intended resource
 
 - Read `computer.targets` for paired device availability, actual native identity,
@@ -203,6 +240,42 @@ emit image blocks separately. Keep errors, execution references and uncertainty
 visible. Group already-determined calls and their resulting observation when
 possible, but stop on changed state or failure before choosing further actions.
 
+## Read error classification before giving up
+
+RWI errors carry a stable `code` and, where applicable, a structured
+`diagnostic.classification` with `recoverable` and `retry_after_ms`. Three very
+different situations must not be confused:
+
+1. **Transient input occupancy** — `native_input_resources_held`,
+   `physical_input_active`, `user_input_active`, `user_active` (classification
+   `transient_input_held` / `user_active`, `recoverable: true`). A key, mouse
+   button or modifier is momentarily down, or someone used the mouse/keyboard a
+   moment ago. On macOS, RWI already runs a bounded 1.2s / 2.5s read-only
+   activity debounce before yielding `user_active`; on Windows, RWI currently
+   performs point-in-time held key/button occupancy classification without a
+   debounce loop. This is **not** a ban: wait `retry_after_ms`, re-observe and
+   retry the same intent with a new `request_id`. Never inject key-up/button-up
+   "cleanup" yourself and never replay an uncertain action. If it keeps
+   recurring, a human is actively using the machine: pause and tell the user
+   rather than fighting for control.
+2. **External modal / OS consent dialog** — classification
+   `external_modal_detected` or `user_consent_dialog_required`. Another app or
+   the OS (TCC privacy prompt, SecurityAgent password sheet, an installer or
+   updater such as a background security tool) opened a dialog that blocks the
+   target. This is **not** an RWI safety refusal. Re-observe to identify the
+   dialog; if the task authorizes handling it and it is an ordinary dialog, act
+   on it with fresh grounding; if it is a system permission/password/consent
+   prompt, report to the user exactly which dialog needs a human click, then
+   continue once it is resolved. Do not try to bypass or auto-approve security
+   prompts.
+3. **Policy denial** — classification `policy_denied` (and authorization codes
+   such as an unauthorized target/grant). This is a deliberate RWI/user policy
+   boundary: do not retry the same action, do not route around it via pixels,
+   another tool or the terminal; report it and ask the user.
+
+Only case 3 is a refusal. Never summarize cases 1 or 2 as "RWI blocked the
+operation as unsafe" and never abandon the whole task because of them.
+
 ## Errors, reconnection and cancellation
 
 - An unavailable device does not disable other devices or tool discovery.
@@ -219,7 +292,9 @@ possible, but stop on changed state or failure before choosing further actions.
 - `input_domain_fenced` affects that native resource domain, not the service.
   `computer.recover_input`, when authorized, performs explicit independent idle
   input-resource checks. It retains uncertain action history, does not replay an
-  action and does not establish its business effect.
+  action and does not establish its business effect. If it reports
+  `native_input_resources_held`, follow the transient-occupancy steps above
+  (wait `retry_after_ms`, then call it again); it is not a permanent fence.
 - If tools are absent, report native-entry discovery failure. If descriptions say
   `DIAGNOSTIC ONLY`, report that the Host loaded the obsolete task-bound entry,
   not that a business task must be prepared to unlock the new service. Do not

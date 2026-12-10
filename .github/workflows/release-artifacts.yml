@@ -1,0 +1,97 @@
+name: Release artifacts (CI build only; no tag, no GitHub Release)
+
+# Builds per-target release bundles and uploads them as short-lived workflow
+# artifacts. This workflow intentionally has read-only repository permissions:
+# it cannot create tags, releases or packages. Publishing remains a separate,
+# explicitly authorized human decision.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'integrations/**'
+      - 'tools/package_rwi_release.py'
+      - 'tools/package_rwi_plugin.py'
+      - 'tools/sign_rwi_macos_app.sh'
+      - 'tools/release/**'
+      - '.github/workflows/release-artifacts.yml'
+  pull_request:
+    paths:
+      - 'tools/package_rwi_release.py'
+      - 'tools/release/**'
+      - '.github/workflows/release-artifacts.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-artifacts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Packaging script unit tests
+        run: python -m unittest discover -s tools -p test_package_rwi_release.py
+      - name: Install pinned Rust toolchain and target
+        run: rustup toolchain install 1.95.0 --profile minimal --target ${{ matrix.target }}
+      - name: Build release binaries
+        shell: bash
+        run: |
+          args=$(python tools/package_rwi_release.py --target '${{ matrix.target }}' --print-cargo-args)
+          echo "cargo +1.95.0 $args"
+          cargo +1.95.0 $args
+      - name: Assemble bundle, manifest and checksums
+        shell: bash
+        env:
+          SOURCE_DATE_EPOCH: '315532800'
+        run: |
+          python tools/package_rwi_release.py \
+            --target '${{ matrix.target }}' \
+            --bin-dir 'target/${{ matrix.target }}/release' \
+            --out-dir dist \
+            --commit "$GITHUB_SHA"
+      - name: Verify sidecar checksum
+        shell: bash
+        run: |
+          cd dist
+          for f in *.sha256; do
+            expected=$(cut -d' ' -f1 "$f")
+            file=$(cut -d' ' -f3 "$f")
+            actual=$(python -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$file")
+            test "$expected" = "$actual"
+            echo "OK $file $actual"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rwi-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 14

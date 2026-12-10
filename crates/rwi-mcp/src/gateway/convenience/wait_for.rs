@@ -114,7 +114,8 @@ where
                     json!({
                         "target": args.target.as_deref().unwrap_or(""),
                         "max_edge": max_edge,
-                        "feedback": "exclude"
+                        "feedback": "exclude",
+                        "format": "png"
                     }),
                     false,
                 )

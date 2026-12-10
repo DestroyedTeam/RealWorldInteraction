@@ -57,13 +57,13 @@ fn compact_description(name: &str) -> Option<&'static str> {
             "Retire one attached window target without closing its window (release its lease first). Drops its frames/refs; durable receipts remain queryable and input is never replayed.",
         ),
         "computer.snapshot" => Some(
-            "Inspect selected window: compact controls and screenshot in one read-only call (default max_edge=2048; optional root_element and diff_from). AX-incompatible macOS windows may return visual_only=true without frame/input authority. Pass native_details/observation_ref/details_ref to computer.result.",
+            "Inspect selected window: compact controls and screenshot in one read-only call (default max_edge=1280 JPEG preview; optional root_element, diff_from or diff_from=last, max_element_bytes). AX-incompatible macOS windows may return visual_only=true without frame/input authority. Pass native_details/observation_ref/details_ref to computer.result.",
         ),
         "computer.controls" => Some(
             "Find or page compact controls from an existing snapshot (observation_ref + frame, optional query/offset). Read-only; no device RPC, screenshot, or input. Preserves ambiguity and native_complete.",
         ),
         "computer.image" => Some(
-            "Return a mapped PNG preview or original-pixel crop=[x,y,width,height] tile (max_edge=64..2048) from a preserved artifact. Read-only; never labels downsampling as original resolution.",
+            "Return a mapped preview (JPEG q70 default) or lossless PNG original-pixel crop=[x,y,width,height] tile (max_edge=64..2048) from a preserved artifact. Read-only; never labels downsampling as original resolution.",
         ),
         "computer.result" => Some(
             "Read retained original metadata from this adapter's result_ref via JSON pointer, array pages, or byte_offset chunks. No device RPC, capture, or input; never replay input if expired.",

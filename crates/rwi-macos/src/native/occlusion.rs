@@ -567,6 +567,17 @@ pub(crate) fn foreground_failure_diagnostics(error: &Fault) -> Value {
     })
 }
 
+/// Attach read-only modal evidence when an on-screen OS/external modal explains
+/// a foreground change, then classify the fault. No-op if no modal is present.
+pub(crate) fn with_foreground_modal_diagnostic(mut error: Fault) -> Fault {
+    let diag = foreground_failure_diagnostics(&error);
+    if let Some(class) = rwi_core::fault_class::class_from_modal_evidence(&diag) {
+        error.diagnostic = Some(Box::new(json!({ "foreground_diagnostics": diag })));
+        rwi_core::fault_class::annotate(&mut error, class, None);
+    }
+    error
+}
+
 #[cfg(test)]
 mod tests;
 

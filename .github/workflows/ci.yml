@@ -45,3 +45,5 @@ jobs:
         run: python tools/check_architecture.py --workspace . --rules architecture/baseline.json
       - name: Architecture checker negative tests
         run: python -m unittest discover -s tools -p test_check_architecture.py
+      - name: Release packaging script tests (offline fixtures)
+        run: python -m unittest discover -s tools -p test_package_rwi_release.py

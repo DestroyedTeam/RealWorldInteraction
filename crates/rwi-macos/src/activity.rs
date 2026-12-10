@@ -1,6 +1,11 @@
 //! Recent session activity for cooperative yielding. A CoreGraphics state
 //! table is not a physical-human attestation and carries no receiving window.
 use core_graphics::event::{CGEvent, CGEventType};
+use rwi_core::activity_debounce::{self, DebounceDecision, DebounceEvidence, DebouncePolicy};
+use rwi_core::{
+    Fault,
+    fault_class::{self, FaultClass},
+};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -155,6 +160,88 @@ pub(crate) fn gate(seconds: Option<f64>, threshold_seconds: f64) -> Option<f64> 
 /// The yield decision for the current session.
 pub(crate) fn user_active(threshold_seconds: f64) -> Option<f64> {
     gate(seconds_since_user_input(), threshold_seconds)
+}
+
+/// Which CoreGraphics activity timer a call site already gates on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActivitySource {
+    /// Combined session; unreadable keeps the legacy permissive `gate` policy.
+    Session,
+    /// Combined session; unreadable fails closed (`is_none_or` call sites).
+    SessionStrict,
+    /// HID system; unreadable fails closed.
+    Hid,
+}
+
+/// Bounded, read-only, cancellable wait for the session to go quiet before a
+/// foreground action. `Ok(None)` means proceed (the call site's own strict
+/// gate still runs afterwards); `Ok(Some(evidence))` means sustained or
+/// unreadable activity. Never sends, queues or replays input; RWI's own
+/// synthetic posts stay excluded by `seconds_since_input`.
+pub(crate) fn settle(
+    source: ActivitySource,
+    stage: &str,
+) -> rwi_core::Result<Option<DebounceEvidence>> {
+    let policy = DebouncePolicy::foreground(!matches!(source, ActivitySource::Session));
+    let decision = activity_debounce::settle(&policy, stage, || match source {
+        ActivitySource::Session | ActivitySource::SessionStrict => seconds_since_user_input(),
+        ActivitySource::Hid => seconds_since_hid_input(),
+    })?;
+    Ok(match decision {
+        DebounceDecision::Sustained(evidence) | DebounceDecision::Unknown(evidence) => {
+            Some(evidence)
+        }
+        DebounceDecision::Proceed(_) | DebounceDecision::Wait => None,
+    })
+}
+
+/// A calm, classified, recoverable `user_active` fault. The safety decision
+/// is unchanged: nothing was dispatched, nothing is queued or replayable.
+pub(crate) fn user_active_fault(detail: &str, evidence: Option<&DebounceEvidence>) -> Fault {
+    let mut error = rwi_core::fault(
+        "user_active",
+        &format!(
+            "{detail} Another actor (likely a human) kept using the keyboard/mouse on this foreground resource, so RWI yielded without sending, queuing or replaying input. This is transient, not an RWI policy denial: wait ~{}ms, re-observe and retry with a fresh request_id.",
+            fault_class::USER_ACTIVE_RETRY_AFTER_MS
+        ),
+    );
+    error.diagnostic = Some(Box::new(serde_json::json!({
+        "debounce": evidence,
+        "human_attested": false, "event_source_class": "unknown",
+        "native_input_dispatched": false, "replay_allowed": false
+    })));
+    fault_class::annotate(&mut error, FaultClass::UserActive, None);
+    error
+}
+
+/// Debounce, then fail only on sustained activity.
+pub(crate) fn require_settled(
+    source: ActivitySource,
+    stage: &str,
+    detail: &str,
+) -> rwi_core::Result<()> {
+    match settle(source, stage)? {
+        None => Ok(()),
+        Some(evidence) => Err(user_active_fault(detail, Some(&evidence))),
+    }
+}
+
+/// Run a strict guard; only when it yields `user_active`, debounce (bounded,
+/// read-only, cancellable) and run the same strict guard once more. Other
+/// failures keep their original precedence and are never delayed.
+pub(crate) fn debounced(
+    source: ActivitySource,
+    stage: &str,
+    detail: &str,
+    mut check: impl FnMut() -> rwi_core::Result<()>,
+) -> rwi_core::Result<()> {
+    match check() {
+        Err(error) if error.code == "user_active" => {
+            require_settled(source, stage, detail)?;
+            check()
+        }
+        other => other,
+    }
 }
 
 /// Another exact window of the same application is not this input resource.

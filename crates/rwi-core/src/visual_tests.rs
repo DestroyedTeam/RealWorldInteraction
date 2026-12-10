@@ -355,6 +355,53 @@ fn public_catalog_is_native_execution_with_strict_readonly_arguments() {
         definition.input_schema["properties"]["max_edge"]["maximum"],
         2048
     );
+    assert_eq!(
+        definition.input_schema["properties"]["quality"]["maximum"],
+        95
+    );
+    assert_eq!(args.encoding().unwrap(), crate::ImageEncoding::JPEG_DEFAULT);
+    for (bad, ok) in [
+        (
+            serde_json::json!({"target":"selected","format":"png"}),
+            true,
+        ),
+        (
+            serde_json::json!({"target":"selected","format":"jpeg","quality":95}),
+            true,
+        ),
+        (serde_json::json!({"target":"selected","quality":39}), false),
+        (
+            serde_json::json!({"target":"selected","format":"png","quality":70}),
+            false,
+        ),
+        (
+            serde_json::json!({"target":"selected","format":"webp"}),
+            false,
+        ),
+    ] {
+        assert_eq!(
+            catalog::validate("computer.capture_visual", &bad).is_ok(),
+            ok,
+            "{bad}"
+        );
+    }
+}
+#[test]
+fn image_views_default_crop_tiles_to_png_and_previews_to_jpeg() {
+    use crate::device::{api::ImageArgs, catalog};
+    let base = serde_json::json!({"target":"t","frame":"f","artifact_id":"a","crop":null});
+    let preview: ImageArgs = serde_json::from_value(base.clone()).unwrap();
+    assert_eq!(preview.encoding().unwrap().mime(), "image/jpeg");
+    let mut tile = base.clone();
+    tile["crop"] = serde_json::json!([0, 0, 10, 10]);
+    let parsed: ImageArgs = serde_json::from_value(tile.clone()).unwrap();
+    assert_eq!(parsed.encoding().unwrap(), crate::ImageEncoding::PNG);
+    tile["format"] = serde_json::json!("jpeg");
+    tile["quality"] = serde_json::json!(80);
+    let parsed: ImageArgs = serde_json::from_value(tile.clone()).unwrap();
+    assert_eq!(parsed.encoding().unwrap().quality, Some(80));
+    tile["quality"] = serde_json::json!(96);
+    assert!(catalog::validate("computer.image", &tile).is_err());
 }
 
 #[test]

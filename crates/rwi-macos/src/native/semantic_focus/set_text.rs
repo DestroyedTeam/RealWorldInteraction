@@ -329,6 +329,13 @@ impl NativeMac {
         validate_text(text)?;
         let first = self.semantic_focus_sample(target, Some(expected), None)?;
         require_eligibility(&first)?;
+        if first.foreground.identity.pid == self.pid {
+            crate::activity::require_settled(
+                crate::activity::ActivitySource::SessionStrict,
+                "macos_set_text_user_active_debounce",
+                "Foreground value replacement yields to sustained or unknown input.",
+            )?;
+        }
         let before_value = ordinary_value(&first.element)?;
         // Allocate the exact unencoded string before the final identity guard.
         let name = CFString::new("AXValue");
@@ -351,9 +358,9 @@ impl NativeMac {
         if sample.foreground.identity.pid == self.pid
             && crate::activity::seconds_since_user_input().is_none_or(|s| s < 1.2)
         {
-            return Err(fault(
-                "user_active",
-                "Recent/unknown user activity forbids foreground value replacement.",
+            return Err(crate::activity::user_active_fault(
+                "Recent/unknown user activity conflicts with foreground value replacement.",
+                None,
             ));
         }
         let foreground = read_foreground_custody(self.pid, Some(&sample.foreground))?;

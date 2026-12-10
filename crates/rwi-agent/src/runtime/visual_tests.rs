@@ -37,8 +37,11 @@ async fn visual_uses_native_operation_envelope_without_input_permission_or_groun
     let opened = r.call(&p.certificate, &p, None, Call::OpenContext).await;
     let token = opened.data["context"].as_str().unwrap();
     let context = r.context(&p.certificate, Some(token)).unwrap();
-    for feedback in ["exclude", "include"] {
-        let args = json!({"target":context.target,"feedback":feedback});
+    for (feedback, format) in [("exclude", Some("png")), ("include", None)] {
+        let mut args = json!({"target":context.target,"feedback":feedback});
+        if let Some(format) = format {
+            args["format"] = json!(format);
+        }
         let cached = r
             .call(
                 &p.certificate,
@@ -72,11 +75,31 @@ async fn visual_uses_native_operation_envelope_without_input_permission_or_groun
         assert!(result.data.get("frame").is_none() && result.data.get("artifact_id").is_none());
         assert_eq!(result.images.len(), 1);
         let bytes = STANDARD.decode(&result.images[0].base64).unwrap();
-        assert_eq!(rwi_imaging::decode_original(&bytes).unwrap().size, [1, 1]);
+        let encoding = &result.data["image_encoding"];
+        assert_eq!(encoding["bytes"].as_u64().unwrap() as usize, bytes.len());
+        assert_eq!(encoding["sha256"], rwi_core::digest(&bytes));
         assert_eq!(
-            bytes.len(),
-            result.data["png_bytes"].as_u64().unwrap() as usize
+            result.data["base64_bytes"].as_u64().unwrap() as usize,
+            result.images[0].base64.len()
         );
+        if format == Some("png") {
+            // Explicit PNG delivers the exact validated capture bytes.
+            assert_eq!(result.images[0].mime, "image/png");
+            assert_eq!(rwi_imaging::decode_original(&bytes).unwrap().size, [1, 1]);
+            assert_eq!(
+                bytes.len(),
+                result.data["png_bytes"].as_u64().unwrap() as usize
+            );
+        } else {
+            // Default overview delivery is a lossy JPEG of the same pixel grid.
+            assert_eq!(result.images[0].mime, "image/jpeg");
+            assert_eq!(encoding["quality"], 70);
+            assert!(rwi_core::encoded_image_matches(
+                &bytes,
+                rwi_core::ImageFormat::Jpeg,
+                [1, 1]
+            ));
+        }
         let visual = result.data["visual_id"].as_str().unwrap();
         let mut executor = context.executor.lock().unwrap();
         assert_eq!(executor.engine.snapshot_count(), 0);

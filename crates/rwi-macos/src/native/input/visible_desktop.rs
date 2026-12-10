@@ -26,9 +26,9 @@ pub(super) fn guard(
         ));
     }
     if crate::activity::seconds_since_hid_input().is_none_or(|seconds| seconds < 1.2) {
-        return Err(fault(
-            "user_active",
-            "Physical hover yields to recent or unknown HID activity; no replay.",
+        return Err(crate::activity::user_active_fault(
+            "Physical hover yields to recent or unknown HID activity.",
+            None,
         ));
     }
     // Unlike an application-scoped AX hit, a SYSTEM-WIDE hit must identify the

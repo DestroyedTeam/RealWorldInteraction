@@ -104,6 +104,7 @@ impl Executor {
             }
             "computer.capture_visual" => {
                 let a = args!(CaptureVisualArgs);
+                let encoding = a.encoding()?;
                 let visual = self.engine.capture_visual(
                     &a.target,
                     rwi_core::VisualOptions {
@@ -111,8 +112,16 @@ impl Executor {
                         feedback: a.feedback,
                     },
                 )?;
-                let encoded = STANDARD.encode(&visual.capture.png);
-                if encoded.len() != visual.base64_bytes
+                // Capture stays lossless PNG (validated, hashed as png_*);
+                // only the delivered bytes follow the requested encoding.
+                let delivered = rwi_imaging::transcode_png(
+                    &visual.capture.png,
+                    encoding,
+                    rwi_core::MAX_VISUAL_IMAGE_BYTES,
+                )?;
+                rwi_core::operation::checkpoint("capture_visual_encoded")?;
+                let encoded = STANDARD.encode(&delivered);
+                if encoded.len() != delivered.len().div_ceil(3) * 4
                     || encoded.len() > rwi_core::MAX_VISUAL_BASE64_BYTES
                 {
                     return Err(rwi_core::fault(
@@ -122,8 +131,18 @@ impl Executor {
                 }
                 rwi_core::operation::checkpoint("capture_visual_base64_encoded")?;
                 let mut result = DeviceResult::value(&visual);
+                result.data["base64_bytes"] = json!(encoded.len());
+                result.data["image_encoding"] = json!({
+                    "mime": encoding.mime(),
+                    "format": encoding.format.name(),
+                    "quality": encoding.quality,
+                    "bytes": delivered.len(),
+                    "sha256": rwi_core::digest(&delivered),
+                    "lossless": encoding.quality.is_none(),
+                    "source": "png_sha256/png_bytes describe the validated lossless capture",
+                });
                 result.images.push(DeviceImage {
-                    mime: "image/png".into(),
+                    mime: encoding.mime().into(),
                     base64: encoded,
                 });
                 Ok(result)
@@ -425,7 +444,9 @@ impl Executor {
                 })
             })
             .transpose()?;
-        let (png, mapping) = rwi_imaging::view(original, crop, a.max_edge, scene.pixel_to_desktop)?;
+        let encoding = a.encoding()?;
+        let (png, mapping) =
+            rwi_imaging::view_as(original, crop, a.max_edge, scene.pixel_to_desktop, encoding)?;
         // Image delivery is not input authority. An AX-less macOS scene keeps
         // its original pixels and native tiles, but cannot register a view
         // whose coordinates the Host could later ask to resolve for input.
@@ -433,7 +454,7 @@ impl Executor {
             .then(|| uuid::Uuid::new_v4().to_string());
         let input_reference_available = view_id.is_some();
         let mut result = DeviceResult::value(
-            json!({"view_id":view_id,"frame":a.frame,"target":a.target,"original_artifact_id":a.artifact_id,"original_sha256":rwi_core::digest(original),"view_sha256":rwi_core::digest(&png),"mapping":mapping,"resolve_tool":input_reference_available.then_some("computer.resolve_view"),"input_reference_available":input_reference_available}),
+            json!({"view_id":view_id,"frame":a.frame,"target":a.target,"original_artifact_id":a.artifact_id,"original_sha256":rwi_core::digest(original),"view_sha256":rwi_core::digest(&png),"view_bytes":png.len(),"view_mime":encoding.mime(),"view_quality":encoding.quality,"mapping":mapping,"resolve_tool":input_reference_available.then_some("computer.resolve_view"),"input_reference_available":input_reference_available}),
         );
         if let Some(id) = view_id {
             self.views
@@ -443,7 +464,7 @@ impl Executor {
             }
         }
         result.images.push(DeviceImage {
-            mime: "image/png".into(),
+            mime: encoding.mime().into(),
             base64: STANDARD.encode(png),
         });
         Ok(result)

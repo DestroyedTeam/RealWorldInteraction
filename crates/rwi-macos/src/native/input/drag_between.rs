@@ -24,16 +24,23 @@ impl NativeMac {
                 "Exact input-authorized visual native endpoint required.",
             ));
         }
-        if initial && let Some(seconds) = crate::activity::user_active(1.2) {
+        let same_resource = || {
             let (pid, focused) = self.foreground_input_window();
-            if crate::activity::same_input_resource(self.pid, self.window, pid, focused, false) {
-                return Err(fault(
-                    "user_active",
-                    &format!(
-                        "Recent native activity ({seconds:.2}s) conflicts with a paired endpoint; yield, no replay."
-                    ),
-                ));
-            }
+            crate::activity::same_input_resource(self.pid, self.window, pid, focused, false)
+        };
+        if initial
+            && crate::activity::user_active(1.2).is_some()
+            && same_resource()
+            && let Some(evidence) = crate::activity::settle(
+                crate::activity::ActivitySource::Session,
+                "macos_paired_drag_user_active_debounce",
+            )?
+            && same_resource()
+        {
+            return Err(crate::activity::user_active_fault(
+                "Sustained recent native activity conflicts with a paired endpoint.",
+                Some(&evidence),
+            ));
         }
         if initial {
             self.drag_anchor_facts(&endpoint.resolved)?.validate(
