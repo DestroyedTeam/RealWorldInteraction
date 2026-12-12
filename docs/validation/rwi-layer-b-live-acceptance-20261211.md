@@ -105,4 +105,13 @@ RWI_LAYER_B=1 RWI_TARGET_ALLOCATED=1 \
   360ChromeX 目标后，以 fresh discover/attach/snapshot 和独立 oracle 重跑 E2E 才能关闭该项。
 - X45–X48 已拆为四个 scenario-specific probe 分支：X45 无 relay/无 mutation，X46
   只读 TLS/mTLS/SPKI，X47 只做 outbound relay reachability，X48 才发送一次 mutation；
-  X48 独立回读 `delivery_count=1` 且 `replay_count=0`。
+  X48 独立回读 `delivery_count=1` 且 `replay_count=0`（按 `ADR0005-CROSSNET-DEFERRED-FINAL` 锁为 `PARTIAL / EVIDENCE ONLY`）。
+
+## 8. 2026-12-13 实体机 `win-phys-x64` 隔离 360ChromeX 复跑闭环（`LIVE-WIN-360-RERUN-001` · PASS）
+
+2026-12-13 在 `win-phys-x64`（`192.168.31.156:45128`）上独占执行隔离 `360ChromeX.exe`（PID `12352` / `hwnd:902ea`）实机复跑修复版沙箱 `tools/validation/fixtures/rwi_acceptance_sandbox.html`，退出码 `0`：
+- 空白与全空格 nonce 均在勾选/提交路径被拒止（`ORACLE_REJECTED: nonce_required`，复选框不勾选，HWND 标题未变）；
+- 有效 nonce `rwit520261213` 经 RWI 原生键入+勾选+提交后，独立 HWND 标题变为 `CONFIRMED · RWI Acceptance Sandbox - 360极速浏览器X 23.1`，画面显示 `ORACLE_CONFIRMED: rwit520261213 | checked=true`；
+- 点击 Undo 后确定性回退至 `ORACLE_REJECTED: idle` 与原标题，无任何错误页；
+- PID `12352` 已通过 RWI `alt+f4` 精确关闭（`computer.discover(pid=12352)` 残留窗口 `0`），临时 Mac HTTP 服务已停止（0 监听）；0 微信接触、0 唤醒 VM，原有 `LIVE-WIN-360-NEG-001` 历史 `FAIL` 原样保留。
+- 详细报告、可重跑脚本、JSON 指标与 5 张 `1200×800` 时间序 JPEG 见 `tools/validation/rwi_layer_b_win360_rerun.py` 与 `outputs/validation/rwi-layer-b-live-acceptance/`（`REPORT.zh-CN.md`、`results.json`、`20261213T-win360-rerun-metrics.json`、`20261213T-win360-01..05-*.jpg`）。

@@ -127,4 +127,31 @@ PR #42 必须继续冻结，先修复上述真实缺陷并配对 Debian/Android 
   discover/attach/snapshot + 独立 oracle E2E，不能用离线 PASS 替代。
 - X45–X48 已拆为四个 scenario-specific probe 分支：X45 无 relay/无 mutation，X46
   只读 TLS/mTLS/SPKI，X47 只做 outbound relay reachability，X48 才发送一次 mutation；
-  X48 独立回读 `delivery_count=1`、`replay_count=0`。
+  X48 独立回读 `delivery_count=1`、`replay_count=0`（按 `ADR0005-CROSSNET-DEFERRED-FINAL` 锁为 `PARTIAL / EVIDENCE ONLY`，不冒充公网/NAT）。
+
+## 9. 2026-12-13 实体机 `win-phys-x64` 隔离 360ChromeX 复跑实证（`LIVE-WIN-360-RERUN-001` · PASS）
+
+在用户开机实体 Windows x64（`win-phys-x64`, `192.168.31.156:45128`, `rwi-agent.exe` PID `10112`, Session `1`, `input_domain_fenced=false`）并由 Track C 独占排派后，严格遵循纯原生 RWI 路径（0 绕过 RWI、0 微信接触、0 唤醒 VM、原 `LIVE-WIN-360-NEG-001` 历史 `FAIL` 原样保留不覆盖）完成修复版沙箱 [`tools/validation/fixtures/rwi_acceptance_sandbox.html`](../../../../tools/validation/fixtures/rwi_acceptance_sandbox.html) 实机复跑：
+
+- **可重跑脚本与命令**：
+  - 离线安全校验（零桌面副作用）：`python3 tools/validation/rwi_layer_b_win360_rerun.py`
+  - 实机复跑命令（退出码 `0`）：
+    `python3 tools/validation/rwi_layer_b_win360_rerun.py --live --device-id win-phys-x64 --fixture-host 192.168.31.174 --fixture-port 18765 --nonce rwit520261213 --out-dir /tmp/rwi-t5-live`
+- **隔离启动与真实环境观测**：
+  - `computer.launch_application` 当前返回 `application_policy_not_configured`；本轮全程通过原生 RWI `computer.press_hotkey("win+r")` → `discover/attach` `Run` 对话框 → `computer.set_text` 替换遗留命令并二次快照校验 → `UIAInvoke("OK")` 启动独立 `--user-data-dir=%TEMP%\r360` 隔离 `360ChromeX.exe`（PID `12352`, `hwnd:902ea`, `1200×800`）。
+  - 实机两次触发 360ChromeX 附属 `SeTranslateBubbleView`（`hwnd:180730` / `hwnd:190730`）抢焦点（RWI 正确 fail-closed `input_foreground_unproven` 拒盲注）及 45px 黄色 HTTP 警告栏下移页面；均经 RWI 显式消除并重新快照锚定后继续。
+- **三重独立 Oracle 回读**：
+  1. **独立 Mac HTTP 服务日志**：实证 `192.168.31.156`（`Chrome/132.0.0.0`）拉取 `GET /rwi_acceptance_sandbox.html`（SHA-256 `40aeda3e20da...`）与 `GET /rwi_acceptance_sandbox.mjs`（SHA-256 `8142722e533a...`），字节级匹配仓库修复源码；测后已停服（`lsof -i :18765` 为 0 监听）。
+  2. **原生 HWND 标题回读**（`computer.discover`）：
+     - 基线：`RWI Acceptance Sandbox - 360极速浏览器X 23.1`
+     - 空 nonce 点击确认+提交：`RWI Acceptance Sandbox - 360极速浏览器X 23.1`（拒止，未确认）
+     - 3 空格 nonce 点击确认+提交：`RWI Acceptance Sandbox - 360极速浏览器X 23.1`（拒止，未确认）
+     - 有效 nonce `rwit520261213` 勾选+提交：**`CONFIRMED · RWI Acceptance Sandbox - 360极速浏览器X 23.1`**
+     - 点击 Undo 恢复：**`RWI Acceptance Sandbox - 360极速浏览器X 23.1`**（0 错误页，彻底关闭旧版 `您访问的网页出错了！` 缺陷）
+  3. **5 张时间序 `1200×800`（`<=1280px`）JPEG 实机截图（全部 `PIL.verify()+load()` 通过并逐张目检）**：
+     - [`20261213T-win360-01-initial-loaded.jpg`](20261213T-win360-01-initial-loaded.jpg)：基线加载，`ORACLE_REJECTED: idle`
+     - [`20261213T-win360-02-empty-nonce-rejected.jpg`](20261213T-win360-02-empty-nonce-rejected.jpg)：空 nonce 拒止，复选框未勾选，红字 `ORACLE_REJECTED: nonce_required`
+     - [`20261213T-win360-03-whitespace-nonce-rejected.jpg`](20261213T-win360-03-whitespace-nonce-rejected.jpg)：全空格 nonce 拒止，复选框未勾选，红字 `ORACLE_REJECTED: nonce_required`
+     - [`20261213T-win360-04-valid-nonce-confirmed.jpg`](20261213T-win360-04-valid-nonce-confirmed.jpg)：有效 nonce 确认，复选框已勾选，绿字 `ORACLE_CONFIRMED: rwit520261213 | checked=true`，标签页标题 `CONFIRMED · RWI Acceptance Sandbox`
+     - [`20261213T-win360-05-undo-recovered.jpg`](20261213T-win360-05-undo-recovered.jpg)：Undo 确定性回退，复选框取消勾选，`ORACLE_REJECTED: idle`，无错误页
+- **PID 级清理与结构化指标**：仅向绑定前台 `hwnd:902ea`（PID `12352`）发送 RWI `alt+f4`，随后独立 `computer.discover(pid=12352)` 回读 `remaining_windows=0`；完整退出码/耗时/`request_id`/SHA-256 指标见 [`20261213T-win360-rerun-metrics.json`](20261213T-win360-rerun-metrics.json)。

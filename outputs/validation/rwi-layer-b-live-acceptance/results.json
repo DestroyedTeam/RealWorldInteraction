@@ -12,9 +12,10 @@
     "SKIPPED_ENV": 82
   },
   "live_results": {
-    "PASS": 0,
+    "PASS": 1,
     "FAIL": 1,
-    "SKIPPED_ENV": 7
+    "SKIPPED_ENV": 7,
+    "note": "FAIL=1 is the preserved 2026-12-11 pre-fix LIVE-WIN-360-NEG-001 record; PASS=1 is the 2026-12-13 post-fix live rerun LIVE-WIN-360-RERUN-001 on win-phys-x64."
   },
   "safety": {
     "forbidden_application_contact": 0,
@@ -48,10 +49,11 @@
       "platform": "windows-x86_64",
       "target": "win-phys-x64:de0ba041-da75-47e2-9a83-1d6cdd106f34:300b9682-1daa-46bd-9790-575f9d2f2c07",
       "observed": [
-        "360ChromeX isolated sandbox"
+        "360ChromeX isolated sandbox (2026-12-11 pre-fix FAIL preserved)",
+        "360ChromeX isolated fixed sandbox (2026-12-13 PID 12352 hwnd:902ea PASS)"
       ],
-      "status": "FAIL",
-      "reason": "真实链执行成功到达独立 oracle，但暴露空 acceptance nonce 仍被确认，随后取消勾选触发网页错误页。"
+      "status": "PASS_AFTER_REMEDIATION",
+      "reason": "2026-12-11 旧沙箱暴露空 nonce 被确认与取消勾选错误页（FAIL 原样保留）；2026-12-13 在 win-phys-x64 隔离 360ChromeX 上实机复跑修复版 tools/validation/fixtures/rwi_acceptance_sandbox.html，空白/空格拒止、有效 nonce 确认与 Undo 稳定回退均经独立 Oracle 与 5 张时间序 JPEG 通过，PID 12352 精确清理归零。"
     },
     {
       "device_id": "win11-vm",
@@ -236,6 +238,79 @@
         "The VM desktop was not a clean disposable shell: Run contained a pre-existing unrelated command. The safety guard correctly refused to execute or overwrite it.",
         "No third-party application was installed or launched on this VM in this attempt."
       ]
+    },
+    {
+      "id": "LIVE-WIN-360-RERUN-001",
+      "remediates": "LIVE-WIN-360-NEG-001",
+      "timestamp_utc": "2026-12-12T23:20:42Z",
+      "status": "PASS",
+      "device_id": "win-phys-x64",
+      "application": "360ChromeX isolated fixed sandbox (tools/validation/fixtures/rwi_acceptance_sandbox.html)",
+      "native": {
+        "pid": 12352,
+        "window": "hwnd:902ea",
+        "native_epoch": "1065a3ecbbce31d41c8cad632e7c805636e21384c2030828d96f6b7199ce6f2d",
+        "target": "win-phys-x64:f64755e0-e834-4b67-90b9-98accbaead4f:d2a984b1-2f0c-4449-aecb-25bd01a50466:window:bbc35f7b-7f1e-42d0-9811-c4a7a07f6faf",
+        "attested": true,
+        "view_size": [
+          1200,
+          800
+        ]
+      },
+      "independent_http_oracle": {
+        "server": "http://192.168.31.174:18765/rwi_acceptance_sandbox.html",
+        "remote_ip": "192.168.31.156",
+        "html_sha256": "40aeda3e20da8988304dc1458952397d6cd17ba0f0130a9666474a0e65f8be8d",
+        "mjs_sha256": "8142722e533a8806070a85c3a50f776d0a97d1ba2ad8fb04a9251add508d5537",
+        "server_stopped_after_run": true
+      },
+      "steps": [
+        {
+          "step": "launch_discover_attach_baseline",
+          "result": "PASS",
+          "oracle_readback": "Launched isolated 360ChromeX via native RWI Run dialog (set_text verified + UIAInvoke OK, zero bypass); dismissed owned SeTranslateBubbleView & 45px yellow HTTP infobar via RWI; baseline title='RWI Acceptance Sandbox - 360极速浏览器X 23.1', visual='#oracle ORACLE_REJECTED: idle'",
+          "input_sent": true
+        },
+        {
+          "step": "empty_nonce_rejected",
+          "result": "PASS",
+          "oracle_readback": "Clicked Confirm (204,463) and Submit (238,521) with empty nonce; fresh discover title remained 'RWI Acceptance Sandbox - 360极速浏览器X 23.1'; visual screenshot showed checkbox unchecked and red 'ORACLE_REJECTED: nonce_required'",
+          "input_sent": true
+        },
+        {
+          "step": "whitespace_nonce_rejected",
+          "result": "PASS",
+          "oracle_readback": "Focused nonce (350,404), sent 3 spaces via RWI press_hotkey with pinned foreground, clicked Confirm and Submit; fresh discover title remained 'RWI Acceptance Sandbox - 360极速浏览器X 23.1'; visual screenshot showed checkbox unchecked and red 'ORACLE_REJECTED: nonce_required'",
+          "input_sent": true
+        },
+        {
+          "step": "valid_nonce_confirmed",
+          "result": "PASS",
+          "oracle_readback": "Sent ctrl+a, backspace, and 'rwit520261213' via RWI press_hotkey with pinned foreground, checked Confirm and clicked Submit; fresh discover title became 'CONFIRMED · RWI Acceptance Sandbox - 360极速浏览器X 23.1'; visual screenshot showed checkbox checked and green 'ORACLE_CONFIRMED: rwit520261213 | checked=true'",
+          "input_sent": true
+        },
+        {
+          "step": "undo_deterministic_recovery",
+          "result": "PASS",
+          "oracle_readback": "Clicked Undo (342,521); fresh discover title returned to 'RWI Acceptance Sandbox - 360极速浏览器X 23.1' (no error page); visual screenshot showed checkbox unchecked, nonce preserved, 'ORACLE_REJECTED: idle'",
+          "input_sent": true
+        },
+        {
+          "step": "pid_scoped_cleanup",
+          "result": "PASS",
+          "oracle_readback": "Closed only PID 12352 (hwnd:902ea) via RWI alt+f4 with exact expected_foreground; fresh computer.discover(pid=12352) confirmed remaining_windows=0; Mac HTTP server stopped (0 listeners on port 18765)",
+          "input_sent": true
+        }
+      ],
+      "screenshots": [
+        "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-01-initial-loaded.jpg",
+        "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-02-empty-nonce-rejected.jpg",
+        "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-03-whitespace-nonce-rejected.jpg",
+        "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-04-valid-nonce-confirmed.jpg",
+        "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-05-undo-recovered.jpg"
+      ],
+      "metrics_file": "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-rerun-metrics.json",
+      "defects": []
     }
   ],
   "cross_host": {
@@ -451,7 +526,7 @@
     "No public ECS/VPS was contacted."
   ],
   "remediation": {
-    "sandbox_status": "OFFLINE_FIX_APPLIED_LIVE_E2E_PENDING",
+    "sandbox_status": "LIVE_E2E_VERIFIED_PASS",
     "sandbox_fixture": "tools/validation/fixtures/rwi_acceptance_sandbox.html",
     "sandbox_state_machine": "tools/validation/fixtures/rwi_acceptance_sandbox.mjs",
     "offline_regression": "tools/validation/fixtures/rwi_acceptance_sandbox.test.mjs",
@@ -462,6 +537,10 @@
       "cause": "Windows path semantics made hard-coded POSIX /tmp state_root non-absolute; six valid rwi-agent config tests failed",
       "fix": "use std::env::temp_dir() in crates/rwi-agent/tests/comprehensive_config_a.rs",
       "workflow_regression": "node --test tools/validation/fixtures/rwi_acceptance_sandbox.test.mjs"
-    }
+    },
+    "live_rerun_chain_id": "LIVE-WIN-360-RERUN-001",
+    "live_rerun_metrics": "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-rerun-metrics.json",
+    "live_rerun_driver": "tools/validation/rwi_layer_b_win360_rerun.py",
+    "live_rerun_exit_code": 0
   }
 }
