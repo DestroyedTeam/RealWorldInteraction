@@ -1,4 +1,4 @@
-# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.14）
+# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.15）
 
 > 维护者：RWI 长期独立冷静终审官（Track C · Independent Chief Auditor）
 > 核心公理：**“研发侧的自验通过只是待证假说，而非终审事实；一次输入回执永远不等于目标已验证。”**
@@ -47,6 +47,7 @@
   1. 任何工具面瘦身/压缩模式（如 `--tool-surface compact`）**严禁**用无信息占位句全局覆写保留工具描述；必须保留各工具最小可执行语义契约（尤其是 `computer.js` 的 `rwi`/`state.*`/`emit`/`emitImage`/`rwi.call`/`rwi.window` 运行时 API 与不可重试/非目标证明声明），并在 `<= 40 KiB` 预算单测中同步断言关键契约词表存在；工具顶层描述与字段 Schema 对平台敏感语义（如 `computer.scroll` `delta_x` 在 macOS `CGEvent wheel2` 与 Windows `MOUSEEVENTF_HWHEEL` 的相反符号、Windows 专属键 `win`/`insert`/`f21..f24`）必须同源无矛盾。
   2. 多层级观测摘要聚合（`observation_consistency` / `adapter_status` / `native_details`）对安全敏感字段（`window_occluded`、`system_modal_present`、`interruption.requires_human_action`、`occluding_windows[*].requires_human_action`）必须跨层执行最严单调升级（严禁 `find_map` 取首层非阻断值掩盖后续层阻断证据）。
 - **永久教训条款（2026-12-09 `AUDIT-20261209-003`）— 容器级原生动作与子项装饰动作投影资格区分门禁**：`computer.snapshot` 与 `computer.controls` 实施 12 KiB 控件噪声过滤时，必须区分容器级可操作原生动作（如 `UIAScroll`）与子项定位装饰动作（如 `UIAScrollIntoView`），在守住 `UIAImage`/`UIAText`/`UIAPane` 及纯 `UIAScrollIntoView` 噪声过滤的同时，允许通告 `"UIAScroll"` 的 Windows 原生滚动容器角色（`UIAList`/`UIADataGrid`/`UIATree`/`UIATable` 及 `UIADocument`）通过 `eligible_control` 投影（绝不依赖生产 `Element` 不存在的 `control_type` 字段），并配对 `compact_controls`、`control_page` 与 12 KiB 预算回归单测。
+- **永久教训条款（2026-12-09 `AUDIT-20261209-010`）— 跨 Crate 语义围栏白名单同步门禁（`v1.15-1`）**：凡平台后端新增返回 `native_action_unconfirmed`（`held_input_resources: false`, `replay_allowed: false`）的原生语义动作 API（如 `"UIAScrollPattern"`），必须同步核对并更新 `crates/rwi-agent/src/runtime/dispatch/fence.rs`（`semantic_without_held_input` / `needs_execution_input_fence`）及可判别单测，严防单端限制改文件导致偶发 COM/AX 故障误围栏整个输入域。
 
 ### Pillar 3 — 安全、身份、租约与不可重放（Safety & Fail-Closed）
 - 主机/访客/会话/席位/桌面/PID/进程启动时间/窗口 epoch 强校验无旁路。
@@ -70,6 +71,7 @@
 - 检查 `cargo xwin clippy --target aarch64-pc-windows-msvc` 与 GitHub Actions 双端（`macos-latest` + `windows-latest`）均全绿。
 - **永久教训条款（2026-12-07）**：宿主机 `rwi-mcp` 扩展 `TargetArgs` 等请求字段时须明确评估旧版远端 Agent 混部行为并推进双端同步；Windows 应用归属须穿透 UWP `ApplicationFrameHost.exe`（仅认权威 `Windows.UI.Core.CoreWindow`，未解析时诚实计入 `missing_owners` 降低 `enumeration_complete`）、处理 `ERROR_INSUFFICIENT_BUFFER`，且全仓所有 `extern "system"` 枚举回调（含 `find_visible_hwnd_for_pid::enum_top`）必须包裹 `std::panic::catch_unwind`；双端虚拟表格/大列表可见行裁剪（macOS `AXVisibleRows`+结构子节点 256 上限、Windows UIA 行裁剪）在触及容量上限或发生可见/结构子节点丢弃时，必须同步计入 `dropped_queue_nodes` 并置父节点 `children_truncated = true`（确保 `complete: false`），严禁静默丢失子节点。
 - **永久教训条款（2026-12-08 `AUDIT-20261208-006`）— Windows COM/UIA & Win32 真机硬件契约门禁**：① 读取 `UIA_Is*PatternAvailablePropertyId` 必须使用 `GetCachedPropertyValueEx(..., ignoreDefaultValue = false)`（禁止 `true` 将默认 `VARIANT_FALSE` 转为 `NotSupported` 触发保守退化）；② 所有 Win32 导航/编辑扩展键（含 `VK_INSERT 0x2D`、`VK_DELETE 0x2E`、`Home/End/PgUp/PgDn/Arrows/LWin`）发送 `SendInput` 必须置 `KEYEVENTF_EXTENDEDKEY` 并配离线可判别单测（避免落为 `Numpad0`），小键盘算术键 `VK_ADD 0x6B` 保持非扩展键；③ 调用 `IUIAutomation2::SetTransactionTimeout` 必须尊重 Windows 50ms 硬件下限（`>= Client::MIN_TRANSACTION_TIMEOUT_MS`，防止 `E_INVALIDARG 0x80070057`）并配合 RAII 退出恢复与事后总预算 fail-closed 断言。
+- **永久教训条款（2026-12-09 `AUDIT-20261209-010`）— Windows 拖拽零插入释放守卫、有界祖先遍历与 `vars_os` 防 Panic 门禁（`v1.15-2`）**：① `SendInput` `inserted == 0` 跳过释放清理须同时覆盖批处理与轨迹拖拽 `Held` 释放路径；② 声明软/硬时间预算的只读 UIA/AX 探针不得直接调用内部写死 1,500 ms 循环的 `under_root` 辅助函数，须透传剩余 `deadline`；③ Windows 进程环境块构造一律使用 `std::env::vars_os()`（禁用 `std::env::vars()`），防止任意无关非 Unicode 环境变量导致守护进程 panic。
 
 ### Pillar 5 — 性能、延迟与 Token 负载纪律（Perf & Payload Budget）
 - 分页响应严格受控（如 `discover` `<= 12,288 B`）、图标内联严格受控（`<= 4096 chars`）。
@@ -112,6 +114,7 @@
 
 ## 4. 审查体系演进日志（Rubric Changelog）
 
+- **v1.15（2026-12-10）**：吸收 `AUDIT-20261209-010` 自进化条款：① Pillar 2 新增 `v1.15-1`「跨 Crate 语义围栏白名单同步门禁」（平台后端新增返回 `native_action_unconfirmed` + `held_input_resources: false` + `replay_allowed: false` 的原生语义动作 API 时须同步更新 `rwi-agent/src/runtime/dispatch/fence.rs` 并配单测）；② Pillar 4 新增 `v1.15-2`「Windows 拖拽零插入释放守卫、有界祖先遍历与 `vars_os` 防 Panic 门禁」（`inserted == 0` 跳过释放覆盖轨迹拖拽 `Held`、有界探针透传剩余 `deadline` 禁止调用 1,500 ms 硬编码 `under_root`、Windows 环境块一律使用 `std::env::vars_os()`）。
 - **v1.14（2026-12-09）**：吸收 `AUDIT-20261209-008` 自进化条款：Pillar 3 新增「AX 祖先遍历安全守卫与共享元素超时 RAII 还原门禁」（`AXParent` 缺失/超时/跨 PID/超跳截断一律走不完整遍历兜底并以独立短预算读取元素属性，不可读且非已知非 WebKit 浏览器严格 fail-closed；仅 `CFEqual(parent, window)` 或 `AXWindow`/`AXApplication` 正常终止，禁按 `AXDialog`/`AXPopover`/`AXSheet` 截断 web 祖先链；共享目标元素超时调整必须用 RAII `Drop` 守卫在全部退出路径还原并配单测）。
 - **v1.13（2026-12-09）**：吸收 `AUDIT-20261209-005` 自进化条款：Pillar 3 & Pillar 8 新增「macOS 系统透明壳豁免实机属性核验与禁止 `kCGWindowMemoryUsage` 伪判别门禁」（严禁以 `kCGWindowMemoryUsage` 判别像素渲染；全屏系统壳须校验内核路径 + `owner_name` 一致 + 活跃显示器完整几何边界；`NotificationCenter` 全屏壳采用 `<= 250ms` 有界只读 AX 可见子区域精确裁剪且故障 fail-closed；实机验收须覆盖正向免误报 + 伪造/非全屏拦截 + 真实系统横幅遮挡拦截）。
 - **v1.12（2026-12-09）**：吸收 `AUDIT-20261209-003` 自进化条款：Pillar 2 新增「容器级原生动作与子项装饰动作投影资格区分门禁」（区分 `UIAScroll` 与 `UIAScrollIntoView`，确保通告 `"UIAScroll"` 的 Windows 原生滚动容器 `UIAList`/`UIADataGrid`/`UIATree`/`UIATable` 及 `UIADocument` 不因生产 `Element` 无 `control_type` 而被 `snapshot`/`controls` 静默过滤，同时守住装饰性节点 12 KiB 预算过滤）。

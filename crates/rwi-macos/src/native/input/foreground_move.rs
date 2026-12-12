@@ -25,9 +25,9 @@ pub(super) fn guard(
         ));
     }
     if crate::activity::seconds_since_hid_input().is_none_or(|seconds| seconds < 1.2) {
-        return Err(fault(
-            "user_active",
-            "Foreground pointer yields to recent or unknown HID activity; no replay.",
+        return Err(crate::activity::user_active_fault(
+            "Foreground pointer yields to recent or unknown HID activity.",
+            None,
         ));
     }
     anchor_native::require_foreground_pointer_hit(native, point)?;

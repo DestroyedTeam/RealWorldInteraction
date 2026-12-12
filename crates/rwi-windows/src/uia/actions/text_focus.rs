@@ -1,8 +1,8 @@
 //! Background-first Windows UIA SetFocus and ValuePattern::SetValue mutations.
 use super::{
     win32_text::{
-        is_win32_text_class, native_win32_text_hwnd, notify_win32_edit_value_changed,
-        set_hwnd_text_execute,
+        is_win32_password_edit_hwnd, is_win32_text_class, native_win32_text_hwnd,
+        notify_win32_edit_value_changed, set_hwnd_text_execute,
     },
     *,
 };
@@ -26,7 +26,9 @@ pub(in crate::uia) fn classify_editable_and_writable(
     e: &IUIAutomationElement,
     pid: u32,
 ) -> Result<(EditableClass, bool, bool)> {
-    if api("uia_password_unknown", unsafe { e.CurrentIsPassword() })?.as_bool() {
+    if api("uia_password_unknown", unsafe { e.CurrentIsPassword() })?.as_bool()
+        || is_win32_password_edit_hwnd(e, pid)
+    {
         return Ok((EditableClass::Secure, false, false));
     }
     let kind = api("uia_control_type_unknown", unsafe {

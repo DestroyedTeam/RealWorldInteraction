@@ -130,8 +130,10 @@ fn is_false(value: &bool) -> bool {
 fn label() -> String {
     "RWI Live".into()
 }
+/// Live previews are an overview; 1280 keeps Retina frames small while
+/// explicit callers may still request up to 2048.
 fn edge() -> u32 {
-    2048
+    crate::DEFAULT_OVERVIEW_MAX_EDGE
 }
 fn interval() -> u64 {
     500
@@ -355,7 +357,7 @@ mod tests {
         let valid: LiveOptions =
             serde_json::from_value(serde_json::json!({"display":{"id":7}})).unwrap();
         valid.validate().unwrap();
-        assert_eq!(valid.max_edge, 2048);
+        assert_eq!(valid.max_edge, 1280);
         for bad in [
             serde_json::json!({"display":{}}),
             serde_json::json!({"display":{"id":7},"duration_ms":600001}),

@@ -216,6 +216,10 @@ mod tests {
             "Super+L",
             "Meta+L",
             "Cmd+L",
+            "LWin+L",
+            "RWin+L",
+            "lwin+l",
+            "rwin+l",
             "Win+Shift+l",
             "Win+Cmd+E",
             "Win+Win",
@@ -225,9 +229,11 @@ mod tests {
             "Alt",
             "Shift",
         ] {
-            assert!(
-                chord_with_policy(rejected_even_with_desktop, true).is_err(),
-                "must reject {rejected_even_with_desktop:?} even with desktop_keys"
+            let err = chord_with_policy(rejected_even_with_desktop, true)
+                .expect_err("must reject forbidden chord even with desktop_keys");
+            assert_eq!(
+                err.code, "unsupported_chord",
+                "must reject {rejected_even_with_desktop:?} with unsupported_chord"
             );
         }
     }

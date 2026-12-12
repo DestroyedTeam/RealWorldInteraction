@@ -86,7 +86,10 @@ impl TrajectorySink for NativeSink<'_> {
         input_plan::guard_before_batch(&mut TimedGuard(self))
     }
     fn press_left(&mut self, point: [f64; 2]) -> Result<()> {
-        self.send_drag_events(&[move_to(point)?, mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)])?;
+        self.send_drag_events(
+            &[move_to(point)?, mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)],
+            true,
+        )?;
         self.feedback.show(self.window, point, true);
         Ok(())
     }
@@ -95,13 +98,18 @@ impl TrajectorySink for NativeSink<'_> {
         unsafe {
             event.Anonymous.mi.dwFlags |= MOUSEEVENTF_MOVE_NOCOALESCE;
         }
-        self.send_drag_events(&[event])?;
+        self.send_drag_events(&[event], false)?;
         self.feedback.show(self.window, point, true);
         Ok(())
     }
     fn release_left(&mut self) -> Result<()> {
         // Deliberately no cancellation/focus guard and no down/move retry here.
         // A provider stall before this return still retains the operation fence.
+        if !crate::window_ready_policy::should_release_drag_left(self.left_press_dispatched) {
+            self.owned_left = false;
+            return Ok(());
+        }
+        self.left_press_dispatched = false;
         self.counters.release_cleanup_calls += 1;
         unsafe { SetLastError(WIN32_ERROR(0)) };
         let inserted = unsafe {
@@ -127,7 +135,7 @@ impl TrajectorySink for NativeSink<'_> {
 }
 
 impl NativeSink<'_> {
-    fn send_drag_events(&mut self, events: &[INPUT]) -> Result<()> {
+    fn send_drag_events(&mut self, events: &[INPUT], marks_left_press: bool) -> Result<()> {
         checkpoint("before_drag_sendinput")?;
         let call = native_call("sendinput_trajectory_sample")?;
         self.counters.sendinput_calls += 1;
@@ -139,6 +147,9 @@ impl NativeSink<'_> {
             0
         };
         self.counters.events_inserted += u64::from(inserted);
+        if marks_left_press && inserted > 0 {
+            self.left_press_dispatched = true;
+        }
         drop(call);
         self.first_batch = false;
         if inserted == events.len() as u32 {
@@ -151,6 +162,7 @@ impl NativeSink<'_> {
                 0,
                 0,
                 win32_error,
+                None,
             ))
         }
     }

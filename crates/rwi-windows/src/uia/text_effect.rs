@@ -51,6 +51,9 @@ impl Budget {
     fn remaining(&self) -> Duration {
         self.0.saturating_duration_since(Instant::now())
     }
+    fn deadline(&self) -> Instant {
+        self.0
+    }
     fn check(&self) -> std::result::Result<(), Reason> {
         if Instant::now() >= self.0 {
             return Err(Reason::ReadbackBudgetExpired);
@@ -63,7 +66,15 @@ impl Budget {
     }
     fn query<T>(&self, read: impl FnOnce() -> Result<T>) -> std::result::Result<T, Reason> {
         self.check()?;
-        let value = read().map_err(|_| Reason::ReadbackUnavailable)?;
+        let value = match read() {
+            Ok(v) => v,
+            Err(err) => {
+                if err.code == "uia_ancestry_budget_expired" || Instant::now() >= self.0 {
+                    return Err(Reason::ReadbackBudgetExpired);
+                }
+                return Err(Reason::ReadbackUnavailable);
+            }
+        };
         self.check()?;
         Ok(value)
     }
@@ -109,7 +120,7 @@ fn locate_focused_custody(
         })
     })?;
     budget
-        .query(|| client.under_root(root, &focused))
+        .query(|| client.under_root_until(root, &focused, budget.deadline()))
         .map_err(|r| match r {
             Reason::ReadbackBudgetExpired => r,
             _ => Reason::NativeIdentityChanged,

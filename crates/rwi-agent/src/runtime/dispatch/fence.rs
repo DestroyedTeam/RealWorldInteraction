@@ -170,6 +170,7 @@ pub(super) fn needs_input_fence(
                     | "UIAExpandCollapsePattern"
                     | "UIASelectionItemPattern"
                     | "UIAScrollItemPattern"
+                    | "UIAScrollPattern"
             )
         )
         && result.data["dispatch_error"]["diagnostic"]["held_input_resources"] == false
@@ -220,6 +221,29 @@ mod windows_uia_fence_tests {
         });
         assert!(!needs_input_fence(true, true, true, &invoke));
         assert!(needs_input_fence(true, true, false, &invoke));
+
+        // RWI-TICKET-20261209-014 (C1): clean UIAScrollPattern COM uncertainty must not fence HID.
+        let mut scroll = DeviceResult::error("native_action_unconfirmed", "Inspect; never replay.");
+        scroll.data["dispatch"] = json!("uncertain");
+        scroll.data["dispatch_error"] = json!({
+            "code": "native_action_unconfirmed",
+            "diagnostic": {
+                "api": "UIAScrollPattern",
+                "held_input_resources": false,
+                "replay_allowed": false
+            }
+        });
+        assert!(!needs_input_fence(true, true, true, &scroll));
+        assert!(needs_input_fence(true, true, false, &scroll));
+
+        // Fail closed if held_input_resources or replay_allowed is not explicitly false.
+        let mut scroll_held = scroll.clone();
+        scroll_held.data["dispatch_error"]["diagnostic"]["held_input_resources"] = json!(true);
+        assert!(needs_input_fence(true, true, true, &scroll_held));
+
+        let mut scroll_replay = scroll;
+        scroll_replay.data["dispatch_error"]["diagnostic"]["replay_allowed"] = json!(true);
+        assert!(needs_input_fence(true, true, true, &scroll_replay));
 
         let set_text = DeviceResult::value(json!({
             "receipt": {

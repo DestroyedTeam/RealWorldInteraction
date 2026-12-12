@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Operator template only: replace every __PLACEHOLDER__ with an absolute path,
+     save it outside the source tree (e.g. ~/Library/LaunchAgents/), review it,
+     and load it yourself with `launchctl bootstrap gui/$(id -u) <file>`.
+     The release installer never installs or loads this file. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.destroyedteam.real-world-interaction.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__INSTALL_PREFIX__/RWI Agent.app/Contents/MacOS/rwi-agent</string>
+    <string>--config</string>
+    <string>__ABS_PRIVATE_SERVICE_CONFIG__</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>StandardErrorPath</key>
+  <string>__INSTALL_PREFIX__/logs/rwi-agent.stderr.log</string>
+</dict>
+</plist>

@@ -95,13 +95,19 @@ pub(super) fn open_literal(path: &str, directory: bool) -> Result<File> {
         } else {
             FILE_FLAGS_AND_ATTRIBUTES(0)
         };
-    // No FILE_SHARE_WRITE or FILE_SHARE_DELETE: retained ancestors and file
-    // handles prevent replacement/reparse changes during the operation.
+    // Withholding FILE_SHARE_DELETE prevents renaming or deleting the pinned
+    // directory/ancestors while open. Directories grant FILE_SHARE_WRITE so
+    // NTFS hard-link/rename publication inside the private state root (e.g.
+    // device-namespace.json) does not fail with ERROR_SHARING_VIOLATION; file
+    // handles keep FILE_SHARE_READ only. Reparse-point rejection is enforced
+    // via FILE_FLAG_OPEN_REPARSE_POINT and FileAttributeTagInfo inspection on
+    // open/recheck, not by directory share mode alone.
+    let share = open_literal_share_mode(directory);
     let handle = api("agent_private_open_failed", unsafe {
         CreateFileW(
             PCWSTR(text.as_ptr()),
             GENERIC_READ.0,
-            FILE_SHARE_READ,
+            share,
             None,
             OPEN_EXISTING,
             flags,
@@ -111,6 +117,14 @@ pub(super) fn open_literal(path: &str, directory: bool) -> Result<File> {
     let file = File::from(owned(handle));
     check_open_path(&file, path, directory)?;
     Ok(file)
+}
+
+fn open_literal_share_mode(directory: bool) -> FILE_SHARE_MODE {
+    if directory {
+        FILE_SHARE_READ | FILE_SHARE_WRITE
+    } else {
+        FILE_SHARE_READ
+    }
 }
 
 impl PathGuard {
@@ -252,4 +266,19 @@ pub(super) fn read_file(file: &File, cap: usize) -> Result<Vec<u8>> {
         ));
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directory_share_mode_allows_write_but_never_delete() {
+        let dir = open_literal_share_mode(true);
+        assert_eq!(dir, FILE_SHARE_READ | FILE_SHARE_WRITE);
+        assert_eq!(dir.0 & FILE_SHARE_DELETE.0, 0);
+        let file = open_literal_share_mode(false);
+        assert_eq!(file, FILE_SHARE_READ);
+        assert_eq!(file.0 & (FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0), 0);
+    }
 }

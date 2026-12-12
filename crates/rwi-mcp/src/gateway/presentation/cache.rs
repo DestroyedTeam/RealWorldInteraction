@@ -9,6 +9,9 @@ pub(super) struct Entry {
     pub(super) target: Option<String>,
     pub(super) root_element: Option<String>,
     pub(super) projected_limit: Option<usize>,
+    pub(super) diff_eligible: bool,
+    pub(super) budget_truncated: bool,
+    pub(super) preview_failed: bool,
     pub(super) data: Value,
     pub(super) bytes: usize,
     pub(super) sha: String,
@@ -19,6 +22,8 @@ pub(in crate::gateway) struct DiffObservation {
     pub target: Option<String>,
     pub root_element: Option<String>,
     pub projected_limit: Option<usize>,
+    pub budget_truncated: bool,
+    pub preview_failed: bool,
 }
 
 pub(super) struct ViewEntry {
@@ -74,11 +79,46 @@ impl Presentation {
             target,
             root_element,
             projected_limit,
+            diff_eligible: false,
+            budget_truncated: false,
+            preview_failed: false,
             data,
             bytes: size,
             sha,
         });
         Some(id)
+    }
+
+    /// Record whether a retained snapshot was delivered cleanly to the caller
+    /// and whether `max_element_bytes` truncated its projected `elements`.
+    /// Stored outside `entry.data` so `computer.result` & SHA-256 stay intact.
+    pub(in crate::gateway) fn mark_snapshot_delivered(
+        &mut self,
+        reference: &str,
+        diff_eligible: bool,
+        budget_truncated: bool,
+    ) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.id == reference && e.tool == "computer.observe")
+        {
+            entry.diff_eligible = diff_eligible;
+            entry.budget_truncated = budget_truncated;
+        }
+    }
+
+    /// Mark an observation whose snapshot preview failed (`snapshot_preview_failed`)
+    /// so it is never selected as `diff_from: "last"` or used for a delta.
+    pub(in crate::gateway) fn mark_snapshot_preview_failed(&mut self, reference: &str) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.id == reference && e.tool == "computer.observe")
+        {
+            entry.diff_eligible = false;
+            entry.preview_failed = true;
+        }
     }
 
     pub(super) fn prune(&mut self) {
@@ -184,6 +224,28 @@ impl Presentation {
     /// Non-renewing lookup of a prior `computer.observe` entry for `SnapshotArgs.diff_from`.
     /// Returns `None` on expiry, eviction, or non-observation handle so the caller
     /// falls back cleanly to a full snapshot rather than failing.
+    /// Newest unexpired snapshot observation_ref of the same target handle and
+    /// requested subtree root, for `diff_from: "last"`. Window/epoch/limit
+    /// compatibility is still verified by the diff itself.
+    pub(in crate::gateway) fn last_observation_ref(
+        &mut self,
+        target: &str,
+        root_element: Option<&str>,
+    ) -> Option<String> {
+        self.prune();
+        self.entries
+            .iter()
+            .rev()
+            .find(|e| {
+                e.tool == "computer.observe"
+                    && e.diff_eligible
+                    && !e.preview_failed
+                    && e.target.as_deref() == Some(target)
+                    && e.root_element.as_deref() == root_element
+            })
+            .map(|e| e.id.clone())
+    }
+
     pub(in crate::gateway) fn observation_for_diff(
         &mut self,
         reference: &str,
@@ -198,6 +260,8 @@ impl Presentation {
             target: entry.target.clone(),
             root_element: entry.root_element.clone(),
             projected_limit: entry.projected_limit,
+            budget_truncated: entry.budget_truncated,
+            preview_failed: entry.preview_failed,
         })
     }
 }

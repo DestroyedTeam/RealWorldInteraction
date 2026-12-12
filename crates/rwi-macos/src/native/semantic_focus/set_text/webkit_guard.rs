@@ -102,17 +102,15 @@ pub(super) fn is_known_non_webkit_browser_executable(exec_path: &str) -> bool {
         return true;
     }
     let path = Path::new(exec_path);
-    let Some(contents) = path
-        .ancestors()
-        .find(|p| p.file_name().is_some_and(|n| n == "Contents"))
-    else {
-        return false;
-    };
-    let frameworks = contents.join("Frameworks");
-    frameworks.join("Electron Framework.framework").exists()
-        || frameworks
-            .join("Chromium Embedded Framework.framework")
-            .exists()
+    path.ancestors()
+        .filter(|p| p.file_name().is_some_and(|n| n == "Contents"))
+        .any(|contents| {
+            let frameworks = contents.join("Frameworks");
+            frameworks.join("Electron Framework.framework").exists()
+                || frameworks
+                    .join("Chromium Embedded Framework.framework")
+                    .exists()
+        })
 }
 
 /// Classify a confirmed `AXWebArea` ancestor into WebKit vs Chromium/non-WebKit.

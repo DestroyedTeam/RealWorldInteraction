@@ -1,5 +1,8 @@
 //! Read-only evidence for recovery of the native desktop input conflict domain.
-use rwi_core::{Result, fault};
+use rwi_core::{
+    Result, fault,
+    fault_class::{self, FaultClass},
+};
 pub fn input_resources() -> Result<serde_json::Value> {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     let before = crate::agent_binding::current_session()?;
@@ -13,7 +16,7 @@ pub fn input_resources() -> Result<serde_json::Value> {
     if !down.is_empty() {
         let mut error = fault(
             "physical_input_active",
-            "Release physical keys/buttons before explicit input-domain reconciliation.",
+            "Transient input occupancy: physical keys or mouse buttons are currently held in this session. This is not an RWI policy denial. Wait about 1000ms for input to settle, then retry computer.recover_input. RWI never injects key/button release events or replays prior actions.",
         );
         error.diagnostic = Some(Box::new(serde_json::json!({
             "source": "GetAsyncKeyState/current_native_session",
@@ -21,6 +24,7 @@ pub fn input_resources() -> Result<serde_json::Value> {
             "context": before,
             "input_sent": false,
         })));
+        fault_class::annotate(&mut error, FaultClass::TransientInputHeld, None);
         return Err(error);
     }
     Ok(

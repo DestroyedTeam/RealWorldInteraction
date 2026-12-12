@@ -71,33 +71,44 @@ impl NativeMac {
         // window. Scope a possible conflict to native foreground/focused identity.
         // Only an explicit native semantic action can use exact sibling isolation.
         // Synthetic delivery may prepare a shared app receiver: retain PID yield.
-        if let Some(seconds) = crate::activity::user_active(1.2) {
+        // A momentary blip is debounced (bounded, cancellable, read-only wait);
+        // only sustained activity on the same resource yields.
+        let same_resource = || {
             let (foreground_pid, focused_window) = self.foreground_input_window();
-            if crate::activity::same_input_resource(
+            let same = crate::activity::same_input_resource(
                 self.pid,
                 self.window,
                 foreground_pid,
                 focused_window,
                 target.native_action.is_some(),
-            ) {
-                let mut error = fault(
-                    "user_active",
-                    &format!(
-                        "Recent session input ({seconds:.2}s) may conflict with the selected foreground resource; RWI yields without queuing input."
-                    ),
-                );
-                error.diagnostic = Some(Box::new(serde_json::json!({
-                    "scope":"foreground_native_window_when_known",
-                    "selected_window":self.window_name(), "focused_window":focused_window,
-                    "window_identity_known":focused_window.is_some(),
-                    "native_window_isolated":target.native_action.is_some(),
-                    "combined_session_recent_seconds":seconds,
-                    "hid_system_recent_seconds":crate::activity::seconds_since_hid_input(),
-                    "human_attested":false,"event_source_class":"unknown",
-                    "native_input_dispatched":false,"replay_allowed":false
-                })));
-                return Err(error);
+            );
+            (same, focused_window)
+        };
+        if crate::activity::user_active(1.2).is_some()
+            && same_resource().0
+            && let Some(evidence) = crate::activity::settle(
+                crate::activity::ActivitySource::Session,
+                "macos_user_active_debounce",
+            )?
+            && let (true, focused_window) = same_resource()
+        {
+            let mut error = crate::activity::user_active_fault(
+                "Sustained recent session input may conflict with the selected foreground resource.",
+                Some(&evidence),
+            );
+            if let Some(diagnostic) = error.diagnostic.as_deref_mut() {
+                diagnostic["scope"] = serde_json::json!("foreground_native_window_when_known");
+                diagnostic["selected_window"] = serde_json::json!(self.window_name());
+                diagnostic["focused_window"] = serde_json::json!(focused_window);
+                diagnostic["window_identity_known"] = serde_json::json!(focused_window.is_some());
+                diagnostic["native_window_isolated"] =
+                    serde_json::json!(target.native_action.is_some());
+                diagnostic["combined_session_recent_seconds"] =
+                    serde_json::json!(evidence.last_seconds_since_input);
+                diagnostic["hid_system_recent_seconds"] =
+                    serde_json::json!(crate::activity::seconds_since_hid_input());
             }
+            return Err(error);
         }
         if target.scope.pid != self.pid || target.scope.window != self.window_name() {
             return Err(fault(
@@ -252,6 +263,14 @@ impl NativeMac {
                     move_pointer::guarded_single(
                         &counter,
                         || {
+                            if foreground_pointer || desktop_pointer {
+                                // Debounce first; every strict guard below re-reads fresh state.
+                                crate::activity::require_settled(
+                                    crate::activity::ActivitySource::Hid,
+                                    "macos_system_pointer_user_active_debounce",
+                                    "System pointer yields to sustained or unknown HID activity.",
+                                )?;
+                            }
                             self.read_input_batch(true, expected, target, intent)?
                                 .validate(expected, target, Kind::Pointer)?;
                             if let rwi_core::MovePointerOptions::ForegroundSystem {

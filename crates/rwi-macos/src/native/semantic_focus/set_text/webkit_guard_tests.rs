@@ -1,7 +1,7 @@
 use super::webkit_guard::{
     ParentWalkOps, RestoreElementTimeout, WEB_AREA_NODE_TIMEOUT_CAP_SECS, WebAreaEngine,
     check_unfocused_webkit_policy, classify_incomplete_parent_walk, classify_web_area_engine,
-    detect_webkit_web_area_with_ops,
+    detect_webkit_web_area_with_ops, is_known_non_webkit_browser_executable,
 };
 use super::*;
 use std::collections::HashMap;
@@ -434,4 +434,56 @@ fn c1_web_dialog_does_not_truncate_web_area_pinned_window_stops_and_raii_restore
         assert_eq!(restored.get(), 0.001_f32);
     }
     assert_eq!(restored.get(), WEB_AREA_NODE_TIMEOUT_CAP_SECS);
+}
+
+#[test]
+fn p3_013_nested_electron_and_cef_helper_bundles_match_outer_contents_frameworks() {
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let base = std::env::temp_dir().join(format!(
+        "rwi-p3-013-nested-helper-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _guard = TempDir(base.clone());
+
+    for (app_name, framework_name) in [
+        ("ElectronDemo.app", "Electron Framework.framework"),
+        ("CefDemo.app", "Chromium Embedded Framework.framework"),
+    ] {
+        let outer_fw = base.join(app_name).join("Contents").join("Frameworks");
+        std::fs::create_dir_all(outer_fw.join(framework_name)).unwrap();
+        let helper_bin = outer_fw
+            .join("Demo Helper.app")
+            .join("Contents")
+            .join("MacOS")
+            .join("Demo Helper");
+        std::fs::create_dir_all(helper_bin.parent().unwrap()).unwrap();
+        assert!(
+            is_known_non_webkit_browser_executable(helper_bin.to_str().unwrap()),
+            "nested helper under {app_name} must detect outer {framework_name}"
+        );
+    }
+
+    // Negative control: nested helper without Electron/CEF framework stays false.
+    let plain_helper = base
+        .join("NativeApp.app")
+        .join("Contents")
+        .join("Frameworks")
+        .join("Native Helper.app")
+        .join("Contents")
+        .join("MacOS")
+        .join("Native Helper");
+    std::fs::create_dir_all(plain_helper.parent().unwrap()).unwrap();
+    assert!(!is_known_non_webkit_browser_executable(
+        plain_helper.to_str().unwrap()
+    ));
 }

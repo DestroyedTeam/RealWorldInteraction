@@ -166,6 +166,7 @@ impl NativeWindows {
             displays,
             clock: Instant::now(),
             current_point: pair.source.resolved.point,
+            left_press_dispatched: false,
             feedback: crate::pointer_feedback::Gesture::new(),
         };
         let stats =
@@ -185,11 +186,12 @@ struct PairedDragSink<'a> {
     displays: Vec<desktop::Display>,
     clock: Instant,
     current_point: [f64; 2],
+    left_press_dispatched: bool,
     feedback: crate::pointer_feedback::Gesture,
 }
 
 impl PairedDragSink<'_> {
-    fn send_events(&mut self, events: &[INPUT]) -> Result<()> {
+    fn send_events(&mut self, events: &[INPUT], marks_left_press: bool) -> Result<()> {
         checkpoint("before_paired_drag_sendinput")?;
         let call = native_call("sendinput_paired_drag_sample")?;
         self.source_backend.input_counters.sendinput_calls += 1;
@@ -203,6 +205,9 @@ impl PairedDragSink<'_> {
             0
         };
         self.source_backend.input_counters.events_inserted += u64::from(inserted);
+        if marks_left_press && inserted > 0 {
+            self.left_press_dispatched = true;
+        }
         drop(call);
         if inserted == events.len() as u32 {
             Ok(())
@@ -214,6 +219,7 @@ impl PairedDragSink<'_> {
                 0,
                 0,
                 win32_error,
+                None,
             ))
         }
     }
@@ -274,10 +280,13 @@ impl TrajectorySink for PairedDragSink<'_> {
         Ok(())
     }
     fn press_left(&mut self, point: [f64; 2]) -> Result<()> {
-        self.send_events(&[
-            input::move_to(point)?,
-            input::mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0),
-        ])?;
+        self.send_events(
+            &[
+                input::move_to(point)?,
+                input::mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0),
+            ],
+            true,
+        )?;
         self.feedback.show(&self.source_win, point, true);
         Ok(())
     }
@@ -286,11 +295,15 @@ impl TrajectorySink for PairedDragSink<'_> {
         unsafe {
             ev.Anonymous.mi.dwFlags |= MOUSEEVENTF_MOVE_NOCOALESCE;
         }
-        self.send_events(&[ev])?;
+        self.send_events(&[ev], false)?;
         self.feedback.show(&self.source_win, point, true);
         Ok(())
     }
     fn release_left(&mut self) -> Result<()> {
+        if !crate::window_ready_policy::should_release_drag_left(self.left_press_dispatched) {
+            return Ok(());
+        }
+        self.left_press_dispatched = false;
         self.source_backend.input_counters.release_cleanup_calls += 1;
         unsafe {
             windows::Win32::Foundation::SetLastError(windows::Win32::Foundation::WIN32_ERROR(0));

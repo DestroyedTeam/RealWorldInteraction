@@ -45,7 +45,7 @@ pub(in crate::gateway) fn project(requested: bool, result: &DeviceResult) -> Opt
     if !requested
         || result.is_error
         || result.images.len() != 1
-        || result.images[0].mime != "image/png"
+        || !matches!(result.images[0].mime.as_str(), "image/png" | "image/jpeg")
         || result.images[0].base64.is_empty()
     {
         return None;

@@ -80,7 +80,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "computer.capture_visual",
-            description: "Read one bounded visual of the exact selected native window: Windows copies its visible desktop rectangle (other occlusion may appear); macOS uses a ScreenCaptureKit exact-window filter (separate panels are not included). max_edge=64..2048, no upscaling. feedback=exclude by default; inclusion does not promise a marker. No AX/UIA walk, activation, lease, frame, artifact, view or input reference. This visual_id cannot authorize input. Native pre/post identity and geometry checks apply; pixels are not an atomic compositor transaction.",
+            description: "Read one bounded visual of the exact selected native window: Windows copies its visible desktop rectangle (other occlusion may appear); macOS uses a ScreenCaptureKit exact-window filter (separate panels are not included). max_edge=64..2048 (default 1024), no upscaling. format defaults to jpeg (quality 40..95, default 70) to keep context small; format=png returns exact lossless pixels. feedback=exclude by default; inclusion does not promise a marker. No AX/UIA walk, activation, lease, frame, artifact, view or input reference. This visual_id cannot authorize input. Native pre/post identity and geometry checks apply; pixels are not an atomic compositor transaction.",
             input_schema: serde_json::to_value(schemars::schema_for!(CaptureVisualArgs)).unwrap(),
             writes: false,
         },
@@ -190,7 +190,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "computer.image",
-            description: "Return a directly viewable mapped PNG preview or native-resolution tile from the preserved original. crop=[x,y,width,height] uses ORIGINAL pixels; max_edge=64..2048. Never labels downsampling as original success.",
+            description: "Return a directly viewable mapped preview or native-resolution tile from the preserved PNG original. crop=[x,y,width,height] uses ORIGINAL pixels; max_edge=64..2048. Uncropped previews default to format=jpeg (quality 40..95, default 70); crop tiles default to lossless png for small text; pass format explicitly to override. Never labels downsampling as original success.",
             input_schema: serde_json::to_value(schemars::schema_for!(ImageArgs)).unwrap(),
             writes: false,
         },
@@ -244,8 +244,8 @@ pub fn validate(tool: &str, args: &Value) -> Result<(), serde_json::Error> {
             Ok(())
         }
         "computer.capture_visual" => {
-            let _: CaptureVisualArgs = serde_json::from_value(args.clone())?;
-            Ok(())
+            let a: CaptureVisualArgs = serde_json::from_value(args.clone())?;
+            a.encoding().map(drop).map_err(serde::de::Error::custom)
         }
         "computer.live" => {
             let _: LiveArgs = serde_json::from_value(args.clone())?;
@@ -344,8 +344,8 @@ pub fn validate(tool: &str, args: &Value) -> Result<(), serde_json::Error> {
             Ok(())
         }
         "computer.image" => {
-            let _: ImageArgs = serde_json::from_value(args.clone())?;
-            Ok(())
+            let a: ImageArgs = serde_json::from_value(args.clone())?;
+            a.encoding().map(drop).map_err(serde::de::Error::custom)
         }
         "computer.resolve_view" => {
             let _: ResolveViewArgs = serde_json::from_value(args.clone())?;

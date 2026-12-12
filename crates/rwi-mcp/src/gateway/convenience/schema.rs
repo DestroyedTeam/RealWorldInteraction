@@ -9,12 +9,39 @@ pub(super) struct SnapshotArgs {
     /// Optional prior `observation_ref` from the same window to compute a compact
     /// semantic diff (`added`/`removed`/`changed`), automatically falling back to
     /// full `elements` if expired, cross-window, or not smaller than full output.
+    /// `"last"` uses the newest retained snapshot of this target and root_element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) diff_from: Option<String>,
     #[serde(default = "edge")]
     pub(super) max_edge: u32,
     #[serde(default = "limit")]
     pub(super) limit: usize,
+    /// Serialized byte budget of the projected `elements` (1024..=262144,
+    /// default 24576). Lower-priority rows beyond it are dropped and reported
+    /// in `element_budget`; computer.controls still pages the full list.
+    #[serde(default = "default_element_bytes")]
+    pub(super) max_element_bytes: usize,
+    /// Preview container. Omitted: device default (JPEG quality 70 for the
+    /// overview). Use "png" for exact pixels; crop tiles via computer.image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) format: Option<rwi_core::ImageFormat>,
+    /// JPEG quality 40..=95 (default 70); rejected with png.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 40, max = 95))]
+    pub(super) quality: Option<u8>,
+}
+impl SnapshotArgs {
+    /// Forward only explicit encoding choices so an older device keeps its
+    /// own defaults instead of rejecting unknown fields.
+    pub(super) fn with_encoding(&self, mut args: Value) -> Value {
+        if let Some(format) = self.format {
+            args["format"] = json!(format);
+        }
+        if let Some(quality) = self.quality {
+            args["quality"] = json!(quality);
+        }
+        args
+    }
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -34,7 +61,7 @@ pub(super) fn controls_limit() -> usize {
     32
 }
 pub(super) fn edge() -> u32 {
-    2048
+    rwi_core::DEFAULT_OVERVIEW_MAX_EDGE
 }
 pub(super) fn limit() -> usize {
     64

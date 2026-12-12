@@ -29,6 +29,17 @@ pub(super) fn key_events(
     }
     Ok((down, up))
 }
+/// Construct a private-source key-down/key-up pair for PID-routed chords
+/// (`CGEventPostToPid`). Mac Catalyst UIKit drops PID-targeted key-up events
+/// that still carry `CGEventFlagCommand`, causing `UIKeyCommand` shortcuts to
+/// repeat (`RWI-PROP-20261210-002`, `trycua/cua#9347`). Preserve all flags on
+/// key-down and strip only `CGEventFlagCommand` on key-up (keeping `Shift`,
+/// `Alternate`, and `Control`).
+pub(super) fn pid_chord_key_events(key: u16, flags: CGEventFlags) -> Result<(CGEvent, CGEvent)> {
+    let (down, up) = key_events(key, flags, None)?;
+    up.set_flags(flags & !CGEventFlags::CGEventFlagCommand);
+    Ok((down, up))
+}
 pub(super) fn utf16_chunks(text: &str, limit: usize) -> Vec<Vec<u16>> {
     let mut out = Vec::new();
     let mut chunk = Vec::new();
@@ -529,3 +540,7 @@ mod f29_key_serialization_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "keyboard_tests.rs"]
+mod pid_chord_keyup_tests;
