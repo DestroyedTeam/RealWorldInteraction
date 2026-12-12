@@ -34,6 +34,8 @@ jobs:
         run: cargo +1.95.0 fmt --all -- --check
       - name: Default tests (no native desktop allocation)
         run: cargo +1.95.0 test --workspace --locked
+      - name: Acceptance sandbox fixture regression
+        run: node --test tools/validation/fixtures/rwi_acceptance_sandbox.test.mjs
       - name: All-feature compile lint (not live acceptance)
         run: cargo +1.95.0 clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Windows ARM64 target compile check

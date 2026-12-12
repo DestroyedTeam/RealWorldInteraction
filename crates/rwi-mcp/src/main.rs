@@ -65,6 +65,13 @@ fn parse_gateway_cli(args: &[OsString]) -> Option<GatewayCli> {
 
 fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args.len() == 1 && (args[0] == "--version" || args[0] == "-V") {
+        println!(
+            "{}",
+            rwi_core::device::build_info::version_banner("rwi-mcp")
+        );
+        return;
+    }
     if args.len() == 1 && args[0] == "--js-worker" {
         if let Err(e) = rwi_js::run() {
             eprintln!("rwi-js worker: {e}");
