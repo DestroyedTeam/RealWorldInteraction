@@ -294,7 +294,7 @@ async fn run_stage(runtime: &Runtime, stage: Stage, previous: &str) -> io::Resul
             }
             if matches!(step.tool, ControlTool::ActivateWindow) && runtime.config.backend.is_windows() {
                 let (aggregate, started) = catalog.as_ref().ok_or_else(|| invalid("activation_without_same_worker_catalog"))?;
-                if started.elapsed() >= Duration::from_millis(ACTIVATION_CATALOG_TTL_MS) { return Err(invalid("activation_catalog_monotonic_expired")); }
+                if is_activation_catalog_expired(started.elapsed()) { return Err(invalid("activation_catalog_monotonic_expired")); }
                 let selection = catalog_selection(runtime, aggregate)?;
                 let permissions = lifecycle_authority["activations"].as_array().ok_or_else(|| invalid("activation_authority_missing"))?;
                 let permissions = permissions.iter().filter(|p| p["authorization_id"] == args["authorization_id"]).collect::<Vec<_>>();
@@ -619,6 +619,17 @@ pub const CATALOG_TTL_MS: u64 = 90_000;
 /// Independent 30s pre-activation freshness gate (kept strict when read-only catalog TTL is 90s).
 pub const ACTIVATION_CATALOG_TTL_MS: u64 = 30_000;
 
+/// Strict `>` expiry aligned with macOS (`catalog.rs`) and Windows (`contract.rs`):
+/// `elapsed <= TTL` is fresh; `elapsed > TTL` is expired.
+pub fn is_read_catalog_expired(elapsed: Duration) -> bool {
+    elapsed > Duration::from_millis(CATALOG_TTL_MS)
+}
+
+/// Strict `>` expiry for the 30s pre-activation freshness gate.
+pub fn is_activation_catalog_expired(elapsed: Duration) -> bool {
+    elapsed > Duration::from_millis(ACTIVATION_CATALOG_TTL_MS)
+}
+
 #[derive(Clone, Debug, serde::Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogSelection {
@@ -696,7 +707,7 @@ impl CatalogChain {
         }
         if self.closed
             || self.pages >= CATALOG_MAX_PAGES
-            || elapsed >= Duration::from_millis(CATALOG_TTL_MS)
+            || is_read_catalog_expired(elapsed)
             || value["identity"] != self.identity
             || value["enumeration_complete"] != true
             || value["catalog_ttl_ms"] != CATALOG_TTL_MS
@@ -1229,3 +1240,7 @@ fn walk(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "control_ttl_tests.rs"]
+mod ttl_tests;
