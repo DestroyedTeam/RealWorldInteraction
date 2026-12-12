@@ -6,6 +6,7 @@
 //! purpose, DNS-name, or handshake-signature verification.
 
 mod private_files;
+mod private_files_windows_policy;
 mod provision;
 mod renewal;
 mod resolver;

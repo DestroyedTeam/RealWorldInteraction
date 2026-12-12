@@ -393,9 +393,11 @@ fn import_renewable_v2(
             .collect::<Vec<_>>(),
     )?;
 
-    if !parent.exists() {
-        PrivateDirectory::create(parent).map_err(|e| io::Error::other(e.to_string()))?;
-    }
+    ensure_renewable_base_dirs(parent, |dir| {
+        PrivateDirectory::create(dir)
+            .map(|_| ())
+            .map_err(|e| io::Error::other(e.to_string()))
+    })?;
     if !renewal_root.exists() {
         let renewal =
             PrivateDirectory::create(&renewal_root).map_err(|e| io::Error::other(e.to_string()))?;
@@ -466,4 +468,70 @@ fn role_pin<'a>(
         .iter()
         .find(|leaf| leaf.role == role)
         .map(|leaf| &leaf.pin)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn ensure_renewable_base_dirs<F>(
+    parent: &std::path::Path,
+    mut create_private: F,
+) -> std::io::Result<std::path::PathBuf>
+where
+    F: FnMut(&std::path::Path) -> std::io::Result<()>,
+{
+    if !parent.exists() {
+        create_private(parent)?;
+    }
+    let state_parent = parent.join("agent-v1");
+    if !state_parent.exists() {
+        create_private(&state_parent)?;
+    }
+    Ok(state_parent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_renewable_base_dirs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn renewable_install_creates_parent_and_agent_v1_on_fresh_machine() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let parent = tmp.path().join("RealComputerUse");
+        let mut created: Vec<PathBuf> = Vec::new();
+        let state_parent = ensure_renewable_base_dirs(&parent, |dir| {
+            std::fs::create_dir(dir)?;
+            created.push(dir.to_path_buf());
+            Ok(())
+        })
+        .expect("fresh base dirs");
+        assert_eq!(state_parent, parent.join("agent-v1"));
+        assert_eq!(created, vec![parent.clone(), parent.join("agent-v1")]);
+        assert!(state_parent.is_dir());
+
+        // Second call (upgrade on existing machine) is strictly idempotent.
+        created.clear();
+        let again = ensure_renewable_base_dirs(&parent, |dir| {
+            created.push(dir.to_path_buf());
+            Ok(())
+        })
+        .expect("idempotent base dirs");
+        assert_eq!(again, state_parent);
+        assert!(created.is_empty());
+    }
+
+    #[test]
+    fn renewable_install_creates_missing_agent_v1_when_parent_exists() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let parent = tmp.path().join("RealComputerUse");
+        std::fs::create_dir(&parent).expect("create parent");
+        let mut created: Vec<PathBuf> = Vec::new();
+        let state_parent = ensure_renewable_base_dirs(&parent, |dir| {
+            std::fs::create_dir(dir)?;
+            created.push(dir.to_path_buf());
+            Ok(())
+        })
+        .expect("create missing agent-v1");
+        assert_eq!(created, vec![parent.join("agent-v1")]);
+        assert_eq!(state_parent, parent.join("agent-v1"));
+    }
 }
