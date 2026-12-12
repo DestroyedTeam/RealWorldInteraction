@@ -74,8 +74,10 @@ def discover_harness_skill_roots(home: Path) -> list[dict[str, str]]:
             seen.add(resolved)
             targets.append({"harness": harness, "skills_root": str(resolved)})
 
-    # 1. Claude Code installed plugin cache (authoritative installed_plugins.json)
-    claude_installed = home / ".claude" / "plugins" / "installed_plugins.json"
+    # 1. Claude Code installed plugin cache (authoritative installed_plugins.json,
+    # strictly confined under ~/.claude/plugins/ to reject arbitrary path traversal)
+    claude_plugins_root = (home / ".claude" / "plugins").resolve(strict=False)
+    claude_installed = claude_plugins_root / "installed_plugins.json"
     if claude_installed.is_file():
         try:
             data = json.loads(claude_installed.read_text(encoding="utf-8"))
@@ -86,8 +88,12 @@ def discover_harness_skill_roots(home: Path) -> list[dict[str, str]]:
                         continue
                     if isinstance(entries, list):
                         for entry in entries:
-                            if isinstance(entry, dict) and isinstance(entry.get("installPath"), str):
-                                add("claude-plugin-cache", Path(entry["installPath"]) / "skills")
+                            raw_path = entry.get("installPath") if isinstance(entry, dict) else None
+                            if not isinstance(raw_path, str) or not raw_path.strip():
+                                continue
+                            candidate = Path(raw_path).expanduser().resolve(strict=False)
+                            if candidate.is_relative_to(claude_plugins_root):
+                                add("claude-plugin-cache", candidate / "skills")
         except (OSError, ValueError):
             pass
 
@@ -235,6 +241,22 @@ def resolve_signing_cert(explicit_cert: str | None) -> str:
     )
 
 
+def extract_app_cert_sha1(app_path: Path) -> str | None:
+    """Extract leaf codesigning certificate DER via `codesign` and return uppercase SHA-1."""
+    with tempfile.TemporaryDirectory(prefix=".rwi-cert-") as tmp:
+        prefix = Path(tmp) / "cert"
+        proc = subprocess.run(
+            ["/usr/bin/codesign", "-d", f"--extract-certificates={prefix}", str(app_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        leaf = Path(f"{prefix}0")
+        if proc.returncode != 0 or not leaf.is_file():
+            return None
+        return hashlib.sha1(leaf.read_bytes()).hexdigest().upper()
+
+
 def deploy_macos_binaries(
     repo_root: Path,
     prefix: Path,
@@ -263,10 +285,8 @@ def deploy_macos_binaries(
     if not existing_plist.is_file():
         raise FileNotFoundError(f"Existing production Info.plist not found: {existing_plist}")
 
-    # 1. Atomically deploy rwi-mcp
-    atomic_replace_file(built_mcp, prod_mcp, 0o755)
-
-    # 2. Stage clean 4-file RWI Agent.app, sign & verify BEFORE touching live bundle
+    # 1. Stage clean 4-file RWI Agent.app, sign, strictly verify AND check cert SHA-1
+    # BEFORE touching either live rwi-mcp or live RWI Agent.app (prevents split-brain on failure).
     stage_parent = Path(tempfile.mkdtemp(prefix=".rwi-agent-stage-", dir=agent_root))
     try:
         staged_app = stage_parent / APP_BUNDLE_NAME
@@ -281,6 +301,9 @@ def deploy_macos_binaries(
             ["/usr/bin/codesign", "--verify", "--strict", "--deep", str(staged_app)],
             check=True,
         )
+        actual_cert = extract_app_cert_sha1(staged_app)
+        if actual_cert != cert.upper():
+            raise RuntimeError(f"Signed app cert SHA-1 mismatch: got {actual_cert}, expected {cert}")
         staged_files = sorted(
             p.relative_to(staged_app).as_posix() for p in staged_app.rglob("*") if p.is_file()
         )
@@ -299,6 +322,9 @@ def deploy_macos_binaries(
         rollback_tar = rollback_dir / "RWI-Agent-app.tar.gz"
         with tarfile.open(rollback_tar, "w:gz") as tar:
             tar.add(prod_app, arcname=APP_BUNDLE_NAME)
+
+        # 2. Only after RWI Agent.app is verified and rollback is archived, atomically deploy both.
+        atomic_replace_file(built_mcp, prod_mcp, 0o755)
 
         old_app = agent_root / f".rwi-agent-old-{uuid.uuid4().hex[:8]}"
         prod_app.rename(old_app)
@@ -378,6 +404,7 @@ def verify_lockstep(
     *,
     check_codesign: bool = True,
     check_binaries: bool = True,
+    expected_cert: str | None = None,
 ) -> dict[str, object]:
     drifts: list[dict[str, object]] = []
     src_root = canonical_skills_root(repo_root)
@@ -484,8 +511,20 @@ def verify_lockstep(
             )
             binaries_report["codesign_ok"] = cs.returncode == 0
             binaries_report["app_file_count"] = len(app_files)
+            cert_sha1 = extract_app_cert_sha1(prod_app)
+            binaries_report["cert_sha1"] = cert_sha1
             if cs.returncode != 0:
                 drifts.append({"kind": "codesign_failed", "stderr": cs.stderr.strip()})
+            if cert_sha1 is None:
+                drifts.append({"kind": "codesign_cert_missing"})
+            elif expected_cert and cert_sha1 != expected_cert.upper():
+                drifts.append(
+                    {
+                        "kind": "codesign_cert_mismatch",
+                        "expected": expected_cert.upper(),
+                        "actual": cert_sha1,
+                    }
+                )
             if len(app_files) != 4:
                 drifts.append({"kind": "unexpected_app_files", "files": app_files})
 
@@ -541,23 +580,31 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     if args.verify_only:
+        expected_cert = None
+        if sys.platform == "darwin" and not args.skills_only:
+            try:
+                expected_cert = resolve_signing_cert(args.cert)
+            except (RuntimeError, ValueError, subprocess.SubprocessError):
+                expected_cert = args.cert.upper() if args.cert else None
         verification = verify_lockstep(
             repo_root,
             prefix,
             home,
             check_binaries=not args.skills_only,
             check_codesign=(sys.platform == "darwin" and not args.skills_only),
+            expected_cert=expected_cert,
         )
         report["verification"] = verification
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if verification["ok"] else 1
 
+    resolved_cert = None
     if not args.skills_only and not args.dry_run:
-        cert = resolve_signing_cert(args.cert)
+        resolved_cert = resolve_signing_cert(args.cert)
         report["deploy"] = deploy_macos_binaries(
             repo_root,
             prefix,
-            cert=cert,
+            cert=resolved_cert,
             skip_build=args.skip_build,
             restart_launchd=not args.no_restart,
         )
@@ -569,6 +616,7 @@ def main(argv: list[str] | None = None) -> int:
         home,
         check_binaries=not args.skills_only and not args.dry_run,
         check_codesign=(sys.platform == "darwin" and not args.skills_only and not args.dry_run),
+        expected_cert=resolved_cert,
     )
     report["verification"] = verification
     print(json.dumps(report, ensure_ascii=False, indent=2))

@@ -148,6 +148,51 @@ class SyncRwiMacosProdTest(unittest.TestCase):
             self.assertIn("max_element_bytes", text)
             self.assertIn("version_drift_warnings", text)
 
+    def test_claude_installed_plugins_rejects_path_outside_claude_plugins_root(self):
+        escaped = self.root / "outside-target"
+        escaped.mkdir(parents=True)
+        plugins_dir = self.home / ".claude" / "plugins"
+        plugins_dir.mkdir(parents=True)
+        (plugins_dir / "installed_plugins.json").write_text(
+            json.dumps(
+                {
+                    "plugins": {
+                        "real-world-interaction@evil": [{"installPath": str(escaped)}],
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        roots = syncer.discover_harness_skill_roots(self.home)
+        self.assertFalse(any(r["harness"] == "claude-plugin-cache" for r in roots))
+        self.assertFalse(any("outside-target" in r["skills_root"] for r in roots))
+
+    def test_atomic_replace_dir_rolls_back_on_rename_failure(self):
+        src = self.root / "src_skill"
+        src.mkdir()
+        (src / "SKILL.md").write_text("new", encoding="utf-8")
+        dst = self.root / "dst_skill"
+        dst.mkdir()
+        (dst / "SKILL.md").write_text("original", encoding="utf-8")
+
+        real_rename = Path.rename
+
+        def flaky_rename(self_path: Path, target: Path):
+            if self_path.name.startswith(".rwi-sync-"):
+                raise OSError("simulated rename failure")
+            return real_rename(self_path, target)
+
+        Path.rename = flaky_rename  # type: ignore[method-assign]
+        try:
+            with self.assertRaises(OSError):
+                syncer.atomic_replace_dir(src, dst)
+        finally:
+            Path.rename = real_rename  # type: ignore[method-assign]
+
+        self.assertEqual((dst / "SKILL.md").read_text(encoding="utf-8"), "original")
+        leftovers = [p.name for p in self.root.iterdir() if p.name.startswith(".rwi-")]
+        self.assertEqual(leftovers, [])
+
 
 if __name__ == "__main__":
     unittest.main()
