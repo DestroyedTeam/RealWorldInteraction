@@ -83,6 +83,7 @@ flowchart TB
 | 窗口定向的合成事件 | macOS `CGEventPostToPid`（按窗口寻址） | `Desktop:IX` + `ProcessFocus:X` + `Window:X`；经实测证明不改焦点后，可降到 `ProcessFocus:IX` |
 | 自有浏览器 CDP | `browser.act`（ADR 0008） | 只锁 browser target 自己的 `WindowLane:X`，与桌面无关 |
 | 只读 | observe、capture、snapshot | 无写锁，只走读准入 |
+| Live 预览帧通道 | `live_image`、`present_remote`、`view_update` | **无排他锁**：独立无锁 1 槽最新帧缓冲 + 独立控制通道，绝不与 `context.gate` / `context.executor` 争锁 |
 
 ### D3. 窗口级后台并发只在证据成立时开放
 
@@ -96,6 +97,7 @@ flowchart TB
   - 任何一方要做前台 HID 动作时，都要升级为 `DesktopDomain:X`，与其他会话按 FIFO 排队；
   - 升级时**不能**偷偷抢占其他会话已经持有的窗口租约，而是等待，或者返回 `desktop_busy`。
 - 原生线程亲和性：每个 `ProcessFocusDomain` 或窗口执行上下文可以有自己的 actor/worker（ADR 0002 §6.3）。并发上限从当前"每 context 一个 executor"演进为"每个锁域一个 executor 加全局有界池"，具体数值以实测为准。
+- **Live 预览非争锁约束（2026-12-13 对齐 `AUDIT-20261213-002` / `RWI-TICKET-20261213-003`）**：Live 画面采集、呈现推送与 `ViewGate` 心跳必须与工具执行排他锁（`context.gate` / `context.executor`）完全解耦，采用无锁单槽丢旧帧（`1-slot drop-oldest`）和独立低延迟通道，杜绝长耗时原生工具调用期间因 `context_busy` 丢帧导致 Live 画面冻结 5–20 s；详细预览管线与宿主作用域规则见 ADR 0008 §D7。
 
 ### D4. 租约协议升级：fencing token、续期、精准隔离
 

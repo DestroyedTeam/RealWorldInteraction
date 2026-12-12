@@ -143,13 +143,15 @@ flowchart TB
   - 延迟和内存必须实测，不能凭语言或模型名推断（AGENTS.md）。
 - 坐标契约：L3 节点的边界在"图像像素"命名空间里，换算到桌面坐标时沿用现有映射。映射证明不了就标 `unavailable`（ADR 0002 §5.3）。
 
-### D7. 与 L4 动态视频流和游戏交互调研的接口
+### D7. 与 L4 动态视频流、Live 预览统一管线和游戏交互调研的接口
 
-- L4 的扩展能力（连续流感知、环形回溯缓冲、事件化摘要、相对指针等）以专项调研结论为准。本 ADR 只规定接口约束：
+- L4 的扩展能力（连续流感知、环形回溯缓冲、事件化摘要、相对指针等）以专项调研结论为准。本 ADR 规定统一接口与 Live 预览演进约束（2026-12-13 吸收 Track C `AUDIT-20261213-002` / `RWI-TICKET-20261213-003` 实证根因）：
   1. 流式观察的帧必须携带与 `Observation` 相同的身份、target 和拓扑 generation；
   2. 由流推出的结论属于 `derived` 证据，不能当作原生派发前置条件；
-  3. 高频动作环（如果以后实现）同样必须遵守 ADR 0007 的租约和干扰仲裁，并在租约内用独立的预算记账。
-- 专项调研交付路径：`docs/research/2026-12-10-video-stream-animation-and-game-interaction-survey.md`（独立调研线产物；本 ADR 不复制它的内容）。
+  3. 高频动作环（如果以后实现）同样必须遵守 ADR 0007 的租约和干扰仲裁，并在租约内用独立的预算记账；
+  4. **Live 预览宿主作用域与非侵入可见性**：优先使用 **Host 内联 MCP Apps（`show_live`, `host_image_only: true`）** 限定在当前激活会话内渲染；本地前台窗口操作默认**不弹出**全局原生悬浮 Live 窗；仅在**跨端远控**或**后台/被遮挡窗口**启用原生浮窗（`NSPanel` / Win32），且必须绑定操控方宿主 Harness 激活态（切至无关应用自动 `orderOut:` 隐藏，仅用户显式 Pin 时置顶，支持点击浮窗直切目标窗口），严禁全局无条件 `NSFloatingWindowLevel` / `orderFrontRegardless` 侵入无关应用或会话；
+  5. **Live 预览中期连续帧池与 T4（`SCStream` / WGC）统一**：废除“每帧一次性 `SCScreenshotManager` + 2–3× 全分辨率无损 PNG 重编 + 每帧重型 AX/CG/NotificationCenter 探针 + 1500 ms `ViewGate` 串行 3-RPC”的轮询热路径，统一接入 **macOS `SCStream` / Windows WGC `FrameArrived` 连续帧池**——自适应 `5–15 FPS`、单槽丢旧帧（`1-slot drop-oldest`）、JPEG q60–70（`960–1280px`）直出、元数据/AX 探针降频缓存至 `2–3 s`、与 `context.gate` 排他锁彻底解耦（见 ADR 0007 §D3）；同时遵循**隐藏/空闲/视图失效即刻 `stopCapture`** 硬约束，杜绝 macOS 紫色录屏指示灯泄漏。
+- 专项调研交付路径：`docs/research/2026-12-10-video-stream-animation-and-game-interaction-survey.md`（独立调研线产物 / PR #39；本 ADR 与之对齐连续帧池接口，不复制其内容）。
 
 ## 3. 后果
 

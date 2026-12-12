@@ -74,7 +74,7 @@ flowchart LR
   1. `rwi-core` / `rwi-agent`：统一 `ElementGraph`（`L1–L4`、`assurance: authoritative|derived`、`inferred:*` 前缀）、`GuestBinding`（Win/Linux SMBIOS UUID 采集与 `correlated` 关联）、Tier H 最小化 fail-closed；
   2. `rwi-agent` 新增纯 Rust `android-adb` 协议客户端（直连 `127.0.0.1:5037`、`ro.boot.qemu=1` 实体机拒连、`uiautomator` XML → L1 节点、`screencap`、`display_generation` 校验与不重放账本）；
   3. L3 感知管线：macOS Vision `VNRecognizeTextRequest` + Windows `Windows.Media.Ocr` 本机 OCR + 可选 feature `vision-onnx`（MIT/Apache 许可权重经 ADR 0006 数据热更新分发）+ `rwi-imaging` 内存预览图 SoM 渲染（零用户屏幕绘制）；
-  4. 与 Thread 4 调研结论对齐 L4 动态流观察接口契约。
+  4. 与 Thread 4（PR #39）调研结论及 `AUDIT-20261213-002`（`RWI-TICKET-20261213-003`）对齐 L4 连续帧池与 Live 预览统一管线：macOS `SCStream` / Windows WGC `FrameArrived`（自适应 5–15 FPS、1 槽丢旧帧、JPEG 直出、与 `context.gate` 排他锁解耦、隐藏即 `stopCapture` 防指示灯泄漏）及宿主 Harness 激活态绑定可见性策略。
 - **验收对应**：ADR 0008 `V-01` – `V-06`、`V-08`。
 
 ### Phase 5：Debian VM（`rwi-linux`）与高阶传输演进（按需开启）
