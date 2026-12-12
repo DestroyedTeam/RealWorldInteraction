@@ -27,7 +27,7 @@ pub(in crate::uia) fn classify_editable_and_writable(
     pid: u32,
 ) -> Result<(EditableClass, bool, bool)> {
     if api("uia_password_unknown", unsafe { e.CurrentIsPassword() })?.as_bool()
-        || is_win32_password_edit_hwnd(e, pid)
+        || is_win32_password_edit_hwnd(client, e, pid)
     {
         return Ok((EditableClass::Secure, false, false));
     }

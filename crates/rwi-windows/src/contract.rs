@@ -1,6 +1,29 @@
 use rwi_core::{Result, WindowRelation, fault};
 use rwi_imaging::Rect;
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
+
+/// Read-only discovery catalog TTL (`RWI-TICKET-20261213-002`).
+/// Covers slow-reasoning single-turn pauses (35-90s) while keeping binding and
+/// attachment security anchored in real-time `desktop::record()` verification
+/// (`window`, `pid`, `native_epoch`, `owner_chain`) at selection time.
+pub const CATALOG_TTL: Duration = Duration::from_secs(90);
+pub const CATALOG_TTL_MS: u64 = 90_000;
+
+/// Tighter freshness gate for explicit window activation (`validate_activation`),
+/// kept independent from the 90s read-only discovery catalog TTL.
+pub const ACTIVATION_CATALOG_TTL: Duration = Duration::from_secs(30);
+
+/// Strict expiration predicate for a read-only discovery catalog timestamp.
+pub fn catalog_is_expired(captured_at: Option<Instant>, now: Instant) -> bool {
+    captured_at.is_none_or(|t| now.saturating_duration_since(t) > CATALOG_TTL)
+}
+
+/// Strict expiration predicate for explicit window activation freshness (30s).
+pub fn activation_catalog_is_expired(captured_at: Option<Instant>, now: Instant) -> bool {
+    captured_at.is_none_or(|t| now.saturating_duration_since(t) > ACTIVATION_CATALOG_TTL)
+}
+
 pub fn scoped_region(window: Rect, region: [u32; 4]) -> Result<Rect> {
     let [x, y, width, height] = region;
     if width == 0
@@ -430,5 +453,38 @@ mod tests {
         let p = window("a");
         assert!(check_relation(None, &p, &WindowRelation::Initial).is_ok());
         assert!(check_relation(Some(&p), &p, &WindowRelation::Initial).is_err());
+    }
+    #[test]
+    fn discovery_catalog_ttl_is_90s_and_expires_strictly_past_boundary() {
+        const {
+            assert!(CATALOG_TTL_MS == 90_000);
+            assert!(CATALOG_TTL.as_secs() == 90);
+        }
+        assert_eq!(CATALOG_TTL.as_millis() as u64, CATALOG_TTL_MS);
+        let t0 = Instant::now();
+        assert!(catalog_is_expired(None, t0));
+        // Slow-reasoning regression (`RWI-TICKET-20261213-002`): 40.2s must stay valid.
+        assert!(!catalog_is_expired(
+            Some(t0),
+            t0 + Duration::from_millis(40_200)
+        ));
+        assert!(!catalog_is_expired(Some(t0), t0 + CATALOG_TTL));
+        assert!(catalog_is_expired(
+            Some(t0),
+            t0 + CATALOG_TTL + Duration::from_millis(1)
+        ));
+        // Explicit activation freshness stays independently tightened at 30s.
+        const {
+            assert!(ACTIVATION_CATALOG_TTL.as_secs() == 30);
+        }
+        assert!(activation_catalog_is_expired(None, t0));
+        assert!(!activation_catalog_is_expired(
+            Some(t0),
+            t0 + ACTIVATION_CATALOG_TTL
+        ));
+        assert!(activation_catalog_is_expired(
+            Some(t0),
+            t0 + ACTIVATION_CATALOG_TTL + Duration::from_millis(1)
+        ));
     }
 }

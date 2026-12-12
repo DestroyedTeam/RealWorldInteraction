@@ -147,6 +147,33 @@ mod tests {
     }
 
     #[test]
+    fn walk_under_root_until_fails_immediately_when_deadline_already_expired_on_first_hop() {
+        let is_root_calls = std::cell::Cell::new(0usize);
+        let parent_calls = std::cell::Cell::new(0usize);
+        let err = walk_under_root_until(
+            0usize,
+            96,
+            || true,
+            || Ok(()),
+            |_| {
+                is_root_calls.set(is_root_calls.get() + 1);
+                Ok(true)
+            },
+            |n| {
+                parent_calls.set(parent_calls.get() + 1);
+                Ok(Some(n + 1))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "uia_ancestry_budget_expired");
+        assert_eq!(
+            (is_root_calls.get(), parent_calls.get()),
+            (0, 0),
+            "already-expired deadline must fail on first hop without touching UIA tree"
+        );
+    }
+
+    #[test]
     fn walk_under_root_until_handles_root_cancel_wrong_root_and_depth_limit() {
         // Reaches root at hop 2.
         assert!(

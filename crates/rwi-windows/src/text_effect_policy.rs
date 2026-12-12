@@ -39,6 +39,14 @@ pub(crate) fn has_win32_es_password_style(style: u32) -> bool {
     (style & WIN32_ES_PASSWORD) != 0
 }
 
+/// Returns `true` if any probed same-process Win32 `Edit`/`RichEdit*` HWND
+/// (the element's direct HWND or its adjacent child/parent `Edit` HWND,
+/// `PR41-P3-002`) carries `ES_PASSWORD`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn any_win32_text_hwnd_has_es_password(styles: impl IntoIterator<Item = u32>) -> bool {
+    styles.into_iter().any(has_win32_es_password_style)
+}
+
 /// Strictly fail-closed gate: only `EditableClass::PlainEditable` may proceed
 /// to value/selection readback. Passwords (`Secure`), non-text controls,
 /// read-only fields, and unknown controls refuse with `NotPlainField`.
@@ -284,5 +292,15 @@ mod tests {
         assert!(!has_win32_es_password_style(0));
         // Typical Win32 multiline RichEdit/Notepad style bits (ES_MULTILINE|ES_AUTOVSCROLL|ES_AUTOHSCROLL|ES_WANTRETURN).
         assert!(!has_win32_es_password_style(0x5020_10C4));
+        // PR41-P3-002: adjacent child/parent Edit HWND with ES_PASSWORD must also be flagged.
+        assert!(!any_win32_text_hwnd_has_es_password([]));
+        assert!(!any_win32_text_hwnd_has_es_password([
+            0x5020_10C4,
+            0x5001_0080
+        ]));
+        assert!(any_win32_text_hwnd_has_es_password([
+            0x5001_0080,
+            0x5001_0020
+        ]));
     }
 }

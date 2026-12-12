@@ -11,10 +11,7 @@ use rwi_core::{
 
 impl NativeWindows {
     pub(super) fn resolve_discovered_window(&self, s: &WindowSelection) -> Result<WindowRecord> {
-        if self
-            .catalog_at
-            .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
-        {
+        if crate::catalog_is_expired(self.catalog_at, Instant::now()) {
             return Err(fault(
                 "catalog_expired",
                 "Discover again before binding or attaching.",

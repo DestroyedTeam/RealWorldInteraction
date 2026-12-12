@@ -39,20 +39,45 @@ pub(super) fn is_win32_text_class(hwnd: HWND, pid: u32) -> bool {
     })
 }
 
-/// Optional Win32 defense-in-depth (`P3-016`): only when the element owns a
-/// same-process native `Edit` or `RichEdit*` HWND, check `GWL_STYLE & ES_PASSWORD`.
-/// Controls without a native text child HWND (Chromium/Edge/Electron/WinUI)
-/// return `false` and rely on UIA `CurrentIsPassword`.
-pub(super) fn is_win32_password_edit_hwnd(e: &IUIAutomationElement, pid: u32) -> bool {
-    let Ok(raw) = (unsafe { e.CurrentNativeWindowHandle() }) else {
-        return false;
-    };
-    let h = HWND(raw.0);
+fn hwnd_has_win32_es_password(h: HWND, pid: u32) -> bool {
     if !is_win32_text_class(h, pid) {
         return false;
     }
     let style = unsafe { GetWindowLongW(h, GWL_STYLE) } as u32;
     crate::text_effect_policy::has_win32_es_password_style(style)
+}
+
+/// Optional Win32 defense-in-depth (`P3-016`, `PR41-P3-002`): check
+/// `GWL_STYLE & ES_PASSWORD` on the element's direct same-process `Edit` /
+/// `RichEdit*` HWND and on the same adjacent child/parent lookup (`rel in [0, 2]`)
+/// used by `native_win32_text_hwnd`. Controls without a native text HWND
+/// (Chromium/Edge/Electron/WinUI) return `false` and rely on UIA `CurrentIsPassword`.
+pub(super) fn is_win32_password_edit_hwnd(
+    client: &Client,
+    e: &IUIAutomationElement,
+    pid: u32,
+) -> bool {
+    let mut candidate_styles = Vec::with_capacity(3);
+    if let Ok(raw) = unsafe { e.CurrentNativeWindowHandle() } {
+        let h = HWND(raw.0);
+        if is_win32_text_class(h, pid) {
+            candidate_styles.push(unsafe { GetWindowLongW(h, GWL_STYLE) } as u32);
+        }
+    }
+    for rel in [0, 2] {
+        if let Ok(Some(adj)) = client.related(e, rel)
+            && let Ok(raw) = unsafe {
+                adj.CachedNativeWindowHandle()
+                    .or_else(|_| adj.CurrentNativeWindowHandle())
+            }
+        {
+            let h = HWND(raw.0);
+            if is_win32_text_class(h, pid) {
+                candidate_styles.push(unsafe { GetWindowLongW(h, GWL_STYLE) } as u32);
+            }
+        }
+    }
+    crate::text_effect_policy::any_win32_text_hwnd_has_es_password(candidate_styles)
 }
 
 pub(super) fn native_win32_text_hwnd(
@@ -235,6 +260,12 @@ pub(super) fn set_hwnd_text_execute(
     counters: &mut Counters,
 ) -> Result<SetTextReadback> {
     checkpoint("before_win32_wm_settext")?;
+    if hwnd_has_win32_es_password(text_hwnd, pid) {
+        return Err(fault(
+            "sensitive_target_refused",
+            "Refusing Win32 WM_SETTEXT on ES_PASSWORD edit control.",
+        ));
+    }
     let before_count = counters.total_dispatches();
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     wide.push(0);
