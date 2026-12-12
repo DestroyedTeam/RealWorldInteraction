@@ -1,6 +1,6 @@
 # 架构演进路线图（ADR 0005 – ADR 0008）
 
-日期：2026-12-10（2026-12-11 补录 5 端点真机架构前提实证与用户 Q4/Q5/Q9 拍板）。状态：**提议（Proposed）**，综合 [ADR 0005](../adr/0005-cross-network-transport-and-auxiliary-channels.md)、[ADR 0006](../adr/0006-rwi-helper-supervisor-and-signed-updates.md)、[ADR 0007](../adr/0007-controller-topology-and-concurrent-input-leases.md) 与 [ADR 0008](../adr/0008-vm-emulator-targets-and-perception-middle-layer.md) 的分阶段落地里程碑与协作边界。五端点真实环境前提实证见 [2026-12-11 架构前提实证验收报告](../validation/2026-12-11-adr-0005-0008-live-acceptance.md)。本路线图不代表任何研发里程碑已开始编码或通过完整产品验收。
+日期：2026-12-10（2026-12-11 补录 5 端点真机架构前提实证与用户 Q4/Q5/Q9 拍板；2026-12-13 补录跨网优先级纠偏、Track C `AUDIT-20261213-001` `ADR0005-CROSSNET-DEFERRED-FINAL` 终门禁裁决与 MCP/Agent/Skills 锁步约束）。状态：**提议（Proposed）**，综合 [ADR 0005](../adr/0005-cross-network-transport-and-auxiliary-channels.md)、[ADR 0006](../adr/0006-rwi-helper-supervisor-and-signed-updates.md)、[ADR 0007](../adr/0007-controller-topology-and-concurrent-input-leases.md) 与 [ADR 0008](../adr/0008-vm-emulator-targets-and-perception-middle-layer.md) 的分阶段落地里程碑与协作边界。五端点真实环境前提实证见 [2026-12-11 架构前提实证验收报告](../validation/2026-12-11-adr-0005-0008-live-acceptance.md)。本路线图不代表任何研发里程碑已开始编码或通过完整产品验收。
 
 ## 1. 架构演进总览与依赖关系
 
@@ -34,7 +34,7 @@ flowchart LR
   - Track C 独立终审官审阅并批准 ADR 0005–0008 及配套设计文档，用户拍板 §5 开放决策；
   - `tools/check_architecture.py` 新增规则：`crates/` 禁止出现 `magpie` 标识；
   - 同步更新 `docs/governance/rwi-autonomous-governance.md`，明确“竞品/Issue 巡检聚焦 macOS/Windows”不限制 ADR 0008 的 Debian VM 与 Android 模拟器架构范围；
-  - Describe 响应新增 `build_version`、`exe_sha256`、`helper_version`、`update_channel`（只读字段，保持 `device_protocol_version = 2`）。
+  - Describe 与 `computer.targets` 新增 `build_version`、`exe_sha256`、`helper_version`、`protocol_features`、`update_channel` 与 MCP/Agent 版本漂移显式告警（只读字段，保持 `device_protocol_version = 2`），并建立多 Harness Skills 原子锁步同步脚本（对齐 `AUDIT-20261213-001` Rubric v1.16-1）。
 - **准出门禁**：`cargo fmt/test/clippy`、`check_architecture.py` 全绿，终审官 PASS。
 
 ### Phase 1：安全基座——去中心化密钥、细粒度授权、即时吊销与排空 IPC
@@ -65,7 +65,7 @@ flowchart LR
   3. `rwi-helper` 二进制与 OS 托管集成（macOS `SMAppService`/独立 LaunchAgent + 防 LaunchServices 重复归档；Windows 用户级计划任务 + 内容寻址切换）；
   4. Ed25519 + SHA-256 精简 TUF 验签、DR 变更强制降级 `cold`、原子 `current.json` 切换 + 自动回滚与 24h 熔断、AI 防自批确认（`rwi.consent.dialog` 拒绝门禁）；
   5. CI 跨平台打包工作流与 `rwi-helper bootstrap`（验证经远程桌面首次引导后关闭远控直连，以及 Windows 主控 ↔ Mac `rwi-agent` 双向独立授权闭环）。
-- **验收对应**：ADR 0005 `X-01` – `X-04`、`X-07`；ADR 0006 `U-01` – `U-03`、`U-05` – `U-08`。
+- **验收对应**：ADR 0005 `X-01` – `X-04`、`X-07`（**真实跨网验收受 `ADR0005-CROSSNET-DEFERRED-FINAL` 约束，固定在所有非跨网实机验收闭环后作为最终独立门禁按 `P2P/Overlay → ICE/STUN/QUIC → T4 PARK/CLAIM → relay` 顺序执行，FRP STCP 仅可选兼容**）；ADR 0006 `U-01` – `U-03`、`U-05` – `U-08`。
 
 ### Phase 4：L3 结构化视觉中间层、VM 关联证明与 Android 模拟器（Tier P）
 

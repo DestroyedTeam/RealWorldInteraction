@@ -118,7 +118,8 @@ stateDiagram-v2
   4. 退出。
   
   到截止时间还没结束的派发保持 `effect_unknown`，**不清除、不重放**（ADR 0002 §6.2）。新 agent 启动时生成新 epoch，旧的 `operation_ref` 和租约自然失效（ADR 0003）。
-- **健康确认与 `rollback_floor` 安全回滚边界**：Describe 需要新增 `build_version`、`exe_sha256`、`helper_version` 和 `update_channel` 四个字段（在 Phase 0 研发阶段落地）。Helper 只有在拿到期望值并且健康时才提交更新；否则回滚并熔断，同一版本 24 小时内不再自动尝试。
+- **健康确认、版本锁步告警与 `rollback_floor` 安全回滚边界**：Describe 需要新增 `build_version`、`exe_sha256`、`helper_version`、`protocol_features` 和 `update_channel` 字段（在 Phase 0 研发阶段落地）。Helper 只有在拿到期望值并且健康时才提交更新；否则回滚并熔断，同一版本 24 小时内不再自动尝试。
+  - **MCP / Agent / 多 Harness Skills 原子锁步约束（对齐 `AUDIT-20261213-001` Rubric v1.16-1）**：`rwi-mcp` 在握手与 `computer.targets` 中同时暴露自身 `build_version`/`exe_sha256` 并与各已连 `rwi-agent` 核对协议特性位；一旦检测到 `rwi-mcp` 与 `rwi-agent` 版本分裂（如老 MCP 调用新 Agent 导致新工具参数/编码契约缺失），必须在 `targets` 顶层显式返回版本漂移告警（不静默降级）。操控方升级/部署管线须将 `rwi-mcp`、`rwi-agent` 与各已装 AI Harness（Claude / Codex / Gemini / T3 / Antigravity 等）的 RWI Skills 纳入同一原子同步校验流程（含 SHA-256 闭环验证），杜绝工具实现与调用指南分裂。
   - **防安全降级与 5 分钟稳定期回滚的协调**：`manifest.rollback_floor` 是**安全单调下限**，仅在安全修补版本推进（普通功能版本保持上一次安全基线值，不盲目抬高至 `version_ordinal`）；本地持久化 `rollback_floor` 在新版本通过 5 分钟健康稳定窗口后才推高提交。若新版清单声明了强制安全下限且高于旧版本（`manifest.rollback_floor > prev_ordinal`），则禁止自动回滚至受漏洞影响的旧版，新版本崩溃循环时 fail-closed 进入 `circuit_open` 并向用户告警，需人工介入。
 - **自动重连**：adapter 现有的"断线后只重连 Describe、输入永不重试"策略保持不变；在反向模式下（ADR 0005 D3），由新 agent 主动外拨补池。
 

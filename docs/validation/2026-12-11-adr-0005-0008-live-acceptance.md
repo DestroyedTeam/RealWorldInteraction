@@ -97,3 +97,27 @@
 5. **ADR 0008 §D3 + 感知设计 §3**：记录实测 GTK4/Adwaita 叶子 `text` 节点 AT-SPI2 嵌套达 **23 层**，规定 `rwi-linux` AT-SPI2 遍历深度预算 `>= 32`。
 6. **ADR 0008 §D6 + 感知设计 §6.1**：记录 macOS Vision OCR 冷态 `accurate` 耗时 **44.1 s**（热态 `179.4 ms`、`fast` 热态 `87.4 ms`），规定默认使用 `fast` 档或后台异步预热 `accurate`。
 7. **ADR 0008 §D6 + 感知设计 §6.1**：记录 Win11 WinRT `Windows.Media.Ocr` 热态 `5.0 ms` 但默认可能仅装 `["en-US"]`，规定能力面板与 `doctor` 如实回报 `AvailableRecognizerLanguages`；并由双端 OCR 实测字符微错进一步强化 `assurance: "derived"`。
+
+
+## 5. ADR 0005 跨网续测补充（`PARTIAL / EVIDENCE ONLY` · 已正式登记 `ADR0005-CROSSNET-DEFERRED-FINAL` 终门禁）
+
+> **治理裁决状态（2026-12-13 · Track C `AUDIT-20261213-001` `APPROVE`）**：
+> 本节记录的 FRP STCP 实验仅保留 **`PARTIAL / EVIDENCE ONLY`** 效力，**绝不标为 `PASS`**。按用户要求与 Track C 正式裁决，**`ADR0005-CROSSNET-DEFERRED-FINAL`** 已登记入治理台账：真实跨网验收进入 **`DEFERRED / FROZEN (FINAL GATE)`**，在所有非跨网实机验收（LAN / VM / Android / 桌面应用 / Helper / 租约）闭环前不再触碰端点网络、端口、防火墙或会话，不阻断其他验收线。
+
+- **实测路径（隔离 Parallels 同网段实验，非公网跨地域实测）**：Mac `10.211.55.2` → Debian 13 中继 `10.211.55.4`（`frps v0.72.0`）；Win11 VM `10.211.55.3:45128`（`frpc` STCP 出站）；Mac visitor `127.0.0.1:46128`。**未连接任何公网 VPS/ECS**，未读取 `~/.ssh/config` 云端目标。
+- **已验证的部分传输/安全属性（仅作局部证据）**：
+  - 入站封锁负例：Win11 临时规则阻断 Mac 到 `10.211.55.3:45128` 后，TCP probe 超时 `2001.7 ms`，RWI `targets` 报错（`direct_blocked_verified = true`）。
+  - FRP 通道层：visitor TCP 可达（本机 RTT `0.3 ms`）；`computer.targets` `50.4 ms`、`discover` `999.7 ms`，观测到与直连相同的 `agent instance` 及复用的 SPKI pin。
+  - 中继密文与防 MITM：Debian 中继 pcap `849,347 bytes` 中 5 项协议/业务明文标记均零命中（`zero_plaintext_verified = true`）；伪造 TLS 终结证书握手被内层 mTLS + `agent_pin` 硬拒并报 `certificate unknown`（`hard_rejected_verified = true`）。
+- **未通过项（不得判定完整 E2E PASS）**：
+  - 同一份记录中 `direct_still_blocked_during_test = false`，不能声称 FRP 操作期间直连路径持续被阻断；
+  - `computer.set_text` 返回错误（`set_text_is_error = true`, `8029.0 ms`），独立 UIA 回读不匹配，前后截图均显示原始 `RWI_CROSSNET_INITIAL` 未变；
+  - 无上海↔北京公网异地跨 NAT、无真实 CGNAT/P2P 打洞、无 T4 反向 `PARK`/`CLAIM` 原型、无断线不重放实测。
+- **事故复盘与清理恢复（诚实记录）**：
+  - 清理确认：实验结束后 Win11 直连 TCP 已恢复（`1.6 ms`），临时防火墙规则为 `RULE_ABSENT`，`frpc` 已停止，Debian 临时 `frps` 与 pcap 文件已清理。
+  - 进程误杀与恢复：复核发现旧实验脚本清理逻辑按进程名终止了 VM 内所有 Notepad 进程而非仅测试 PID，而截图显示存在多个 Notepad 标签页；在用户指出后已清理误起在 Session 0 的不可见进程（PID `10420`），并通过一次性交互计划任务在用户交互会话重新打开 Notepad（`WinSta0\Default`、`Session 1`、PID `6828`，可见窗口 `rwi-adr0005-crossnet.txt - Notepad`），聚焦因 RWI 前台变化保护未强行抢焦。诚实说明：此前强制结束进程可能影响未保存标签页，无法保证旧会话未保存内容完全恢复。
+- **终门禁准入约束（`ADR0005-CROSSNET-DEFERRED-FINAL`）**：
+  1. 待其他实机验收全部闭环后重启跨网终门禁，按 **P2P/Overlay（Tailscale/WireGuard）→ ICE/STUN/QUIC（若可用）→ T4 `PARK`/`CLAIM` → relay fallback → 控制与 `transfer.*` 独立回读 → MITM/不重放** 顺序执行（FRP STCP 仅作可选兼容项，非默认方案）；
+  2. 任何公网 VPS/ECS 须经用户另行显式授权，此前严禁读取或连接 `~/.ssh/config` 云端目标；
+  3. 后续跨网脚本必须使用独立隔离 fixture、记录本次启动 PID 并严格按 PID 清理，禁止按进程名清杀应用。
+- **证据文件**：`outputs/validation/2026-12-11-adr-0005-0008-live-acceptance/11-adr0005-t3-frp-stcp-and-mitm.json`；时间序截图 `09-frp-stcp-win11-notepad-before.jpg`、`10-frp-stcp-win11-notepad-after.jpg`（均 `1280x727` JPEG，0 微信）。

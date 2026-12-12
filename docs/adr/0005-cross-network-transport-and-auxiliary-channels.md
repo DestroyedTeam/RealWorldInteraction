@@ -1,6 +1,6 @@
 # ADR 0005：跨网络传输、双向互联安全边界与受控辅助通道
 
-日期：2026-12-10。状态：**提议（Proposed）**，等待 Track C 独立终审官审阅和用户确认。本文是 ADR 0002 的架构细化与演进，**不是实现或能力验收声明**。本轮只改文档，不改 `crates/`。
+日期：2026-12-10（2026-12-13 依用户跨网优先级纠偏与 Track C `AUDIT-20261213-001` 裁决补充 `ADR0005-CROSSNET-DEFERRED-FINAL`）。状态：**提议（Proposed）**，等待 Track C 独立终审官审阅和用户确认；其中跨网真机验收已正式登记为 **`ADR0005-CROSSNET-DEFERRED-FINAL`（最终独立门禁，不阻断其他非跨网验收）**。本文是 ADR 0002 的架构细化与演进，**不是实现或能力验收声明**。本轮只改文档，不改 `crates/`。
 
 配套设计细节：[跨网传输与辅助通道设计](../design/2026-12-10-cross-network-transport-and-channels.md)。分阶段里程碑：[架构演进路线图](../design/2026-12-10-architecture-evolution-roadmap.md)。
 
@@ -31,16 +31,17 @@ flowchart LR
   subgraph OP["操控方 (Operator Host)"]
     H["AI Harness + MCP client"] --> A["rwi-mcp adapter"]
   end
-  subgraph UL["底层承载 (Underlay，一律视为不可信字节管道)"]
-    L1["T1 LAN 直连"]
-    L2["T2 Overlay: Tailscale / WireGuard"]
-    L3["T3 L4 转发: FRP stcp/xtcp / SSH -L"]
-    L4["T4 Agent 反向出站 + 可选自托管盲中继"]
+  subgraph UL["底层承载 (Underlay，一律视为不可信字节管道；按优先级排序)"]
+    L1["T1 直连: LAN / 公网 IPv6 / 端口转发"]
+    L2["T2 Overlay (跨网首选): Tailscale / WireGuard / ZeroTier"]
+    L25["T2.5 原生打洞 (远期 R2): ICE/STUN + QUIC, TURN 兜底"]
+    L4["T4 Agent 反向出站: PARK/CLAIM + 可选自托管盲中继"]
+    L3["T3 可选兼容/测试承载: FRP stcp/xtcp / SSH -L (非默认)"]
   end
   subgraph TG["被控端 (Target Device)"]
     G["rwi-agent: 身份 / 授权 / 租约 / 账本"]
   end
-  A -- "端到端 mTLS 1.3 + SPKI pin" --> L1 & L2 & L3 & L4 --> G
+  A -- "端到端 mTLS 1.3 + SPKI pin" --> L1 & L2 & L25 & L4 & L3 --> G
 ```
 
 ### D1. 承载无关的端到端 mTLS（最高优先约束）
@@ -50,18 +51,24 @@ flowchart LR
 - 地址不等于身份：同一个 `DeviceId` 可以有多条候选路径（LAN IP、tailnet IP、FRP visitor 端口、反向会话），**换路径不换 pin，也不换授权**。
 - SNI `rcu-agent.local` 继续作为固定的服务身份名，不随地址变化。改名到 `rwi-agent.local` 需要单独做兼容迁移：双名接受加 wire 能力声明。
 
-### D2. 承载层分级：选什么，以及为什么
+### D2. 承载层分级与默认优先级：选什么，以及为什么
 
-| 层级 | 场景 | RWI 需要做什么 | 安全前提 | 结论 |
+先厘清四个常被混用的维度：**P2P**（两端最终直连）、**隧道**（把一种协议封装进另一条连接，可直连也可经中继）、**打洞**（让两个 NAT 后端点尝试建立直连）、**中继**（直连失败时由第三方转发密文字节）。在物理网络边界上，**若两个端点均位于私有 IPv4 NAT/CGNAT 之后，既无公网 IPv6、无端口转发、无现成 Overlay，又没有任何公网协调/打洞/中继点（STUN / rendezvous / DERP / TURN / 自建 relay），则网络层不可能保证互通**。因此"免自建公网服务器"可通过公网 IPv6 或现成 Overlay 实现，但不能脱离网络可达性定律。
+
+跨网默认优先级（从首选到可选兼容）：
+
+| 优先级 / 层级 | 场景 | RWI 需要做什么 | 安全前提 | 定位与结论 |
 |---|---|---|---|---|
-| T0 本机 | Host 和 agent 在同一台机器 | 继续用 loopback；后续可改为 Unix socket 或 Windows named pipe 并校验对端 OS 身份 | OS 用户隔离 | 保留（ADR 0002 §3） |
-| T1 LAN 直连 | 同一网段，或 VM 桥接 / 共享网络 | `exposure` 显式声明网卡或 CIDR（D4） | 端口只暴露在声明的网卡上 | 默认的跨机方案 |
-| T2 Overlay VPN | 跨 NAT 或公网，用户已经有 Tailscale 或 WireGuard | 零协议改动，只把 tailnet 地址当成 T1 的一种 `exposure` | WireGuard 端到端加密，DERP 只转发密文 [^ts-nat][^ts-derp][^wg]；建议同时用 tailnet ACL 收窄可达端口 [^ts-acl] | **首选的跨网方案** |
-| T3 L4 端口转发 | 只有一台公网 VPS | 零协议改动；只能用 TCP 透传类型 | 优先 FRP `stcp`/`xtcp`（visitor 加 secretKey，不在公网开端口）[^frp]；禁止 `tcp` 型公网暴露端口，除非另有 IP 白名单 | 可选，由用户自己运维 |
-| T4 Agent 反向出站 | 被控端在 CGNAT 后、不能开放任何入站，或者处在只允许出站的企业网络里 | **新增能力**：agent 主动拨出 TCP，TLS 角色保持不变（D3） | 同 D1；中继看不到明文 | 新增，分阶段实施 |
+| 0 · T0 本机 | Host 和 agent 在同一台机器 | 继续用 loopback；后续可改为 Unix socket 或 Windows named pipe 并校验对端 OS 身份 | OS 用户隔离 | 保留（ADR 0002 §3） |
+| 1 · T1 直连（LAN / 公网 IPv6 / 显式端口转发） | 同一网段、VM 桥接/共享网，或一端具备可达公网 IPv6 / 显式端口转发 | `exposure` 显式声明网卡或 CIDR（D4） | 端口只暴露在声明的网卡上 | **默认直连方案** |
+| 2 · T2 Overlay VPN | 跨 NAT 或异地公网（如上海↔北京、手机流量↔家庭 WiFi），用户使用 Tailscale / WireGuard / ZeroTier | 零协议改动，只把虚拟网卡地址当成 T1 的一种 `exposure` | WireGuard 端到端加密，P2P 打洞优先、失败回落 DERP 只转发密文 [^ts-nat][^ts-derp][^wg]；建议配合 ACL 收窄可达端口 [^ts-acl] | **当前跨网首选方案**（无需用户自建 `frps`） |
+| 3 · T2.5 原生 P2P 打洞（远期 R2） | 无现成 Overlay 时的 P2P 优先跨网 | 另立 R2 评审：ICE/STUN 发现公网映射 + QUIC 打洞，失败回落 TURN/盲中继 | 仍受 D1 端到端 mTLS 约束；仅在 R2 独立立项评估 | 远期演进方向 |
+| 4 · T4 Agent 反向出站 | 被控端在严格 CGNAT/企业防火墙后、零入站端口 | **新增能力**：agent 主动出站拨号，外层 TLS + 双向签名 `PARK`/`CLAIM`，内层 TLS 角色不变（D3） | 同 D1；盲中继仅见加密字节与元数据 | 新增，面向零入站环境（分阶段实施） |
+| 5 · T3 L4 转发（FRP `stcp`/`xtcp` / SSH `-L`） | 用户已有公网 VPS 或仅作受控 L4 透传测试载体 | 零协议改动；只能用纯 TCP 透传 | 优先 FRP `stcp`/`xtcp`（visitor + secretKey，不在公网开业务端口）[^frp]；禁止无白名单 `tcp` 裸露 | **`optional compatibility underlay / test carrier`（可选兼容承载，非 RWI 默认跨网方案）**：本质是需自备公网 `frps` 的中继，不满足开箱即用 |
 
 不采用的做法：
 
+- **不把 FRP 当作 RWI 默认跨网方案**：FRP 依赖用户自备公网服务器与服务端运维，仅保留为可选兼容承载与受控实验载体。
 - RWI 自建或托管中继云、厂商账号体系。ADR 0002 §11.4 "暂缓中继穿透平台"的立场延续：只提供**可自托管**的盲中继，不提供 SaaS。
 - 常驻局域网扫描和 mDNS 自动发现。地址由配对和 profile 显式给出。
 - 把 Tailscale、WireGuard 或 FRP 的客户端库编译进 RWI 二进制。它们是用户自装的 underlay，RWI 不替用户配置网络。
@@ -174,7 +181,12 @@ flowchart LR
   - FRP `xtcp` 和 Tailscale 直连失败时会回落到中继，延迟上升，需要在 Describe 中回报路径类型；
   - 企业网络的 TLS 中间人设备会让 D1 直接失败，这是正确的 fail-closed 行为，应当报告 `transport_intercepted` 而不是降级。
 
-## 4. 验收矩阵（离线优先）
+## 4. 验收矩阵（离线优先 + 跨网终门禁顺序）
+
+> **治理延期裁决（`ADR0005-CROSSNET-DEFERRED-FINAL`，Track C `AUDIT-20261213-001` `APPROVE`）**：
+> 1. 全部既有 FRP / loopback 跨网记录严格锁为 **`PARTIAL / EVIDENCE ONLY`**，绝不标 `PASS`；
+> 2. 真实跨网验收冻结并延期至**最终独立门禁**（待 LAN、VM、Android、桌面应用、Helper 与租约等非跨网实机验收全部闭环后再执行），期间不得改动端点网络/防火墙或阻断其他验收线；
+> 3. 终门禁按 **P2P/Overlay → ICE/STUN/QUIC（若可用）→ T4 `PARK`/`CLAIM` → relay fallback** 顺序执行（FRP STCP 仅作可选兼容项）；严禁未经用户另行显式授权连接任何公网 VPS/ECS 或读取 `~/.ssh/config` 云端目标；所有脚本必须使用隔离 fixture 与按本次 PID 精确清理。
 
 | 编号 | 场景 | 通过条件 |
 |---|---|---|

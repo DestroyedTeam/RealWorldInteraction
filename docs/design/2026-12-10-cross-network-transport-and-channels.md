@@ -18,8 +18,8 @@
   "paths": [
     {"kind": "lan",     "endpoint": "192.168.1.20:45128", "priority": 10},
     {"kind": "overlay", "endpoint": "100.101.102.103:45128", "label": "tailnet", "priority": 20},
-    {"kind": "forward", "endpoint": "127.0.0.1:6000", "label": "frp-stcp-visitor", "priority": 30},
-    {"kind": "reverse", "rendezvous": "rv-7c1e…", "priority": 40}
+    {"kind": "reverse", "rendezvous": "rv-7c1e…", "priority": 30},
+    {"kind": "forward", "endpoint": "127.0.0.1:6000", "label": "frp-stcp-optional-compat", "priority": 40}
   ]
 }
 ```
@@ -173,4 +173,4 @@ sequenceDiagram
 | 单元（离线） | profile 和授权 schema 的解析与兼容映射；外层 TLS `PARK`/`CLAIM` 验签、过期与 nonce 防重放；transfer 目录句柄/`O_NOFOLLOW`/文件名拒绝表；SPAKE2 角色绑定、Key Confirmation 失败中止与 3 次作废 |
 | 集成（离线，loopback） | 两条模拟路径之间的切换；未签名/重放/过期 `CLAIM` 被拒且不消耗反向连接池；T4-only 一次性 `pair_slot` 首次配对闭环；盲中继拼接后内层 pin 依然成立；TLS 终结代理（测试内置一个 MITM）被拒绝；大文件传输期间 `cancel` 的延迟；symlink 竞态替换在 `commit` 时被 `O_NOFOLLOW`/reparse 守卫拦截 |
 | 白盒 | 迁移后被控端目录里不存在对端私钥；审计日志里不出现内容字段 |
-| 实机（需要分配目标） | Mac ↔ Win11 VM 走 LAN 和 tailnet；Windows 操控方对 Mac agent（Phase 2）；FRP stcp visitor 路径 |
+| 实机（`ADR0005-CROSSNET-DEFERRED-FINAL` 终门禁） | 待所有非跨网实机验收闭环后启动：P2P/Overlay（Mac ↔ Win 走 tailnet/WireGuard）→ ICE/STUN/QUIC（若可用）→ T4 `PARK`/`CLAIM` → relay fallback → 控制与 `transfer.*` 独立回读 → MITM/不重放；FRP `stcp` 仅作可选兼容项。公网 VPS/ECS 须用户另行显式授权，脚本须隔离 fixture + PID 级清理 |
