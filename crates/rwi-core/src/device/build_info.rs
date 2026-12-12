@@ -48,15 +48,15 @@ pub fn version_banner(component: &str) -> String {
 }
 
 /// Returns true when both git SHAs are known and agree (exact or 7..=40 hex prefix),
-/// or when either side was built outside a git checkout (`"unknown"`).
+/// or when either side explicitly reports `"unknown"` (built outside a git checkout).
+/// Empty or blank SHAs fail closed (`false`) so missing/corrupt metadata never hides drift.
 pub fn git_shas_compatible(a: &str, b: &str) -> bool {
     let a = a.trim();
     let b = b.trim();
-    if a.is_empty()
-        || b.is_empty()
-        || a.eq_ignore_ascii_case("unknown")
-        || b.eq_ignore_ascii_case("unknown")
-    {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a.eq_ignore_ascii_case("unknown") || b.eq_ignore_ascii_case("unknown") {
         return true;
     }
     let a_low = a.to_ascii_lowercase();
@@ -112,6 +112,10 @@ mod tests {
         assert!(git_shas_compatible("0e359e986fba", "0E359E9"));
         assert!(!git_shas_compatible("0e359e986fba", "12a606a880ac"));
         assert!(!git_shas_compatible("2103f60", "12a606a"));
+        assert!(!git_shas_compatible("", "0e359e986fba"));
+        assert!(!git_shas_compatible("0e359e986fba", ""));
+        assert!(!git_shas_compatible("   ", "unknown"));
+        assert!(!git_shas_compatible("", ""));
         assert!(git_shas_compatible("unknown", "0e359e986fba"));
         assert!(git_shas_compatible("0e359e986fba", "unknown"));
     }

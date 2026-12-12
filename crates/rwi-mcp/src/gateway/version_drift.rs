@@ -10,7 +10,8 @@ use rwi_core::device::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-const REMEDIATION: &str = "Re-sync rwi-mcp, rwi-agent, and Harness Skills atomically from the same commit (macOS: python3 tools/sync_rwi_macos_prod.py; Windows: redeploy matching rwi-agent.exe).";
+const REMEDIATION: &str =
+    "Run tools/sync_rwi_macos_prod.py (macOS) or redeploy matching rwi-agent.exe.";
 
 pub(super) fn adapter_build_info() -> BuildInfo {
     current("rwi-mcp")
@@ -283,5 +284,77 @@ mod tests {
             summary["version_drift_warnings"][0]["kind"], "version_mismatch",
             "structured_summary_v1 must preserve top-level version_drift_warnings"
         );
+    }
+
+    #[test]
+    fn two_drifted_devices_compact_warning_prose_and_stay_within_16_kib_budget() {
+        let mut ahead = adapter_build_info();
+        ahead.component = "rwi-agent".into();
+        ahead.git_sha = "12a606a880ac".into();
+        ahead.features.push("future_feature_v9".into());
+
+        let devices = vec![
+            json!({
+                "device_id": "mac-host",
+                "is_error": false,
+                "state": {
+                    "device_id": "mac-host",
+                    "instance": "mac-inst",
+                    "platform": "macos",
+                    "availability": "available",
+                    "service": "healthy",
+                    "build_info": ahead,
+                    "capabilities": vec![json!({"id":"computer.snapshot","implemented":true,"available":true,"authorized":true,"reason":null}); 40],
+                    "executor_features": {"padding": "x".repeat(12_000)},
+                }
+            }),
+            json!({
+                "device_id": "win-phys-x64",
+                "is_error": false,
+                "state": {
+                    "device_id": "win-phys-x64",
+                    "instance": "win-inst",
+                    "platform": "windows",
+                    "availability": "available",
+                    "service": "healthy",
+                    "capabilities": vec![json!({"id":"computer.snapshot","implemented":true,"available":true,"authorized":true,"reason":null}); 40],
+                    "executor_features": {"padding": "y".repeat(12_000)},
+                }
+            }),
+        ];
+        let targets = vec![
+            json!({
+                "target": "mac-host:mac-inst:desktop",
+                "capabilities": {"adapter": "rust-macos-native", "platform": "macos", "extra_detail": "m".repeat(5_000)}
+            }),
+            json!({
+                "target": "win-phys-x64:win-inst:desktop",
+                "capabilities": {"adapter": "rust-windows-native", "platform": "windows", "extra_detail": "w".repeat(5_000)}
+            }),
+        ];
+        let raw = targets_payload(devices, targets, None, "adapter-2");
+        assert_eq!(
+            raw.data["version_drift_warnings"].as_array().unwrap().len(),
+            2
+        );
+
+        let mut pres = Presentation::default();
+        let projected = pres.project("computer.targets", raw);
+        let projected_bytes = serde_json::to_vec(&projected.data).unwrap().len();
+        assert!(
+            projected_bytes <= 16 * 1024,
+            "2-device drifted computer.targets ({projected_bytes} B) exceeded 16 KiB budget"
+        );
+        assert!(projected.data["presentation"].get("over_budget").is_none());
+        let warnings = projected.data["version_drift_warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(warnings[0]["device_id"], "mac-host");
+        assert_eq!(warnings[0]["kind"], "agent_ahead_of_mcp");
+        assert_eq!(
+            warnings[0]["agent_only_features"],
+            json!(["future_feature_v9"])
+        );
+        assert_eq!(warnings[1]["device_id"], "win-phys-x64");
+        assert_eq!(warnings[1]["kind"], "agent_missing_build_info");
     }
 }

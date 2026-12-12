@@ -17,9 +17,11 @@ fn resolve_git_dir(start: &Path) -> Option<(PathBuf, PathBuf)> {
     while let Some(dir) = cur {
         let dot_git = dir.join(".git");
         if dot_git.is_dir() {
+            println!("cargo:rerun-if-changed={}", dot_git.display());
             return Some((dot_git.clone(), dot_git));
         }
         if dot_git.is_file() {
+            println!("cargo:rerun-if-changed={}", dot_git.display());
             let text = fs::read_to_string(&dot_git).ok()?;
             let raw = text.trim().strip_prefix("gitdir:")?.trim();
             let git_dir = if Path::new(raw).is_absolute() {
@@ -27,7 +29,9 @@ fn resolve_git_dir(start: &Path) -> Option<(PathBuf, PathBuf)> {
             } else {
                 dir.join(raw)
             };
-            let common_dir = fs::read_to_string(git_dir.join("commondir"))
+            let commondir_file = git_dir.join("commondir");
+            println!("cargo:rerun-if-changed={}", commondir_file.display());
+            let common_dir = fs::read_to_string(&commondir_file)
                 .ok()
                 .map(|c| {
                     let c = c.trim();
@@ -83,28 +87,30 @@ fn detect_git_sha() -> String {
     if let Some(ref_name) = head.strip_prefix("ref:").map(str::trim) {
         let loose_git = git_dir.join(ref_name);
         let loose_common = common_dir.join(ref_name);
-        if loose_git.exists() {
-            println!("cargo:rerun-if-changed={}", loose_git.display());
-            if let Ok(raw) = fs::read_to_string(&loose_git)
-                && let Some(norm) = normalize_sha(&raw)
-            {
-                return norm;
-            }
-        }
-        if loose_common.exists() {
-            println!("cargo:rerun-if-changed={}", loose_common.display());
-            if let Ok(raw) = fs::read_to_string(&loose_common)
-                && let Some(norm) = normalize_sha(&raw)
-            {
-                return norm;
-            }
-        }
         let packed = common_dir.join("packed-refs");
-        if packed.exists() {
-            println!("cargo:rerun-if-changed={}", packed.display());
-            if let Some(norm) = read_packed_ref(&packed, ref_name) {
-                return norm;
-            }
+        // Always register both loose ref paths and packed-refs so creating a new
+        // loose ref on commit invalidates the build even if HEAD came from packed-refs.
+        println!("cargo:rerun-if-changed={}", loose_git.display());
+        if loose_common != loose_git {
+            println!("cargo:rerun-if-changed={}", loose_common.display());
+        }
+        println!("cargo:rerun-if-changed={}", packed.display());
+        if loose_git.exists()
+            && let Ok(raw) = fs::read_to_string(&loose_git)
+            && let Some(norm) = normalize_sha(&raw)
+        {
+            return norm;
+        }
+        if loose_common.exists()
+            && let Ok(raw) = fs::read_to_string(&loose_common)
+            && let Some(norm) = normalize_sha(&raw)
+        {
+            return norm;
+        }
+        if packed.exists()
+            && let Some(norm) = read_packed_ref(&packed, ref_name)
+        {
+            return norm;
         }
         return "unknown".into();
     }

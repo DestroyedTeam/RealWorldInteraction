@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-const TTL: Duration = Duration::from_secs(30);
+const TTL: Duration = Duration::from_secs(90);
 
 /// Strip volatile parenthetical memory-usage readouts (e.g. ` (9.6 MiB)`, ` (12.4 MB)`)
 /// that creative apps like Krita asynchronously tick in their window titles during drawing,

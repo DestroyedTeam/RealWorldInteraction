@@ -48,7 +48,7 @@ fn compact_description(name: &str) -> Option<&'static str> {
             "Find windows/dialogs in the allocated desktop (<=8 rows / 12 KiB per page) with owner_name and displays. Filter by pid, owner_contains, or title_contains; pass next_cursor alone to page. complete=false is not absence; read-only.",
         ),
         "computer.bind_window" => Some(
-            "Bind the context target to an exact discovered window/PID/native_epoch. macOS supports relation=initial; Windows also supports owned_popup/return_to_owner. Invalidates old frames; no focus or input.",
+            "Bind context target to exact discovered window (prefer attach_window for independent windows). selection accepts ONLY {window,pid,native_epoch,relation}—omit owner_name/title. macOS: relation=initial (auto-refreshes expired catalog cleanly); Windows also supports owned_popup/return_to_owner. No focus/input.",
         ),
         "computer.attach_window" => Some(
             "Attach a NEW independent window target from the original desktop and exact discover selection (window/PID/native_epoch, relation=initial; max 16 targets). Other bindings stay unchanged; input leases remain shared. No activation, input, or uncertain retry.",
@@ -213,9 +213,11 @@ mod surface_tests {
 
         let full_bytes = serde_json::to_vec(&full).unwrap().len();
         let compact_bytes = serde_json::to_vec(&compact).unwrap().len();
+        let compact_rpc_envelope = json!({"jsonrpc":"2.0","id":1,"result":{"tools":compact}});
+        let compact_rpc_bytes = serde_json::to_vec(&compact_rpc_envelope).unwrap().len();
         assert!(
-            compact_bytes <= 40 * 1024,
-            "compact tools/list payload ({compact_bytes} B) exceeded 40 KiB budget (full={full_bytes} B)"
+            compact_rpc_bytes <= 40 * 1024,
+            "compact JSON-RPC tools/list envelope ({compact_rpc_bytes} B) exceeded 40 KiB budget (tools={compact_bytes} B, full={full_bytes} B)"
         );
         assert!(
             compact_bytes * 2 < full_bytes,

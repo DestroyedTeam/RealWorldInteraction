@@ -294,7 +294,7 @@ async fn run_stage(runtime: &Runtime, stage: Stage, previous: &str) -> io::Resul
             }
             if matches!(step.tool, ControlTool::ActivateWindow) && runtime.config.backend.is_windows() {
                 let (aggregate, started) = catalog.as_ref().ok_or_else(|| invalid("activation_without_same_worker_catalog"))?;
-                if started.elapsed() >= Duration::from_millis(CATALOG_TTL_MS) { return Err(invalid("activation_catalog_monotonic_expired")); }
+                if started.elapsed() >= Duration::from_millis(ACTIVATION_CATALOG_TTL_MS) { return Err(invalid("activation_catalog_monotonic_expired")); }
                 let selection = catalog_selection(runtime, aggregate)?;
                 let permissions = lifecycle_authority["activations"].as_array().ok_or_else(|| invalid("activation_authority_missing"))?;
                 let permissions = permissions.iter().filter(|p| p["authorization_id"] == args["authorization_id"]).collect::<Vec<_>>();
@@ -615,7 +615,9 @@ pub fn model_root_epoch(runtime: &Runtime, input: &Value) -> io::Result<String> 
 
 pub const CATALOG_MAX_PAGES: usize = 32;
 pub const CATALOG_MAX_WINDOWS: usize = 256;
-pub const CATALOG_TTL_MS: u64 = 30_000;
+pub const CATALOG_TTL_MS: u64 = 90_000;
+/// Independent 30s pre-activation freshness gate (kept strict when read-only catalog TTL is 90s).
+pub const ACTIVATION_CATALOG_TTL_MS: u64 = 30_000;
 
 #[derive(Clone, Debug, serde::Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

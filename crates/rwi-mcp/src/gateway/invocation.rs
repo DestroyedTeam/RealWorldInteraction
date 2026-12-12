@@ -26,11 +26,7 @@ impl Gateway {
             return self.host_live(args, context).await;
         }
         let detached = (tool == "computer.detach_window").then(|| args["target"].clone());
-        let mut result = if tool == "computer.attach_window" {
-            self.attach_with_fresh_catalog(args, context).await
-        } else {
-            self.invoke_device(tool, args, context).await
-        };
+        let mut result = self.invoke_or_refresh_selection(tool, args, context).await;
         super::hotkey_result::promote_current_error(tool, &mut result);
         if let Some(target) = detached
             && !result.is_error
@@ -67,7 +63,7 @@ impl Gateway {
         }
         numeric_inputs(&mut args);
         if let Err(e) = device::catalog::validate(tool, &args) {
-            return DeviceResult::error("invalid_arguments", &e.to_string());
+            return selection_refresh::validation_error(tool, &e);
         }
         if tool == "computer.targets" {
             return self.targets(args["device_id"].as_str()).await;
