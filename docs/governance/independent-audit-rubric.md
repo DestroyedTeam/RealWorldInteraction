@@ -1,4 +1,4 @@
-# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.15）
+# RWI 长期独立冷静终审官审查体系（Independent Audit Rubric v1.16）
 
 > 维护者：RWI 长期独立冷静终审官（Track C · Independent Chief Auditor）
 > 核心公理：**“研发侧的自验通过只是待证假说，而非终审事实；一次输入回执永远不等于目标已验证。”**
@@ -48,6 +48,7 @@
   2. 多层级观测摘要聚合（`observation_consistency` / `adapter_status` / `native_details`）对安全敏感字段（`window_occluded`、`system_modal_present`、`interruption.requires_human_action`、`occluding_windows[*].requires_human_action`）必须跨层执行最严单调升级（严禁 `find_map` 取首层非阻断值掩盖后续层阻断证据）。
 - **永久教训条款（2026-12-09 `AUDIT-20261209-003`）— 容器级原生动作与子项装饰动作投影资格区分门禁**：`computer.snapshot` 与 `computer.controls` 实施 12 KiB 控件噪声过滤时，必须区分容器级可操作原生动作（如 `UIAScroll`）与子项定位装饰动作（如 `UIAScrollIntoView`），在守住 `UIAImage`/`UIAText`/`UIAPane` 及纯 `UIAScrollIntoView` 噪声过滤的同时，允许通告 `"UIAScroll"` 的 Windows 原生滚动容器角色（`UIAList`/`UIADataGrid`/`UIATree`/`UIATable` 及 `UIADocument`）通过 `eligible_control` 投影（绝不依赖生产 `Element` 不存在的 `control_type` 字段），并配对 `compact_controls`、`control_page` 与 12 KiB 预算回归单测。
 - **永久教训条款（2026-12-09 `AUDIT-20261209-010`）— 跨 Crate 语义围栏白名单同步门禁（`v1.15-1`）**：凡平台后端新增返回 `native_action_unconfirmed`（`held_input_resources: false`, `replay_allowed: false`）的原生语义动作 API（如 `"UIAScrollPattern"`），必须同步核对并更新 `crates/rwi-agent/src/runtime/dispatch/fence.rs`（`semantic_without_held_input` / `needs_execution_input_fence`）及可判别单测，严防单端限制改文件导致偶发 COM/AX 故障误围栏整个输入域。
+- **永久教训条款（2026-12-13 `AUDIT-20261213-001`）— Agent / MCP / Multi-Harness Skills 原子锁步与版本握手门禁（`v1.16-1`）**：① `rwi-mcp` 与 `rwi-agent` 必须在握手/`computer.targets`（`adapter_runtime` / `devices[*].state.build_info`）与 `--version` 中显式暴露各自构建版本、短 git SHA 与协议特性位，一旦检测到 `rwi-agent` 与 `rwi-mcp` 版本/提交/特性分裂（或旧 Agent 缺失 `build_info`），必须在 `computer.targets` 顶层显式输出 `version_drift_warnings` 且在 16 KiB 预算压缩与 `structured_summary_v1` 投影中严格保留（杜绝静默老 MCP 调新 Agent）；② 凡修改 `rwi-mcp` 工具 Schema、截图编码参数、故障分类或新增平台能力，同一 PR 必须同步更新 `real-world-interaction` / `rwi-macos` / `rwi-windows` 全部 3 份 Skill（含中英双语高命中率日常桌面动作意图触发 frontmatter）并经单一原子部署/同步脚本（`tools/sync_rwi_macos_prod.py`）一键对齐本机 `rwi-mcp`、`rwi-agent` 与 Claude / Codex / Gemini / T3 Code / Antigravity / Magpie 全部已装 Harness Skills 且通过 SHA-256 闭环校验。
 
 ### Pillar 3 — 安全、身份、租约与不可重放（Safety & Fail-Closed）
 - 主机/访客/会话/席位/桌面/PID/进程启动时间/窗口 epoch 强校验无旁路。
@@ -84,6 +85,7 @@
 - 核对本机已部署 `~/Library/Application Support/RealWorldInteraction/client-v1/bin/rwi-mcp` 与 `RWI Agent.app/Contents/MacOS/rwi-agent` 是否与 `origin/main` 声明部署版本一致、无陈旧落后。
 - 校验 `codesign --verify --strict --deep`（合法证书 `24B346A95EC8F450F7D8433A2E1876568DBCB2F8`、无 `.bak`/临时文件残留于 `.app` 内）、`launchctl` 运行态与 **4/4 macOS 27.3 TCC** 完整性。
 - 核对 Win11 生产部署记录（如有同步变更，检查 Win 端是否已同步合流或登记于 `work/governance/dispatch-queue-win.md`）。
+- **永久教训条款（2026-12-13 `AUDIT-20261213-001` · `v1.16-1`）**：核验 `python3 tools/sync_rwi_macos_prod.py --verify-only` 返回 `ok: true, drifts: []`，确认本机生产 `rwi-mcp` 与 `RWI Agent.app` 的 `--version` 版本/短 git SHA 一致且 Claude / Codex / Gemini / T3 Code / Antigravity / Magpie 全部已装 Harness 的 3 份 RWI Skill 与主仓规范源 SHA-256 100% 一致，同时验证活 `rwi-mcp` `computer.targets` 无 `version_drift_warnings` 漂移。
 
 ### Pillar 7 — 对抗性边界与真实用户场景压测（Adversarial Edge-Case Probing）
 - 使用**与研发自测不同**的边界输入独立试探：
@@ -114,6 +116,7 @@
 
 ## 4. 审查体系演进日志（Rubric Changelog）
 
+- **v1.16（2026-12-13）**：吸收 `AUDIT-20261213-001`（`RWI-TICKET-20261213-001`）自进化条款：Pillar 2 & Pillar 6 新增 `v1.16-1`「Agent / MCP / Multi-Harness Skills 原子锁步与版本握手门禁」（`rwi-mcp` 与 `rwi-agent` 显式暴露构建版本/短 SHA/协议特性位并在 `computer.targets` 顶层输出受保护 `version_drift_warnings`；同步维护全 3 份中英双语高命中触发 Skills 并以单一原子脚本对齐本机二进制与全 Harness Skills 做 SHA-256 闭环校验）。
 - **v1.15（2026-12-10）**：吸收 `AUDIT-20261209-010` 自进化条款：① Pillar 2 新增 `v1.15-1`「跨 Crate 语义围栏白名单同步门禁」（平台后端新增返回 `native_action_unconfirmed` + `held_input_resources: false` + `replay_allowed: false` 的原生语义动作 API 时须同步更新 `rwi-agent/src/runtime/dispatch/fence.rs` 并配单测）；② Pillar 4 新增 `v1.15-2`「Windows 拖拽零插入释放守卫、有界祖先遍历与 `vars_os` 防 Panic 门禁」（`inserted == 0` 跳过释放覆盖轨迹拖拽 `Held`、有界探针透传剩余 `deadline` 禁止调用 1,500 ms 硬编码 `under_root`、Windows 环境块一律使用 `std::env::vars_os()`）。
 - **v1.14（2026-12-09）**：吸收 `AUDIT-20261209-008` 自进化条款：Pillar 3 新增「AX 祖先遍历安全守卫与共享元素超时 RAII 还原门禁」（`AXParent` 缺失/超时/跨 PID/超跳截断一律走不完整遍历兜底并以独立短预算读取元素属性，不可读且非已知非 WebKit 浏览器严格 fail-closed；仅 `CFEqual(parent, window)` 或 `AXWindow`/`AXApplication` 正常终止，禁按 `AXDialog`/`AXPopover`/`AXSheet` 截断 web 祖先链；共享目标元素超时调整必须用 RAII `Drop` 守卫在全部退出路径还原并配单测）。
 - **v1.13（2026-12-09）**：吸收 `AUDIT-20261209-005` 自进化条款：Pillar 3 & Pillar 8 新增「macOS 系统透明壳豁免实机属性核验与禁止 `kCGWindowMemoryUsage` 伪判别门禁」（严禁以 `kCGWindowMemoryUsage` 判别像素渲染；全屏系统壳须校验内核路径 + `owner_name` 一致 + 活跃显示器完整几何边界；`NotificationCenter` 全屏壳采用 `<= 250ms` 有界只读 AX 可见子区域精确裁剪且故障 fail-closed；实机验收须覆盖正向免误报 + 伪造/非全屏拦截 + 真实系统横幅遮挡拦截）。

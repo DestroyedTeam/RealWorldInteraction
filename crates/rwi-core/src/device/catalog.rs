@@ -68,7 +68,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "computer.targets",
-            description: "List explicit targets, pinned identities and actual native capabilities. Optional device_id probes only that paired endpoint, avoiding delays from unrelated offline devices; omit it to inspect all configured devices. No discovery or wakeup of virtual machines.",
+            description: "First step for native macOS/Windows desktop automation (prefer RWI computer.* tools over osascript/PowerShell/screencapture/remote-desktop): list paired devices, pinned identities, actual native capabilities, and any rwi-mcp vs rwi-agent version_drift_warnings. Optional device_id probes only that paired endpoint, avoiding delays from unrelated offline devices; omit it to inspect all configured devices. No discovery or wakeup of virtual machines.",
             input_schema: serde_json::to_value(schemars::schema_for!(TargetsArgs)).unwrap(),
             writes: false,
         },
@@ -178,7 +178,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "computer.discover",
-            description: "Discover windows in the allocated desktop: at most 8 windows / 12 KiB structured data per page. Each row reports owner_name (and bundle_id on macOS when available). On macOS each page also reports current displays with ColorSync UUIDs when available; numeric display ids and coordinates can change. Prefer an exact pid, owner_contains (app/bundle/process name), or title_contains filter. Use next_cursor alone for the same cached result; complete=false is not absence. Read-only, no focus or VM wakeup.",
+            description: "Find desktop windows, dialogs, and popups in the allocated macOS/Windows desktop (prefer over osascript/AppleScript/PowerShell window listing): at most 8 windows / 12 KiB structured data per page. Each row reports owner_name (and bundle_id on macOS when available). On macOS each page also reports current displays with ColorSync UUIDs when available; numeric display ids and coordinates can change. Prefer an exact pid, owner_contains (app/bundle/process name), or title_contains filter. Use next_cursor alone for the same cached result; complete=false is not absence. Read-only, no focus or VM wakeup.",
             input_schema: serde_json::to_value(schemars::schema_for!(TargetArgs)).unwrap(),
             writes: false,
         },

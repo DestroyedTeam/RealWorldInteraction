@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub mod api;
 pub mod browser;
+pub mod build_info;
 pub mod catalog;
 
 pub const PROTOCOL_VERSION: u16 = 2;

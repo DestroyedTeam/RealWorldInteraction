@@ -12,9 +12,15 @@ pub(super) struct SnapshotArgs {
     /// `"last"` uses the newest retained snapshot of this target and root_element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) diff_from: Option<String>,
+    /// Preview long-edge cap in pixels (64..=2048, default 1280). Prefer 1280 JPEG q70
+    /// for overviews and use computer.image crop for small text.
     #[serde(default = "edge")]
+    #[schemars(range(min = 64, max = 2048))]
     pub(super) max_edge: u32,
+    /// Maximum projected control rows returned inline (1..=128, default 64).
+    /// Use computer.controls to search or page beyond this limit without recapturing.
     #[serde(default = "limit")]
+    #[schemars(range(min = 1, max = 128))]
     pub(super) limit: usize,
     /// Serialized byte budget of the projected `elements` (1024..=262144,
     /// default 24576). Lower-priority rows beyond it are dropped and reported
@@ -54,7 +60,9 @@ pub(super) struct ControlsArgs {
     pub(super) query: String,
     #[serde(default)]
     pub(super) offset: usize,
+    /// Page size of projected controls (1..=128, default 32).
     #[serde(default = "controls_limit")]
+    #[schemars(range(min = 1, max = 128))]
     pub(super) limit: usize,
 }
 pub(super) fn controls_limit() -> usize {

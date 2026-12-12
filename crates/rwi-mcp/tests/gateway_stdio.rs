@@ -143,7 +143,19 @@ fn production_catalog_is_not_a_diagnostic_fallback_or_business_session() {
     assert_eq!(adapter_runtime["pid"], adapter_pid);
     assert_eq!(adapter_runtime["version"], env!("CARGO_PKG_VERSION"));
     assert!(uuid::Uuid::parse_str(adapter_runtime["instance"].as_str().unwrap()).is_ok());
-    assert_eq!(adapter_runtime.as_object().unwrap().len(), 3);
+    assert_eq!(adapter_runtime.as_object().unwrap().len(), 6);
+    assert_eq!(
+        adapter_runtime["git_sha"],
+        json!(rwi_core::device::build_info::BUILD_GIT_SHA)
+    );
+    assert_eq!(
+        adapter_runtime["protocol_version"],
+        json!(rwi_core::device::PROTOCOL_VERSION)
+    );
+    assert_eq!(
+        adapter_runtime["features"],
+        json!(rwi_core::device::build_info::BUILD_FEATURES)
+    );
     assert_eq!(targets["result"]["structuredContent"]["targets"], json!([]));
     assert_eq!(
         targets["result"]["structuredContent"]["workflow_required"],
