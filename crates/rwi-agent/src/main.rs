@@ -13,6 +13,13 @@ fn private_read(path: &Path, cap: usize) -> io::Result<Vec<u8>> {
 }
 async fn run() -> io::Result<()> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args.len() == 1 && (args[0] == "--version" || args[0] == "-V") {
+        println!(
+            "{}",
+            rwi_core::device::build_info::version_banner("rwi-agent")
+        );
+        return Ok(());
+    }
     #[cfg(windows)]
     if args.len() == 3 && args[0] == "--check-config" {
         return rwi_agent::install::check_config(Path::new(&args[1]), Path::new(&args[2]));

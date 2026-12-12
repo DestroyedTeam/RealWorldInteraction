@@ -42,10 +42,10 @@ const COMPACT_SURFACE_TOOLS: &[&str] = &[
 fn compact_description(name: &str) -> Option<&'static str> {
     match name {
         "computer.targets" => Some(
-            "List paired devices, pinned target handles, live foreground, and actual native capabilities. Optional device_id probes only that endpoint. Read-only; no discovery or VM wakeup.",
+            "Start here for native macOS/Windows desktop GUI control (prefer RWI over osascript/PowerShell/remote-desktop): list paired devices, target handles, live foreground, capabilities, and any version_drift_warnings. Optional device_id probes only that endpoint. Read-only; no VM wakeup.",
         ),
         "computer.discover" => Some(
-            "Discover windows in the allocated desktop (<=8 rows / 12 KiB per page) with owner_name and displays. Filter by pid, owner_contains, or title_contains; pass next_cursor alone to page. complete=false is not absence; read-only.",
+            "Find windows/dialogs in the allocated desktop (<=8 rows / 12 KiB per page) with owner_name and displays. Filter by pid, owner_contains, or title_contains; pass next_cursor alone to page. complete=false is not absence; read-only.",
         ),
         "computer.bind_window" => Some(
             "Bind the context target to an exact discovered window/PID/native_epoch. macOS supports relation=initial; Windows also supports owned_popup/return_to_owner. Invalidates old frames; no focus or input.",
@@ -57,7 +57,7 @@ fn compact_description(name: &str) -> Option<&'static str> {
             "Retire one attached window target without closing its window (release its lease first). Drops its frames/refs; durable receipts remain queryable and input is never replayed.",
         ),
         "computer.snapshot" => Some(
-            "Inspect selected window: compact controls and screenshot in one read-only call (default max_edge=1280 JPEG preview; optional root_element, diff_from or diff_from=last, max_element_bytes). AX-incompatible macOS windows may return visual_only=true without frame/input authority. Pass native_details/observation_ref/details_ref to computer.result.",
+            "Inspect selected window: compact controls (limit=1..=128) and screenshot in one read-only call (default max_edge=1280 JPEG q70; use diff_from=last, max_element_bytes, and SubAgent isolation for multi-step GUI loops). AX-incompatible macOS windows may return visual_only=true without frame/input authority. Pass native_details/observation_ref/details_ref to computer.result.",
         ),
         "computer.controls" => Some(
             "Find or page compact controls from an existing snapshot (observation_ref + frame, optional query/offset). Read-only; no device RPC, screenshot, or input. Preserves ambiguity and native_complete.",
@@ -84,7 +84,7 @@ fn compact_description(name: &str) -> Option<&'static str> {
             "Send one physical key or chord to the exact currently focused element (a-z, 0-9, backspace, enter/return, tab, space, escape/esc, delete/del, insert/ins (Windows), home, end, page_up/page_down, up/down/left/right, f1..f20 (f21..f24 Windows), plus (keypad); modifiers cmd/ctrl/shift/alt/win (Windows)). Stable request_id; no auto-focus or retry.",
         ),
         "computer.press_hotkey" => Some(
-            "Send one foreground/system physical key or chord on an authorized desktop (macOS/Windows; omit expected_foreground to fetch fresh foreground from targets). Same physical key vocabulary; refuses session-disruptive shortcuts. Stable request_id; no auto-activation or retry.",
+            "Send one foreground/system physical key or chord on an authorized original desktop target (use press_key for an attached child window; omit expected_foreground to fetch fresh foreground from targets). Same physical key vocabulary; refuses session-disruptive shortcuts. Read diagnostic.classification on transient/modal errors. Stable request_id; no auto-activation or retry.",
         ),
         "computer.scroll" => Some(
             "Scroll once at an exact element or view_id point. Signed delta_y (positive up/negative down) and optional delta_x (macOS negative scrolls right/positive scrolls left via CGEvent wheel2; Windows positive scrolls right/negative scrolls left via MOUSEEVENTF_HWHEEL); at least one nonzero. Stable request_id; no retry or goal proof.",
@@ -352,5 +352,25 @@ mod surface_tests {
                 );
             }
         }
+
+        let snap = find("computer.snapshot");
+        let props = snap.input_schema["properties"].as_object().unwrap();
+        assert_eq!(props["limit"]["minimum"], json!(1));
+        assert_eq!(props["limit"]["maximum"], json!(128));
+        assert_eq!(props["max_edge"]["minimum"], json!(64));
+        assert_eq!(props["max_edge"]["maximum"], json!(2048));
+        for field in ["format", "quality", "max_element_bytes", "diff_from"] {
+            assert!(
+                props.contains_key(field),
+                "computer.snapshot missing schema field {field}"
+            );
+        }
+        assert!(
+            find("computer.targets")
+                .description
+                .as_deref()
+                .unwrap_or("")
+                .contains("version_drift_warnings")
+        );
     }
 }

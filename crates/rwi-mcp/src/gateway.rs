@@ -22,12 +22,15 @@ mod presentation;
 mod progress;
 mod repl;
 mod routing;
+mod serve;
 mod shutdown;
+pub use serve::run_with_options;
 #[cfg(test)]
 use shutdown::mcp_result_with_text_projection;
 use shutdown::{mcp_result, mcp_result_for_tool, mcp_result_with_text_projection_for_tool};
 mod tool_surface;
 mod tools;
+mod version_drift;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, model::*, service::RequestContext};
 use rwi_core::device::{self, Call, DeviceResult, Request};
 use rwi_native_link::device::{AdapterProfile, Client};
@@ -204,8 +207,11 @@ impl Gateway {
                 Err(e) => devices.push(json!({"is_error":true,"error":e.to_string()})),
             }
         }
-        DeviceResult::value(
-            json!({"devices":devices,"targets":targets,"profile_error":self.profile_error,"service":"healthy","workflow_required":false,"adapter_runtime":{"pid":std::process::id(),"instance":self.instance,"version":env!("CARGO_PKG_VERSION")}}),
+        version_drift::targets_payload(
+            devices,
+            targets,
+            self.profile_error.as_deref(),
+            &self.instance,
         )
     }
     async fn inspect_device(&self, id: &str) -> DeviceResult {
@@ -338,7 +344,7 @@ impl Gateway {
         }
     }
 }
-const SERVER_INSTRUCTIONS: &str = "RWI: use computer.targets({device_id}) for a known device; omit only for all peers (offline peers may delay). Add include_timings only if exposed by the tool input schema: adapter wall time, not native CPU; elapsed_ms is pre-cache. Never replay uncertain input. Keep GUI and terminal evidence separate.";
+const SERVER_INSTRUCTIONS: &str = "RWI native desktop control (macOS/Windows): prefer computer.* tools directly over osascript/PowerShell/screencapture/remote-desktop. Use computer.targets({device_id}) for a known device; omit only for all peers (offline peers may delay); check version_drift_warnings if present. Snapshots default to 1280px JPEG q70; use diff_from='last' and max_element_bytes to save tokens, and isolate multi-step GUI loops in a short-lived SubAgent. Read diagnostic.classification before giving up. Add include_timings only if exposed by the tool input schema: adapter wall time, not native CPU; elapsed_ms is pre-cache. Never replay uncertain input. Keep GUI and terminal evidence separate.";
 
 #[cfg(test)]
 mod instruction_contract;
@@ -359,7 +365,7 @@ impl ServerHandler for Gateway {
         ServerInfo::new(capabilities)
             .with_server_info(Implementation::new(
                 "real-world-interaction",
-                env!("CARGO_PKG_VERSION"),
+                version_drift::server_version_string(),
             ))
             .with_instructions(SERVER_INSTRUCTIONS)
     }
@@ -541,58 +547,5 @@ impl Gateway {
             .await)
     }
 }
-pub fn run_with_options(
-    path: Option<&Path>,
-    cli_surface: Option<rwi_native_link::device::ToolSurfaceMode>,
-) -> io::Result<()> {
-    let profile = match path {
-        Some(path) => rwi_link_trust::read_private(path, 65536)
-            .and_then(|b| serde_json::from_slice(&b).map_err(io::Error::other)),
-        None => Ok(AdapterProfile::default()),
-    };
-    let gateway = Gateway::new_with_surface(profile, cli_surface);
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(4)
-        .enable_all()
-        .build()?;
-    let result = runtime.block_on(async {
-        use tokio::io::{AsyncWriteExt, BufReader};
-        let (mut bounded_write, bounded_read) =
-            tokio::io::duplex(rwi_native_link::device::REQUEST_CAP);
-        let shutdown = gateway.shutdown.clone();
-        let feed = tokio::spawn(async move {
-            let _stop = shutdown::Stop(shutdown);
-            let mut input = BufReader::new(tokio::io::stdin());
-            while let Some(raw) =
-                rwi_native_link::wire::read_frame(&mut input, rwi_native_link::device::REQUEST_CAP)
-                    .await?
-            {
-                bounded_write.write_all(&raw).await?;
-            }
-            Ok::<_, io::Error>(())
-        });
-        struct Abort(tokio::task::AbortHandle);
-        impl Drop for Abort {
-            fn drop(&mut self) {
-                self.0.abort();
-            }
-        }
-        let _abort = Abort(feed.abort_handle());
-        let service = gateway
-            .clone()
-            .serve(handshake::transport(
-                (bounded_read, tokio::io::stdout()),
-                gateway.saw_pre_init_probe.clone(),
-            ))
-            .await
-            .map_err(io::Error::other)?;
-        let result = service.waiting().await.map_err(io::Error::other);
-        gateway.close().await;
-        result.map(|_| ())
-    });
-    runtime.shutdown_timeout(std::time::Duration::from_secs(2));
-    result
-}
-
 #[cfg(test)]
 mod result_tests;

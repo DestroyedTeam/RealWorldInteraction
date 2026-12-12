@@ -170,6 +170,9 @@ impl Runtime {
         result.data["service"] = json!("healthy");
         result.data["device_protocol_version"] = json!(PROTOCOL_VERSION);
         result.data["execution_ref_version"] = json!(EXECUTION_REF_VERSION);
+        result.data["build_info"] =
+            serde_json::to_value(rwi_core::device::build_info::current("rwi-agent"))
+                .expect("build_info");
         result.data["execution_identity"] =
             json!("service_reference; correlation_labels_are_not_lookup_keys");
         result.data["capability_scope"] = json!(

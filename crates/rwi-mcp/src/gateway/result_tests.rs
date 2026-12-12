@@ -33,10 +33,22 @@ async fn adapter_runtime_identity_is_compact_and_separate_from_device_identity()
         .targets(None)
         .await;
     let identity = &first.data["adapter_runtime"];
-    assert_eq!(identity.as_object().unwrap().len(), 3);
+    assert_eq!(identity.as_object().unwrap().len(), 6);
     assert_eq!(identity["pid"], std::process::id());
     assert_eq!(identity["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(identity["instance"], gateway.instance);
+    assert_eq!(
+        identity["git_sha"],
+        rwi_core::device::build_info::BUILD_GIT_SHA
+    );
+    assert_eq!(
+        identity["protocol_version"],
+        rwi_core::device::PROTOCOL_VERSION
+    );
+    assert_eq!(
+        identity["features"],
+        json!(rwi_core::device::build_info::BUILD_FEATURES)
+    );
     assert_eq!(identity, &again.data["adapter_runtime"]);
     assert_ne!(
         identity["instance"],
