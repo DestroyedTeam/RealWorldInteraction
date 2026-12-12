@@ -449,7 +449,17 @@ impl NativeMac {
         let (plan, sample, attempted) = once(
             || {
                 let fresh = self.window_local_sample(target, kind, Some(expected), None)?;
-                Ok((refine(ceiling, &fresh.facts)?, fresh))
+                let plan = refine(ceiling, &fresh.facts)?;
+                if plan == WindowLocalWritePlan::SetAttributeTrueOnce
+                    && fresh.foreground.pid() == self.pid
+                {
+                    crate::activity::require_settled(
+                        crate::activity::ActivitySource::SessionStrict,
+                        "macos_window_local_user_active_debounce",
+                        "Foreground app focus yields to sustained or unknown input.",
+                    )?;
+                }
+                Ok((plan, fresh))
             },
             |approved, sample| {
                 let mut fresh = self.window_local_sample(
@@ -503,9 +513,9 @@ impl NativeMac {
                     && fg.pid() == self.pid
                     && crate::activity::seconds_since_user_input().is_none_or(|t| t < 1.2)
                 {
-                    return Err(fault(
-                        "user_active",
-                        "Recent/unknown input may affect this foreground app focus resource; no setter.",
+                    return Err(crate::activity::user_active_fault(
+                        "Recent/unknown input conflicts with this foreground app focus resource.",
+                        None,
                     ));
                 }
                 fresh.foreground = fg;

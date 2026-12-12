@@ -30,7 +30,9 @@ pub(super) fn make_view(
             })
         })
         .transpose()?;
-    let (png, mapping) = rwi_imaging::view(original, crop, a.max_edge, scene.pixel_to_desktop)?;
+    let encoding = a.encoding()?;
+    let (png, mapping) =
+        rwi_imaging::view_as(original, crop, a.max_edge, scene.pixel_to_desktop, encoding)?;
     if mapping.original_size != scene.image_size {
         return Err(fault(
             "artifact_dimension_mismatch",
@@ -71,9 +73,9 @@ pub(super) fn make_view(
     };
     let input_reference_available = id.is_some();
     let mut r = value(
-        json!({"view_id":id,"target":a.target,"frame":a.frame,"original_artifact_id":a.artifact_id,"original_sha256":rwi_core::digest(original),"original_bytes":original.len(),"view_sha256":rwi_core::digest(&png),"view_bytes":png.len(),"mapping":mapping,"original_unchanged":true,"resolve_tool":input_reference_available.then_some("computer.resolve_view"),"input_reference_available":input_reference_available}),
+        json!({"view_id":id,"target":a.target,"frame":a.frame,"original_artifact_id":a.artifact_id,"original_sha256":rwi_core::digest(original),"original_bytes":original.len(),"view_sha256":rwi_core::digest(&png),"view_bytes":png.len(),"view_mime":encoding.mime(),"view_quality":encoding.quality,"mapping":mapping,"original_unchanged":true,"resolve_tool":input_reference_available.then_some("computer.resolve_view"),"input_reference_available":input_reference_available}),
     )?;
     r.content
-        .push(Content::image(STANDARD.encode(png), "image/png"));
+        .push(Content::image(STANDARD.encode(png), encoding.mime()));
     Ok(r)
 }

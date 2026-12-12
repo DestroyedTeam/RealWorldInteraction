@@ -1,7 +1,12 @@
 //! Explicit read-only resource reconciliation; never sends release events.
 use crate::{ffi, session};
-use rwi_core::{Result, fault, operation};
+use rwi_core::{
+    Result, fault,
+    fault_class::{self, FaultClass},
+    operation,
+};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 // Core momentary modifiers (Shift, Control, Option, Command) always block.
@@ -67,9 +72,10 @@ fn require_released_with_policy(
     if blocked {
         let mut error = fault(
             "native_input_resources_held",
-            "Global keys/buttons/modifiers are down; this does not identify an RWI-owned input. This legacy interrupted-event reconciliation cannot prove release. Do not inject cleanup or replay; require scoped ownership evidence or a fresh resource check.",
+            "Transient input occupancy: keys, mouse buttons or modifiers are currently held in this session (likely by a human or another app). This is not an RWI policy denial. Wait about 1000ms for input to settle, then retry computer.recover_input. RWI never injects key/button release events or replays prior actions.",
         );
         error.diagnostic = Some(Box::new(held_resource_diagnostic(states)));
+        fault_class::annotate(&mut error, FaultClass::TransientInputHeld, None);
         return Err(error);
     }
     Ok(stale_secondary_fn_states)
@@ -77,10 +83,18 @@ fn require_released_with_policy(
 
 /// Only format values already sampled by input_resources; never query or post.
 fn held_resource_diagnostic(states: &[State]) -> Value {
+    let mut hid_keys = BTreeSet::new();
+    let mut held_buttons = BTreeSet::new();
+    let mut held_modifiers = BTreeSet::new();
     let rows = states.iter().take(2).map(|s| {
         let modifiers = [(1 << 17, "shift"), (1 << 18, "control"),
             (1 << 19, "option"), (1 << 20, "command"), (1 << 23, "fn")]
             .into_iter().filter_map(|(mask,name)| (s.flags & mask != 0).then_some(name)).collect::<Vec<_>>();
+        if s.source == 1 {
+            hid_keys.extend(s.keys.iter().take(256).copied());
+        }
+        held_buttons.extend(s.buttons.iter().take(32).copied());
+        held_modifiers.extend(modifiers.iter().copied());
         json!({"state_id":s.source,
             "keys":s.keys.iter().take(256).copied().collect::<Vec<_>>(),
             "key_count":s.keys.len(),"keys_truncated":s.keys.len()>256,
@@ -96,16 +110,23 @@ fn held_resource_diagnostic(states: &[State]) -> Value {
         "input_ownership":"unknown","resource_probe_sent_input":false,
         "cleanup_authority":false,"replay_allowed":false,
         "momentary_modifier_mask":MOMENTARY_FLAGS.to_string(),
+        "held_summary":{
+            "hid_keys":hid_keys.into_iter().collect::<Vec<_>>(),
+            "buttons":held_buttons.into_iter().collect::<Vec<_>>(),
+            "modifiers":held_modifiers.into_iter().collect::<Vec<_>>(),
+        },
         "state_count":states.len(),"states_truncated":states.len()>2,"states":rows})
 }
 /// The caller must also hold the agent domain gate and prove all native writers idle.
 pub fn input_resources(uid: u32) -> Result<Value> {
     let before = session::identity_for_uid(uid)?;
     if !unsafe { ffi::CGPreflightListenEventAccess() } {
-        return Err(fault(
+        let mut error = fault(
             "reconciliation_unavailable",
-            "Input-monitoring preflight denies reliable resource-state proof. No permission is requested and no existing input authorization is changed.",
-        ));
+            "macOS Input Monitoring permission is not granted for reliable resource-state readback. This is an OS permission requirement, not an RWI policy denial; ask the user to grant Input Monitoring in System Settings, then retry.",
+        );
+        fault_class::annotate(&mut error, FaultClass::UserConsentDialogRequired, None);
+        return Err(error);
     }
     let _call = operation::native_call("macos_input_resource_readback")?;
     let mut states = Vec::new();
@@ -207,6 +228,16 @@ mod tests {
         );
         assert_eq!(d["states"][1]["state_id"], 1);
         assert_eq!(d["states"][1]["blocking"]["keys"], true);
+        assert_eq!(d["held_summary"]["hid_keys"], json!([123]));
+        assert_eq!(d["held_summary"]["buttons"], json!([0]));
+        assert_eq!(d["held_summary"]["modifiers"], json!(["command"]));
+        assert_eq!(d["classification"], "transient_input_held");
+        assert_eq!(d["recoverable"], true);
+        assert_eq!(
+            d["retry_after_ms"],
+            fault_class::TRANSIENT_INPUT_HELD_RETRY_AFTER_MS
+        );
+        assert_eq!(d["rwi_policy_denial"], false);
         assert_eq!(d["input_ownership"], "unknown");
         for key in [
             "resource_probe_sent_input",
@@ -236,11 +267,16 @@ mod tests {
                         assert_eq!(result.is_err(), blocked);
                         if let Err(error) = result {
                             assert_eq!(error.code, "native_input_resources_held");
-                            assert_eq!(
-                                error.next_step,
-                                "Global keys/buttons/modifiers are down; this does not identify an RWI-owned input. This legacy interrupted-event reconciliation cannot prove release. Do not inject cleanup or replay; require scoped ownership evidence or a fresh resource check."
+                            assert!(
+                                error.next_step.contains("not an RWI policy denial")
+                                    && error.next_step.contains("never injects"),
+                                "unexpected next_step: {}",
+                                error.next_step
                             );
-                            assert!(error.diagnostic.is_some());
+                            let diag = error.diagnostic.as_ref().expect("diagnostic");
+                            assert_eq!(diag["classification"], "transient_input_held");
+                            assert_eq!(diag["recoverable"], true);
+                            assert_eq!(diag["rwi_policy_denial"], false);
                         }
                     }
                 }

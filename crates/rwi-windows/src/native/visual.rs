@@ -3,7 +3,7 @@ use super::*;
 use rwi_core::{VisualCapture, VisualOptions, VisualRect, operation::CleanupAudit};
 
 pub(super) fn capability() -> Value {
-    json!({"implemented":true,"selected_window_required":true,"max_edge":{"minimum":64,"maximum":2048,"default":1024},"feedback":{"default":"exclude","include":"do not actively exclude; marker presence is not guaranteed"},"source_pixels":rwi_core::MAX_VISUAL_SOURCE_PIXELS,"png_bytes":rwi_core::MAX_VISUAL_PNG_BYTES,"base64_bytes":rwi_core::MAX_VISUAL_BASE64_BYTES,"input_authority":false,"frame_created":false,"uia_walk":false,"retention":"response_only"})
+    json!({"implemented":true,"selected_window_required":true,"max_edge":{"minimum":64,"maximum":2048,"default":1024},"feedback":{"default":"exclude","include":"do not actively exclude; marker presence is not guaranteed"},"source_pixels":rwi_core::MAX_VISUAL_SOURCE_PIXELS,"png_bytes":rwi_core::MAX_VISUAL_PNG_BYTES,"image_bytes":rwi_core::MAX_VISUAL_IMAGE_BYTES,"delivery":{"capture":"lossless_png","formats":["jpeg","png"],"default":"jpeg","jpeg_quality":{"minimum":rwi_core::MIN_JPEG_QUALITY,"maximum":rwi_core::MAX_JPEG_QUALITY,"default":rwi_core::DEFAULT_JPEG_QUALITY}},"base64_bytes":rwi_core::MAX_VISUAL_BASE64_BYTES,"input_authority":false,"frame_created":false,"uia_walk":false,"retention":"response_only"})
 }
 impl NativeWindows {
     fn visual_window(&self) -> Result<WindowRecord> {

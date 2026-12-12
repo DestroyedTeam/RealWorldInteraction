@@ -36,7 +36,8 @@ pub(super) fn with_operation(
     response.content.push(Content::text(metadata.to_string()));
     response
 }
-pub(super) fn error(e: rwi_core::Fault) -> CallToolResult {
+pub(super) fn error(mut e: rwi_core::Fault) -> CallToolResult {
+    rwi_core::fault_class::annotate_fault(&mut e);
     let mut payload = json!({"error":e.code,"next_step":e.next_step});
     if let Some(diagnostic) = e.diagnostic {
         payload["diagnostic"] = *diagnostic;

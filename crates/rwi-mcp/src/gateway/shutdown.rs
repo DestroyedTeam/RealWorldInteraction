@@ -38,6 +38,14 @@ pub(super) fn mcp_result_for_tool(tool: &str, mut result: DeviceResult) -> CallT
         {
             result.data["message"] = value.clone();
         }
+        if result.data.get("diagnostic").is_none()
+            && let Some(value) = failure.get("diagnostic")
+        {
+            result.data["diagnostic"] = value.clone();
+        }
+    }
+    if result.is_error {
+        rwi_core::fault_class::annotate_error_data(&mut result.data);
     }
     portable_numbers(&mut result.data);
     let mut reply = if result.is_error {
@@ -176,6 +184,102 @@ fn mcp_result_surfaces_nested_receipt_dispatch_error_as_is_error() {
         let reply = mcp_result_for_tool(tool, cached);
         assert_eq!(reply.is_error, Some(false), "readonly query {tool}");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn mcp_result_classifies_transient_modal_and_policy_errors() {
+    use serde_json::json;
+
+    // 1. Transient held input is recoverable and never a policy denial.
+    let held = mcp_result(DeviceResult::error(
+        "native_input_resources_held",
+        "Key held momentarily.",
+    ));
+    assert_eq!(held.is_error, Some(true));
+    let held_body = held.structured_content.expect("structured body");
+    assert_eq!(
+        held_body["diagnostic"]["classification"],
+        "transient_input_held"
+    );
+    assert_eq!(held_body["diagnostic"]["recoverable"], true);
+    assert_eq!(
+        held_body["diagnostic"]["retry_after_ms"],
+        rwi_core::fault_class::TRANSIENT_INPUT_HELD_RETRY_AFTER_MS
+    );
+    assert_eq!(held_body["diagnostic"]["rwi_policy_denial"], false);
+
+    // 2. External TCC / SecurityAgent modal during foreground error -> user_consent_dialog_required.
+    let mut modal = DeviceResult::error(
+        "foreground_identity_unavailable",
+        "Foreground unavailable due to system dialog.",
+    );
+    modal.data["diagnostic"] = json!({
+        "system_modal_present": true,
+        "top_on_screen_windows": [{
+            "owner_name": "UserNotificationCenter",
+            "interruption_class": "protected_security_modal",
+            "system_modal_likely": true,
+            "requires_human_action": true
+        }]
+    });
+    let modal_reply = mcp_result(modal);
+    let modal_body = modal_reply.structured_content.expect("structured body");
+    assert_eq!(
+        modal_body["diagnostic"]["classification"],
+        "user_consent_dialog_required"
+    );
+    assert_eq!(modal_body["diagnostic"]["recoverable"], true);
+    assert_eq!(modal_body["diagnostic"]["rwi_policy_denial"], false);
+
+    // 3. Dismissible external OS/installer dialog -> external_modal_detected.
+    let mut ext = DeviceResult::error("foreground_changed", "Another dialog appeared.");
+    ext.data["diagnostic"] = json!({
+        "foreground_diagnostics": {
+            "system_modal_present": true,
+            "top_on_screen_windows": [{
+                "owner_name": "CoreServicesUIAgent",
+                "interruption_class": "dismissible_os_dialog",
+                "system_modal_likely": true,
+                "requires_human_action": false
+            }]
+        }
+    });
+    let ext_reply = mcp_result(ext);
+    let ext_body = ext_reply.structured_content.expect("structured body");
+    assert_eq!(
+        ext_body["diagnostic"]["classification"],
+        "external_modal_detected"
+    );
+    assert_eq!(ext_body["diagnostic"]["recoverable"], true);
+    assert_eq!(ext_body["diagnostic"]["rwi_policy_denial"], false);
+
+    // 4. Genuine policy denial stays non-recoverable and marks rwi_policy_denial=true.
+    let denied = mcp_result(DeviceResult::error(
+        "permission_denied",
+        "Not authorized for this target.",
+    ));
+    let denied_body = denied.structured_content.expect("structured body");
+    assert_eq!(denied_body["diagnostic"]["classification"], "policy_denied");
+    assert_eq!(denied_body["diagnostic"]["recoverable"], false);
+    assert_eq!(denied_body["diagnostic"]["rwi_policy_denial"], true);
+
+    // 5. Nested dispatch_error diagnostic is preserved and classified too.
+    let nested_modal = DeviceResult::value(json!({
+        "receipt": {
+            "dispatch": "rejected_before_dispatch",
+            "dispatch_error": {
+                "code": "user_active",
+                "next_step": "Sustained input.",
+                "diagnostic": {"debounce": {"fresh_events": 3}}
+            }
+        }
+    }));
+    let nested_reply = mcp_result(nested_modal);
+    assert_eq!(nested_reply.is_error, Some(true));
+    let nested_body = nested_reply.structured_content.expect("structured body");
+    assert_eq!(nested_body["diagnostic"]["classification"], "user_active");
+    assert_eq!(nested_body["diagnostic"]["debounce"]["fresh_events"], 3);
 }
 
 #[cfg(all(test, unix))]

@@ -16,6 +16,7 @@ mod inputs;
 mod press_hotkey;
 mod schema;
 mod set_text;
+mod snapshot_budget;
 mod snapshot_diff;
 mod snapshots;
 mod wait_for;
@@ -34,6 +35,7 @@ use inputs::*;
 use press_hotkey::*;
 use schema::*;
 use set_text::*;
+use snapshot_budget::*;
 use snapshot_diff::*;
 use snapshots::*;
 use wait_for::*;
@@ -51,7 +53,7 @@ pub(super) fn tools() -> Vec<Tool> {
         ),
         tool::<SnapshotArgs>(
             "computer.snapshot",
-            "Inspect selected window: compact controls and screenshot in one call. Default max_edge=2048 for text detail; use computer.image with an original-pixel crop for a readable tile. AX-incompatible macOS windows may return visual_only=true with image but no controls, input binding, or resolvable view_id; computer.image remains read-only. Semantic-only dialogs have no image or pixel mapping. Terminal, released AXWindows read errors may include a separate exact-current-bound-window visual read; the AX error stays explicit and no frame, view or input authority is created. Pass native_details to computer.result for cached native status (not current state); observation_ref is the original native observation, details_ref is the snapshot wrapper. No JS, activation or permission grant.",
+            "Inspect selected window: compact controls and screenshot in one call. Default max_edge=1280 JPEG q70 preview (format=png for exact pixels); use computer.image with an original-pixel crop for a lossless readable tile. AX-incompatible macOS windows may return visual_only=true with image but no controls, input binding, or resolvable view_id; computer.image remains read-only. Semantic-only dialogs have no image or pixel mapping. Terminal, released AXWindows read errors may include a separate exact-current-bound-window visual read; the AX error stays explicit and no frame, view or input authority is created. Pass native_details to computer.result for cached native status (not current state); observation_ref is the original native observation, details_ref is the snapshot wrapper. No JS, activation or permission grant.",
         ),
         tool::<ControlsArgs>(
             "computer.controls",

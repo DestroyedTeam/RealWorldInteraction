@@ -1,14 +1,17 @@
 //! Bounded native-size PNG artifacts and explicitly mapped visual views.
+//! Views may be delivered as lossless PNG or lossy JPEG; originals stay PNG.
 use rwi_core::{Result, fault, operation::checkpoint};
 use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Write};
 mod compare;
+mod encode;
 mod icon;
 mod sampling;
 mod visual;
 pub use compare::{VisualDiff, compare_rasters};
+pub use encode::{encode_rgb_as, transcode_png};
 pub use icon::{compact_icon_png, encode_rgba_icon};
-pub use visual::{encode_visual_rgb, resize_visual_rgb};
+pub use visual::{encode_visual_rgb, encode_visual_rgb_as, resize_visual_rgb};
 
 pub const MAX_PIXELS: usize = 16_000_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,11 +275,23 @@ impl ViewMapping {
         Ok(q)
     }
 }
+/// Lossless PNG view; see [`view_as`] for the delivery-encoding variant.
 pub fn view(
     bytes: &[u8],
     crop: Option<Rect>,
     max_edge: u32,
     desktop: Option<[f64; 6]>,
+) -> Result<(Vec<u8>, ViewMapping)> {
+    view_as(bytes, crop, max_edge, desktop, rwi_core::ImageEncoding::PNG)
+}
+/// Mapped preview or native tile of a preserved PNG original, delivered in
+/// `encoding`. Geometry and mapping are identical for every encoding.
+pub fn view_as(
+    bytes: &[u8],
+    crop: Option<Rect>,
+    max_edge: u32,
+    desktop: Option<[f64; 6]>,
+    encoding: rwi_core::ImageEncoding,
 ) -> Result<(Vec<u8>, ViewMapping)> {
     if !(64..=2048).contains(&max_edge) {
         return Err(fault(
@@ -310,14 +325,20 @@ pub fn view(
     let sx = f64::from(crop.width) / f64::from(size[0]);
     let sy = f64::from(crop.height) / f64::from(size[1]);
     let rgb = sampling::area_rgb(raster.size, &raster.rgb, crop, size)?;
-    let png = encode_rgb(size, &rgb)?;
-    if png.len() > rwi_core::INLINE_BYTES {
+    let encoded = encode::encode_rgb_as(size, &rgb, encoding, rwi_core::MAX_FRAME_BYTES)?;
+    if encoded.len() > rwi_core::INLINE_BYTES {
         return Err(fault(
             "view_transport_size_limit",
             "Use a smaller preview or tile; original remains unchanged.",
         ));
     }
-    Ok((png,ViewMapping{kind:if sx==1.0&&sy==1.0 {"native_resolution_tile"}else{"area_average_preview"}.into(),original_size:raster.size,crop,view_size:size,view_to_original:[sx,0.0,0.0,sy,f64::from(crop.x)+(sx-1.0)/2.0,f64::from(crop.y)+(sy-1.0)/2.0],original_to_desktop:desktop,normalization:"view only: 8-bit RGB, RGBA composited on white; downscale uses area-weighted RGB8 box average with half-up rounding; pixel-center affine; original PNG untouched".into()}))
+    let delivery = match encoding.quality {
+        Some(q) => format!(
+            "; delivered as lossy baseline JPEG q{q} (geometry exact, pixels approximate; request format=png for exact pixels)"
+        ),
+        None => "; delivered as lossless PNG".into(),
+    };
+    Ok((encoded,ViewMapping{kind:if sx==1.0&&sy==1.0 {"native_resolution_tile"}else{"area_average_preview"}.into(),original_size:raster.size,crop,view_size:size,view_to_original:[sx,0.0,0.0,sy,f64::from(crop.x)+(sx-1.0)/2.0,f64::from(crop.y)+(sy-1.0)/2.0],original_to_desktop:desktop,normalization:"view only: 8-bit RGB, RGBA composited on white; downscale uses area-weighted RGB8 box average with half-up rounding; pixel-center affine; original PNG untouched".to_owned()+&delivery}))
 }
 #[cfg(test)]
 mod tests {
@@ -349,6 +370,41 @@ mod tests {
         );
         assert!(decode_original(b"not png").is_err());
         assert!(encode_rgb([100_000, 100_000], &[]).is_err());
+    }
+    #[test]
+    fn jpeg_view_keeps_png_geometry_and_original_bytes() {
+        let size = [800, 500];
+        let rgb = encode::tests::photographic(size);
+        let original = encode_rgb(size, &rgb).unwrap();
+        let hash = rwi_core::digest(&original);
+        let (png, p) = view(&original, None, 400, None).unwrap();
+        let (jpeg, j) = view_as(
+            &original,
+            None,
+            400,
+            None,
+            rwi_core::ImageEncoding::JPEG_DEFAULT,
+        )
+        .unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
+        assert!(rwi_core::encoded_image_matches(
+            &jpeg,
+            rwi_core::ImageFormat::Jpeg,
+            j.view_size
+        ));
+        assert_eq!(
+            (p.view_size, p.view_to_original),
+            (j.view_size, j.view_to_original)
+        );
+        assert!(j.normalization.contains("JPEG q70"));
+        assert!(p.normalization.contains("lossless PNG"));
+        assert!(
+            jpeg.len() * 3 < png.len(),
+            "{} vs {}",
+            jpeg.len(),
+            png.len()
+        );
+        assert_eq!(rwi_core::digest(&original), hash);
     }
     #[test]
     fn full_3600x2186_original_and_1200x600_roi_regression() {
