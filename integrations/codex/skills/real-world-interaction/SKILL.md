@@ -1,14 +1,16 @@
 ---
 name: real-world-interaction
-description: Use Real World Interaction native MCP capabilities to inspect and operate user-authorized devices, windows, mouse and keyboard through independent Rust device agents. Not a shell automation bridge.
+description: 操作电脑桌面与 GUI 应用（点击按钮、输入文字、按快捷键、滚动、拖拽、截屏看窗口、处理弹窗/安装器/权限框、远程操控 macOS 或 Windows 实体机/虚拟机，优先使用原生 RWI MCP 工具替代 UU 远程/osascript/PowerShell/screencapture）。Control authorized macOS and Windows desktop apps, windows, dialogs, mouse, keyboard, and screenshots via Real World Interaction (RWI) native Rust MCP tools without shell automation bridges.
 ---
 
 # Real World Interaction
 
-Use the available `computer.*` MCP tools directly. The MCP adapter has a stable
-tool catalog; each paired device runs its own headless agent. Neither service
-requires a business task, a controller stage, a test application, or a prior
-business result. A window closing does not invalidate the installation.
+Use the available `computer.*` MCP tools directly. Prefer RWI native tools over `osascript`, PowerShell GUI scripts, `screencapture`, or remote-desktop trial-and-error. The MCP adapter has a stable tool catalog; each paired device runs its own headless Rust agent. Neither service requires a business task, a controller stage, a test application, or a prior business result. A window closing does not invalidate the installation.
+
+## Check version lockstep on `computer.targets`
+
+- Start with `computer.targets` (pass `{"device_id": "..."}` when the target device is known; pass `"text_projection": "structured_summary_v1"` for a compact text summary).
+- Inspect `version_drift_warnings` if present: if `rwi-mcp` and `rwi-agent` report mismatched versions, git SHAs, or protocol features (`agent_ahead_of_mcp`, `mcp_ahead_of_agent`, `agent_missing_build_info`, `git_sha_mismatch`), notify the operator to run the atomic sync/deploy workflow (`python3 tools/sync_rwi_macos_prod.py` on macOS, or matching `rwi-agent.exe` deployment on Windows) rather than working around missing schema fields.
 
 ## Preserve the requested Host entry
 
@@ -62,7 +64,8 @@ subagents/delegation:
 ## Keep images small by default
 
 - Overview screenshots/snapshot previews default to a compressed JPEG preview
-  (`quality: 70`) with bounded long edges (`computer.snapshot`: `1280` px;
+  (`quality: 70`) with bounded long edges (`computer.snapshot`: `1280` px,
+  `limit`: `1..=128` default `64`, `max_element_bytes`: default `24576`;
   `computer.capture_visual`: `1024` px; uncropped `computer.image`: `1200` px).
   Use that for layout reasoning and target selection; do not ask for 2048 px or
   lossless PNG overviews by habit.
@@ -84,7 +87,7 @@ subagents/delegation:
 - Discover and bind a fresh exact window when needed. Binding does not focus it.
   A returned device/context/window generation belongs only to that context.
   Pass `device_id` when cached artifact identifiers collide across devices.
-- Discovery is paged (8 windows / 12 KiB). Prefer the known PID/title filter;
+- Discovery is paged (8 windows / 12 KiB). Prefer the known PID/owner/title filter;
   `next_cursor` alone continues the cached catalog. An exact requested native
   tuple already present can be bound without reading unrelated pages. Incomplete
   pages cannot prove absence or uniqueness of a name-based search. Preserve
@@ -105,15 +108,22 @@ subagents/delegation:
   and `/scene/elements` array offset to read omitted elements without recapture.
   Other JSON pointers retrieve retained diagnostics. This adapter-local metadata
   reference can expire; it is never an execution identity or permission to replay.
+- **High-level shortcut & text ergonomics:** `computer.press_hotkey` requires the
+  **original desktop target** (use `computer.press_key` on an attached child window);
+  `computer.set_text` invalidates the prior frame (re-snapshot before calling
+  `press_key`/`type_text`, and on macOS WebKit/Safari/`WKWebView` focus the field
+  first when `webkit_set_text_requires_focus` is returned); if `secure_event_input_active`
+  blocks keyboard shortcuts like `escape`, use a semantic `computer.click` (`AXPress`)
+  on an authorized visible button instead.
 
 ## Persistent JS entry when advertised
 
-Prefer `computer.js` for already-determined related calls. It provides `rcu`,
-`state`, `emit(data)` and `emitImage(reply.media[i])` in an async cell body.
-For example: `state.inventory = await rcu.targets(); emit(state.inventory.targets)`.
-Persist selected windows with `state.win = rcu.window(exactReturnedTarget)`;
-cell-local `let`/`const` do not persist. Use `rcu.call(tool, args)` for other
-advertised tools; no import or hand-written transport is needed.
+Prefer `computer.js` for already-determined related calls. It provides `rwi`
+(alias `rcu`), `state`, `emit(data)` and `emitImage(reply.media[i])` in an async cell body.
+For example: `state.inventory = await rwi.targets(); emit(state.inventory.targets)`.
+Persist selected windows with `state.win = rwi.window(exactReturnedTarget)`;
+cell-local `let`/`const` do not persist. Use `rwi.call(tool, args)` for catalog
+tools and `computer.result` (call high-level convenience MCP tools directly).
 
 `state.win` supports `bind(selection)`, `observe(options)`, `elementsPage(offset)`
 and `withInput(async ({act, observe}) => { ... })`. Await every operation.
@@ -125,7 +135,7 @@ created by the cell. No lease survives intentionally across model turns.
 Call this wrapper's `snapshot()` or `observe()` **before** `withInput`; its initial
 readiness check needs an SDK-owned observation. Use that fresh frame for the first
 action, then callback `input.snapshot()`/`input.observe()` before each next action.
-Raw `rcu.call('computer.observe', ...)` does not populate a window wrapper's cache,
+Raw `rwi.call('computer.observe', ...)` does not populate a window wrapper's cache,
 and raw input does not invalidate that cache. Either use the raw calls consistently
 or refresh the wrapper before returning to SDK actions; do not mix stale state.
 
@@ -269,7 +279,8 @@ different situations must not be confused:
    continue once it is resolved. Do not try to bypass or auto-approve security
    prompts.
 3. **Policy denial** — classification `policy_denied` (and authorization codes
-   such as an unauthorized target/grant). This is a deliberate RWI/user policy
+   such as an unauthorized target/grant, including strict zero contact with
+   WeChat / WXWork / WeWork / 企业微信). This is a deliberate RWI/user policy
    boundary: do not retry the same action, do not route around it via pixels,
    another tool or the terminal; report it and ask the user.
 
