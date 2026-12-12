@@ -1,0 +1,255 @@
+{
+  "schema": "rwi.layer_b.live-win360-rerun.v1",
+  "timestamp_utc": "2026-12-12T23:20:42.081672+00:00",
+  "device_id": "win-phys-x64",
+  "valid_nonce": "rwit520261213",
+  "steps": [
+    {
+      "case": "initial_baseline_loaded",
+      "result": "PASS",
+      "title_readback": "RWI Acceptance Sandbox - 360极速浏览器X 23.1",
+      "snapshot_ms": 397.1,
+      "screenshot": "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-01-initial-loaded.jpg"
+    },
+    {
+      "case": "empty_nonce_rejected",
+      "result": "PASS",
+      "click_confirm": {
+        "request_id": "t5-empty-check-71317901",
+        "point": [
+          204.0,
+          463.0
+        ],
+        "ms": 809.4,
+        "dispatch": "returned",
+        "system_accepted": true
+      },
+      "click_submit": {
+        "request_id": "t5-empty-submit-4afd68d5",
+        "point": [
+          238.0,
+          521.0
+        ],
+        "ms": 822.0,
+        "dispatch": "returned",
+        "system_accepted": true
+      },
+      "title_readback": "RWI Acceptance Sandbox - 360极速浏览器X 23.1",
+      "screenshot": "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-02-empty-nonce-rejected.jpg"
+    },
+    {
+      "case": "whitespace_nonce_rejected",
+      "result": "PASS",
+      "click_nonce": {
+        "request_id": "t5-ws-focus-41089119",
+        "point": [
+          350.0,
+          404.0
+        ],
+        "ms": 676.9,
+        "dispatch": "returned",
+        "system_accepted": true
+      },
+      "keys_sent": 3,
+      "click_confirm": {
+        "request_id": "t5-ws-check-2bca4c4c",
+        "point": [
+          204.0,
+          463.0
+        ],
+        "ms": 422.7,
+        "dispatch": "returned",
+        "system_accepted": true
+      },
+      "click_submit": {
+        "request_id": "t5-ws-submit-c79e57f6",
+        "point": [
+          238.0,
+          521.0
+        ],
+        "ms": 753.0,
+        "dispatch": "returned",
+        "system_accepted": true
+      },
+      "title_readback": "RWI Acceptance Sandbox - 360极速浏览器X 23.1",
+      "screenshot": "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-03-whitespace-nonce-rejected.jpg"
+    },
+    {
+      "case": "valid_nonce_confirmed",
+      "result": "PASS",
+      "nonce": "rwit520261213",
+      "click_nonce": {
+        "request_id": "t5-valid-focus-c0118d5b",
+        "point": [
+          350.0,
+          404.0
+        ],
+        "ms": 601.7,
+        "dispatch": "returned",
+        "system_accepted": true
+      },
+      "keys_sent": 15,
+      "click_confirm": {
+        "request_id": "t5-valid-check-0209cb4e",
+        "point": [
+          204.0,
+          463.0
+        ],
+        "ms": 635.8,
+        "dispatch": "returned",
+        "system_accepted": true
+      },
+      "click_submit": {
+        "request_id": "t5-valid-submit-96898b1d",
+        "point": [
+          238.0,
+          521.0
+        ],
+        "ms": 895.6,
+        "dispatch": "returned",
+        "system_accepted": true
+      },
+      "title_readback": "CONFIRMED · RWI Acceptance Sandbox - 360极速浏览器X 23.1",
+      "screenshot": "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-04-valid-nonce-confirmed.jpg"
+    },
+    {
+      "case": "undo_deterministic_recovery",
+      "result": "PASS",
+      "click_undo": {
+        "request_id": "t5-undo-click-52817ca6",
+        "point": [
+          342.0,
+          521.0
+        ],
+        "ms": 450.7,
+        "dispatch": "returned",
+        "system_accepted": true
+      },
+      "title_readback": "RWI Acceptance Sandbox - 360极速浏览器X 23.1",
+      "screenshot": "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-05-undo-recovered.jpg"
+    }
+  ],
+  "screenshots": {
+    "20261213T-win360-01-initial-loaded.jpg": {
+      "path": "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-01-initial-loaded.jpg",
+      "size": [
+        1200,
+        800
+      ],
+      "bytes": 41566,
+      "sha256": "c753c1cd4213d92a9d13ea055dbf1bc87db6f0188b89d55cb872328b55cccf6d"
+    },
+    "20261213T-win360-02-empty-nonce-rejected.jpg": {
+      "path": "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-02-empty-nonce-rejected.jpg",
+      "size": [
+        1200,
+        800
+      ],
+      "bytes": 42416,
+      "sha256": "453b7dc266ec9b52c9a99c88969541673f39e69dfeff8d71527d80e2edabb8c5"
+    },
+    "20261213T-win360-03-whitespace-nonce-rejected.jpg": {
+      "path": "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-03-whitespace-nonce-rejected.jpg",
+      "size": [
+        1200,
+        800
+      ],
+      "bytes": 42214,
+      "sha256": "c6ed847710e83868c7b2c0668bbe3d064820fc50f32612cb3408c0bfcc85036b"
+    },
+    "20261213T-win360-04-valid-nonce-confirmed.jpg": {
+      "path": "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-04-valid-nonce-confirmed.jpg",
+      "size": [
+        1200,
+        800
+      ],
+      "bytes": 44849,
+      "sha256": "feb41f823bf9b90002a3e17460dae9c7fe07055c7e2de2d19353202ea8563e81"
+    },
+    "20261213T-win360-05-undo-recovered.jpg": {
+      "path": "outputs/validation/rwi-layer-b-live-acceptance/20261213T-win360-05-undo-recovered.jpg",
+      "size": [
+        1200,
+        800
+      ],
+      "bytes": 42949,
+      "sha256": "6098c6d7de385cd78d57e4c92b377abd6ee9fb125ed64bc2860f3389dc5a55ca"
+    }
+  },
+  "observations": [
+    "Owned SeTranslateBubbleView (hwnd:180730) stole foreground at pre-start; dismissed via RWI escape.",
+    "360ChromeX popped a 45px yellow HTTP warning infobar at pre-reload; explicitly dismissed via RWI click on '不再提示' (975, 120) and re-snapshotted.",
+    "Owned SeTranslateBubbleView (hwnd:190730) stole foreground at post-reload; dismissed via RWI escape."
+  ],
+  "safety": {
+    "forbidden_application_contact": 0,
+    "vm_woken": 0,
+    "input_replayed_after_uncertainty": 0
+  },
+  "window": {
+    "pid": 12352,
+    "window": "hwnd:902ea",
+    "native_epoch": "1065a3ecbbce31d41c8cad632e7c805636e21384c2030828d96f6b7199ce6f2d",
+    "owner_name": "360ChromeX.exe",
+    "initial_title": "RWI Acceptance Sandbox - 360极速浏览器X 23.1",
+    "rectangle": {
+      "height": 800,
+      "width": 1200,
+      "x": 12,
+      "y": 12
+    },
+    "target": "win-phys-x64:f64755e0-e834-4b67-90b9-98accbaead4f:d2a984b1-2f0c-4449-aecb-25bd01a50466:window:bbc35f7b-7f1e-42d0-9811-c4a7a07f6faf"
+  },
+  "cleanup": {
+    "target_pid": 12352,
+    "method": "RWI computer.press_hotkey(alt+f4) with exact expected_foreground",
+    "remaining_windows_for_pid": 0,
+    "clean": true
+  },
+  "independent_http_oracle": [
+    {
+      "ts_utc": "2026-12-12T23:17:44.384326+00:00",
+      "remote_ip": "192.168.31.156",
+      "method": "GET",
+      "path": "/rwi_acceptance_sandbox.html",
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+      "file_sha256": "40aeda3e20da8988304dc1458952397d6cd17ba0f0130a9666474a0e65f8be8d"
+    },
+    {
+      "ts_utc": "2026-12-12T23:17:44.541586+00:00",
+      "remote_ip": "192.168.31.156",
+      "method": "GET",
+      "path": "/rwi_acceptance_sandbox.mjs",
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+      "file_sha256": "8142722e533a8806070a85c3a50f776d0a97d1ba2ad8fb04a9251add508d5537"
+    },
+    {
+      "ts_utc": "2026-12-12T23:17:44.681618+00:00",
+      "remote_ip": "192.168.31.156",
+      "method": "GET",
+      "path": "/favicon.ico",
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+      "file_sha256": null
+    },
+    {
+      "ts_utc": "2026-12-12T23:20:09.102476+00:00",
+      "remote_ip": "192.168.31.156",
+      "method": "GET",
+      "path": "/rwi_acceptance_sandbox.html",
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+      "file_sha256": "40aeda3e20da8988304dc1458952397d6cd17ba0f0130a9666474a0e65f8be8d"
+    },
+    {
+      "ts_utc": "2026-12-12T23:20:46.219188+00:00",
+      "remote_ip": "192.168.31.156",
+      "method": "GET",
+      "path": "/rwi_acceptance_sandbox.html",
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+      "file_sha256": "40aeda3e20da8988304dc1458952397d6cd17ba0f0130a9666474a0e65f8be8d"
+    }
+  ],
+  "status": "PASS",
+  "remediates": "LIVE-WIN-360-NEG-001",
+  "exit_code": 0,
+  "reproducible_command": "python3 tools/validation/rwi_layer_b_win360_rerun.py --live --device-id win-phys-x64 --fixture-host 192.168.31.174 --fixture-port 18765 --nonce rwit520261213 --out-dir /tmp/rwi-t5-live"
+}
