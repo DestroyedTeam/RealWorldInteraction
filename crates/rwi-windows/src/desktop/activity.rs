@@ -3,10 +3,72 @@ use super::*;
 use crate::integrity_policy::win32_popup_kind;
 use rwi_core::{ForegroundState, Popup, Scope};
 use serde_json::{Value, json};
+use std::time::Instant;
 use windows::Win32::{
     System::SystemInformation::GetTickCount64,
     UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
 };
+
+/// Bounded pre-dispatch window responsiveness probe (`RWI-PROP-20261213-002`,
+/// `RWI-TICKET-20261213-012` B2, `RWI-TICKET-20261213-013` P2-1):
+/// checks `checkpoint`, `grant_deadline`, and cooperative `dispatch_budget`
+/// before `IsHungAppWindow`, verifies the target UI message loop via bounded
+/// `SendMessageTimeoutW(WM_NULL, <= 150ms)` with `SetLastError(0)`/`GetLastError()`
+/// error capture, and re-checks `checkpoint`, `dispatch_budget`, and
+/// `grant_deadline` after the probe so lease/grant/operation expiry is never
+/// masked as `window_unresponsive`. Never queues input events.
+pub(crate) fn ensure_window_responsive_within(
+    w: HWND,
+    window: &str,
+    grant_deadline: Option<Instant>,
+) -> Result<()> {
+    use crate::window_ready_policy::{
+        WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS, run_window_responsive_probe,
+    };
+
+    run_window_responsive_probe(
+        window,
+        checkpoint,
+        || {
+            grant_deadline.map(|deadline| {
+                deadline
+                    .checked_duration_since(Instant::now())
+                    .map_or(0, |d| {
+                        d.as_millis()
+                            .min(u128::from(WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS))
+                            as u32
+                    })
+            })
+        },
+        rwi_core::operation::dispatch_budget,
+        || unsafe { IsHungAppWindow(w) }.as_bool(),
+        |cap_ms| {
+            let _call = native_call("windows_wm_null_responsive_probe")?;
+            let mut msg_result = 0usize;
+            unsafe {
+                SetLastError(WIN32_ERROR(0));
+            }
+            let send_ok = unsafe {
+                SendMessageTimeoutW(
+                    w,
+                    WM_NULL,
+                    WPARAM(0),
+                    LPARAM(0),
+                    SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                    cap_ms,
+                    Some(&mut msg_result),
+                )
+            };
+            let acked = send_ok.0 != 0;
+            let win32_error = (!acked).then(|| unsafe { GetLastError().0 });
+            Ok((acked, win32_error))
+        },
+    )
+}
+
+pub(crate) fn ensure_window_responsive(w: HWND, window: &str) -> Result<()> {
+    ensure_window_responsive_within(w, window, None)
+}
 
 /// Elapsed seconds since the last physical HID event in this interactive session.
 pub(crate) fn seconds_since_user_input() -> Option<f64> {

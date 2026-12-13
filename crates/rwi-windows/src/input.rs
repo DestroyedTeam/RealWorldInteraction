@@ -187,6 +187,21 @@ impl NativeSink<'_> {
 impl GuardPhases for NativeSink<'_> {
     fn document_precondition(&mut self) -> Result<()> {
         self.check_allocation_clock()?;
+        if self.first_batch {
+            let target_hwnd = desktop::hwnd(&self.window.window)?;
+            let pre = desktop::record(target_hwnd, 0)?;
+            if pre.pid != self.window.pid || pre.native_epoch != self.window.native_epoch {
+                return Err(fault(
+                    "input_focus_or_window_changed",
+                    "Allocated window PID or native epoch changed before responsiveness probe; no input.",
+                ));
+            }
+            desktop::activity::ensure_window_responsive_within(
+                target_hwnd,
+                &self.window.window,
+                Some(self.grant_deadline),
+            )?;
+        }
         if let Some(selection) = &self.agent_selection {
             selection.verify_root_runtime()?;
         }

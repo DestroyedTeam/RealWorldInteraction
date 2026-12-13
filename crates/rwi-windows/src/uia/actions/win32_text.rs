@@ -44,12 +44,13 @@ pub(super) fn is_win32_text_class(hwnd: HWND, pid: u32) -> bool {
 fn live_win32_text_hwnd(
     e: &IUIAutomationElement,
     pid: u32,
-) -> std::result::Result<Option<HWND>, ()> {
+) -> crate::text_effect_policy::Win32HwndInspection<HWND> {
+    use crate::text_effect_policy::Win32HwndInspection;
     let Ok(raw) = (unsafe { e.CurrentNativeWindowHandle() }) else {
-        return Err(());
+        return Win32HwndInspection::ProbeFailed;
     };
     if raw.0.is_null() {
-        return Ok(None);
+        return Win32HwndInspection::NotWin32Text;
     }
     let h = HWND(raw.0);
     let mut hwnd_pid = 0u32;
@@ -57,48 +58,88 @@ fn live_win32_text_hwnd(
         GetWindowThreadProcessId(h, Some(&mut hwnd_pid));
     }
     if hwnd_pid == 0 {
-        return Err(());
+        return Win32HwndInspection::ProbeFailed;
     }
     if hwnd_pid != pid {
-        return Ok(None);
+        return Win32HwndInspection::NotWin32Text;
     }
     let mut buf = [0u16; 64];
     let len = unsafe { GetClassNameW(h, &mut buf) } as usize;
     if len == 0 {
-        return Err(());
+        return Win32HwndInspection::ProbeFailed;
     }
     let class = String::from_utf16_lossy(&buf[..len.min(buf.len())]);
-    Ok(is_win32_text_class_name(&class).then_some(h))
+    if is_win32_text_class_name(&class) {
+        Win32HwndInspection::TextHwnd(h)
+    } else {
+        Win32HwndInspection::NotWin32Text
+    }
+}
+
+struct ScopedUiaTxTimeout<'a> {
+    client: &'a Client,
+    previous_ms: Option<u32>,
+}
+
+impl<'a> ScopedUiaTxTimeout<'a> {
+    /// Fail closed (`None`) if querying or clamping the UIA transaction timeout
+    /// fails so discovery never runs silently with an unknown/250ms timeout.
+    /// Windows `IUIAutomation2::SetTransactionTimeout` enforces a 50ms OS floor.
+    fn clamp(client: &'a Client, deadline: Instant) -> Option<Self> {
+        let desired_ms = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .min(u128::from(u32::MAX)) as u32;
+        let clamped_ms = desired_ms.max(Client::MIN_TRANSACTION_TIMEOUT_MS);
+        let prev = client.transaction_timeout().ok()?;
+        let previous_ms = if prev > clamped_ms {
+            client.set_transaction_timeout(clamped_ms).ok()?;
+            Some(prev)
+        } else {
+            None
+        };
+        Some(Self {
+            client,
+            previous_ms,
+        })
+    }
+}
+
+impl Drop for ScopedUiaTxTimeout<'_> {
+    fn drop(&mut self) {
+        if let Some(prev) = self.previous_ms {
+            let _ = self.client.set_transaction_timeout(prev);
+        }
+    }
 }
 
 /// Shared live-only HWND candidate resolver for `Edit`/`RichEdit*` controls so
 /// password guards and `WM_SETTEXT` target resolution inspect the exact same
-/// live HWNDs (zero `CachedNativeWindowHandle` asymmetry, `AUDIT-20261213-005` B2).
-/// Genuine UIA COM or non-null HWND inspection errors return `Err(())` so callers
-/// fail closed instead of silently treating failures as non-password.
-fn win32_text_hwnd_candidates(
+/// live HWNDs under one shared `deadline` (`AUDIT-20261213-005` B2 &
+/// `RWI-TICKET-20261213-009`). Only checks first child (`rel = 0`) when the
+/// target's UIA control type is `Edit`/`Document`, preventing false positives
+/// on non-text containers whose first child happens to be a password `Edit`.
+fn win32_text_hwnd_candidates_until(
     client: &Client,
     e: &IUIAutomationElement,
     pid: u32,
-) -> std::result::Result<Vec<HWND>, ()> {
-    let mut candidates = Vec::with_capacity(3);
-    if let Some(h) = live_win32_text_hwnd(e, pid)? {
-        candidates.push(h);
+    deadline: Instant,
+) -> Option<Vec<HWND>> {
+    if Instant::now() >= deadline {
+        return None;
     }
-    for rel in [0, 2] {
-        match client.related(e, rel) {
-            Ok(Some(adj)) => {
-                if let Some(h) = live_win32_text_hwnd(&adj, pid)?
-                    && !candidates.contains(&h)
-                {
-                    candidates.push(h);
-                }
-            }
-            Ok(None) => {}
-            Err(_) => return Err(()),
-        }
-    }
-    Ok(candidates)
+    let _tx_guard = ScopedUiaTxTimeout::clamp(client, deadline)?;
+    let include_first_child = match unsafe { e.CurrentControlType() } {
+        Ok(ct) => crate::text_effect_policy::win32_control_may_wrap_child_edit(Some(ct.0)),
+        Err(_) => return None,
+    };
+    crate::text_effect_policy::collect_win32_text_hwnd_candidates(
+        include_first_child,
+        || Instant::now() >= deadline,
+        || live_win32_text_hwnd(e, pid),
+        |rel| client.related(e, rel).map_err(|_| ()),
+        |adj| live_win32_text_hwnd(adj, pid),
+    )
 }
 
 fn default_password_probe_budget() -> Duration {
@@ -163,7 +204,7 @@ pub(super) fn is_win32_password_edit_hwnd_within(
         return true;
     }
     let deadline = Instant::now() + budget;
-    let candidates = win32_text_hwnd_candidates(client, e, pid).ok();
+    let candidates = win32_text_hwnd_candidates_until(client, e, pid, deadline);
     crate::text_effect_policy::win32_hwnd_discovery_is_sensitive(candidates.map(|list| {
         list.into_iter().map(move |h| {
             match deadline
@@ -193,10 +234,14 @@ pub(super) fn native_win32_text_hwnd(
     e: &IUIAutomationElement,
     pid: u32,
 ) -> Option<HWND> {
-    win32_text_hwnd_candidates(client, e, pid)
-        .ok()?
-        .into_iter()
-        .next()
+    win32_text_hwnd_candidates_until(
+        client,
+        e,
+        pid,
+        Instant::now() + default_password_probe_budget(),
+    )?
+    .into_iter()
+    .next()
 }
 
 /// Win32 `Edit` / `RichEdit*` controls update their `WM_GETTEXT` buffer on
