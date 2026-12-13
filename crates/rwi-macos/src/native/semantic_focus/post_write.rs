@@ -237,11 +237,35 @@ pub(super) fn post_write_foreground_compatible(
                 || a.window != bound_window
                 || b.window != bound_window
                 || a.process_start != b.process_start
+                || *ctx.before_document == DocumentIdentity::Unknown
+                || *ctx.after_document == DocumentIdentity::Unknown
+                || ctx.before_document != ctx.after_document
             {
                 return false;
             }
+            let epoch_for = |title: &str| {
+                expected_foreground_epoch(
+                    ctx.bound_pid,
+                    &b.process_start,
+                    ctx.bound_window_id,
+                    ctx.guard_rect,
+                    title,
+                )
+            };
+            // Always verify `a.native_epoch` cryptographically binds `ctx.guard_rect`
+            // even when `a == b` (`AUDIT-20261214-004` P2-R3-1).
             if a == b {
-                return true;
+                let cg_ok = (ctx.cg_title.is_empty()
+                    || document_and_title_continuous(
+                        ctx.before_title,
+                        ctx.cg_title,
+                        ctx.before_document,
+                        ctx.after_document,
+                    ))
+                    && a.native_epoch == epoch_for(ctx.cg_title);
+                let before_ok = a.native_epoch == epoch_for(ctx.before_title);
+                let empty_cg_ok = ctx.cg_title.is_empty() && a.native_epoch == epoch_for("");
+                return cg_ok || before_ok || empty_cg_ok;
             }
             let guard_continuous = document_and_title_continuous(
                 ctx.before_title,
@@ -255,24 +279,8 @@ pub(super) fn post_write_foreground_compatible(
                 ctx.before_document,
                 ctx.after_document,
             );
-            let matches_cg = cg_continuous
-                && a.native_epoch
-                    == expected_foreground_epoch(
-                        ctx.bound_pid,
-                        &b.process_start,
-                        ctx.bound_window_id,
-                        ctx.guard_rect,
-                        ctx.cg_title,
-                    );
-            let matches_ax = guard_continuous
-                && a.native_epoch
-                    == expected_foreground_epoch(
-                        ctx.bound_pid,
-                        &b.process_start,
-                        ctx.bound_window_id,
-                        ctx.guard_rect,
-                        ctx.guard_title,
-                    );
+            let matches_cg = cg_continuous && a.native_epoch == epoch_for(ctx.cg_title);
+            let matches_ax = guard_continuous && a.native_epoch == epoch_for(ctx.guard_title);
             matches_cg || matches_ax
         }
         _ => false,

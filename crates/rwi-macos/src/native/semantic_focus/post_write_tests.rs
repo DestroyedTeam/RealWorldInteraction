@@ -282,4 +282,49 @@ fn post_write_foreground_epoch_verifies_geometry_and_rejects_unchecked_cg_title_
         None,
         &ctx_ok,
     ));
+
+    // P2-R3-1: Even when `a == b`, forged epochs, moved geometry, or Unknown AXDocument MUST fail closed!
+    assert!(!post_write_foreground_compatible(
+        Some(&fg_forged),
+        Some(&fg_forged),
+        &ctx_ok,
+    ));
+    assert!(!post_write_foreground_compatible(
+        Some(&fg_moved),
+        Some(&fg_moved),
+        &ctx_ok,
+    ));
+    let ctx_unknown_doc = ForegroundPostWriteContext {
+        before_document: &DocumentIdentity::Unknown,
+        after_document: &DocumentIdentity::Unknown,
+        ..ctx_ok
+    };
+    assert!(!post_write_foreground_compatible(
+        Some(&fg_before),
+        Some(&fg_before),
+        &ctx_unknown_doc,
+    ));
+    // Legitimate unchanged foreground with empty CG kCGWindowName (AX-only mode) still binds guard_rect.
+    let fg_empty_cg = rwi_core::ForegroundState {
+        native_epoch: expected_foreground_epoch(42, process, 7, rect, ""),
+        ..fg_before.clone()
+    };
+    let ctx_empty_cg = ForegroundPostWriteContext {
+        cg_title: "",
+        ..ctx_ok
+    };
+    assert!(post_write_foreground_compatible(
+        Some(&fg_empty_cg),
+        Some(&fg_empty_cg),
+        &ctx_empty_cg,
+    ));
+    let fg_empty_cg_moved = rwi_core::ForegroundState {
+        native_epoch: expected_foreground_epoch(42, process, 7, moved_rect, ""),
+        ..fg_before
+    };
+    assert!(!post_write_foreground_compatible(
+        Some(&fg_empty_cg_moved),
+        Some(&fg_empty_cg_moved),
+        &ctx_empty_cg,
+    ));
 }

@@ -191,3 +191,12 @@ fn addressed_window_metadata_never_substitutes_for_a_foreground_physical_hit() {
             .contains("anchor_native::require_foreground_pointer_hit(native, expected, point)?")
     );
 }
+
+#[test]
+fn hosted_xpc_panel_anchor_wires_hosted_hit_test_label_window_and_focus_delegation() {
+    let source = include_str!("../anchor_native.rs");
+    let prod = source.split("#[cfg(test)]").next().unwrap();
+    assert!(prod.contains("delegation::hosted_panel_hit_test("));
+    assert!(prod.contains("delegation::label_window_for_hit("));
+    assert!(prod.contains("delegation::validate_hosted_descendant(self.pid, focused_pid)"));
+}

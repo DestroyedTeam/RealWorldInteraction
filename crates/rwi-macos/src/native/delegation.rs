@@ -76,7 +76,9 @@ pub(super) fn validate_hosted_descendant(bound_pid: u32, actual_pid: u32) -> Res
 /// unrelated interactive host controls (`AXButton`, `AXTextField`, etc.) are rejected.
 fn host_remote_view_role_allowed(role: Option<&str>, window_is_dialog_or_sheet: bool) -> bool {
     match role {
-        Some("AXGroup" | "AXUnknown" | "AXScrollArea" | "AXSheet" | "AXDialog") => true,
+        Some(
+            "AXGroup" | "AXUnknown" | "AXScrollArea" | "AXSplitGroup" | "AXSheet" | "AXDialog",
+        ) => true,
         Some("AXWindow") => window_is_dialog_or_sheet,
         _ => false,
     }
@@ -106,24 +108,58 @@ fn hosted_panel_geometry_enclosed(
     enclosed_in(xpc_rect, host_rect) && enclosed_in(xpc_rect, window_rect)
 }
 
-/// Verified hosted-panel hit result (`AUDIT-20261214-003` P1-R3):
-/// `verified_xpc_window` is `Some(xpc_window)` ONLY when signature, host-window
-/// unoccluded containment, and XPC geometry enclosure all succeeded; callers thread
-/// this verified window into `label_hit::equivalent` so XPC button passive labels
-/// resolve consistently without weakening host-window custody.
+/// Verified hosted-panel hit result (`AUDIT-20261214-003` P1-R3,
+/// decoupled in `AUDIT-20261214-004` P1-R3-NEW-1):
+/// - `hosted_panel_verified`: `true` whenever signature, host-window unoccluded
+///   containment, XPC geometry enclosure, and one of the 3 valid macOS AppKit
+///   ViewBridge window topologies succeeded (`DedicatedXpcWindow`, `HostBridgedWindow`,
+///   or `ExactCrossPidParent`).
+/// - `verified_label_window`: `Some(xpc_window)` ONLY when `xpc_window` is a
+///   dedicated XPC-owned window (`pid == node_pid`); `None` for host-bridged
+///   `AXWindow` (`CFEqual(xpc_window, host_window)`) or cross-PID exact parent
+///   so `label_window_for_hit` retains the bound host window without discarding `xpc_hit`.
 pub(super) struct HostedPanelHit {
     pub(super) hit: Cf,
-    pub(super) verified_xpc_window: Option<Cf>,
+    pub(super) hosted_panel_verified: bool,
+    pub(super) verified_label_window: Option<Cf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum XpcPanelWindowTopology {
+    DedicatedXpcWindow,
+    HostBridgedWindow,
+    ExactCrossPidParent,
+    Rejected,
+}
+
+/// Classify macOS ViewBridge `openAndSavePanelService` XPC `AXWindow` ownership
+/// after signature, host-window containment, and geometry enclosure have passed
+/// (`AUDIT-20261214-004` P1-R3-NEW-1).
+fn classify_xpc_panel_window_topology(
+    xpc_window_pid: Option<u32>,
+    matches_host_window: bool,
+    exact_node_match: bool,
+    node_pid: u32,
+) -> XpcPanelWindowTopology {
+    if xpc_window_pid == Some(node_pid) {
+        XpcPanelWindowTopology::DedicatedXpcWindow
+    } else if matches_host_window {
+        XpcPanelWindowTopology::HostBridgedWindow
+    } else if xpc_window_pid.is_none() && exact_node_match {
+        XpcPanelWindowTopology::ExactCrossPidParent
+    } else {
+        XpcPanelWindowTopology::Rejected
+    }
 }
 
 /// Select the owning window reference to pass to `label_hit::equivalent`:
-/// verified XPC panel window when `hosted_panel_hit_test` attested host containment,
-/// otherwise the bound host window (`AUDIT-20261214-003` P1-R3).
+/// verified dedicated XPC panel window when present, otherwise the bound host
+/// window (`AUDIT-20261214-003` P1-R3, `AUDIT-20261214-004` P1-R3-NEW-1).
 pub(super) fn label_window_for_hit<'a, K>(
     host_window: &'a K,
-    verified_xpc_window: Option<&'a K>,
+    verified_label_window: Option<&'a K>,
 ) -> &'a K {
-    verified_xpc_window.unwrap_or(host_window)
+    verified_label_window.unwrap_or(host_window)
 }
 
 /// Compute remaining XPC AX messaging timeout directly from an absolute `deadline`
@@ -176,13 +212,15 @@ pub(super) fn hosted_panel_hit_test(
     let Ok(window_rect) = ax_rect(window) else {
         return Some(Ok(HostedPanelHit {
             hit: host_hit,
-            verified_xpc_window: None,
+            hosted_panel_verified: false,
+            verified_label_window: None,
         }));
     };
     let Ok(host_rect) = ax_rect(&host_hit) else {
         return Some(Ok(HostedPanelHit {
             hit: host_hit,
-            verified_xpc_window: None,
+            hosted_panel_verified: false,
+            verified_label_window: None,
         }));
     };
     let host_same_window = host_hit.pid().ok() == Some(bound_pid)
@@ -194,7 +232,8 @@ pub(super) fn hosted_panel_hit_test(
     if !host_same_window || !host_remote_view_role_allowed(host_role.as_deref(), window_is_dialog) {
         return Some(Ok(HostedPanelHit {
             hit: host_hit,
-            verified_xpc_window: None,
+            hosted_panel_verified: false,
+            verified_label_window: None,
         }));
     }
     // Recompute remaining budget AFTER signature validation & host hit_test (`P2-R2`).
@@ -228,31 +267,47 @@ pub(super) fn hosted_panel_hit_test(
     let Ok(xpc_rect) = ax_rect(&xpc_hit) else {
         return Some(Ok(HostedPanelHit {
             hit: host_hit,
-            verified_xpc_window: None,
+            hosted_panel_verified: false,
+            verified_label_window: None,
         }));
     };
     if !hosted_panel_geometry_enclosed(window_rect, host_rect, xpc_rect, point) {
         return Some(Ok(HostedPanelHit {
             hit: host_hit,
-            verified_xpc_window: None,
+            hosted_panel_verified: false,
+            verified_label_window: None,
         }));
     }
-    let Ok(xpc_window) = metadata::owning_window(&xpc_hit, node_pid) else {
-        return Some(Ok(HostedPanelHit {
+    let xpc_window = metadata::owning_window(&xpc_hit, node_pid).ok();
+    let xpc_window_pid = xpc_window.as_ref().and_then(|w| w.pid().ok());
+    let matches_host_window = xpc_window
+        .as_ref()
+        .is_some_and(|w| unsafe { ffi::CFEqual(w.0, window.0) != 0 });
+    let exact_node_match = unsafe { ffi::CFEqual(xpc_hit.0, node.0) != 0 };
+    match classify_xpc_panel_window_topology(
+        xpc_window_pid,
+        matches_host_window,
+        exact_node_match,
+        node_pid,
+    ) {
+        XpcPanelWindowTopology::DedicatedXpcWindow => Some(Ok(HostedPanelHit {
+            hit: xpc_hit,
+            hosted_panel_verified: true,
+            verified_label_window: xpc_window,
+        })),
+        XpcPanelWindowTopology::HostBridgedWindow | XpcPanelWindowTopology::ExactCrossPidParent => {
+            Some(Ok(HostedPanelHit {
+                hit: xpc_hit,
+                hosted_panel_verified: true,
+                verified_label_window: None,
+            }))
+        }
+        XpcPanelWindowTopology::Rejected => Some(Ok(HostedPanelHit {
             hit: host_hit,
-            verified_xpc_window: None,
-        }));
-    };
-    if xpc_window.pid().ok() != Some(node_pid) {
-        return Some(Ok(HostedPanelHit {
-            hit: host_hit,
-            verified_xpc_window: None,
-        }));
+            hosted_panel_verified: false,
+            verified_label_window: None,
+        })),
     }
-    Some(Ok(HostedPanelHit {
-        hit: xpc_hit,
-        verified_xpc_window: Some(xpc_window),
-    }))
 }
 fn require_valid_delegate(status: i32, before: &str, after: &str) -> Result<()> {
     if status != 0 {
@@ -289,6 +344,7 @@ mod tests {
             Some("AXGroup"),
             Some("AXUnknown"),
             Some("AXScrollArea"),
+            Some("AXSplitGroup"),
             Some("AXSheet"),
             Some("AXDialog"),
         ] {
@@ -404,5 +460,30 @@ mod tests {
         // P1-R3: Verified XPC window selection threads XPC window into label equivalence.
         assert_eq!(*label_window_for_hit(&10u32, Some(&20u32)), 20);
         assert_eq!(*label_window_for_hit(&10u32, None), 10);
+
+        // P1-R3-NEW-1: All 3 AppKit ViewBridge openAndSavePanelService window topologies
+        // verify `xpc_hit` without discarding it, while unrelated foreign windows fail closed.
+        assert_eq!(
+            classify_xpc_panel_window_topology(Some(42), false, false, 42),
+            XpcPanelWindowTopology::DedicatedXpcWindow
+        );
+        assert_eq!(
+            classify_xpc_panel_window_topology(Some(10), true, false, 42),
+            XpcPanelWindowTopology::HostBridgedWindow
+        );
+        assert_eq!(
+            classify_xpc_panel_window_topology(None, false, true, 42),
+            XpcPanelWindowTopology::ExactCrossPidParent
+        );
+        // Unverified missing AXWindow without exact CFEqual match -> Rejected.
+        assert_eq!(
+            classify_xpc_panel_window_topology(None, false, false, 42),
+            XpcPanelWindowTopology::Rejected
+        );
+        // Foreign AXWindow not matching host window (even if node matches) -> Rejected.
+        assert_eq!(
+            classify_xpc_panel_window_topology(Some(999), false, true, 42),
+            XpcPanelWindowTopology::Rejected
+        );
     }
 }

@@ -229,6 +229,8 @@ impl NativeMac {
             ));
         }
         let mut point_hit_evidence = hit_evidence::PointHitEvidence::default();
+        let mut exact_target_node: Option<Cf> = None;
+        let mut hosted_label_window: Option<Cf> = None;
         let (mut hit, application_hit) = if target.native_action.is_some() {
             point_hit_evidence.selection = "exact_advertised_native_action";
             (
@@ -243,12 +245,41 @@ impl NativeMac {
                 false,
             )
         } else {
-            point_element(
-                &window_element,
-                self.pid,
-                target.point,
-                &mut point_hit_evidence,
-            )?
+            // For an exact element hosted inside an Apple-signed `openAndSavePanelService`
+            // XPC panel (`node.pid() != self.pid`), probe via `delegation::hosted_panel_hit_test`
+            // so default `click` / `type_text` do not stall on the outer `NSRemoteView`
+            // (`AUDIT-20261214-004` P1-R3-NEW-2).
+            let mut hosted_hit: Option<(Cf, bool)> = None;
+            if let Some(id) = target.scope.element.as_deref() {
+                let original =
+                    super::super::objects::exact(&window_element, self.pid, id, &self.objects)?;
+                if original.pid().ok().is_some_and(|p| p != self.pid)
+                    && let Some(result) = delegation::hosted_panel_hit_test(
+                        &application,
+                        &window_element,
+                        &original,
+                        target.point,
+                        Instant::now() + Duration::from_millis(40),
+                    )
+                {
+                    let hosted = result?;
+                    if hosted.hosted_panel_verified {
+                        point_hit_evidence.exact_application_hit();
+                        hosted_label_window = hosted.verified_label_window;
+                        hosted_hit = Some((hosted.hit, true));
+                    }
+                }
+                exact_target_node = Some(original);
+            }
+            match hosted_hit {
+                Some(found) => found,
+                None => point_element(
+                    &window_element,
+                    self.pid,
+                    target.point,
+                    &mut point_hit_evidence,
+                )?,
+            }
         };
         // Preserve an already referenced button when its passive text label is
         // the actual native hit, OR an already referenced plain AXTextArea when
@@ -260,14 +291,18 @@ impl NativeMac {
                 || kind.allows_layered_text_overlay_equivalence())
             && let Some(id) = target.scope.element.as_deref()
         {
-            let original =
-                super::super::objects::exact(&window_element, self.pid, id, &self.objects)?;
+            let original = match exact_target_node {
+                Some(node) => node,
+                None => super::super::objects::exact(&window_element, self.pid, id, &self.objects)?,
+            };
             if unsafe { ffi::CFEqual(original.0, hit.0) == 0 } {
+                let label_window =
+                    delegation::label_window_for_hit(&window_element, hosted_label_window.as_ref());
                 let button_match = kind.allows_button_label_equivalence()
                     && label_hit::equivalent(
                         &original,
                         &hit,
-                        &window_element,
+                        label_window,
                         target.point,
                         Some("AXButton"),
                         Duration::from_millis(40),
@@ -277,7 +312,7 @@ impl NativeMac {
                     && label_hit::equivalent(
                         &original,
                         &hit,
-                        &window_element,
+                        label_window,
                         target.point,
                         Some("AXTextArea"),
                         Duration::from_millis(40),
@@ -368,7 +403,10 @@ impl NativeMac {
         }
         let focused = if kind.needs_focus() {
             let element = application.attr("AXFocusedUIElement")?;
-            if element.pid()? != self.pid {
+            let focused_pid = element.pid()?;
+            if focused_pid != self.pid
+                && delegation::validate_hosted_descendant(self.pid, focused_pid).is_err()
+            {
                 return Err(fault(
                     "focus_changed",
                     "The focused native element belongs to another process.",

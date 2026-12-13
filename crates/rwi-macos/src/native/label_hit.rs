@@ -206,8 +206,9 @@ pub(super) fn equivalent(
                     "AXGroup" => Role::Group,
                     _ => Role::Other,
                 };
-            let container = bounded_read(node, started, budget, |node| node.attr("AXWindow"))?;
-            let same_window = unsafe { ffi::CFEqual(container.0, window.0) != 0 };
+            let same_window = bounded_read(node, started, budget, |node| {
+                Ok(metadata::same_owning_window(node, window, owner) == Some(true))
+            })?;
             let position = bounded_read(node, started, budget, |node| {
                 node.attr("AXPosition")?.point()
             })?;

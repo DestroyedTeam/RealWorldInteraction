@@ -87,23 +87,28 @@ pub(super) fn observed(
             }
             let _call = operation::native_call("macos_exact_hit_sample")?;
             let probe_deadline = (Instant::now() + budget).min(started + hit_settle::BUDGET);
-            let (hit, verified_xpc_window) = match delegation::hosted_panel_hit_test(
-                application,
-                window,
-                node,
-                same_point,
-                probe_deadline,
-            ) {
-                Some(result) => {
-                    let hosted = result?;
-                    (hosted.hit, hosted.verified_xpc_window)
-                }
-                None => (hit_test(application, same_point)?, None),
-            };
+            let (hit, hosted_panel_verified, verified_label_window) =
+                match delegation::hosted_panel_hit_test(
+                    application,
+                    window,
+                    node,
+                    same_point,
+                    probe_deadline,
+                ) {
+                    Some(result) => {
+                        let hosted = result?;
+                        (
+                            hosted.hit,
+                            hosted.hosted_panel_verified,
+                            hosted.verified_label_window,
+                        )
+                    }
+                    None => (hit_test(application, same_point)?, false, None),
+                };
             let hit_owner = hit.pid().ok();
             let exact = unsafe { ffi::CFEqual(hit.0, node.0) != 0 };
             let label_window =
-                delegation::label_window_for_hit(window, verified_xpc_window.as_ref());
+                delegation::label_window_for_hit(window, verified_label_window.as_ref());
             let equivalent = label_hit::equivalent(
                 node,
                 &hit,
@@ -113,7 +118,7 @@ pub(super) fn observed(
                 hit_settle::BUDGET.saturating_sub(started.elapsed()),
             )?;
             let same_window = resolve_settled_same_window(
-                verified_xpc_window.is_some(),
+                hosted_panel_verified,
                 equivalent,
                 hit_owner,
                 expected_owner,
