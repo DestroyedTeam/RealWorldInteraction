@@ -3,6 +3,74 @@
 use rwi_core::{Fault, Result, fault};
 use serde_json::json;
 
+/// Bounded timeout (ms) for pre-dispatch `SendMessageTimeoutW(WM_NULL)` window
+/// responsiveness probes (`RWI-PROP-20261213-002`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS: u32 = 150;
+
+/// Outcome of the two-step pre-dispatch window responsiveness probe
+/// (`IsHungAppWindow` fast-fail + bounded `SendMessageTimeoutW(WM_NULL)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResponsiveProbe {
+    Responsive,
+    IsHungAppWindow,
+    WmNullTimeout,
+}
+
+impl ResponsiveProbe {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Responsive => "responsive",
+            Self::IsHungAppWindow => "IsHungAppWindow",
+            Self::WmNullTimeout => "SendMessageTimeoutW(WM_NULL)",
+        }
+    }
+}
+
+/// Pure-Rust responsiveness combiner (`RWI-PROP-20261213-002`): short-circuits
+/// on `is_hung == true`; treats `wm_null_acked == Some(false)` or `None` as
+/// unresponsive (fail-closed).
+pub(crate) fn classify_window_responsiveness(
+    is_hung: bool,
+    wm_null_acked: Option<bool>,
+) -> ResponsiveProbe {
+    if is_hung {
+        ResponsiveProbe::IsHungAppWindow
+    } else if wm_null_acked == Some(true) {
+        ResponsiveProbe::Responsive
+    } else {
+        ResponsiveProbe::WmNullTimeout
+    }
+}
+
+/// Reject input/hotkey dispatch with `window_unresponsive` (zero events queued)
+/// when the target window is hung or fails a bounded `WM_NULL` probe.
+/// `timeout_ms` records the actual effective `SendMessageTimeoutW` timeout used
+/// (`None` when fast-failed by `IsHungAppWindow` without sending `WM_NULL`).
+pub(crate) fn check_window_responsive(
+    window: &str,
+    responsive: bool,
+    probe: &str,
+    timeout_ms: Option<u32>,
+) -> Result<()> {
+    if !responsive {
+        let mut err = fault(
+            "window_unresponsive",
+            "Target window is hung or did not respond to a bounded responsiveness probe; zero input events were queued. Wait for the window to recover, then reobserve before retrying with a fresh request_id.",
+        );
+        err.diagnostic = Some(Box::new(json!({
+            "window": window,
+            "responsive": false,
+            "probe": probe,
+            "timeout_ms": timeout_ms,
+            "input_sent": false,
+            "replay_allowed": false,
+        })));
+        return Err(err);
+    }
+    Ok(())
+}
+
 /// Reject foreground hotkeys when the target window is disabled (`!IsWindowEnabled`)
 /// or blocked by an active owned popup (`GetLastActivePopup != hwnd`).
 pub(crate) fn check_hotkey_foreground_ready(
@@ -118,6 +186,73 @@ pub(crate) fn drag_release_fault(win32_error: u32) -> Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_input() {
+        const {
+            assert!(WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS == 150);
+        }
+        assert_eq!(
+            classify_window_responsiveness(true, None),
+            ResponsiveProbe::IsHungAppWindow
+        );
+        assert_eq!(
+            classify_window_responsiveness(true, Some(true)),
+            ResponsiveProbe::IsHungAppWindow
+        );
+        assert_eq!(
+            classify_window_responsiveness(false, Some(false)),
+            ResponsiveProbe::WmNullTimeout
+        );
+        assert_eq!(
+            classify_window_responsiveness(false, None),
+            ResponsiveProbe::WmNullTimeout
+        );
+        assert_eq!(
+            classify_window_responsiveness(false, Some(true)),
+            ResponsiveProbe::Responsive
+        );
+
+        assert!(
+            check_window_responsive(
+                "hwnd:1",
+                true,
+                ResponsiveProbe::Responsive.as_str(),
+                Some(150)
+            )
+            .is_ok()
+        );
+
+        let hung = check_window_responsive(
+            "hwnd:42",
+            false,
+            ResponsiveProbe::IsHungAppWindow.as_str(),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(hung.code, "window_unresponsive");
+        let hdiag = hung.diagnostic.as_deref().unwrap();
+        assert_eq!(hdiag["window"], "hwnd:42");
+        assert_eq!(hdiag["responsive"], false);
+        assert_eq!(hdiag["probe"], ResponsiveProbe::IsHungAppWindow.as_str());
+        assert!(hdiag["timeout_ms"].is_null());
+        assert_eq!(hdiag["input_sent"], false);
+        assert_eq!(hdiag["replay_allowed"], false);
+
+        let timed_out = check_window_responsive(
+            "hwnd:42",
+            false,
+            ResponsiveProbe::WmNullTimeout.as_str(),
+            Some(42),
+        )
+        .unwrap_err();
+        assert_eq!(timed_out.code, "window_unresponsive");
+        let tdiag = timed_out.diagnostic.as_deref().unwrap();
+        assert_eq!(tdiag["probe"], ResponsiveProbe::WmNullTimeout.as_str());
+        assert_eq!(tdiag["timeout_ms"], 42);
+        assert_eq!(tdiag["input_sent"], false);
+        assert_eq!(tdiag["replay_allowed"], false);
+    }
 
     #[test]
     fn hotkey_ready_rejects_disabled_and_active_owned_popup_with_diagnostic() {

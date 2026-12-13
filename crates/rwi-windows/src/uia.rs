@@ -180,6 +180,13 @@ impl Client {
     /// (values `< 50` ms fail with `E_INVALIDARG` `0x80070057`).
     pub(super) const MIN_TRANSACTION_TIMEOUT_MS: u32 = 50;
 
+    pub(super) fn transaction_timeout(&self) -> Result<u32> {
+        let v2: IUIAutomation2 = api("uia_timeout_control_unavailable", self.automation.cast())?;
+        api("uia_timeout_control_unavailable", unsafe {
+            v2.TransactionTimeout()
+        })
+    }
+
     pub(super) fn set_transaction_timeout(&self, timeout_ms: u32) -> Result<()> {
         let v2: IUIAutomation2 = api("uia_timeout_control_unavailable", self.automation.cast())?;
         api("uia_timeout_control_unavailable", unsafe {

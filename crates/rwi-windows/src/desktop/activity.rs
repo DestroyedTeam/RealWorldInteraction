@@ -3,10 +3,105 @@ use super::*;
 use crate::integrity_policy::win32_popup_kind;
 use rwi_core::{ForegroundState, Popup, Scope};
 use serde_json::{Value, json};
+use std::time::Instant;
 use windows::Win32::{
     System::SystemInformation::GetTickCount64,
     UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
 };
+
+/// Bounded pre-dispatch window responsiveness probe (`RWI-PROP-20261213-002`):
+/// fast-fails via `IsHungAppWindow` and verifies the target UI message loop via
+/// bounded `SendMessageTimeoutW(WM_NULL, <= 150ms)`. Honors both operation
+/// `dispatch_budget` and optional monotonic `grant_deadline` before and after
+/// the probe so grant/lease/operation expiry is never masked as
+/// `window_unresponsive`, and never queues input.
+pub(crate) fn ensure_window_responsive_within(
+    w: HWND,
+    window: &str,
+    grant_deadline: Option<Instant>,
+) -> Result<()> {
+    use crate::window_ready_policy::{
+        ResponsiveProbe, WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS, check_window_responsive,
+        classify_window_responsiveness,
+    };
+
+    checkpoint("windows_before_responsive_probe")?;
+    let grant_cap_ms = match grant_deadline {
+        Some(deadline) => {
+            let rem_ms = deadline
+                .checked_duration_since(Instant::now())
+                .map_or(0, |d| {
+                    d.as_millis()
+                        .min(u128::from(WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS))
+                        as u32
+                });
+            if rem_ms == 0 {
+                return Err(fault(
+                    "input_grant_expired",
+                    "Allocated monotonic deadline passed before responsiveness probe; no input.",
+                ));
+            }
+            Some(rem_ms)
+        }
+        None => None,
+    };
+    if unsafe { IsHungAppWindow(w) }.as_bool() {
+        let probe = classify_window_responsiveness(true, None);
+        return check_window_responsive(window, false, probe.as_str(), None);
+    }
+    let mut cap_ms = match rwi_core::operation::dispatch_budget() {
+        Ok(rem) => {
+            let ms = rem
+                .as_millis()
+                .min(u128::from(WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS)) as u32;
+            if ms == 0 {
+                return Err(fault(
+                    "lease_expired_during_dispatch",
+                    "Original dispatch deadline expired before responsiveness probe; no input.",
+                ));
+            }
+            ms
+        }
+        Err(err) if err.code == "dispatch_budget_unavailable" => WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS,
+        Err(err) => return Err(err),
+    };
+    if let Some(caller_ms) = grant_cap_ms {
+        cap_ms = cap_ms.min(caller_ms);
+    }
+    let send_ok = {
+        let _call = native_call("windows_wm_null_responsive_probe")?;
+        let mut msg_result = 0usize;
+        unsafe {
+            SendMessageTimeoutW(
+                w,
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                cap_ms,
+                Some(&mut msg_result),
+            )
+        }
+    };
+    checkpoint("windows_after_responsive_probe")?;
+    if grant_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        return Err(fault(
+            "input_grant_expired",
+            "Allocated monotonic deadline passed during responsiveness probe; no input.",
+        ));
+    }
+    let probe = classify_window_responsiveness(false, Some(send_ok.0 != 0));
+    check_window_responsive(
+        window,
+        probe == ResponsiveProbe::Responsive,
+        probe.as_str(),
+        Some(cap_ms),
+    )
+}
+
+pub(crate) fn ensure_window_responsive(w: HWND, window: &str) -> Result<()> {
+    ensure_window_responsive_within(w, window, None)
+}
 
 /// Elapsed seconds since the last physical HID event in this interactive session.
 pub(crate) fn seconds_since_user_input() -> Option<f64> {

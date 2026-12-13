@@ -236,7 +236,22 @@ impl GuardPhases for NativeSink<'_> {
                 "Physical display topology changed; no further input.",
             ));
         }
-        let current = desktop::record(desktop::hwnd(&self.window.window)?, 0)?;
+        let target_hwnd = desktop::hwnd(&self.window.window)?;
+        if self.first_batch {
+            let pre = desktop::record(target_hwnd, 0)?;
+            if pre.pid != self.window.pid || pre.native_epoch != self.window.native_epoch {
+                return Err(fault(
+                    "input_focus_or_window_changed",
+                    "Allocated window PID or native epoch changed before responsiveness probe; no input.",
+                ));
+            }
+            desktop::activity::ensure_window_responsive_within(
+                target_hwnd,
+                &self.window.window,
+                Some(self.grant_deadline),
+            )?;
+        }
+        let current = desktop::record(target_hwnd, 0)?;
         if self
             .context
             .is_some_and(|c| current.title_truncated || current.title != c.window_title)
