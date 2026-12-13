@@ -286,6 +286,54 @@ class SyncRwiMacosProdTest(unittest.TestCase):
             "old-app-bundle",
         )
 
+    def test_sync_skills_preserves_magpie_managed_in_home_skill_symlinks(self) -> None:
+        # Simulate real host layout: Antigravity config/skills -> ~/.gemini/config/skills,
+        # whose individual skill dirs are Magpie-managed symlinks into ~/.config/magpie/library/skills/*.
+        magpie_skills = self.home / ".config" / "magpie" / "library" / "skills"
+        magpie_skills.mkdir(parents=True, exist_ok=True)
+        gemini_skills = self.home / ".gemini" / "config" / "skills"
+        gemini_skills.mkdir(parents=True, exist_ok=True)
+        ag_cfg = (
+            self.home
+            / ".t3"
+            / "userdata"
+            / "providers"
+            / "antigravity"
+            / "inst-magpie-link"
+            / "config"
+        )
+        ag_cfg.mkdir(parents=True, exist_ok=True)
+        (ag_cfg / "skills").symlink_to(gemini_skills)
+        for name in syncer.SKILL_NAMES:
+            target = magpie_skills / name
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "SKILL.md").write_text("stale", encoding="utf-8")
+            (gemini_skills / name).symlink_to(target)
+
+        sync_out = syncer.sync_skills(self.repo, self.home)
+        for name in syncer.SKILL_NAMES:
+            link_path = gemini_skills / name
+            self.assertTrue(link_path.is_symlink(), f"must preserve Magpie symlink for {name}")
+            self.assertEqual(
+                link_path.resolve(strict=False),
+                (magpie_skills / name).resolve(strict=False),
+            )
+        self.assertTrue(
+            any(
+                set(entry.get("preserved_symlinks", [])) == set(syncer.SKILL_NAMES)
+                for entry in sync_out
+            )
+        )
+        report = syncer.verify_lockstep(
+            self.repo,
+            self.prefix,
+            self.home,
+            check_binaries=False,
+            check_codesign=False,
+        )
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(report["drifts"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
