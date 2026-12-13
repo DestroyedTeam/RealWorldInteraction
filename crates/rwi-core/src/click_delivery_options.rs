@@ -44,30 +44,25 @@ fn is_single_click(count: &u8) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "delivery", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClickDeliveryOptions {
-    /// macOS private SPI experiment: no activation, auth, primer or fallback.
+    /// macOS private SPI click; no activation or fallback.
     BackgroundSkylightExperimental {},
-    /// Same private delivery, but a public AppKit mouse factory constructs the
-    /// pair. This is separately negotiated, never an inactive-app promise.
+    /// macOS private SPI click using AppKit factory.
     BackgroundSkylightAppkitExperimental {},
-    /// Same plain public AppKit construction, with explicit public PID posting.
-    /// Never a downgrade from an unavailable private route or an app guarantee.
+    /// macOS public AppKit click via CGEventPostToPid.
     BackgroundPublicAppkitExperimental {
-        /// Omit for unchanged ordinary mouse. Touch requires separate capability.
+        /// Default mouse; touch requires separate capability.
         #[serde(default, skip_serializing_if = "ClickMouseSubtype::is_mouse")]
         mouse_subtype: ClickMouseSubtype,
-        /// Omit for the same isolated invocation Private source. Factory is a
-        /// separately negotiated ordinary-mouse candidate, not a focus promise.
+        /// Default Private source; appkit_factory requires capability.
         #[serde(
             default,
             skip_serializing_if = "ClickEventSource::is_invocation_private"
         )]
         event_source: ClickEventSource,
     },
-    /// Explicit macOS zero-event-number experiment, ordinary left pair only.
-    /// No modifier, activation, focus restoration, fallback or effect guarantee.
+    /// macOS zero-event-number public AppKit left click.
     BackgroundPublicAppkitZeroNumberExperimental {},
-    /// Explicit macOS foreground HID click (`CGEventPost(HID)`). Requires exact
-    /// `expected_foreground`; optional `click_count` (1..=3) and `modifiers`.
+    /// macOS opt-in foreground HID click (`CGEventPost(HID)`).
     ForegroundSystem {
         expected_foreground: crate::ForegroundState,
         #[serde(

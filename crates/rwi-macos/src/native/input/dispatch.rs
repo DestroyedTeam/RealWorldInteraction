@@ -50,6 +50,7 @@ pub(super) fn preparation_only_failure(
 pub(super) fn balanced_sequence_stopped_failure(
     mut error: rwi_core::Fault,
     balanced_pairs_only: bool,
+    api: &str,
     completed_pairs: u64,
     requested_input_before: u64,
     requested_input_after: u64,
@@ -72,7 +73,7 @@ pub(super) fn balanced_sequence_stopped_failure(
             diagnostic["dispatch_evidence"] = serde_json::json!({
                 "version": 1,
                 "kind": "macos_balanced_sequence_stopped",
-                "api": "CGEventPostToPid",
+                "api": api,
                 "completed_pairs": completed_pairs,
                 "posted_events": posted_events,
                 "unpaired_downs": 0,
@@ -211,7 +212,14 @@ mod tests {
         ] {
             let mut cause = rwi_core::fault("input_anchor_changed", "Stop remaining pairs.");
             cause.diagnostic = Some(Box::new(serde_json::json!({"hit_object_changed": true})));
-            let error = balanced_sequence_stopped_failure(cause, eligible, pairs, before, after);
+            let error = balanced_sequence_stopped_failure(
+                cause,
+                eligible,
+                "CGEventPostToPid",
+                pairs,
+                before,
+                after,
+            );
             assert_eq!(error.code, "input_anchor_changed");
             let diagnostic = error.diagnostic.unwrap();
             assert_eq!(diagnostic["hit_object_changed"], true);
@@ -228,5 +236,19 @@ mod tests {
                 assert_eq!(ev["replay_allowed"], false);
             }
         }
+        let hid_err = balanced_sequence_stopped_failure(
+            rwi_core::fault("foreground_changed", "Stopped before second HID click."),
+            true,
+            "CGEventPost(HID)",
+            1,
+            10,
+            12,
+        );
+        let ev = &hid_err.diagnostic.unwrap()["dispatch_evidence"];
+        assert_eq!(ev["api"], "CGEventPost(HID)");
+        assert_ne!(ev["api"], "CGEventPostToPid");
+        assert_eq!(ev["completed_pairs"], 1);
+        assert_eq!(ev["posted_events"], 2);
+        assert_eq!(ev["replay_allowed"], false);
     }
 }

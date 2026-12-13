@@ -203,13 +203,13 @@ pub(super) struct ClickArgs {
     #[serde(default = "single_click")]
     pub(super) click_count: u8,
     /// Optional modifier keys held during pointer clicks (`command`/`control`/`alt`/`shift`).
-    /// Mutually exclusive with native AX `action` and experimental `delivery`.
+    /// Supported with foreground_system; mutually exclusive with native AX action and background experimental delivery.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) modifiers: Vec<rwi_core::KeyModifier>,
     pub(super) target: String,
     pub(super) request_id: String,
     pub(super) at: ClickTarget,
-    /// Explicit single pointer-click delivery; omission keeps the native default.
+    /// Explicit pointer-click delivery (foreground_system supports click_count=1..=3 & modifiers); omit for native default.
     #[serde(default, deserialize_with = "click_delivery_option")]
     #[schemars(with = "rwi_core::ClickDeliveryOptions")]
     pub(super) delivery: Option<rwi_core::ClickDeliveryOptions>,

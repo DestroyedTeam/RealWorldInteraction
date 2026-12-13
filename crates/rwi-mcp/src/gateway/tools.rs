@@ -63,7 +63,7 @@ fn compact_description(name: &str) -> Option<&'static str> {
             "Find/page compact controls from an existing snapshot (observation_ref + frame, optional query/offset). Read-only; preserves native_complete.",
         ),
         "computer.image" => Some(
-            "Return mapped preview (JPEG q70) or PNG crop=[x,y,width,height] (max_edge=64..2048) from an artifact; optional include_image=false, save_path. Read-only.",
+            "Return mapped preview (JPEG q70) or PNG crop=[x,y,width,height] (max_edge=64..2048) from an artifact; optional include_image=false, save_path (writes Host file; device read-only).",
         ),
         "computer.result" => Some(
             "Read retained metadata from result_ref via JSON pointer, array pages, or byte_offset chunks. Read-only; never replay input if expired.",

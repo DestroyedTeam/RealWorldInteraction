@@ -1,35 +1,36 @@
-use super::image_delivery::ImageDeliveryRequest;
+use super::image_delivery::{
+    ImageDeliveryRequest, format_saved_path, sensitive_path_reason_with_home,
+};
 use super::tools;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rwi_core::device::{DeviceImage, DeviceResult};
 use rwi_native_link::device::ToolSurfaceMode;
 use serde_json::{Map, Value, json};
-use std::fs;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
-/// Minimal valid 1x1 PNG bytes (header + IHDR + IDAT + IEND).
+/// Real decodable 4x3 PNG generated via `rwi_imaging` (complete IHDR + IDAT + IEND).
 fn sample_png_bytes() -> Vec<u8> {
-    let mut raw = Vec::new();
-    raw.extend_from_slice(b"\x89PNG\r\n\x1a\n");
-    raw.extend_from_slice(&13u32.to_be_bytes());
-    raw.extend_from_slice(b"IHDR");
-    raw.extend_from_slice(&4u32.to_be_bytes()); // width = 4
-    raw.extend_from_slice(&3u32.to_be_bytes()); // height = 3
-    raw.extend_from_slice(&[8, 2, 0, 0, 0]);
-    raw.extend_from_slice(&0u32.to_be_bytes());
-    raw
+    rwi_imaging::encode_rgb([4, 3], &[128u8; 4 * 3 * 3]).unwrap()
 }
 
-/// Minimal valid JPEG header containing SOI + SOF0 with dimensions 16x9.
+/// Real decodable 16x9 JPEG generated via `rwi_imaging` (complete SOI + SOF + SOS + EOI).
 fn sample_jpeg_bytes() -> Vec<u8> {
-    vec![
-        0xFF, 0xD8, // SOI
-        0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, // APP0 len=4
-        0xFF, 0xC0, 0x00, 0x0B, 0x08, // SOF0 len=11, precision=8
-        0x00, 0x09, // height = 9
-        0x00, 0x10, // width = 16
-        0x03, 0x01, 0x11, 0x00, // component stub
-        0xFF, 0xD9, // EOI
-    ]
+    let encoding = rwi_core::ImageEncoding::resolve(
+        Some(rwi_core::ImageFormat::Jpeg),
+        Some(70),
+        rwi_core::ImageFormat::Jpeg,
+    )
+    .unwrap();
+    rwi_imaging::encode_rgb_as(
+        [16, 9],
+        &[96u8; 16 * 9 * 3],
+        encoding,
+        rwi_core::MAX_FRAME_BYTES,
+    )
+    .unwrap()
 }
 
 fn image_result(bytes: &[u8], mime: &str) -> DeviceResult {
@@ -57,10 +58,10 @@ fn include_image_false_strips_inline_images_and_marks_image_included_false() {
 }
 
 #[test]
-fn save_path_writes_jpeg_and_png_atomically_with_sha256_and_dimensions() {
+fn save_path_writes_real_jpeg_and_png_atomically_with_sha256_and_dimensions() {
     let dir = tempfile::tempdir().unwrap();
 
-    // JPEG with include_image=false: saved to disk, zero inline Content::image.
+    // Real JPEG with include_image=false: saved to disk, zero inline Content::image.
     let jpg_path = dir.path().join("shot.jpg");
     let jpg_bytes = sample_jpeg_bytes();
     let req = ImageDeliveryRequest::from_fields(Some(false), jpg_path.to_str()).unwrap();
@@ -77,9 +78,10 @@ fn save_path_writes_jpeg_and_png_atomically_with_sha256_and_dimensions() {
     assert_eq!(saved["mime"], json!("image/jpeg"));
     assert_eq!(saved["width"], json!(16));
     assert_eq!(saved["height"], json!(9));
+    assert!(!saved["path"].as_str().unwrap().starts_with(r"\\?\"));
     assert_eq!(fs::read(&jpg_path).unwrap(), jpg_bytes);
 
-    // PNG with default include_image=true: saved to disk AND inline image kept.
+    // Real PNG with default include_image=true: saved to disk AND inline image kept.
     let png_path = dir.path().join("shot.png");
     let png_bytes = sample_png_bytes();
     let req = ImageDeliveryRequest::from_fields(None, png_path.to_str()).unwrap();
@@ -151,33 +153,56 @@ fn take_for_image_strips_host_only_fields_before_agent_rpc_and_rejects_bad_types
 }
 
 #[test]
-fn save_path_fails_closed_on_relative_traversal_control_missing_parent_and_sensitive_dirs() {
+fn save_path_rejects_trailing_separators_unc_reserved_device_names_and_sensitive_dirs() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().to_string_lossy();
     for bad in [
-        "",
-        "   ",
-        "relative/shot.jpg",
-        "/tmp/../etc/shot.jpg",
-        "/tmp/bad\0name.jpg",
-        "/tmp/bad\nname.jpg",
-        "/nonexistent-rwi-parent-dir-999999/shot.jpg",
+        "".to_owned(),
+        "   ".to_owned(),
+        "relative/shot.jpg".to_owned(),
+        "/tmp/../etc/shot.jpg".to_owned(),
+        "/tmp/bad\0name.jpg".to_owned(),
+        "/tmp/bad\nname.jpg".to_owned(),
+        "/nonexistent-rwi-parent-dir-999999/shot.jpg".to_owned(),
+        format!("{base}/shot.png/"),
+        format!("{base}/shot.png/."),
+        format!("{base}/shot.png/.."),
+        format!(r"{base}\shot.png\"),
+        format!(r"{base}\shot.png\."),
     ] {
-        let err = ImageDeliveryRequest::from_fields(Some(false), Some(bad)).unwrap_err();
+        let err = ImageDeliveryRequest::from_fields(Some(false), Some(&bad)).unwrap_err();
         assert_eq!(err.data["code"], json!("invalid_save_path"), "input={bad}");
     }
 
+    // UNC network paths, Windows device namespaces, and reserved device/ADS names.
+    for rejected in [
+        r"\\server\share\shot.png".to_owned(),
+        "//server/share/shot.png".to_owned(),
+        r"\\.\PhysicalDrive0".to_owned(),
+        r"\\?\C:\Windows\shot.png".to_owned(),
+        dir.path().join("CON").to_string_lossy().into_owned(),
+        dir.path().join("NUL.png").to_string_lossy().into_owned(),
+        dir.path().join("com1.jpg").to_string_lossy().into_owned(),
+        dir.path().join("LPT9.png").to_string_lossy().into_owned(),
+        dir.path().join("aux.txt").to_string_lossy().into_owned(),
+        dir.path()
+            .join("shot.png:evil")
+            .to_string_lossy()
+            .into_owned(),
+        dir.path().join("shot.png.").to_string_lossy().into_owned(),
+    ] {
+        let err = ImageDeliveryRequest::from_fields(Some(false), Some(&rejected)).unwrap_err();
+        assert_eq!(
+            err.data["code"],
+            json!("save_path_rejected"),
+            "input={rejected}"
+        );
+    }
+
     #[cfg(unix)]
-    let sensitive_cases: &[&str] = &[
-        "/etc/rwi-test.png",
-        "/System/rwi-test.png",
-        "/dev/null",
-        r"\\.\PhysicalDrive0",
-    ];
+    let sensitive_cases: &[&str] = &["/etc/rwi-test.png", "/System/rwi-test.png", "/dev/null"];
     #[cfg(windows)]
-    let sensitive_cases: &[&str] = &[
-        r"C:\Windows\rwi-test.png",
-        r"C:\ProgramData\rwi-test.png",
-        r"\\.\PhysicalDrive0",
-    ];
+    let sensitive_cases: &[&str] = &[r"C:\Windows\rwi-test.png", r"C:\ProgramData\rwi-test.png"];
     for sensitive in sensitive_cases {
         let err = ImageDeliveryRequest::from_fields(Some(false), Some(sensitive)).unwrap_err();
         assert_eq!(
@@ -187,17 +212,33 @@ fn save_path_fails_closed_on_relative_traversal_control_missing_parent_and_sensi
         );
     }
 
+    // Windows sensitive user directories (AppData RWI + Startup) & verbatim prefix stripping.
+    let win_home = vec![PathBuf::from("C:/Users/alice")];
+    for path in [
+        "C:/Users/alice/AppData/Roaming/RealWorldInteraction/profile.json",
+        "C:/Users/alice/AppData/Local/RealWorldInteraction/agent.log",
+        "C:/Users/alice/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/evil.png",
+        r"\\?\C:\Users\alice\AppData\Roaming\RealWorldInteraction\x.png",
+    ] {
+        assert!(
+            sensitive_path_reason_with_home(Path::new(path), &win_home).is_some(),
+            "expected sensitive rejection for {path}"
+        );
+    }
+    assert_eq!(
+        format_saved_path(Path::new(r"\\?\C:\Users\alice\shot.jpg")),
+        r"C:\Users\alice\shot.jpg"
+    );
+
     if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-        let ssh_target = std::path::PathBuf::from(home)
-            .join(".ssh")
-            .join("rwi-test.png");
+        let ssh_target = PathBuf::from(home).join(".ssh").join("rwi-test.png");
         let err = ImageDeliveryRequest::from_fields(Some(false), ssh_target.to_str()).unwrap_err();
         assert_eq!(err.data["code"], json!("save_path_rejected"));
     }
 }
 
 #[test]
-fn save_path_fails_closed_on_existing_directory_corrupt_image_and_missing_image() {
+fn save_path_fails_closed_on_existing_dir_truncated_png_jpeg_and_missing_image() {
     let dir = tempfile::tempdir().unwrap();
     let sub = dir.path().join("subdir");
     fs::create_dir(&sub).unwrap();
@@ -206,10 +247,47 @@ fn save_path_fails_closed_on_existing_directory_corrupt_image_and_missing_image(
 
     let out = dir.path().join("corrupt.png");
     let req = ImageDeliveryRequest::from_fields(Some(false), out.to_str()).unwrap();
-    let mut bad_magic = image_result(b"not-a-real-png-at-all", "image/png");
-    req.apply(&mut bad_magic);
-    assert!(bad_magic.is_error);
-    assert_eq!(bad_magic.data["code"], json!("image_save_failed"));
+
+    // Truncated PNG (IHDR-only, missing IDAT & IEND).
+    let mut ihdr_only = Vec::new();
+    ihdr_only.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    ihdr_only.extend_from_slice(&13u32.to_be_bytes());
+    ihdr_only.extend_from_slice(b"IHDR");
+    ihdr_only.extend_from_slice(&4u32.to_be_bytes());
+    ihdr_only.extend_from_slice(&3u32.to_be_bytes());
+    ihdr_only.extend_from_slice(&[8, 2, 0, 0, 0]);
+    ihdr_only.extend_from_slice(&0u32.to_be_bytes());
+    let mut trunc_png = image_result(&ihdr_only, "image/png");
+    req.apply(&mut trunc_png);
+    assert!(trunc_png.is_error);
+    assert_eq!(trunc_png.data["code"], json!("image_save_failed"));
+    assert!(!out.exists());
+
+    // Real PNG truncated before IEND.
+    let full_png = sample_png_bytes();
+    let mut cut_png = image_result(&full_png[..full_png.len() - 6], "image/png");
+    req.apply(&mut cut_png);
+    assert!(cut_png.is_error);
+    assert_eq!(cut_png.data["code"], json!("image_save_failed"));
+    assert!(!out.exists());
+
+    // Truncated JPEG (SOF0 only, no SOS).
+    let sof_only = vec![
+        0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x09, 0x00, 0x10, 0x03, 0x01, 0x11, 0x00,
+        0xFF, 0xD9,
+    ];
+    let mut no_sos = image_result(&sof_only, "image/jpeg");
+    req.apply(&mut no_sos);
+    assert!(no_sos.is_error);
+    assert_eq!(no_sos.data["code"], json!("image_save_failed"));
+    assert!(!out.exists());
+
+    // Real JPEG truncated before EOI (`FF D9` stripped).
+    let full_jpg = sample_jpeg_bytes();
+    let mut no_eoi = image_result(&full_jpg[..full_jpg.len() - 2], "image/jpeg");
+    req.apply(&mut no_eoi);
+    assert!(no_eoi.is_error);
+    assert_eq!(no_eoi.data["code"], json!("image_save_failed"));
     assert!(!out.exists());
 
     let mut no_img = DeviceResult::value(json!({"visual_available": false}));

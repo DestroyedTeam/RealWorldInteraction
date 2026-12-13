@@ -140,11 +140,6 @@ where
     let (elements, total) = compact_controls_with_candidates(&rows, a.limit, &candidates);
     let omitted = total.saturating_sub(elements.len());
     let (view_id, input_reference_available) = snapshot_input_view(&d["scene"], &image.data);
-    if let Some(vid) = view_id.as_str()
-        && let Ok(mut cache) = presentation.lock()
-    {
-        cache.remember_view(&a.target, vid, &image.data["mapping"]);
-    }
     let mut result = DeviceResult {
         is_error: false,
         data: json!({"target":a.target,"window":snapshot_window(d),"consistency":d["adapter_status"]["observation_consistency"],"frame":d["frame"],"view_id":view_id,"mapping":image.data["mapping"],"visual_available":!d["artifact_id"].is_null(),"visual_only":d["scene"]["binding"].is_null() && !d["artifact_id"].is_null(),"assurance":d["scene"]["assurance"],"input_reference_available":input_reference_available,"elements":elements,"available_controls":total,"omitted_controls":omitted,"control_projection":"preferred controls; unnamed unavailable containers may be collapsed; computer.controls keeps full original pages","coverage":d["adapter_status"]["observation_consistency"]["ax_coverage_after"],"native_complete":snapshot_native_complete(d),"reference_max_age_ms":d["adapter_status"]["input_proposal_max_age_ms"],"observation_ref":details,"blocked":d["scene"]["blocked"],"mutation_ready":snapshot_mutation_ready(d),"input_domain_fenced":d["input_domain_fenced"]}),
@@ -183,6 +178,11 @@ where
             cache.mark_snapshot_preview_failed(ref_id);
         }
         return result;
+    }
+    if let Some(vid) = view_id.as_str()
+        && let Ok(mut cache) = presentation.lock()
+    {
+        cache.remember_view(&a.target, vid, &image.data["mapping"]);
     }
     let budget_truncated = result.data.get("element_budget").is_some();
     let diff_eligible = result.data["blocked"] != json!(true)

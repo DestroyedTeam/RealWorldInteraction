@@ -46,20 +46,11 @@ impl NativeMac {
             _ => (None, None),
         };
         let experimental_click = click_options.is_some();
-        let click_count: u8 = if matches!(intent, Intent::DoubleClick) {
-            2
-        } else if let Some(options) = &click_options {
-            options.click_count()
-        } else {
-            click_gesture.as_ref().map_or(1, |g| g.click_count)
-        };
-        let click_flags = if let Some(options) = &click_options {
-            mouse_gesture::modifier_flags(options.modifiers())
-        } else {
-            click_gesture.as_ref().map_or(CGEventFlags::empty(), |g| {
-                mouse_gesture::modifier_flags(&g.modifiers)
-            })
-        };
+        let (click_count, click_flags) = foreground_click::resolve_click_gesture(
+            intent,
+            click_options.as_ref(),
+            click_gesture.as_ref(),
+        );
         let move_options = if matches!(intent, Intent::MovePointer) {
             rwi_core::MovePointerOptions::parse(value)?
         } else {
@@ -485,6 +476,11 @@ impl NativeMac {
             dispatch::balanced_sequence_stopped_failure(
                 error,
                 matches!(intent, Intent::DoubleClick | Intent::Text) || click_count > 1,
+                if foreground_pointer {
+                    "CGEventPost(HID)"
+                } else {
+                    "CGEventPostToPid"
+                },
                 sequence.completed_pairs(),
                 requested_input_before,
                 requested_input_after,
@@ -591,9 +587,7 @@ impl NativeMac {
 }
 mod batch_guard;
 use batch_guard::{require_surface_action, validate_batch_scene, validate_capture_fringe};
-
+mod policy;
 #[cfg(test)]
 mod tests;
-
-mod policy;
 use policy::{native_action_failure, needs_background_activation, validate_keyboard_payload};

@@ -535,6 +535,9 @@ impl Gateway {
         portable_numbers(&mut result.data);
         self.annotate_app_icons(&p.name, &args, &mut result);
         let mut text_projection = None;
+        if let Some(delivery) = image_delivery.as_ref() {
+            delivery.apply(&mut result);
+        }
         if p.name == "computer.image"
             && !result.is_error
             && let (Some(target), Some(view_id)) = (
@@ -544,9 +547,6 @@ impl Gateway {
             && let Ok(mut cache) = self.presentation.lock()
         {
             cache.remember_view(target, view_id, &result.data["mapping"]);
-        }
-        if let Some(delivery) = image_delivery.as_ref() {
-            delivery.apply(&mut result);
         }
         if matches!(p.name.as_ref(), "computer.observe" | "computer.targets")
             && let Ok(mut cache) = self.presentation.lock()
