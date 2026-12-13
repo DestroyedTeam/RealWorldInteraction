@@ -63,22 +63,32 @@ def canonical_skills_root(repo_root: Path) -> Path:
     return repo_root / "integrations" / "codex" / "plugin" / "real-world-interaction" / "skills"
 
 
+def _is_strictly_inside(path: Path, root: Path) -> bool:
+    return path != root and path.is_relative_to(root)
+
+
 def discover_harness_skill_roots(home: Path) -> list[dict[str, str]]:
     """Discover all installed harness skill roots under `home` without touching unrelated dirs."""
     targets: list[dict[str, str]] = []
     seen: set[Path] = set()
+    home_resolved = home.expanduser().resolve(strict=False)
 
     def add(harness: str, path: Path) -> None:
-        resolved = path.expanduser()
+        expanded = path.expanduser()
+        if expanded.is_symlink() or expanded.parent.is_symlink():
+            return
+        resolved = expanded.resolve(strict=False)
+        if not _is_strictly_inside(resolved, home_resolved):
+            return
         if resolved not in seen:
             seen.add(resolved)
             targets.append({"harness": harness, "skills_root": str(resolved)})
 
     # 1. Claude Code installed plugin cache (authoritative installed_plugins.json,
-    # strictly confined under ~/.claude/plugins/ to reject arbitrary path traversal)
+    # strictly confined as a proper child under ~/.claude/plugins/ to reject root/traversal)
     claude_plugins_root = (home / ".claude" / "plugins").resolve(strict=False)
     claude_installed = claude_plugins_root / "installed_plugins.json"
-    if claude_installed.is_file():
+    if _is_strictly_inside(claude_plugins_root, home_resolved) and claude_installed.is_file():
         try:
             data = json.loads(claude_installed.read_text(encoding="utf-8"))
             plugins = data.get("plugins", {}) if isinstance(data, dict) else {}
@@ -92,7 +102,7 @@ def discover_harness_skill_roots(home: Path) -> list[dict[str, str]]:
                             if not isinstance(raw_path, str) or not raw_path.strip():
                                 continue
                             candidate = Path(raw_path).expanduser().resolve(strict=False)
-                            if candidate.is_relative_to(claude_plugins_root):
+                            if _is_strictly_inside(candidate, claude_plugins_root):
                                 add("claude-plugin-cache", candidate / "skills")
         except (OSError, ValueError):
             pass
@@ -179,6 +189,67 @@ def atomic_replace_file(src_file: Path, dst_file: Path, mode: int = 0o755) -> No
     finally:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
+
+
+def atomic_swap_mcp_and_app(
+    built_mcp: Path, prod_mcp: Path, staged_app: Path, prod_app: Path
+) -> None:
+    """Jointly swap `rwi-mcp` and `RWI Agent.app`, rolling back BOTH if either rename fails."""
+    prod_mcp.parent.mkdir(parents=True, exist_ok=True)
+    nonce = uuid.uuid4().hex[:10]
+    staged_mcp = prod_mcp.parent / f".rwi-mcp-stage-{nonce}"
+    old_mcp = prod_mcp.parent / f".rwi-mcp-old-{nonce}"
+    old_app = prod_app.parent / f".rwi-agent-old-{nonce}"
+    mcp_swapped = False
+    had_old_mcp = False
+    app_moved_out = False
+    try:
+        shutil.copy2(built_mcp, staged_mcp)
+        os.chmod(staged_mcp, 0o755)
+        if prod_mcp.exists() or prod_mcp.is_symlink():
+            prod_mcp.rename(old_mcp)
+            had_old_mcp = True
+        staged_mcp.rename(prod_mcp)
+        mcp_swapped = True
+
+        if prod_app.exists() or prod_app.is_symlink():
+            prod_app.rename(old_app)
+            app_moved_out = True
+        staged_app.rename(prod_app)
+    except BaseException:
+        if app_moved_out and old_app.exists() and not prod_app.exists():
+            try:
+                old_app.rename(prod_app)
+            except OSError:
+                pass
+        if mcp_swapped:
+            try:
+                if had_old_mcp and old_mcp.exists():
+                    old_mcp.rename(prod_mcp)
+                elif not had_old_mcp and prod_mcp.exists():
+                    prod_mcp.unlink()
+            except OSError:
+                pass
+        elif had_old_mcp and old_mcp.exists() and not prod_mcp.exists():
+            try:
+                old_mcp.rename(prod_mcp)
+            except OSError:
+                pass
+        raise
+    else:
+        if old_mcp.exists():
+            try:
+                old_mcp.unlink()
+            except OSError:
+                pass
+        if old_app.exists():
+            shutil.rmtree(old_app, ignore_errors=True)
+    finally:
+        if staged_mcp.exists():
+            try:
+                staged_mcp.unlink()
+            except OSError:
+                pass
 
 
 def parse_version_banner(output: str) -> dict[str, str | int] | None:
@@ -323,18 +394,8 @@ def deploy_macos_binaries(
         with tarfile.open(rollback_tar, "w:gz") as tar:
             tar.add(prod_app, arcname=APP_BUNDLE_NAME)
 
-        # 2. Only after RWI Agent.app is verified and rollback is archived, atomically deploy both.
-        atomic_replace_file(built_mcp, prod_mcp, 0o755)
-
-        old_app = agent_root / f".rwi-agent-old-{uuid.uuid4().hex[:8]}"
-        prod_app.rename(old_app)
-        try:
-            staged_app.rename(prod_app)
-        except BaseException:
-            if old_app.exists() and not prod_app.exists():
-                old_app.rename(prod_app)
-            raise
-        shutil.rmtree(old_app, ignore_errors=True)
+        # 2. Only after RWI Agent.app is verified and rollback is archived, jointly swap both.
+        atomic_swap_mcp_and_app(built_mcp, prod_mcp, staged_app, prod_app)
     finally:
         shutil.rmtree(stage_parent, ignore_errors=True)
 
@@ -405,6 +466,7 @@ def verify_lockstep(
     check_codesign: bool = True,
     check_binaries: bool = True,
     expected_cert: str | None = None,
+    cert_resolve_error: str | None = None,
 ) -> dict[str, object]:
     drifts: list[dict[str, object]] = []
     src_root = canonical_skills_root(repo_root)
@@ -515,6 +577,10 @@ def verify_lockstep(
             binaries_report["cert_sha1"] = cert_sha1
             if cs.returncode != 0:
                 drifts.append({"kind": "codesign_failed", "stderr": cs.stderr.strip()})
+            if cert_resolve_error:
+                drifts.append(
+                    {"kind": "expected_cert_unavailable", "error": cert_resolve_error}
+                )
             if cert_sha1 is None:
                 drifts.append({"kind": "codesign_cert_missing"})
             elif expected_cert and cert_sha1 != expected_cert.upper():
@@ -527,6 +593,8 @@ def verify_lockstep(
                 )
             if len(app_files) != 4:
                 drifts.append({"kind": "unexpected_app_files", "files": app_files})
+        elif check_codesign and cert_resolve_error:
+            drifts.append({"kind": "expected_cert_unavailable", "error": cert_resolve_error})
 
     return {
         "ok": len(drifts) == 0,
@@ -581,11 +649,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.verify_only:
         expected_cert = None
+        cert_resolve_error = None
         if sys.platform == "darwin" and not args.skills_only:
             try:
                 expected_cert = resolve_signing_cert(args.cert)
-            except (RuntimeError, ValueError, subprocess.SubprocessError):
-                expected_cert = args.cert.upper() if args.cert else None
+            except (RuntimeError, ValueError, subprocess.SubprocessError) as err:
+                cert_resolve_error = str(err)
         verification = verify_lockstep(
             repo_root,
             prefix,
@@ -593,6 +662,7 @@ def main(argv: list[str] | None = None) -> int:
             check_binaries=not args.skills_only,
             check_codesign=(sys.platform == "darwin" and not args.skills_only),
             expected_cert=expected_cert,
+            cert_resolve_error=cert_resolve_error,
         )
         report["verification"] = verification
         print(json.dumps(report, ensure_ascii=False, indent=2))

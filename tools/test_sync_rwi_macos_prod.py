@@ -193,6 +193,91 @@ class SyncRwiMacosProdTest(unittest.TestCase):
         leftovers = [p.name for p in self.root.iterdir() if p.name.startswith(".rwi-")]
         self.assertEqual(leftovers, [])
 
+    def test_install_path_equal_to_plugins_root_and_symlink_escape_rejected(self) -> None:
+        outside = self.root / "outside_escape"
+        outside.mkdir(parents=True, exist_ok=True)
+        # 1) installPath == ~/.claude/plugins itself must be rejected (must be a proper child).
+        plugins_dir = self.home / ".claude" / "plugins"
+        plugins_dir.mkdir(parents=True, exist_ok=True)
+        (plugins_dir / "installed_plugins.json").write_text(
+            json.dumps(
+                {
+                    "plugins": {
+                        "real-world-interaction@root-self": [
+                            {"installPath": str(plugins_dir)}
+                        ]
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        # 2) Symlinked ~/.t3/skills pointing outside home must be rejected.
+        t3_dir = self.home / ".t3"
+        t3_dir.mkdir(parents=True, exist_ok=True)
+        t3_skills = t3_dir / "skills"
+        if t3_skills.exists() or t3_skills.is_symlink():
+            if t3_skills.is_symlink():
+                t3_skills.unlink()
+            else:
+                shutil.rmtree(t3_skills)
+        t3_skills.symlink_to(outside)
+
+        roots = syncer.discover_harness_skill_roots(self.home)
+        root_paths = [Path(r["skills_root"]).resolve(strict=False) for r in roots]
+        self.assertNotIn((plugins_dir / "skills").resolve(strict=False), root_paths)
+        self.assertNotIn(outside.resolve(strict=False), root_paths)
+
+    def test_verify_lockstep_cert_resolve_error_fails_closed(self) -> None:
+        syncer.sync_skills(self.repo, self.home)
+        report = syncer.verify_lockstep(
+            self.repo,
+            self.prefix,
+            self.home,
+            check_binaries=True,
+            check_codesign=True,
+            expected_cert=None,
+            cert_resolve_error="No RWI signing certificate found",
+        )
+        self.assertFalse(report["ok"])
+        kinds = [d["kind"] for d in report["drifts"]]
+        self.assertIn("expected_cert_unavailable", kinds)
+
+    def test_atomic_swap_mcp_and_app_rolls_back_both_on_app_failure(self) -> None:
+        prod_mcp = self.prefix / "client-v1" / "bin" / "rwi-mcp"
+        prod_app = self.prefix / "agent-mac-v1" / "RWI Agent.app"
+        built_mcp = self.root / "new-rwi-mcp"
+        staged_app = self.prefix / "agent-mac-v1" / ".rwi-agent-stage-test" / "RWI Agent.app"
+
+        prod_mcp.parent.mkdir(parents=True, exist_ok=True)
+        prod_mcp.write_text("old-mcp-bin", encoding="utf-8")
+        (prod_app / "Contents").mkdir(parents=True, exist_ok=True)
+        (prod_app / "Contents" / "marker").write_text("old-app-bundle", encoding="utf-8")
+
+        built_mcp.write_text("new-mcp-bin", encoding="utf-8")
+        (staged_app / "Contents").mkdir(parents=True, exist_ok=True)
+        (staged_app / "Contents" / "marker").write_text("new-app-bundle", encoding="utf-8")
+
+        real_rename = Path.rename
+
+        def fail_on_staged_app(self_path: Path, target: Path):
+            if self_path == staged_app:
+                raise OSError("simulated app rename failure")
+            return real_rename(self_path, target)
+
+        Path.rename = fail_on_staged_app  # type: ignore[method-assign]
+        try:
+            with self.assertRaises(OSError):
+                syncer.atomic_swap_mcp_and_app(built_mcp, prod_mcp, staged_app, prod_app)
+        finally:
+            Path.rename = real_rename  # type: ignore[method-assign]
+
+        # Both rwi-mcp AND RWI Agent.app must be restored to their original versions (zero split-brain).
+        self.assertEqual(prod_mcp.read_text(encoding="utf-8"), "old-mcp-bin")
+        self.assertEqual(
+            (prod_app / "Contents" / "marker").read_text(encoding="utf-8"),
+            "old-app-bundle",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
