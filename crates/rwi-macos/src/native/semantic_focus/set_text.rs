@@ -185,15 +185,25 @@ impl NativeMac {
         let foreground = read_foreground_custody(self.pid, Some(&sample.foreground))?;
         let element_window = metadata::owning_window(&sample.element, sample.owner)?;
         ax_type(&element_window)?;
-        let after_document = window.attr("AXDocument").ok().and_then(|v| v.string().ok());
+        let after_document = read_ax_document(&window);
+        let fg_ctx = ForegroundPostWriteContext {
+            bound_pid: self.pid,
+            bound_window_id: self.window,
+            guard_rect: guard.rect,
+            before_title: &sample.meta.title,
+            cg_title: window_record.title.as_deref().unwrap_or(""),
+            guard_title: &guard.title,
+            before_document: &sample.before_document,
+            after_document: &after_document,
+        };
         if !window_record.rect.same(guard.rect)
             || !post_write_binding_compatible(
                 &sample.meta,
                 &guard,
                 &self.process,
                 self.semantic_only,
-                sample.before_document.as_deref(),
-                after_document.as_deref(),
+                &sample.before_document,
+                &after_document,
             )
             || !guard.mapping_ready
             || unsafe { ffi::CFEqual(window.0, sample.window.0) } == 0
@@ -203,11 +213,7 @@ impl NativeMac {
             || !post_write_foreground_compatible(
                 sample.foreground.full_window.as_ref(),
                 foreground.full_window.as_ref(),
-                self.pid,
-                self.window,
-                guard.rect,
-                window_record.title.as_deref().unwrap_or(""),
-                &guard.title,
+                &fg_ctx,
             )
             || unsafe { ffi::AXIsProcessTrusted() } == 0
             || !self.allow_input
@@ -457,26 +463,32 @@ impl NativeMac {
             let window_record = self.window_record()?;
             let window = self.resolve_window_element(&sample.application, window_record.rect)?;
             let final_foreground = read_foreground_custody(self.pid, Some(&sample.foreground))?;
-            let after_document = window.attr("AXDocument").ok().and_then(|v| v.string().ok());
+            let after_document = read_ax_document(&window);
+            let fg_ctx = ForegroundPostWriteContext {
+                bound_pid: self.pid,
+                bound_window_id: self.window,
+                guard_rect: guard.rect,
+                before_title: &sample.meta.title,
+                cg_title: window_record.title.as_deref().unwrap_or(""),
+                guard_title: &guard.title,
+                before_document: &sample.before_document,
+                after_document: &after_document,
+            };
             if !window_record.rect.same(guard.rect)
                 || !post_write_binding_compatible(
                     &sample.meta,
                     &guard,
                     &self.process,
                     self.semantic_only,
-                    sample.before_document.as_deref(),
-                    after_document.as_deref(),
+                    &sample.before_document,
+                    &after_document,
                 )
                 || unsafe { ffi::CFEqual(window.0, sample.window.0) } == 0
                 || process_epoch(sample.owner)? != sample.provider_epoch
                 || !post_write_foreground_compatible(
                     sample.foreground.full_window.as_ref(),
                     final_foreground.full_window.as_ref(),
-                    self.pid,
-                    self.window,
-                    guard.rect,
-                    window_record.title.as_deref().unwrap_or(""),
-                    &guard.title,
+                    &fg_ctx,
                 )
             {
                 return Err(fault(

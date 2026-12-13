@@ -242,6 +242,44 @@ pub(super) fn equivalent(
 }
 
 #[cfg(test)]
+pub(super) fn eval_button_label_for_window(
+    original: &u8,
+    hit: u8,
+    expected_window: u32,
+    node_windows: &[(u8, u32)],
+    parents: &[(u8, u8)],
+) -> bool {
+    label_ancestor(
+        original,
+        hit,
+        |id| {
+            let role = if id == original {
+                Role::Button
+            } else {
+                Role::StaticText
+            };
+            let win = node_windows.iter().find(|(n, _)| n == id).map(|(_, w)| *w);
+            Ok(Facts {
+                role,
+                same_provider: true,
+                same_window: win == Some(expected_window),
+                contains_point: true,
+                noninteractive: role != Role::Button,
+            })
+        },
+        |id| {
+            parents
+                .iter()
+                .find(|(n, _)| n == id)
+                .map(|(_, p)| *p)
+                .ok_or_else(|| fault("parent_missing", "missing"))
+        },
+        || Ok(()),
+    )
+    .unwrap_or(false)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     fn facts(role: Role) -> Facts {

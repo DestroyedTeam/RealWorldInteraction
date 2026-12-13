@@ -86,28 +86,34 @@ pub(super) fn observed(
                 ));
             }
             let _call = operation::native_call("macos_exact_hit_sample")?;
-            let (hit, hosted_panel_window_verified) = match delegation::hosted_panel_hit_test(
+            let probe_deadline = (Instant::now() + budget).min(started + hit_settle::BUDGET);
+            let (hit, verified_xpc_window) = match delegation::hosted_panel_hit_test(
                 application,
                 window,
                 node,
                 same_point,
-                budget,
+                probe_deadline,
             ) {
-                Some(result) => result?,
-                None => (hit_test(application, same_point)?, false),
+                Some(result) => {
+                    let hosted = result?;
+                    (hosted.hit, hosted.verified_xpc_window)
+                }
+                None => (hit_test(application, same_point)?, None),
             };
             let hit_owner = hit.pid().ok();
             let exact = unsafe { ffi::CFEqual(hit.0, node.0) != 0 };
+            let label_window =
+                delegation::label_window_for_hit(window, verified_xpc_window.as_ref());
             let equivalent = label_hit::equivalent(
                 node,
                 &hit,
-                window,
+                label_window,
                 same_point,
                 element.element.role.as_deref(),
                 hit_settle::BUDGET.saturating_sub(started.elapsed()),
             )?;
             let same_window = resolve_settled_same_window(
-                hosted_panel_window_verified,
+                verified_xpc_window.is_some(),
                 equivalent,
                 hit_owner,
                 expected_owner,
@@ -223,5 +229,75 @@ mod tests {
             resolve_settled_same_window(false, true, Some(500), 500, || Some(false)),
             Some(false)
         );
+    }
+
+    #[test]
+    fn hosted_panel_threads_verified_xpc_window_into_label_equivalence_chain() {
+        // End-to-end production chain check (`AUDIT-20261214-003` P1-R3):
+        // XPC AXButton (id=1, window=200) + passive AXStaticText label (id=2, window=200)
+        // hosted inside host window=100.
+        let host_window = 100u32;
+        let xpc_window = 200u32;
+        let foreign_xpc_window = 300u32;
+
+        // 1. Without threading verified_xpc_window (comparing against host_window=100),
+        //    label equivalence rejects because node/hit belong to xpc_window=200 != 100.
+        let unthreaded_win = *delegation::label_window_for_hit(&host_window, None);
+        let unthreaded_eq = label_hit::eval_button_label_for_window(
+            &1u8,
+            2u8,
+            unthreaded_win,
+            &[(1, xpc_window), (2, xpc_window)],
+            &[(2, 1)],
+        );
+        assert!(!unthreaded_eq);
+
+        // 2. Threading verified_xpc_window=200 through label_window_for_hit -> label_ancestor
+        //    -> resolve_settled_same_window succeeds end-to-end for XPC button passive label.
+        let threaded_win = *delegation::label_window_for_hit(&host_window, Some(&xpc_window));
+        let threaded_eq = label_hit::eval_button_label_for_window(
+            &1u8,
+            2u8,
+            threaded_win,
+            &[(1, xpc_window), (2, xpc_window)],
+            &[(2, 1)],
+        );
+        assert!(threaded_eq);
+        assert_eq!(
+            resolve_settled_same_window(true, threaded_eq, Some(500), 500, || Some(false)),
+            Some(true)
+        );
+
+        // 3. A hit belonging to a different XPC window (300 != 200) MUST still fail closed!
+        let foreign_eq = label_hit::eval_button_label_for_window(
+            &1u8,
+            2u8,
+            threaded_win,
+            &[(1, xpc_window), (2, foreign_xpc_window)],
+            &[(2, 1)],
+        );
+        assert!(!foreign_eq);
+        assert_eq!(
+            resolve_settled_same_window(true, foreign_eq, Some(500), 500, || Some(false)),
+            Some(false)
+        );
+
+        // 4. Verify BOTH settled_hit.rs and native.rs::observed_element_inner thread
+        //    label_window_for_hit into label_hit::equivalent.
+        let settled_prod = include_str!("settled_hit.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(settled_prod.contains("delegation::label_window_for_hit("));
+        assert!(settled_prod.contains("label_hit::equivalent("));
+        let native_obs = include_str!("../../native.rs")
+            .split("fn observed_element_inner(")
+            .nth(1)
+            .unwrap()
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(native_obs.contains("delegation::label_window_for_hit("));
+        assert!(native_obs.contains("label_hit::equivalent("));
     }
 }

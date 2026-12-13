@@ -106,6 +106,34 @@ fn hosted_panel_geometry_enclosed(
     enclosed_in(xpc_rect, host_rect) && enclosed_in(xpc_rect, window_rect)
 }
 
+/// Verified hosted-panel hit result (`AUDIT-20261214-003` P1-R3):
+/// `verified_xpc_window` is `Some(xpc_window)` ONLY when signature, host-window
+/// unoccluded containment, and XPC geometry enclosure all succeeded; callers thread
+/// this verified window into `label_hit::equivalent` so XPC button passive labels
+/// resolve consistently without weakening host-window custody.
+pub(super) struct HostedPanelHit {
+    pub(super) hit: Cf,
+    pub(super) verified_xpc_window: Option<Cf>,
+}
+
+/// Select the owning window reference to pass to `label_hit::equivalent`:
+/// verified XPC panel window when `hosted_panel_hit_test` attested host containment,
+/// otherwise the bound host window (`AUDIT-20261214-003` P1-R3).
+pub(super) fn label_window_for_hit<'a, K>(
+    host_window: &'a K,
+    verified_xpc_window: Option<&'a K>,
+) -> &'a K {
+    verified_xpc_window.unwrap_or(host_window)
+}
+
+/// Compute remaining XPC AX messaging timeout directly from an absolute `deadline`
+/// immediately before `AXUIElementSetMessagingTimeout` (`AUDIT-20261214-003` P2-R2),
+/// failing closed when `< 1ms` remains instead of inflating to 5ms.
+fn remaining_xpc_timeout_secs(now: Instant, deadline: Instant) -> Result<f32> {
+    let remaining = deadline.saturating_duration_since(now);
+    checked_xpc_timeout_secs(remaining)
+}
+
 /// Bound XPC AX messaging timeout strictly to remaining budget without inflating
 /// (`AUDIT-20261214-001` P2-3): fails closed when `< 1ms` remains instead of `.max(0.005)`.
 fn checked_xpc_timeout_secs(timeout: std::time::Duration) -> Result<f32> {
@@ -123,17 +151,18 @@ fn checked_xpc_timeout_secs(timeout: std::time::Duration) -> Result<f32> {
 /// `com.apple.appkit.xpc.openAndSavePanelService` XPC process (`node_pid != bound_pid`),
 /// host-side `AXUIElementCopyElementAtPosition(application, point)` stops at `NSRemoteView`.
 /// This helper verifies the host window is unoccluded at `point` (matching a tight
-/// remote-view/sheet host container), bounds and checks the XPC messaging timeout, and
-/// confirms `xpc_hit` is geometrically valid, contains `point`, and is enclosed within
-/// both `host_hit` and `window` (`BUG-2`, `AUDIT-20261214-001` P1-5 & P2-3).
+/// remote-view/sheet host container), recomputes remaining budget from `deadline`
+/// immediately before `AXUIElementSetMessagingTimeout`, confirms `xpc_hit` is geometrically
+/// valid, contains `point`, and is enclosed within both `host_hit` and `window`, and
+/// returns the verified XPC owning window (`BUG-2`, `AUDIT-20261214-003` P1-R3 & P2-R2).
 /// Returns `None` for normal same-PID elements or unvalidated foreign PIDs.
 pub(super) fn hosted_panel_hit_test(
     application: &Cf,
     window: &Cf,
     node: &Cf,
     point: [f64; 2],
-    timeout: std::time::Duration,
-) -> Option<Result<(Cf, bool)>> {
+    deadline: Instant,
+) -> Option<Result<HostedPanelHit>> {
     let bound_pid = application.pid().ok()?;
     let node_pid = node.pid().ok()?;
     if node_pid == bound_pid {
@@ -145,10 +174,16 @@ pub(super) fn hosted_panel_hit_test(
         Err(err) => return Some(Err(err)),
     };
     let Ok(window_rect) = ax_rect(window) else {
-        return Some(Ok((host_hit, false)));
+        return Some(Ok(HostedPanelHit {
+            hit: host_hit,
+            verified_xpc_window: None,
+        }));
     };
     let Ok(host_rect) = ax_rect(&host_hit) else {
-        return Some(Ok((host_hit, false)));
+        return Some(Ok(HostedPanelHit {
+            hit: host_hit,
+            verified_xpc_window: None,
+        }));
     };
     let host_same_window = host_hit.pid().ok() == Some(bound_pid)
         && metadata::same_owning_window(&host_hit, window, bound_pid) == Some(true)
@@ -157,9 +192,13 @@ pub(super) fn hosted_panel_hit_test(
     let host_role = host_hit.attr("AXRole").ok().and_then(|v| v.string().ok());
     let window_is_dialog = metadata::dialog_subrole(window);
     if !host_same_window || !host_remote_view_role_allowed(host_role.as_deref(), window_is_dialog) {
-        return Some(Ok((host_hit, false)));
+        return Some(Ok(HostedPanelHit {
+            hit: host_hit,
+            verified_xpc_window: None,
+        }));
     }
-    let timeout_secs = match checked_xpc_timeout_secs(timeout) {
+    // Recompute remaining budget AFTER signature validation & host hit_test (`P2-R2`).
+    let timeout_secs = match remaining_xpc_timeout_secs(Instant::now(), deadline) {
         Ok(secs) => secs,
         Err(err) => return Some(Err(err)),
     };
@@ -187,12 +226,33 @@ pub(super) fn hosted_panel_hit_test(
         )));
     }
     let Ok(xpc_rect) = ax_rect(&xpc_hit) else {
-        return Some(Ok((host_hit, false)));
+        return Some(Ok(HostedPanelHit {
+            hit: host_hit,
+            verified_xpc_window: None,
+        }));
     };
     if !hosted_panel_geometry_enclosed(window_rect, host_rect, xpc_rect, point) {
-        return Some(Ok((host_hit, false)));
+        return Some(Ok(HostedPanelHit {
+            hit: host_hit,
+            verified_xpc_window: None,
+        }));
     }
-    Some(Ok((xpc_hit, true)))
+    let Ok(xpc_window) = metadata::owning_window(&xpc_hit, node_pid) else {
+        return Some(Ok(HostedPanelHit {
+            hit: host_hit,
+            verified_xpc_window: None,
+        }));
+    };
+    if xpc_window.pid().ok() != Some(node_pid) {
+        return Some(Ok(HostedPanelHit {
+            hit: host_hit,
+            verified_xpc_window: None,
+        }));
+    }
+    Some(Ok(HostedPanelHit {
+        hit: xpc_hit,
+        verified_xpc_window: Some(xpc_window),
+    }))
 }
 fn require_valid_delegate(status: i32, before: &str, after: &str) -> Result<()> {
     if status != 0 {
@@ -318,5 +378,31 @@ mod tests {
         assert!((secs - 0.003).abs() < 1e-6);
         let capped = checked_xpc_timeout_secs(std::time::Duration::from_millis(200)).unwrap();
         assert!((capped - 0.050).abs() < 1e-6);
+
+        // P2-R2: Absolute deadline exhausted during host probe fails closed before XPC call.
+        let now = Instant::now();
+        assert_eq!(
+            remaining_xpc_timeout_secs(now, now).unwrap_err().code,
+            "ax_hit_settle_deadline"
+        );
+        assert_eq!(
+            remaining_xpc_timeout_secs(
+                now + std::time::Duration::from_millis(45),
+                now + std::time::Duration::from_millis(40),
+            )
+            .unwrap_err()
+            .code,
+            "ax_hit_settle_deadline"
+        );
+        let rem = remaining_xpc_timeout_secs(
+            now + std::time::Duration::from_millis(30),
+            now + std::time::Duration::from_millis(40),
+        )
+        .unwrap();
+        assert!((rem - 0.010).abs() < 1e-6);
+
+        // P1-R3: Verified XPC window selection threads XPC window into label equivalence.
+        assert_eq!(*label_window_for_hit(&10u32, Some(&20u32)), 20);
+        assert_eq!(*label_window_for_hit(&10u32, None), 10);
     }
 }

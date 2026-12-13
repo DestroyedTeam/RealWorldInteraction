@@ -13,10 +13,11 @@ pub(super) fn fast_path_is_fully_ready(readback_ok: bool, materialized: bool) ->
 }
 
 /// Pure bounded cold-activation settle loop (`RWI-TICKET-20261214-002` BUG-A2-1,
-/// `AUDIT-20261214-001` P2-2): checks cancellation/budget BEFORE the first probe and
-/// immediately AFTER every sleep, clamps sleep duration to remaining wait and
-/// cooperative `dispatch_budget`, and propagates `Err` on cancellation/expiry so the
-/// caller does not consume activation attempts or set `cold_activated_at`.
+/// `AUDIT-20261214-001` P2-2, `AUDIT-20261214-003` P2-R1): checks cancellation/budget
+/// BEFORE the first probe, IMMEDIATELY AFTER `read_materialized()`, and IMMEDIATELY
+/// AFTER every sleep; clamps sleep duration to remaining wait and cooperative
+/// `dispatch_budget`; propagates `Err` on cancellation/expiry so the caller never
+/// consumes activation attempts or sets `cold_activated_at`.
 pub(super) fn settle_cold_activation(
     cfg: ColdSettleConfig,
     mut elapsed_fn: impl FnMut() -> Duration,
@@ -29,15 +30,19 @@ pub(super) fn settle_cold_activation(
     let mut verified = read_verified();
     let mut materialized = false;
     loop {
-        let elapsed = elapsed_fn();
-        let remaining_max = cfg.max_wait.saturating_sub(elapsed);
+        let mut elapsed = elapsed_fn();
+        let mut remaining_max = cfg.max_wait.saturating_sub(elapsed);
         if remaining_max.is_zero() {
             break;
         }
-        let budget = budget_fn()?;
+        let mut budget = budget_fn()?;
         if verified {
             materialized = read_materialized();
-            if materialized || elapsed >= cfg.content_wait {
+            // Re-sample cancellation/budget and elapsed immediately after the AX probe (`P2-R1`).
+            budget = budget_fn()?;
+            elapsed = elapsed_fn();
+            remaining_max = cfg.max_wait.saturating_sub(elapsed);
+            if materialized || elapsed >= cfg.content_wait || remaining_max.is_zero() {
                 break;
             }
         }
@@ -58,6 +63,23 @@ pub(super) fn settle_cold_activation(
         verified = read_verified();
     }
     Ok((verified, materialized))
+}
+
+/// Commit activation cache entry ONLY if cancellation/lease budget is still healthy
+/// (`AUDIT-20261214-003` P2-R1): prevents a cancelled call from consuming
+/// `MAX_ACTIVATION_ATTEMPTS` or arming `cold_activated_at`.
+pub(super) fn commit_activation_if_live(
+    pid: u32,
+    process: &str,
+    verified: bool,
+    cold_at: Option<Instant>,
+    budget_fn: impl FnOnce() -> rwi_core::Result<Option<Duration>>,
+) -> bool {
+    if budget_fn().is_err() {
+        return false;
+    }
+    record_activation_result(pid, process, verified, cold_at);
+    true
 }
 
 /// Return `true` iff the window's direct AX children represent materialized app/DOM
@@ -126,4 +148,79 @@ pub(super) fn window_has_materialized_children(
     }
     // Never short-circuit on an arbitrary unmatched window when target_window is absent or unreadable.
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn cancellation_and_lease_expiry_inside_read_materialized_abort_without_committing_cache() {
+        let cfg = ColdSettleConfig {
+            max_wait: Duration::from_millis(2800),
+            content_wait: Duration::from_millis(2500),
+            poll_step: Duration::from_millis(50),
+        };
+        // 1. Cancellation triggers DURING read_materialized (even when it returns true):
+        //    must return Err instead of Ok((true, true)).
+        let cancelled = Cell::new(false);
+        let err = settle_cold_activation(
+            cfg,
+            || Duration::from_millis(10),
+            |_| panic!("must not sleep after cancellation in probe"),
+            || {
+                if cancelled.get() {
+                    Err(rwi_core::fault("operation_cancelled", "cancelled"))
+                } else {
+                    Ok(None)
+                }
+            },
+            || true,
+            || {
+                cancelled.set(true);
+                true
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "operation_cancelled");
+
+        // 2. Lease expires DURING read_materialized (returns false): must return Err with 0 sleeps.
+        let elapsed_ms = Cell::new(10u64);
+        let sleeps = Cell::new(0usize);
+        let err = settle_cold_activation(
+            cfg,
+            || Duration::from_millis(elapsed_ms.get()),
+            |_| sleeps.set(sleeps.get() + 1),
+            || {
+                if elapsed_ms.get() >= 100 {
+                    Err(rwi_core::fault("lease_expired_during_dispatch", "expired"))
+                } else {
+                    Ok(Some(Duration::from_millis(100 - elapsed_ms.get())))
+                }
+            },
+            || true,
+            || {
+                elapsed_ms.set(120);
+                false
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "lease_expired_during_dispatch");
+        assert_eq!(sleeps.get(), 0);
+
+        // 3. commit_activation_if_live skips record_activation_result when cancelled,
+        //    preserving fresh attempts and cold_activated_at == None.
+        let pid = 999_777;
+        let proc = "999777:42:1";
+        assert!(!commit_activation_if_live(
+            pid,
+            proc,
+            true,
+            Some(Instant::now()),
+            || Err(rwi_core::fault("operation_cancelled", "cancelled")),
+        ));
+        assert!(should_attempt_activation(pid, proc));
+        assert!(cold_activated_at_for(pid, proc).is_none());
+    }
 }

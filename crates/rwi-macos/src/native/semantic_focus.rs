@@ -16,7 +16,7 @@ struct Sample {
     element: Cf,
     owner: u32,
     provider_epoch: String,
-    before_document: Option<String>,
+    before_document: DocumentIdentity,
     facts: FocusNativeFacts,
     foreground: ForegroundCustodySample,
 }
@@ -30,7 +30,10 @@ use custody::{
 };
 
 mod post_write;
-use post_write::{post_write_binding_compatible, post_write_foreground_compatible};
+use post_write::{
+    DocumentIdentity, ForegroundPostWriteContext, post_write_binding_compatible,
+    post_write_foreground_compatible, read_ax_document,
+};
 
 mod probes;
 use probes::*;
@@ -204,7 +207,7 @@ impl NativeMac {
                 "Active sibling/unknown application-focus resource refuses semantic focus; no automatic foreground switch.",
             ));
         }
-        let before_document = window.attr("AXDocument").ok().and_then(|v| v.string().ok());
+        let before_document = read_ax_document(&window);
         Ok(Sample {
             meta,
             application,
@@ -240,17 +243,14 @@ impl NativeMac {
     ) -> Result<FocusReadback> {
         let binding_ok = |candidate: &Metadata, candidate_window: &Cf| {
             if allow_post_write_title_change {
-                let after_document = candidate_window
-                    .attr("AXDocument")
-                    .ok()
-                    .and_then(|v| v.string().ok());
+                let after_document = read_ax_document(candidate_window);
                 post_write_binding_compatible(
                     &sample.meta,
                     candidate,
                     &self.process,
                     self.semantic_only,
-                    sample.before_document.as_deref(),
-                    after_document.as_deref(),
+                    &sample.before_document,
+                    &after_document,
                 )
             } else {
                 candidate.identity == sample.meta.identity

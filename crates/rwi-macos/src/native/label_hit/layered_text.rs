@@ -116,6 +116,11 @@ pub(super) fn layered_text_overlay_allowed<K: Clone + PartialEq>(
         if !is_allowed_common_container(pf.role) {
             break;
         }
+        // Symmetric passive-container guard (`AUDIT-20261214-003` P1-R1):
+        // reject when `original` sits inside a non-passive interactive container.
+        if !pf.passive_overlay {
+            return Ok(false);
+        }
         original_ancestors.push(p.clone());
         cur = p;
     }
@@ -491,6 +496,21 @@ mod tests {
                 (20, base(OverlayRole::Group)),
             ],
             &[(1, 20), (3, 41), (41, 20), (20, 99)],
+            99,
+            1,
+            3
+        ));
+
+        // 10. AUDIT-20261214-003 P1-R1: Symmetric mirror — `original` inside a non-passive AXGroup
+        // sharing a higher passive container with `hit` MUST fail closed.
+        assert!(!eval(
+            &[
+                (1, base(OverlayRole::TextArea)),
+                (3, base(OverlayRole::StaticText)),
+                (42, clickable_group),
+                (20, base(OverlayRole::Group)),
+            ],
+            &[(1, 42), (42, 20), (3, 20), (20, 99)],
             99,
             1,
             3

@@ -384,7 +384,7 @@ mod settle;
 #[cfg(test)]
 use settle::window_children_materialized;
 use settle::{
-    ColdSettleConfig, fast_path_is_fully_ready, settle_cold_activation,
+    ColdSettleConfig, commit_activation_if_live, fast_path_is_fully_ready, settle_cold_activation,
     window_has_materialized_children,
 };
 
@@ -429,7 +429,7 @@ pub(super) fn ensure_enabled_once(
             Instant::now() + Duration::from_millis(200),
         );
         if fast_path_is_fully_ready(already_active, materialized) {
-            record_activation_result(pid, process, true, None);
+            commit_activation_if_live(pid, process, true, None, live_dispatch_budget);
             return;
         }
     } else {
@@ -471,7 +471,7 @@ pub(super) fn ensure_enabled_once(
             ffi::AXUIElementSetMessagingTimeout(application.0, 0.05);
         }
         if !accepted_any {
-            record_activation_result(pid, process, false, None);
+            commit_activation_if_live(pid, process, false, None, live_dispatch_budget);
             return;
         }
     }
@@ -498,7 +498,13 @@ pub(super) fn ensure_enabled_once(
             ChromiumAxMode::ChromiumBrowser | ChromiumAxMode::ElectronApp
         ))
     .then_some(start);
-    record_activation_result(pid, process, verified && materialized, cold_at);
+    commit_activation_if_live(
+        pid,
+        process,
+        verified && materialized,
+        cold_at,
+        live_dispatch_budget,
+    );
 }
 
 #[cfg(test)]
