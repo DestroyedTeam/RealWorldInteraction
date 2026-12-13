@@ -154,11 +154,9 @@ impl TrajectorySink for Sink<'_> {
                     "Foreground drag permissions changed mid-drag; stop and release.",
                 ));
             }
-            if crate::activity::seconds_since_hid_input().is_none_or(|seconds| seconds < 1.2) {
-                return Err(crate::activity::user_active_fault(
-                    "Foreground HID drag yields to recent or unknown HID activity mid-drag; stop and release.",
-                    None,
-                ));
+            let hid_seconds = crate::activity::seconds_since_hid_input();
+            if hid_seconds.is_none_or(|seconds| seconds < 1.2) {
+                return Err(mid_drag_user_active_fault(hid_seconds));
             }
             foreground_move::require_display_point(&displays()?, point)?;
             if activation::foreground_state()? != *expected_foreground {
@@ -204,6 +202,28 @@ impl TrajectorySink for Sink<'_> {
         self.deliver(&event, self.gesture.last_point());
         Ok(())
     }
+}
+
+/// Honest post-dispatch fault for mid-drag HID yield (`held == true`):
+/// `LeftMouseDown` (and possibly `LeftMouseDragged`) was already posted to HID,
+/// so unlike pre-dispatch `activity::user_active_fault` this NEVER claims
+/// `native_input_dispatched: false` or "without sending" / blind retry.
+fn mid_drag_user_active_fault(hid_seconds_since_input: Option<f64>) -> rwi_core::Fault {
+    let mut error = fault(
+        "user_active",
+        "Foreground HID drag stopped and scheduled LeftMouseUp release after recent or unknown HID activity mid-drag. Partial foreground pointer input was ALREADY dispatched; inspect fresh application state via computer.snapshot before deciding any follow-up, and NEVER replay this drag.",
+    );
+    error.diagnostic = Some(Box::new(serde_json::json!({
+        "phase": "mid_drag_held",
+        "hid_seconds_since_input": hid_seconds_since_input,
+        "human_attested": false,
+        "event_source_class": "unknown",
+        "native_input_dispatched": true,
+        "partial_input_dispatched": true,
+        "release_scheduled": true,
+        "replay_allowed": false
+    })));
+    error
 }
 
 impl NativeMac {
@@ -325,5 +345,23 @@ mod tests {
         assert!(drag_src.contains("CGEventTapLocation::HID"));
         assert!(drag_src.contains("PostScope::HidAndCombined"));
         assert!(drag_src.contains("if !self.down_posted"));
+    }
+
+    #[test]
+    fn mid_drag_user_active_fault_reports_partial_dispatch_truthfully_and_forbids_replay() {
+        let err = mid_drag_user_active_fault(Some(0.3));
+        assert_eq!(err.code, "user_active");
+        assert!(!err.next_step.contains("without sending"));
+        assert!(!err.next_step.contains("retry with a fresh request_id"));
+        assert!(err.next_step.contains("ALREADY dispatched"));
+        assert!(err.next_step.contains("NEVER replay"));
+        let diag = err.diagnostic.expect("mid-drag diagnostic required");
+        assert_eq!(diag["phase"], "mid_drag_held");
+        assert_eq!(diag["native_input_dispatched"], true);
+        assert_eq!(diag["partial_input_dispatched"], true);
+        assert_eq!(diag["release_scheduled"], true);
+        assert_eq!(diag["replay_allowed"], false);
+        assert_eq!(diag["hid_seconds_since_input"], 0.3);
+        assert!(diag.get("retry_after_ms").is_none());
     }
 }

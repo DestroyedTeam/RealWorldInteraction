@@ -43,7 +43,7 @@ fn has_unknown_adapter(v: &Value) -> bool {
 }
 
 fn is_fault_key(k: &str) -> bool {
-    if matches!(k, "ax_error_preserved" | "unavailable_error") {
+    if k == "ax_error_preserved" {
         return false;
     }
     matches!(
@@ -52,6 +52,24 @@ fn is_fault_key(k: &str) -> bool {
     ) || k
         .split('_')
         .any(|tok| matches!(tok, "error" | "errors" | "fault" | "faults"))
+}
+
+/// Scoped fault check for `executor_features`: ignores only the static metadata
+/// doc string `"unavailable_error"` (e.g. `resolve_view_red_marker_cluster`),
+/// keeping `"unavailable_error"` fail-closed everywhere else in `targets`.
+fn executor_features_has_fault(v: &Value) -> bool {
+    match v {
+        Value::Object(map) => map.iter().any(|(k, val)| {
+            if k == "unavailable_error" && val.is_string() {
+                return false;
+            }
+            (is_fault_key(k) && is_truthy_fault_value(val))
+                || (k == "outcome" && val.as_str() == Some("failed"))
+                || executor_features_has_fault(val)
+        }),
+        Value::Array(arr) => arr.iter().any(executor_features_has_fault),
+        _ => false,
+    }
 }
 
 fn is_truthy_fault_value(val: &Value) -> bool {
@@ -439,7 +457,7 @@ pub(super) fn compact_over_budget(
                 };
                 if state
                     .get("executor_features")
-                    .is_some_and(|ef| ef.is_object() && !has_fault_field(ef))
+                    .is_some_and(|ef| ef.is_object() && !executor_features_has_fault(ef))
                 {
                     state.insert(
                         "executor_features".into(),

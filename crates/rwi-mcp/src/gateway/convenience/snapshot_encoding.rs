@@ -46,6 +46,10 @@ pub(super) fn encoding_fallback_note(args: &SnapshotArgs) -> Value {
     })
 }
 
+fn is_readonly_preview_tool(tool: &str) -> bool {
+    matches!(tool, "computer.image" | "computer.capture_visual")
+}
+
 /// Invoke a read-only preview RPC (`computer.image` or `computer.capture_visual`)
 /// with caller-supplied `format`/`quality`, falling back at most once without
 /// those fields ONLY when a legacy agent rejects them as unknown fields.
@@ -60,7 +64,7 @@ where
     Fut: Future<Output = DeviceResult>,
 {
     let first = call(tool, args.with_encoding(base_args.clone()), false).await;
-    if !is_legacy_unknown_encoding_field_error(args, &first) {
+    if !is_readonly_preview_tool(tool) || !is_legacy_unknown_encoding_field_error(args, &first) {
         return (first, None);
     }
     let retry = call(tool, base_args, false).await;
@@ -190,5 +194,24 @@ mod tests {
         assert_eq!(res.data["code"], "capture_failed");
         assert!(note.is_none());
         assert_eq!(*count.borrow(), 2);
+
+        // Non-allowlisted tool MUST NEVER retry even on unknown field `quality` (P3-2).
+        let mutating_count = RefCell::new(0usize);
+        let (mut_res, mut_note) = call_preview_with_legacy_encoding_fallback(
+            "computer.act",
+            json!({"target":"t"}),
+            &snap_args(None, Some(50)),
+            |_, _, _| {
+                *mutating_count.borrow_mut() += 1;
+                std::future::ready(DeviceResult::error(
+                    "invalid_arguments",
+                    "unknown field `quality`",
+                ))
+            },
+        )
+        .await;
+        assert!(mut_res.is_error);
+        assert!(mut_note.is_none());
+        assert_eq!(*mutating_count.borrow(), 1);
     }
 }

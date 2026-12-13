@@ -325,3 +325,77 @@ fn runtime_pointer_feedback_faults_and_real_executor_errors_are_never_collapsed(
         "feature_probe_failed"
     );
 }
+
+#[test]
+fn degraded_pointer_feedback_non_array_tools_and_external_unavailable_error_are_preserved() {
+    // 1. Degraded/uncertain runtime_status.pointer_feedback (visible=false, error=null) MUST NOT collapse.
+    for (label, patch) in [
+        ("stopped", json!({"stopped": true})),
+        (
+            "resource_release_uncertain",
+            json!({"capture_state": {"resource_release_uncertain": true, "visibility_known": true}}),
+        ),
+        (
+            "visibility_unknown",
+            json!({"capture_state": {"resource_release_uncertain": false, "visibility_known": false}}),
+        ),
+    ] {
+        let (mut dev, target) = online_device("win-phys-x64", "windows", "rust-windows-native");
+        let pf = dev["state"]["runtime_status"]["pointer_feedback"]
+            .as_object_mut()
+            .unwrap();
+        for (k, v) in patch.as_object().unwrap() {
+            pf.insert(k.clone(), v.clone());
+        }
+        let mut data = json!({
+            "devices": [dev],
+            "targets": [target],
+            "presentation": {"version": "compact_v1", "omitted_sections": []}
+        });
+        let mut omitted = Vec::new();
+        compact_over_budget(&mut data, &mut omitted, 512);
+        let out_pf = &data["devices"][0]["state"]["runtime_status"]["pointer_feedback"];
+        assert!(
+            out_pf.get("details_pointer").is_none(),
+            "{label} degraded pointer_feedback must never be collapsed: {out_pf}"
+        );
+    }
+
+    // 2. Non-array available_tools / selected_window_required_tools MUST NOT be removed by Tier-4.
+    let mut non_array_data = json!({
+        "devices": [{
+            "device_id": "mac-host",
+            "state": {
+                "capabilities": {
+                    "available_tools": {"unexpected": "object"},
+                    "selected_window_required_tools": "unexpected_string"
+                }
+            }
+        }]
+    });
+    assert!(!tiers::compact_ready_tool_lists(
+        &mut non_array_data,
+        &["mac-host".to_owned()]
+    ));
+    assert_eq!(
+        non_array_data["devices"][0]["state"]["capabilities"]["available_tools"],
+        json!({"unexpected": "object"})
+    );
+    assert_eq!(
+        non_array_data["devices"][0]["state"]["capabilities"]["selected_window_required_tools"],
+        json!("unexpected_string")
+    );
+
+    // 3. `unavailable_error` OUTSIDE `executor_features` stays a real fault key (P3-1).
+    assert!(is_fault_key("unavailable_error"));
+    assert!(has_fault_field(
+        &json!({"unavailable_error": "real_runtime_error"})
+    ));
+    assert!(!executor_features_has_fault(&realistic_executor_features()));
+    assert!(executor_features_has_fault(&json!({
+        "resolve_view_red_marker_cluster": {
+            "unavailable_error": "red_marker_anchor_unavailable",
+            "last_error": "probe_failed"
+        }
+    })));
+}
