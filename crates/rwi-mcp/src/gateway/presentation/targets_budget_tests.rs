@@ -442,6 +442,17 @@ fn realistic_mac_pointer_click() -> Value {
             "route": "public AppKit zero-window-number experimental pair with strict native bounds and PID checks",
             "reason": "ready to attempt; client acceptance unknown",
             "extra_notes": "w".repeat(900)
+        },
+        "foreground_system": {
+            "implemented": true,
+            "available": true,
+            "opt_in_required": true,
+            "route": "explicit CGEventPost(HID)",
+            "moves_system_cursor": true,
+            "activation_requested": false,
+            "fallback": false,
+            "reason": "explicit_opt_in_available",
+            "extra_notes": "f".repeat(900)
         }
     })
 }

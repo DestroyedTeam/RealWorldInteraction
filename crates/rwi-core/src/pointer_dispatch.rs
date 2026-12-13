@@ -44,6 +44,15 @@ impl PointerDispatch {
             truncated: false,
         }
     }
+    pub fn foreground_system() -> Self {
+        Self {
+            route: "foreground_system".into(),
+            api: "CGEventPost(HID)".into(),
+            events: Vec::with_capacity(4),
+            receiver_effect: ReceiverEffect::Unobserved,
+            truncated: false,
+        }
+    }
     /// The ordinary native click route produces at most two down/up pairs.
     /// Instrumentation has no fallible operation or new cancellation boundary.
     pub fn record_returned(&mut self, event: PointerPost) {

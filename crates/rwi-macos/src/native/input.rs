@@ -3,6 +3,7 @@ use super::*;
 mod anchor_native;
 pub(crate) mod drag;
 mod drag_between;
+pub(crate) mod foreground_click;
 pub(crate) use drag::NATIVE_SAMPLE_INTERVAL_MS;
 mod continuation;
 mod dispatch;
@@ -47,12 +48,18 @@ impl NativeMac {
         let experimental_click = click_options.is_some();
         let click_count: u8 = if matches!(intent, Intent::DoubleClick) {
             2
+        } else if let Some(options) = &click_options {
+            options.click_count()
         } else {
             click_gesture.as_ref().map_or(1, |g| g.click_count)
         };
-        let click_flags = click_gesture.as_ref().map_or(CGEventFlags::empty(), |g| {
-            mouse_gesture::modifier_flags(&g.modifiers)
-        });
+        let click_flags = if let Some(options) = &click_options {
+            mouse_gesture::modifier_flags(options.modifiers())
+        } else {
+            click_gesture.as_ref().map_or(CGEventFlags::empty(), |g| {
+                mouse_gesture::modifier_flags(&g.modifiers)
+            })
+        };
         let move_options = if matches!(intent, Intent::MovePointer) {
             rwi_core::MovePointerOptions::parse(value)?
         } else {
@@ -63,8 +70,11 @@ impl NativeMac {
         } else {
             rwi_core::DragDeliveryOptions::BackgroundWindow {}
         };
-        let foreground_pointer =
-            move_options.requires_foreground() || drag_options.requires_foreground();
+        let foreground_pointer = move_options.requires_foreground()
+            || drag_options.requires_foreground()
+            || click_options
+                .as_ref()
+                .is_some_and(rwi_core::ClickDeliveryOptions::requires_foreground);
         let desktop_pointer = matches!(
             move_options,
             rwi_core::MovePointerOptions::VisibleDesktopSystem { .. }
@@ -309,74 +319,89 @@ impl NativeMac {
                     if native_press {
                         return self.dispatch_native_action(expected, target, "AXPress");
                     }
-                    let right = matches!(intent, Intent::ContextMenu);
-                    let button = if right {
-                        CGMouseButton::Right
+                    if let Some(rwi_core::ClickDeliveryOptions::ForegroundSystem {
+                        expected_foreground,
+                        ..
+                    }) = &click_options
+                    {
+                        self.dispatch_foreground_click(
+                            (expected, target, intent, input_kind, expected_foreground),
+                            (click_count, click_flags, click_started),
+                            (&mut sequence, &counter, &mut pointer_posts),
+                        )?;
                     } else {
-                        CGMouseButton::Left
-                    };
-                    let mut gesture = MouseGesture::new(target.point, button)?;
-                    for n in 1..=i64::from(click_count) {
-                        let (press, release) = gesture.click_pair_with_flags(n, click_flags)?;
-                        if let Some(options) = &click_options {
-                            let pair = crate::background::skylight::prepare_selected_click_pair(
-                                &press,
-                                &release,
-                                gesture.source(),
-                                &delivery,
-                                target.point,
-                                options,
-                            )?;
-                            // Same native/semantic/context/lease checks and counted
-                            // pair custody. Up is cleanup of this exact down; no
-                            // checkpoint, activation or fallback between them.
-                            sequence.pair(
-                                expected,
-                                target,
-                                &counter,
-                                pair,
-                                |first| {
-                                    self.read_input_batch_for_kind(
-                                        first, expected, target, intent, input_kind,
-                                    )
-                                },
-                                |prepared| prepared.post(),
-                            )?;
+                        let right = matches!(intent, Intent::ContextMenu);
+                        let button = if right {
+                            CGMouseButton::Right
                         } else {
-                            let trace = pointer_posts.get_or_insert_with(
-                                rwi_core::pointer_dispatch::PointerDispatch::background_window,
-                            );
-                            sequence.pair(
-                                expected,
-                                target,
-                                &counter,
-                                (press, release),
-                                |first| {
-                                    self.read_input_batch_for_kind(
-                                        first, expected, target, intent, input_kind,
-                                    )
-                                },
-                                |e| {
-                                    crate::background::prepare_pointer_with_flags(
-                                        e,
+                            CGMouseButton::Left
+                        };
+                        let mut gesture = MouseGesture::new(target.point, button)?;
+                        for n in 1..=i64::from(click_count) {
+                            let (press, release) = gesture.click_pair_with_flags(n, click_flags)?;
+                            if let Some(options) = &click_options {
+                                let pair =
+                                    crate::background::skylight::prepare_selected_click_pair(
+                                        &press,
+                                        &release,
+                                        gesture.source(),
                                         &delivery,
                                         target.point,
-                                        click_flags,
-                                    );
-                                    let timing = post_evidence::timed(e, click_started, || {
-                                        crate::activity::record_cg_event_post(
-                                            crate::activity::PostScope::CombinedOnly,
-                                            e,
-                                            || e.post_to_pid(delivery.pid as libc::pid_t),
+                                        options,
+                                    )?;
+                                // Same native/semantic/context/lease checks and counted
+                                // pair custody. Up is cleanup of this exact down; no
+                                // checkpoint, activation or fallback between them.
+                                sequence.pair(
+                                    expected,
+                                    target,
+                                    &counter,
+                                    pair,
+                                    |first| {
+                                        self.read_input_batch_for_kind(
+                                            first, expected, target, intent, input_kind,
                                         )
-                                    });
-                                    trace.record_returned(pointer_dispatch::sample_with_timing(
-                                        e,
-                                        click_started,
-                                        Some(timing),
-                                    ));
-                                },
-                            )?;
+                                    },
+                                    |prepared| prepared.post(),
+                                )?;
+                            } else {
+                                let trace = pointer_posts.get_or_insert_with(
+                                    rwi_core::pointer_dispatch::PointerDispatch::background_window,
+                                );
+                                sequence.pair(
+                                    expected,
+                                    target,
+                                    &counter,
+                                    (press, release),
+                                    |first| {
+                                        self.read_input_batch_for_kind(
+                                            first, expected, target, intent, input_kind,
+                                        )
+                                    },
+                                    |e| {
+                                        crate::background::prepare_pointer_with_flags(
+                                            e,
+                                            &delivery,
+                                            target.point,
+                                            click_flags,
+                                        );
+                                        let timing = post_evidence::timed(e, click_started, || {
+                                            crate::activity::record_cg_event_post(
+                                                crate::activity::PostScope::CombinedOnly,
+                                                e,
+                                                || e.post_to_pid(delivery.pid as libc::pid_t),
+                                            )
+                                        });
+                                        trace.record_returned(
+                                            pointer_dispatch::sample_with_timing(
+                                                e,
+                                                click_started,
+                                                Some(timing),
+                                            ),
+                                        );
+                                    },
+                                )?;
+                            }
                         }
                     }
                 }

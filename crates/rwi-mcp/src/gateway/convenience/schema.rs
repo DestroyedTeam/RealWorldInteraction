@@ -6,35 +6,33 @@ pub(super) struct SnapshotArgs {
     pub(super) target: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) root_element: Option<String>,
-    /// Optional prior `observation_ref` from the same window to compute a compact
-    /// semantic diff (`added`/`removed`/`changed`), automatically falling back to
-    /// full `elements` if expired, cross-window, or not smaller than full output.
-    /// `"last"` uses the newest retained snapshot of this target and root_element.
+    /// Prior `observation_ref` (or `"last"`) for compact semantic diff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) diff_from: Option<String>,
-    /// Preview long-edge cap in pixels (64..=2048, default 1280). Prefer 1280 JPEG q70
-    /// for overviews and use computer.image crop for small text.
+    /// Preview long-edge cap in pixels (64..=2048, default 1280).
     #[serde(default = "edge")]
     #[schemars(range(min = 64, max = 2048))]
     pub(super) max_edge: u32,
-    /// Maximum projected control rows returned inline (1..=128, default 64).
-    /// Use computer.controls to search or page beyond this limit without recapturing.
+    /// Max inline controls (1..=128, default 64); page more via computer.controls.
     #[serde(default = "limit")]
     #[schemars(range(min = 1, max = 128))]
     pub(super) limit: usize,
-    /// Serialized byte budget of the projected `elements` (1024..=262144,
-    /// default 24576). Lower-priority rows beyond it are dropped and reported
-    /// in `element_budget`; computer.controls still pages the full list.
+    /// Serialized byte budget for `elements` (1024..=262144, default 24576).
     #[serde(default = "default_element_bytes")]
     pub(super) max_element_bytes: usize,
-    /// Preview container. Omitted: device default (JPEG quality 70 for the
-    /// overview). Use "png" for exact pixels; crop tiles via computer.image.
+    /// Preview container: omitted=JPEG q70, or "png".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) format: Option<rwi_core::ImageFormat>,
     /// JPEG quality 40..=95 (default 70); rejected with png.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 40, max = 95))]
     pub(super) quality: Option<u8>,
+    /// Include inline image (default true); false omits base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) include_image: Option<bool>,
+    /// Absolute Host path for atomic image save (.tmp+rename).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) save_path: Option<String>,
 }
 impl SnapshotArgs {
     /// Forward only explicit encoding choices so an older device keeps its

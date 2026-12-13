@@ -10,6 +10,7 @@ struct LegacyResolveView {
 }
 
 mod click_delivery;
+mod click_foreground;
 mod controls;
 mod drag_between;
 mod focus_observation;
@@ -17,4 +18,5 @@ mod hover;
 mod inputs;
 mod receipts;
 mod schemas;
+mod snapshot_image_delivery;
 mod snapshots;

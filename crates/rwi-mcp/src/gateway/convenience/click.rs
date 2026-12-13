@@ -2,6 +2,52 @@
 use super::*;
 pub(super) mod focus;
 
+fn normalize_click_delivery(
+    a: &ClickArgs,
+) -> Result<Option<rwi_core::ClickDeliveryOptions>, DeviceResult> {
+    let Some(mut delivery) = a.delivery.clone() else {
+        return Ok(None);
+    };
+    if let rwi_core::ClickDeliveryOptions::ForegroundSystem {
+        expected_foreground,
+        click_count,
+        modifiers,
+    } = &mut delivery
+    {
+        if a.click_count != 1 {
+            if *click_count != 1 && *click_count != a.click_count {
+                return Err(invalid(
+                    "Conflicting click_count between top-level click arguments and foreground_system delivery.",
+                ));
+            }
+            *click_count = a.click_count;
+        }
+        if !a.modifiers.is_empty() {
+            if !modifiers.is_empty() {
+                let mut left = a.modifiers.clone();
+                let mut right = modifiers.clone();
+                left.sort_unstable();
+                left.dedup();
+                right.sort_unstable();
+                right.dedup();
+                if left != right {
+                    return Err(invalid(
+                        "Conflicting modifiers between top-level click arguments and foreground_system delivery.",
+                    ));
+                }
+            }
+            *modifiers = a.modifiers.clone();
+        }
+        expected_foreground
+            .validate()
+            .map_err(|e| DeviceResult::error(&e.code, &e.next_step))?;
+    }
+    delivery
+        .validate()
+        .map_err(|e| DeviceResult::error(&e.code, &e.next_step))?;
+    Ok(Some(delivery))
+}
+
 pub(super) fn validate_click_delivery(a: &ClickArgs) -> Result<&'static str, DeviceResult> {
     let action = matches!(
         &a.at,
@@ -10,10 +56,24 @@ pub(super) fn validate_click_delivery(a: &ClickArgs) -> Result<&'static str, Dev
             ..
         }
     );
-    if a.delivery.is_some() && (action || a.click_count != 1 || !a.modifiers.is_empty()) {
-        return Err(invalid(
-            "Explicit delivery requires click_count=1, no modifiers, and no native action.",
-        ));
+    if let Some(delivery) = &a.delivery {
+        if action {
+            return Err(invalid(
+                "Explicit delivery cannot be combined with a native AX action.",
+            ));
+        }
+        if delivery.requires_foreground() {
+            if !(1..=3).contains(&a.click_count) {
+                return Err(invalid("click_count must be 1..=3."));
+            }
+            let _ = normalize_click_delivery(a)?;
+            return Ok("click");
+        }
+        if a.click_count != 1 || !a.modifiers.is_empty() {
+            return Err(invalid(
+                "Explicit delivery requires click_count=1, no modifiers, and no native action.",
+            ));
+        }
     }
     click_intent(a.click_count, action, !a.modifiers.is_empty())
 }
@@ -125,8 +185,12 @@ where
     } else {
         "computer.act"
     };
+    let normalized_delivery = match normalize_click_delivery(&a) {
+        Ok(delivery) => delivery,
+        Err(error) => return error,
+    };
     let mut focus_probe = None;
-    let value = if let Some(delivery) = &a.delivery {
+    let value = if let Some(delivery) = &normalized_delivery {
         if a.target.is_empty() || !device::valid_id(&a.request_id) {
             return invalid("Use an exact target and stable request_id.");
         }

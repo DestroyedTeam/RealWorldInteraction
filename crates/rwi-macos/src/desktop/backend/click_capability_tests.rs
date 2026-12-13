@@ -73,6 +73,14 @@ fn r92_exact_desktop_selection_advertises_the_pinned_native_click_shape() {
         assert_eq!(route["fallback"], false);
         assert_eq!(route["activation_requested"], false);
         assert_eq!(route["application_effect_attested"], false);
+        let fg = &caps["pointer_click"]["foreground_system"];
+        assert_eq!(fg["implemented"], true);
+        assert_eq!(fg["fallback"], false);
+        assert_eq!(fg["activation_requested"], false);
+        assert_eq!(fg["application_effect_attested"], false);
+        if !input_enabled {
+            assert_eq!(fg["available"], false);
+        }
         assert_eq!(caps["pointer_move"]["sentinel"], "unchanged");
     }
 }
@@ -90,6 +98,10 @@ fn r92_semantic_only_desktop_selection_never_advertises_synthetic_click_availabi
         assert_eq!(route["implemented"], true);
         assert_eq!(route["available"], false);
         assert_eq!(route["fallback"], false);
+        let fg = &caps["pointer_click"]["foreground_system"];
+        assert_eq!(fg["implemented"], true);
+        assert_eq!(fg["available"], false);
+        assert_eq!(fg["fallback"], false);
     }
 }
 
