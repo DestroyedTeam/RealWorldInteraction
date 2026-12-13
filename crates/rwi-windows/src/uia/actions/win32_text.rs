@@ -1,7 +1,7 @@
 //! Same-process Win32 `Edit` / `RichEdit*` (`RichEditD2DPT`) background `WM_SETTEXT`
 //! mutations and change notifications without synthetic keystrokes or focus changes.
 use super::*;
-use crate::input::Counters;
+use crate::{input::Counters, set_text_settlement::set_text_unconfirmed_fault};
 use rwi_core::set_text::{SetTextReadback, TextValueRead};
 use windows::Win32::UI::WindowsAndMessaging::{
     ES_PASSWORD, GWL_STYLE, GetClassNameW, GetDlgCtrlID, GetParent, GetWindowLongW,
@@ -424,9 +424,9 @@ pub(super) fn set_hwnd_text_execute(
     let before_count = counters.total_dispatches();
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     wide.push(0);
-    {
+    let after_count = {
         let _call = native_call("win32_wm_settext")?;
-        counters.uia_actions += 1;
+        counters.uia_actions = counters.uia_actions.saturating_add(1);
         let after_count = counters.total_dispatches();
         let mut msg_result = 0usize;
         let send_ok = unsafe {
@@ -441,42 +441,48 @@ pub(super) fn set_hwnd_text_execute(
             )
         };
         if send_ok.0 == 0 || msg_result == 0 {
-            let mut error = fault(
-                "set_text_unconfirmed",
+            return Err(set_text_unconfirmed_fault(
+                "SendMessageTimeoutW(WM_SETTEXT)",
+                "WM_SETTEXT",
+                -1,
+                before_count,
+                after_count,
                 "Win32 WM_SETTEXT failed or timed out; reobserve without replaying.",
-            );
-            error.diagnostic = Some(Box::new(serde_json::json!({
-                "version": 1,
-                "operation_kind": "set_text",
-                "native_setter_attempts": 1,
-                "native_dispatch_counter_known": true,
-                "api": "SendMessageTimeoutW(WM_SETTEXT)",
-                "attribute": "WM_SETTEXT",
-                "native_setter_attempted": true,
-                "native_status": -1,
-                "native_dispatch_count_before": before_count,
-                "native_dispatch_count_after": after_count,
-                "held_input_resources": false,
-                "replay_allowed": false,
-            })));
-            return Err(error);
+                None,
+                None,
+            ));
         }
         notify_win32_text_hwnd_changed(text_hwnd, pid);
-    }
+        after_count
+    };
     let setter_returned = Instant::now();
     let initial_budget = Duration::from_millis(500);
-    let pre_ok = super::text_focus::verify_windows_text_context(
-        client,
-        root,
-        e,
-        w,
-        pid,
-        epoch,
-        wanted,
-        Some(text_hwnd),
-        None,
+    let wrap_readback_err = |err: rwi_core::Fault, initial: Option<&SetTextReadback>| {
+        set_text_unconfirmed_fault(
+            "SendMessageTimeoutW(WM_SETTEXT)",
+            "WM_SETTEXT",
+            0,
+            before_count,
+            after_count,
+            "Win32 WM_SETTEXT returned success, but readonly readback/settlement did not confirm replacement within budget; preserve receipt and reobserve without replaying.",
+            initial,
+            Some(&err),
+        )
+    };
+    let pre_ok = super::text_settlement::classify_initial_context_check(
+        super::text_settlement::verify_windows_text_context(
+            client,
+            root,
+            e,
+            w,
+            pid,
+            epoch,
+            wanted,
+            Some(text_hwnd),
+            None,
+        ),
     )
-    .is_ok();
+    .map_err(|err| wrap_readback_err(err, None))?;
     let (first, second) = if pre_ok {
         (
             read_hwnd_text_once(text_hwnd, pid, text, initial_budget),
@@ -485,18 +491,20 @@ pub(super) fn set_hwnd_text_execute(
     } else {
         (unknown_text_read(), unknown_text_read())
     };
-    let post_ok = super::text_focus::verify_windows_text_context(
-        client,
-        root,
-        e,
-        w,
-        pid,
-        epoch,
-        wanted,
-        Some(text_hwnd),
-        None,
+    let post_ok = super::text_settlement::classify_initial_context_check(
+        super::text_settlement::verify_windows_text_context(
+            client,
+            root,
+            e,
+            w,
+            pid,
+            epoch,
+            wanted,
+            Some(text_hwnd),
+            None,
+        ),
     )
-    .is_ok();
+    .map_err(|err| wrap_readback_err(err, None))?;
     let context_verified = pre_ok && post_ok;
     let mut raw = SetTextReadback {
         setter_attempts: 1,
@@ -507,7 +515,7 @@ pub(super) fn set_hwnd_text_execute(
         focus_readback: None,
         settlement: None,
     };
-    raw.settlement = super::text_focus::run_windows_set_text_settlement(
+    raw.settlement = super::text_settlement::run_windows_set_text_settlement(
         client,
         root,
         e,
@@ -519,6 +527,7 @@ pub(super) fn set_hwnd_text_execute(
         &raw,
         setter_returned,
         |budget| read_hwnd_text_once(text_hwnd, pid, text, budget),
-    )?;
+    )
+    .map_err(|err| wrap_readback_err(err, Some(&raw)))?;
     Ok(raw)
 }

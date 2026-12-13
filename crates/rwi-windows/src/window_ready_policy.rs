@@ -323,5 +323,238 @@ pub(crate) fn drag_release_fault(win32_error: u32) -> Fault {
     err
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const FOCUS_SETTLE_ACCEPTED_MS: u64 = 1200;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const FOCUS_SETTLE_REJECTED_MS: u64 = 250;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const FOCUS_SETTLE_POLL_MS: u64 = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) enum FocusSettleStatus {
+    Observed,
+    Changed,
+    YieldedUserActive,
+    BudgetStopped,
+    TimedOut,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct FocusSettleOutcome<F> {
+    pub(crate) status: FocusSettleStatus,
+    pub(crate) last_foreground: Option<F>,
+}
+
+fn is_budget_or_cancel_fault(err: &Fault) -> bool {
+    matches!(
+        err.code.as_str(),
+        "operation_cancelled" | "operation_deadline" | "lease_expired_during_dispatch"
+    )
+}
+
+/// Bounded read-only settle loop after zero-HID `SetForegroundWindow` returns
+/// (and any RAII `AttachThreadInput` guards have already been dropped).
+///
+/// Only a real desktop/session boundary change (`session_ok() -> Err(...)` with
+/// a non-budget code such as `session_mismatch`) returns `Err`; cancellation,
+/// lease/operation deadline expiry (including inside `desktop::identity()`),
+/// user activity, foreground takeover by another window, or Windows foreground
+/// lock refusal break cleanly so zero-input `focus_window` never falsely fences
+/// the input domain (`QA-BUG-WIN-03`).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn poll_focus_window_settle<F: PartialEq + Clone>(
+    before: &F,
+    max_wait: std::time::Duration,
+    poll_interval: std::time::Duration,
+    mut elapsed: impl FnMut() -> std::time::Duration,
+    mut session_ok: impl FnMut() -> Result<()>,
+    mut checkpoint_step: impl FnMut(&str) -> Result<()>,
+    mut dispatch_budget: impl FnMut() -> Result<std::time::Duration>,
+    mut physical_input_clear: impl FnMut() -> Result<()>,
+    mut sample_foreground: impl FnMut() -> Result<F>,
+    mut is_target: impl FnMut(&F) -> bool,
+    mut sleep_fn: impl FnMut(std::time::Duration),
+) -> Result<FocusSettleOutcome<F>> {
+    let mut last_foreground: Option<F> = None;
+    let mut polled_once = false;
+    loop {
+        if polled_once && elapsed() >= max_wait {
+            return Ok(FocusSettleOutcome {
+                status: FocusSettleStatus::TimedOut,
+                last_foreground,
+            });
+        }
+        polled_once = true;
+        if checkpoint_step("windows_focus_window_poll").is_err() {
+            return Ok(FocusSettleOutcome {
+                status: FocusSettleStatus::BudgetStopped,
+                last_foreground,
+            });
+        }
+        match session_ok() {
+            Ok(()) => {}
+            Err(err) if is_budget_or_cancel_fault(&err) => {
+                return Ok(FocusSettleOutcome {
+                    status: FocusSettleStatus::BudgetStopped,
+                    last_foreground,
+                });
+            }
+            Err(err) => return Err(err),
+        }
+        match physical_input_clear() {
+            Ok(()) => {}
+            Err(err) if is_budget_or_cancel_fault(&err) => {
+                return Ok(FocusSettleOutcome {
+                    status: FocusSettleStatus::BudgetStopped,
+                    last_foreground,
+                });
+            }
+            Err(_) => {
+                return Ok(FocusSettleOutcome {
+                    status: FocusSettleStatus::YieldedUserActive,
+                    last_foreground,
+                });
+            }
+        }
+        match sample_foreground() {
+            Ok(now) => {
+                if is_target(&now) {
+                    return Ok(FocusSettleOutcome {
+                        status: if elapsed() <= max_wait {
+                            FocusSettleStatus::Observed
+                        } else {
+                            FocusSettleStatus::TimedOut
+                        },
+                        last_foreground: Some(now),
+                    });
+                }
+                if &now != before {
+                    return Ok(FocusSettleOutcome {
+                        status: FocusSettleStatus::Changed,
+                        last_foreground: Some(now),
+                    });
+                }
+                last_foreground = Some(now);
+            }
+            Err(err) if is_budget_or_cancel_fault(&err) => {
+                return Ok(FocusSettleOutcome {
+                    status: FocusSettleStatus::BudgetStopped,
+                    last_foreground,
+                });
+            }
+            Err(_) => {}
+        }
+        let Some(remaining_wait) = max_wait.checked_sub(elapsed()).filter(|d| !d.is_zero()) else {
+            return Ok(FocusSettleOutcome {
+                status: FocusSettleStatus::TimedOut,
+                last_foreground,
+            });
+        };
+        let Ok(remaining_budget) = dispatch_budget() else {
+            return Ok(FocusSettleOutcome {
+                status: FocusSettleStatus::BudgetStopped,
+                last_foreground,
+            });
+        };
+        if remaining_budget.is_zero() {
+            return Ok(FocusSettleOutcome {
+                status: FocusSettleStatus::BudgetStopped,
+                last_foreground,
+            });
+        }
+        let step = poll_interval.min(remaining_wait).min(remaining_budget);
+        sleep_fn(step);
+    }
+}
+
+/// Build the structured `activation` payload returned by Windows
+/// `focus_window_impl`. Only `FocusSettleStatus::Observed` emits
+/// `state: "foreground_observed"` (which `bring_to_front_returned` treats as
+/// converged); foreground lock rejection and non-convergence stay explicit
+/// (`settled: false`, `foreground_observed: false`, `input_sent: false`,
+/// `held_input_resources: false`, `goal_verified: false`) without falsely
+/// fencing the input domain.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn build_focus_window_activation(
+    before: &rwi_core::ForegroundState,
+    outcome: FocusSettleOutcome<rwi_core::ForegroundState>,
+    set_ok: bool,
+    used_attach: bool,
+    route: &str,
+) -> serde_json::Value {
+    let settled = outcome.status == FocusSettleStatus::Observed;
+    let state = match outcome.status {
+        FocusSettleStatus::Observed => "foreground_observed",
+        FocusSettleStatus::Changed => "foreground_changed_after_request",
+        FocusSettleStatus::YieldedUserActive => "foreground_yielded_user_active",
+        FocusSettleStatus::BudgetStopped | FocusSettleStatus::TimedOut => {
+            if set_ok {
+                "foreground_observation_timeout"
+            } else {
+                "foreground_lock_rejected"
+            }
+        }
+    };
+    let after = outcome.last_foreground;
+    let mut value = json!({
+        "state": state,
+        "settled": settled,
+        "foreground_observed": settled,
+        "foreground": after,
+        "before_foreground": before,
+        "after_foreground": after,
+        "native_requests": 1,
+        "set_foreground_returned": set_ok,
+        "foreground_lock_attached": used_attach,
+        "input_sent": false,
+        "held_input_resources": false,
+        "goal_verified": false,
+        "input_authority_granted": false,
+        "coverage": "sampled_native_identity; not continuous human-input attestation",
+        "route": route,
+    });
+    if !settled {
+        let wait_ms = if set_ok {
+            FOCUS_SETTLE_ACCEPTED_MS
+        } else {
+            FOCUS_SETTLE_REJECTED_MS
+        };
+        let reason = match outcome.status {
+            FocusSettleStatus::Changed => {
+                "Another foreground window appeared after SetForegroundWindow; yielded without restoration or replay.".to_string()
+            }
+            FocusSettleStatus::YieldedUserActive => {
+                "Physical user input appeared during post-request observation; yielded without restoration or replay.".to_string()
+            }
+            FocusSettleStatus::BudgetStopped => {
+                "Operation or lease budget stopped post-request observation after SetForegroundWindow returned; no keyboard/mouse input sent, never replay.".to_string()
+            }
+            FocusSettleStatus::TimedOut => {
+                if set_ok {
+                    format!(
+                        "SetForegroundWindow returned true but the target was not observed foreground within {wait_ms}ms; no keyboard/mouse input sent, effect may arrive later, never replay."
+                    )
+                } else {
+                    format!(
+                        "SetForegroundWindow returned false (Windows foreground lock or target refusal; observed for {wait_ms}ms); no keyboard/mouse input sent, never replay."
+                    )
+                }
+            }
+            FocusSettleStatus::Observed => unreachable!(),
+        };
+        value["reason"] = json!(reason);
+        if outcome.status == FocusSettleStatus::BudgetStopped {
+            value["poll_stopped_by_budget"] = json!(true);
+        }
+    }
+    value
+}
+
+#[cfg(test)]
+mod focus_tests;
+
 #[cfg(test)]
 mod tests;
