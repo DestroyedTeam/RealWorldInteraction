@@ -47,6 +47,8 @@ def sha256_file(path: Path) -> str:
 
 def collect_skill_tree_hashes(skill_dir: Path) -> dict[str, str]:
     """Return relative-path -> sha256 map for all regular files in one skill dir."""
+    if skill_dir.is_symlink():
+        raise ValueError(f"Refusing symlinked skill root directory: {skill_dir}")
     if not skill_dir.is_dir():
         return {}
     hashes: dict[str, str] = {}
@@ -440,8 +442,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--cert", type=str, default=None, help="40-hex macOS codesign SHA-1.")
     parser.add_argument("--skip-build", action="store_true", help="Use existing target/release binaries.")
-    parser.add_argument("--verify-only", action="store_true", help="Read-only lockstep audit.")
-    parser.add_argument("--dry-run", action="store_true", help="Read-only source-skills & binary preflight without writing.")
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--verify-only", action="store_true", help="Read-only lockstep audit.")
+    mode_group.add_argument("--dry-run", action="store_true", help="Read-only source-skills & binary preflight without writing.")
     parser.add_argument("--no-restart", action="store_true", help="Do not restart launchd agent.")
     args = parser.parse_args(argv)
 

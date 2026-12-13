@@ -99,6 +99,25 @@ class SyncRwiMacosProdTest(unittest.TestCase):
         rc = syncer.main(["--repo-root", str(fake_repo), "--prefix", str(self.prefix), "--dry-run"])
         self.assertEqual(rc, 1)
 
+        # Root skill dir itself being a symlink must also be rejected as drift (`AUDIT-20261213-022` P3).
+        (src_root / "rwi-macos" / "evil-link").unlink()
+        (src_root / "rwi-macos" / "SKILL.md").unlink()
+        (src_root / "rwi-macos").rmdir()
+        outside_dir = self.root / "outside_skill_dir"
+        outside_dir.mkdir()
+        (outside_dir / "SKILL.md").write_text("---\ndescription: x\n---\n", encoding="utf-8")
+        (src_root / "rwi-macos").symlink_to(outside_dir)
+        report_root = syncer.verify_lockstep(
+            fake_repo, self.prefix, check_codesign=False, check_binaries=False
+        )
+        self.assertFalse(report_root["ok"])
+        self.assertIn("canonical_skill_symlink_rejected", [d["kind"] for d in report_root["drifts"]])
+
+        # --verify-only and --dry-run must be mutually exclusive CLI flags.
+        with self.assertRaises(SystemExit) as cm:
+            syncer.main(["--verify-only", "--dry-run"])
+        self.assertEqual(cm.exception.code, 2)
+
     def test_binary_version_lockstep_detects_split_brain_and_passes_when_matched(self):
         mcp = self.prefix / "client-v1" / "bin" / "rwi-mcp"
         agent = self.prefix / "agent-mac-v1" / "RWI Agent.app" / "Contents" / "MacOS" / "rwi-agent"
