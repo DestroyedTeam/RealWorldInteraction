@@ -19,6 +19,11 @@ const MAX_ACTIVATION_ATTEMPTS: u8 = 2;
 const COLD_SETTLE_POLL_MS: u64 = 50;
 const COLD_SETTLE_MIN_READBACK_MS: u64 = 150;
 const COLD_SETTLE_MAX_MS: u64 = 1200;
+/// Chromium/Electron exposes readable AX trees within ~150ms of cold `AXManualAccessibility`
+/// activation, but silently drops `AXUIElementPerformAction`/`AXValue` writes for the first
+/// ~2.2s (`RWI-PROP-20261213-001`, hush#506/#508). Applied at most once per cold-activated PID.
+const COLD_ACTION_READY_MS: u64 = 2_300;
+const COLD_ACTION_POLL_MS: u64 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChromiumAxMode {
@@ -179,6 +184,7 @@ pub(super) fn classify_chromium_electron_app(app_title: &str) -> Option<Chromium
 struct ActivationEntry {
     verified: bool,
     attempts: u8,
+    cold_activated_at: Option<Instant>,
 }
 
 static ACTIVATED_PIDS: OnceLock<Mutex<HashMap<(u32, String), ActivationEntry>>> = OnceLock::new();
@@ -198,7 +204,12 @@ fn should_attempt_activation(pid: u32, process: &str) -> bool {
     }
 }
 
-fn record_activation_result(pid: u32, process: &str, verified: bool) {
+fn record_activation_result(
+    pid: u32,
+    process: &str,
+    verified: bool,
+    cold_activated_at: Option<Instant>,
+) {
     let cache = ACTIVATED_PIDS.get_or_init(|| Mutex::new(HashMap::new()));
     let Ok(mut guard) = cache.lock() else {
         return;
@@ -212,6 +223,81 @@ fn record_activation_result(pid: u32, process: &str, verified: bool) {
     if verified {
         entry.verified = true;
     }
+    if entry.cold_activated_at.is_none() {
+        entry.cold_activated_at = cold_activated_at;
+    }
+}
+
+fn cold_activated_at_for(pid: u32, process: &str) -> Option<Instant> {
+    let cache = ACTIVATED_PIDS.get_or_init(|| Mutex::new(HashMap::new()));
+    cache.lock().ok().and_then(|guard| {
+        guard
+            .get(&(pid, process.to_owned()))
+            .and_then(|e| e.cold_activated_at)
+    })
+}
+
+fn clear_cold_activated_at(pid: u32, process: &str) {
+    let cache = ACTIVATED_PIDS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = cache.lock()
+        && let Some(entry) = guard.get_mut(&(pid, process.to_owned()))
+    {
+        entry.cold_activated_at = None;
+    }
+}
+
+fn live_dispatch_budget() -> rwi_core::Result<Option<Duration>> {
+    match rwi_core::operation::dispatch_budget() {
+        Ok(remaining) => Ok(Some(remaining)),
+        Err(err) if err.code == "dispatch_budget_unavailable" => {
+            rwi_core::operation::checkpoint("macos_chromium_ax_action_ready")?;
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn wait_until_cold_action_ready(
+    ready_window: Duration,
+    poll_step: Duration,
+    mut elapsed_fn: impl FnMut() -> Duration,
+    mut sleep_fn: impl FnMut(Duration),
+    mut budget_fn: impl FnMut() -> rwi_core::Result<Option<Duration>>,
+) -> rwi_core::Result<bool> {
+    loop {
+        let remaining = ready_window.saturating_sub(elapsed_fn());
+        if remaining.is_zero() {
+            budget_fn()?;
+            return Ok(true);
+        }
+        let sleep_dur = match budget_fn()? {
+            Some(budget) => remaining.min(poll_step).min(budget),
+            None => remaining.min(poll_step),
+        };
+        sleep_fn(sleep_dur);
+    }
+}
+
+/// Bounded once-per-process action-readiness gate for cold-activated Chromium/Electron apps
+/// (`RWI-PROP-20261213-001`, `AUDIT-20261213-013` B1). Already-warm and native AppKit/SwiftUI/Qt
+/// processes take 0ms; active cooperative lease deadlines (`dispatch_budget`) strictly clamp every
+/// wait slice and fail closed without clearing `cold_activated_at` on expiry or cancellation.
+pub(in crate::native) fn wait_for_cold_action_readiness(
+    pid: u32,
+    process: &str,
+) -> rwi_core::Result<()> {
+    let Some(activated_at) = cold_activated_at_for(pid, process) else {
+        return Ok(());
+    };
+    wait_until_cold_action_ready(
+        Duration::from_millis(COLD_ACTION_READY_MS),
+        Duration::from_millis(COLD_ACTION_POLL_MS),
+        || activated_at.elapsed(),
+        std::thread::sleep,
+        live_dispatch_budget,
+    )?;
+    clear_cold_activated_at(pid, process);
+    Ok(())
 }
 
 fn read_ax_bool(application: &Cf, attr: &str) -> Option<bool> {
@@ -287,7 +373,7 @@ pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf) {
     };
     // Fast path: if accessibility is already active on this process, record verified with 0ms wait.
     if readback_active(application, mode) {
-        record_activation_result(pid, process, true);
+        record_activation_result(pid, process, true, None);
         return;
     }
     let yes = CFBoolean::true_value();
@@ -327,7 +413,7 @@ pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf) {
         ffi::AXUIElementSetMessagingTimeout(application.0, 0.05);
     }
     if !accepted_any {
-        record_activation_result(pid, process, false);
+        record_activation_result(pid, process, false, None);
         return;
     }
     let start = Instant::now();
@@ -345,219 +431,14 @@ pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf) {
         std::thread::sleep(Duration::from_millis(COLD_SETTLE_POLL_MS));
         verified = readback_active(application, mode);
     }
-    record_activation_result(pid, process, verified);
+    let cold_at = matches!(
+        mode,
+        ChromiumAxMode::ChromiumBrowser | ChromiumAxMode::ElectronApp
+    )
+    .then_some(start);
+    record_activation_result(pid, process, verified, cold_at);
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn classifies_chromium_browsers_electron_apps_and_excludes_native_and_wechat() {
-        assert_eq!(
-            classify_chromium_electron_app("Google Chrome"),
-            Some(ChromiumAxMode::ChromiumBrowser)
-        );
-        assert_eq!(
-            classify_chromium_electron_app("Chrome"),
-            Some(ChromiumAxMode::ChromiumBrowser)
-        );
-        assert_eq!(
-            classify_chromium_electron_app("Edge"),
-            Some(ChromiumAxMode::ChromiumBrowser)
-        );
-        assert_eq!(
-            classify_chromium_electron_app("Microsoft Edge"),
-            Some(ChromiumAxMode::ChromiumBrowser)
-        );
-        assert_eq!(
-            classify_chromium_electron_app("Arc"),
-            Some(ChromiumAxMode::ChromiumBrowser)
-        );
-        assert_eq!(
-            classify_chromium_electron_app("Visual Studio Code"),
-            Some(ChromiumAxMode::ElectronApp)
-        );
-        assert_eq!(
-            classify_chromium_electron_app("Code"),
-            Some(ChromiumAxMode::ElectronApp)
-        );
-        assert_eq!(
-            classify_chromium_electron_app("Cursor"),
-            Some(ChromiumAxMode::ElectronApp)
-        );
-        assert_eq!(
-            classify_chromium_electron_app("Obsidian"),
-            Some(ChromiumAxMode::ElectronApp)
-        );
-        for excluded in [
-            "",
-            "Finder",
-            "Safari",
-            "TextEdit",
-            "Krita",
-            "Clock",
-            "Calculator",
-            "Preview",
-            "Dictionary",
-            "Microsoft Excel",
-            "Zed",
-            "WeChat",
-            "微信",
-            "Weixin",
-            "WXWork",
-            "WeWork",
-            "WeWorkMac",
-            "WeCom",
-            "企业微信",
-            "企業微信",
-        ] {
-            assert_eq!(
-                classify_chromium_electron_app(excluded),
-                None,
-                "must not classify {excluded} as Chromium/Electron"
-            );
-        }
-    }
-
-    #[test]
-    fn ax_set_accepted_handles_success_and_not_implemented_only() {
-        assert!(ax_set_accepted(0));
-        assert!(ax_set_accepted(AX_ERROR_NOT_IMPLEMENTED));
-        assert!(!ax_set_accepted(-25204));
-        assert!(!ax_set_accepted(-25211));
-    }
-
-    #[test]
-    fn activation_state_retries_unverified_until_bound_and_stops_when_verified() {
-        assert!(should_attempt_activation(999_001, "999001:100:1"));
-        record_activation_result(999_001, "999001:100:1", false);
-        assert!(should_attempt_activation(999_001, "999001:100:1"));
-        record_activation_result(999_001, "999001:100:1", true);
-        assert!(!should_attempt_activation(999_001, "999001:100:1"));
-        // New process epoch starts fresh.
-        assert!(should_attempt_activation(999_001, "999001:200:2"));
-        // Permanently unverified stops after MAX_ACTIVATION_ATTEMPTS.
-        for _ in 0..MAX_ACTIVATION_ATTEMPTS {
-            record_activation_result(999_002, "999002:300:1", false);
-        }
-        assert!(!should_attempt_activation(999_002, "999002:300:1"));
-    }
-
-    #[test]
-    fn bundle_framework_classifier_detects_flutter_electron_and_excludes_wechat() {
-        let base = std::env::temp_dir().join(format!("rwi-bundle-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-
-        let flutter_exec = base.join("DemoFlutter.app/Contents/MacOS/DemoFlutter");
-        std::fs::create_dir_all(
-            base.join("DemoFlutter.app/Contents/Frameworks/FlutterMacOS.framework"),
-        )
-        .unwrap();
-        assert_eq!(
-            classify_executable_bundle_path(&flutter_exec),
-            Some(ChromiumAxMode::FlutterApp)
-        );
-
-        let electron_exec = base.join("CustomReact.app/Contents/MacOS/CustomReact");
-        std::fs::create_dir_all(
-            base.join("CustomReact.app/Contents/Frameworks/Electron Framework.framework"),
-        )
-        .unwrap();
-        assert_eq!(
-            classify_executable_bundle_path(&electron_exec),
-            Some(ChromiumAxMode::ElectronApp)
-        );
-
-        let wechat_exec = base.join("WeChat.app/Contents/MacOS/WeChat");
-        std::fs::create_dir_all(
-            base.join("WeChat.app/Contents/Frameworks/Electron Framework.framework"),
-        )
-        .unwrap();
-        assert_eq!(classify_executable_bundle_path(&wechat_exec), None);
-
-        let native_exec = base.join("NativeSwift.app/Contents/MacOS/NativeSwift");
-        std::fs::create_dir_all(base.join("NativeSwift.app/Contents/Frameworks")).unwrap();
-        assert_eq!(classify_executable_bundle_path(&native_exec), None);
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn classify_process_for_ax_is_fail_closed_and_checks_exec_path_and_bundle_id_before_title() {
-        // Missing executable path (proc_pidpath failed) MUST fail closed even for Chrome title.
-        assert_eq!(
-            classify_process_for_ax(
-                None,
-                Some("com.google.Chrome"),
-                Some("Google Chrome"),
-                "Google Chrome"
-            ),
-            None
-        );
-        assert!(
-            precheck_process_allowed(None, Some("com.google.Chrome"), Some("Google Chrome"))
-                .is_none()
-        );
-        // Spoofed Chrome/Electron titles on WeChat, WeWork, or WeCom executables/bundle IDs MUST be excluded.
-        assert_eq!(
-            classify_process_for_ax(
-                Some(Path::new("/Applications/WeChat.app/Contents/MacOS/WeChat")),
-                Some("com.tencent.xinWeChat"),
-                Some("WeChat"),
-                "Google Chrome"
-            ),
-            None
-        );
-        assert_eq!(
-            classify_process_for_ax(
-                Some(Path::new("/Applications/WeCom.app/Contents/MacOS/WeCom")),
-                Some("com.tencent.WeWorkMac"),
-                Some("WeCom"),
-                "Google Chrome"
-            ),
-            None
-        );
-        // Bundle ID exclusion alone must block even with an opaque executable path and Chrome title.
-        assert!(
-            precheck_process_allowed(
-                Some(Path::new("/tmp/custom-helper")),
-                Some("com.tencent.WeWorkMac"),
-                Some("Helper"),
-            )
-            .is_none()
-        );
-        assert_eq!(
-            classify_process_for_ax(
-                Some(Path::new("/tmp/custom-helper")),
-                Some("com.tencent.xinWeChat"),
-                Some("Helper"),
-                "Google Chrome"
-            ),
-            None
-        );
-        assert_eq!(
-            classify_process_for_ax(
-                Some(Path::new(
-                    "/Applications/企業微信.app/Contents/MacOS/WXWork"
-                )),
-                None,
-                Some("企業微信"),
-                "Visual Studio Code"
-            ),
-            None
-        );
-        // Legitimate Chromium executable path + bundle ID + title classifies normally.
-        assert_eq!(
-            classify_process_for_ax(
-                Some(Path::new(
-                    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-                )),
-                Some("com.google.Chrome"),
-                Some("Google Chrome"),
-                "Google Chrome"
-            ),
-            Some(ChromiumAxMode::ChromiumBrowser)
-        );
-    }
-}
+#[path = "chromium_ax_tests.rs"]
+mod tests;

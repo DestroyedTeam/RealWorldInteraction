@@ -119,3 +119,21 @@ fn failed_owner_inventory_has_a_real_bounded_cooldown() {
         Some(now + RELAY_COOLDOWN)
     ));
 }
+
+#[test]
+fn empty_sheets_cache_invalidates_when_same_pid_window_id_set_changes_even_with_equal_count() {
+    let rect = Rect {
+        x: 0.,
+        y: 0.,
+        w: 800.,
+        h: 600.,
+    };
+    let memo = LiveFamilyCapture {
+        empty_sheets_checked: Some((Instant::now(), 17, 23, rect, vec![23, 24])),
+        ..Default::default()
+    };
+    assert!(memo.empty_sheets_fresh(17, 23, rect, &[23, 24]));
+    // Simultaneous close of window 24 + open of sheet 25 keeps count == 2 but changes sorted IDs.
+    assert!(!memo.empty_sheets_fresh(17, 23, rect, &[23, 25]));
+    assert!(!memo.empty_sheets_fresh(17, 23, rect, &[23, 24, 25]));
+}

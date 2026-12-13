@@ -7,11 +7,43 @@ use objc2::{
     rc::autoreleasepool,
     runtime::{AnyClass, AnyObject},
 };
-use std::mem;
+use std::{
+    mem,
+    time::{Duration, Instant},
+};
 
 const MAX_PARENT_HOPS: usize = 16;
 /// `NSApplicationActivationPolicyRegular` in AppKit (`NSRunningApplication.h`).
 const ACTIVATION_POLICY_REGULAR: isize = 0;
+/// When `resolve_host_app_pid` returns `None` (e.g. Host GUI app still launching), retry
+/// after 5s rather than caching `None` permanently (`AUDIT-20261213-011` P3).
+const UNRESOLVED_RETRY_TTL: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HostScopeCache {
+    pub(super) client_pid: u32,
+    pub(super) app_pid: Option<u32>,
+    pub(super) resolved_at: Instant,
+}
+
+impl HostScopeCache {
+    pub(super) fn needs_refresh(
+        current: Option<Self>,
+        incoming_client_pid: Option<u32>,
+        now: Instant,
+    ) -> bool {
+        let Some(pid) = incoming_client_pid else {
+            return false;
+        };
+        match current {
+            Some(c) if c.client_pid == pid => {
+                c.app_pid.is_none()
+                    && now.saturating_duration_since(c.resolved_at) >= UNRESOLVED_RETRY_TTL
+            }
+            _ => true,
+        }
+    }
+}
 
 /// Pure visibility policy for native Companion Live panels (unit-testable offline).
 /// Manual panels, pinned panels, and sessions without a resolved Host GUI app stay visible.
@@ -37,9 +69,13 @@ pub(super) fn host_scope_visible(
     front == host_pid || front == self_pid || source_pid == Some(front)
 }
 
-/// Resolve and cache `(client_pid, resolved_gui_app_pid)` once per distinct client PID.
-pub(super) fn init_host_scope(client_pid: Option<u32>) -> Option<(u32, Option<u32>)> {
-    client_pid.map(|pid| (pid, resolve_host_app_pid(Some(pid))))
+/// Resolve and cache `(client_pid, resolved_gui_app_pid, resolved_at)` once per distinct PID.
+pub(super) fn init_host_scope(client_pid: Option<u32>) -> Option<HostScopeCache> {
+    client_pid.map(|pid| HostScopeCache {
+        client_pid: pid,
+        app_pid: resolve_host_app_pid(Some(pid)),
+        resolved_at: Instant::now(),
+    })
 }
 
 fn parent_pid(pid: u32) -> Option<u32> {
@@ -195,6 +231,50 @@ mod tests {
             None,
             None,
             self_pid
+        ));
+    }
+
+    #[test]
+    fn host_scope_cache_retries_none_after_ttl_and_pins_resolved_app_pid() {
+        let now = Instant::now();
+        // Resolved GUI app PID stays cached indefinitely for the same client PID.
+        let resolved = HostScopeCache {
+            client_pid: 1000,
+            app_pid: Some(4200),
+            resolved_at: now - Duration::from_secs(600),
+        };
+        assert!(!HostScopeCache::needs_refresh(
+            Some(resolved),
+            Some(1000),
+            now
+        ));
+        assert!(HostScopeCache::needs_refresh(
+            Some(resolved),
+            Some(1001),
+            now
+        ));
+        assert!(!HostScopeCache::needs_refresh(Some(resolved), None, now));
+
+        // Unresolved (None) caches briefly, then retries after UNRESOLVED_RETRY_TTL.
+        let unresolved_fresh = HostScopeCache {
+            client_pid: 1000,
+            app_pid: None,
+            resolved_at: now - Duration::from_secs(1),
+        };
+        assert!(!HostScopeCache::needs_refresh(
+            Some(unresolved_fresh),
+            Some(1000),
+            now
+        ));
+        let unresolved_stale = HostScopeCache {
+            client_pid: 1000,
+            app_pid: None,
+            resolved_at: now - UNRESOLVED_RETRY_TTL,
+        };
+        assert!(HostScopeCache::needs_refresh(
+            Some(unresolved_stale),
+            Some(1000),
+            now
         ));
     }
 }

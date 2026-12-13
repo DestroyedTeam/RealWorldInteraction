@@ -104,7 +104,7 @@ pub(crate) struct LiveFamilyCapture {
     relay_attempts: u64,
     retained_root_checks: u64,
     chrome_env: Option<(Instant, occlusion::LiveChromeEnv)>,
-    empty_sheets_checked: Option<(Instant, u32, u32, Rect, usize)>,
+    empty_sheets_checked: Option<(Instant, u32, u32, Rect, Vec<u32>)>,
 }
 struct CachedRoot {
     record: WindowRecord,
@@ -143,15 +143,16 @@ impl LiveFamilyCapture {
         pid: u32,
         window: u32,
         rect: Rect,
-        same_pid_windows: usize,
+        same_pid_window_ids: &[u32],
     ) -> bool {
         self.empty_sheets_checked
-            .is_some_and(|(at, p, w, r, count)| {
+            .as_ref()
+            .is_some_and(|(at, p, w, r, ids)| {
                 at.elapsed() < EMPTY_SHEETS_TTL
-                    && p == pid
-                    && w == window
+                    && *p == pid
+                    && *w == window
                     && r.same(rect)
-                    && count == same_pid_windows
+                    && ids.as_slice() == same_pid_window_ids
             })
     }
     fn root(&mut self, source: &NativeMac, native: &visual::VisualWindow) -> Result<Cf> {
@@ -367,9 +368,14 @@ impl NativeMac {
     ) -> Result<VisualCapture> {
         let before = self.visual_window()?;
         let order_before = windows()?;
-        let same_pid_count = order_before.iter().filter(|w| w.pid == self.pid).count();
+        let mut same_pid_ids: Vec<u32> = order_before
+            .iter()
+            .filter(|w| w.pid == self.pid)
+            .map(|w| w.id)
+            .collect();
+        same_pid_ids.sort_unstable();
         let cached_empty =
-            memo.empty_sheets_fresh(self.pid, self.window, before.rect, same_pid_count);
+            memo.empty_sheets_fresh(self.pid, self.window, before.rect, &same_pid_ids);
         let family = if cached_empty {
             Family {
                 sheets: Vec::new(),
@@ -384,7 +390,7 @@ impl NativeMac {
                     self.pid,
                     self.window,
                     before.rect,
-                    same_pid_count,
+                    same_pid_ids,
                 ));
             } else {
                 memo.empty_sheets_checked = None;

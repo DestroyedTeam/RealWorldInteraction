@@ -82,7 +82,7 @@ struct State {
     presenter_failure: Option<Value>,
     stop_reason: Option<String>,
     host_view: Option<ViewGate>,
-    host_scope: Option<(u32, Option<u32>)>,
+    host_scope: Option<host_scope::HostScopeCache>,
 }
 impl State {
     fn reset_source_recovery(&mut self) {

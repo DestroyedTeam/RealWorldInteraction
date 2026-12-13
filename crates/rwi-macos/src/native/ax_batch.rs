@@ -21,7 +21,9 @@ pub(super) const AX_ERROR_NO_VALUE: i32 = -25212;
 /// Non-sensitive scalar and geometry attributes eligible for single-IPC batching.
 /// `AXValue` MUST NEVER be added to this array: it is read on demand only after
 /// `TextClass::classify` confirms the element is readable.
-pub(super) const BATCH_ATTR_NAMES: [&str; 12] = [
+/// `AXPlaceholderValue` is read as the 13th attribute at zero extra Mach IPC (`RWI-PROP-20261213-003`)
+/// solely as a bounded fallback for `Element.description` (never conflated into `Element.value`).
+pub(super) const BATCH_ATTR_NAMES: [&str; 13] = [
     "AXRole",
     "AXSubrole",
     "AXPosition",
@@ -34,6 +36,7 @@ pub(super) const BATCH_ATTR_NAMES: [&str; 12] = [
     "AXSelected",
     "AXExpanded",
     "AXDisclosing",
+    "AXPlaceholderValue",
 ];
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -66,9 +69,29 @@ pub(super) struct ElementAttrs {
     pub(super) title: Option<String>,
     pub(super) description: Option<String>,
     pub(super) help: Option<String>,
+    pub(super) placeholder: Option<String>,
     pub(super) enabled: Option<bool>,
     pub(super) selected: Option<bool>,
     pub(super) expanded: Option<bool>,
+}
+
+/// Bounded (`<= 64` chars) description fallback for unlabeled controls (`RWI-PROP-20261213-003`).
+/// Falls back `AXDescription -> AXHelp -> AXPlaceholderValue` ONLY when `name` is blank, and
+/// NEVER populates `Element.value`.
+pub(super) fn resolve_description_fallback(
+    name: &str,
+    description: Option<String>,
+    help: Option<String>,
+    placeholder: Option<String>,
+) -> Option<String> {
+    if !name.trim().is_empty() {
+        return None;
+    }
+    [description, help, placeholder]
+        .into_iter()
+        .flatten()
+        .find(|text| !text.trim().is_empty())
+        .map(|text| text.trim().chars().take(64).collect::<String>())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,7 +178,7 @@ pub(super) unsafe fn decode_raw_slot(raw: ffi::Ref, attr_name: &str) -> Result<C
     unsafe { Cf::owned(ffi::CFRetain(raw)) }
 }
 
-pub(super) fn decode_batch_slots(slots: [Result<Cf>; 12]) -> Result<ElementAttrs> {
+pub(super) fn decode_batch_slots(slots: [Result<Cf>; 13]) -> Result<ElementAttrs> {
     let [
         role,
         subrole,
@@ -169,6 +192,7 @@ pub(super) fn decode_batch_slots(slots: [Result<Cf>; 12]) -> Result<ElementAttrs
         selected,
         expanded,
         disclosing,
+        placeholder,
     ] = slots;
     let role = role?.string()?;
     let subrole_result = subrole.and_then(|value| value.string());
@@ -190,6 +214,7 @@ pub(super) fn decode_batch_slots(slots: [Result<Cf>; 12]) -> Result<ElementAttrs
     let title = title.ok().and_then(|v| v.string().ok());
     let description = description.ok().and_then(|v| v.string().ok());
     let help = help.ok().and_then(|v| v.string().ok());
+    let placeholder = placeholder.ok().and_then(|v| v.string().ok());
     let enabled = enabled.ok().and_then(|v| v.boolean());
     let selected = if is_selectable_role(&role) {
         selected.ok().and_then(|v| v.boolean())
@@ -213,6 +238,7 @@ pub(super) fn decode_batch_slots(slots: [Result<Cf>; 12]) -> Result<ElementAttrs
         title,
         description,
         help,
+        placeholder,
         enabled,
         selected,
         expanded,
@@ -255,6 +281,16 @@ fn read_single_attrs(el: &Cf) -> Result<ElementAttrs> {
     } else {
         None
     };
+    let placeholder = if title.as_deref().is_none_or(|s| s.trim().is_empty())
+        && description.as_deref().is_none_or(|s| s.trim().is_empty())
+        && help.as_deref().is_none_or(|s| s.trim().is_empty())
+    {
+        el.attr("AXPlaceholderValue")
+            .ok()
+            .and_then(|v| v.string().ok())
+    } else {
+        None
+    };
     let selected = if is_selectable_role(&role) {
         el.attr("AXSelected").ok().and_then(|v| v.boolean())
     } else {
@@ -269,6 +305,7 @@ fn read_single_attrs(el: &Cf) -> Result<ElementAttrs> {
         title,
         description,
         help,
+        placeholder,
         enabled,
         selected,
         expanded,
@@ -298,7 +335,7 @@ pub(super) fn read_element_attrs(el: &Cf) -> Result<ElementAttrs> {
         },
         |array| array.array_len().ok(),
         |array| {
-            let slots: [Result<Cf>; 12] = std::array::from_fn(|i| unsafe {
+            let slots: [Result<Cf>; 13] = std::array::from_fn(|i| unsafe {
                 let raw = ffi::CFArrayGetValueAtIndex(array.0, i as isize);
                 decode_raw_slot(raw, BATCH_ATTR_NAMES[i])
             });

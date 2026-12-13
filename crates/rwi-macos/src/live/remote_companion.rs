@@ -79,16 +79,13 @@ impl Controls {
         let capture = Arc::new(build_remote_capture(identity.clone(), frame));
         let meta = remote_metadata(frame);
         let icon = remote_icon(frame);
-        // Only walk process tree / call AppKit when `host_client_pid` actually changes (B4).
+        // Only walk process tree / call AppKit when `host_client_pid` changes or unresolved TTL expires (B4 + P3).
         let incoming_client_pid = frame.options.host_client_pid;
         let resolved_scope = {
-            let needs_resolve = incoming_client_pid.is_some()
-                && self
-                    .shared
-                    .state
-                    .lock()
-                    .ok()
-                    .is_some_and(|s| s.host_scope.map(|(p, _)| p) != incoming_client_pid);
+            let now = Instant::now();
+            let needs_resolve = self.shared.state.lock().ok().is_some_and(|s| {
+                host_scope::HostScopeCache::needs_refresh(s.host_scope, incoming_client_pid, now)
+            });
             needs_resolve.then(|| host_scope::init_host_scope(incoming_client_pid))
         };
         {
