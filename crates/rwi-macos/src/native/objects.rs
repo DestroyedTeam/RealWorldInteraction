@@ -138,7 +138,7 @@ pub(super) fn require_ancestor<K: PartialEq>(
 }
 
 mod native;
-pub(super) use native::{Ax, describe, exact, exact_container};
+pub(super) use native::{Ax, describe, exact, exact_container, revalidate_retained_element};
 
 #[cfg(test)]
 mod flow_tests;

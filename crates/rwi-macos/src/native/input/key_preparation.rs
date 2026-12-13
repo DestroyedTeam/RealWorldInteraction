@@ -69,7 +69,7 @@ impl NativeMac {
                 target,
                 &counter,
                 prepared.events(),
-                |first| self.read_input_batch(first, expected, target, intent),
+                |hit| self.read_input_batch(hit, expected, target, intent),
                 |event| statuses.push(prepared.post(event)),
             )?;
             if statuses.len() != 2 || statuses.iter().any(|s| *s != 0) {
@@ -99,7 +99,7 @@ impl NativeMac {
             target,
             &counter,
             (down, up),
-            |first| self.read_input_batch(first, expected, target, intent),
+            |hit| self.read_input_batch(hit, expected, target, intent),
             |e| {
                 crate::background::prepare_key(e, delivery);
                 post_evidence::key(trace, e, started, || {

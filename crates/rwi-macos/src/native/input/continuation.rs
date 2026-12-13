@@ -241,7 +241,7 @@ impl<K: PartialEq> Sequence<K> {
         target: &Resolved,
         counter: &AtomicU64,
         events: (T, T),
-        read: impl FnOnce(bool) -> Result<Facts<K>>,
+        read: impl FnOnce(Option<&K>) -> Result<Facts<K>>,
         post: impl FnMut(&T),
     ) -> Result<()> {
         let mut ctx = ();
@@ -251,7 +251,7 @@ impl<K: PartialEq> Sequence<K> {
             counter,
             events,
             &mut ctx,
-            |_, first| read(first),
+            |_, continuing_hit| read(continuing_hit),
             |_, _| Ok(()),
             post,
         )
@@ -268,7 +268,7 @@ impl<K: PartialEq> Sequence<K> {
         counter: &AtomicU64,
         events: (T, T),
         ctx: &mut Ctx,
-        read: impl FnOnce(&mut Ctx, bool) -> Result<Facts<K>>,
+        read: impl FnOnce(&mut Ctx, Option<&K>) -> Result<Facts<K>>,
         final_guard: impl FnOnce(&mut Ctx, u64) -> Result<()>,
         post: impl FnMut(&T),
     ) -> Result<()> {
@@ -280,7 +280,8 @@ impl<K: PartialEq> Sequence<K> {
             events.1,
             || {
                 operation::checkpoint("macos_continuation_guard")?;
-                let mut facts = read(ctx, self.anchor.is_none())?;
+                let continuing_hit = self.anchor.as_ref().map(|anchor| &anchor.hit);
+                let mut facts = read(ctx, continuing_hit)?;
                 if let Some(anchor) = &self.anchor {
                     anchor.require_continuation(&facts, self.kind)?;
                     if anchor.text_resized_in_place(&facts, self.kind) {

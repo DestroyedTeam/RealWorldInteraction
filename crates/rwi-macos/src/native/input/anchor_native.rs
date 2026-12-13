@@ -188,13 +188,13 @@ impl NativeMac {
         target: &Resolved,
         kind: Kind,
     ) -> Result<Facts<AxObject>> {
-        self.input_anchor_facts_in_sequence(target, kind, false)
+        self.input_anchor_facts_in_sequence(target, kind, None)
     }
     pub(super) fn input_anchor_facts_in_sequence(
         &self,
         target: &Resolved,
         kind: Kind,
-        continuing_text: bool,
+        continuing_text_hit: Option<&AxObject>,
     ) -> Result<Facts<AxObject>> {
         let _call = operation::native_call("macos_input_anchor_read")?;
         let permitted =
@@ -231,6 +231,24 @@ impl NativeMac {
         let mut point_hit_evidence = hit_evidence::PointHitEvidence::default();
         let mut exact_target_node: Option<Cf> = None;
         let mut hosted_label_window: Option<Cf> = None;
+        let continuing_text = continuing_text_hit.is_some() && matches!(kind, Kind::Text);
+        // For continuing `Kind::Text` batches (`AUDIT-20261214-008` P1-R4-NEW-1),
+        // revalidate the retained `Sequence` anchor handle directly (full timeout,
+        // Apple-signed hosted descendant, non-hidden, window/ancestry, and epoch
+        // checks) instead of re-checking the initial geometry-derived public ID via
+        // `objects::exact`, so in-place resizing editors (`text_resized_in_place`)
+        // remain reachable while preserving XPC panel and layered-overlay safety.
+        let resolve_original = |id: &str| -> Result<Cf> {
+            if let Some(anchor_hit) = continuing_text_hit.filter(|_| matches!(kind, Kind::Text)) {
+                super::super::objects::revalidate_retained_element(
+                    &window_element,
+                    self.pid,
+                    anchor_hit.native(),
+                )
+            } else {
+                super::super::objects::exact(&window_element, self.pid, id, &self.objects)
+            }
+        };
         let (mut hit, application_hit) = if target.native_action.is_some() {
             point_hit_evidence.selection = "exact_advertised_native_action";
             (
@@ -251,8 +269,7 @@ impl NativeMac {
             // (`AUDIT-20261214-004` P1-R3-NEW-2).
             let mut hosted_hit: Option<(Cf, bool)> = None;
             if let Some(id) = target.scope.element.as_deref() {
-                let original =
-                    super::super::objects::exact(&window_element, self.pid, id, &self.objects)?;
+                let original = resolve_original(id)?;
                 if original.pid().ok().is_some_and(|p| p != self.pid)
                     && let Some(result) = delegation::hosted_panel_hit_test(
                         &application,
@@ -293,7 +310,7 @@ impl NativeMac {
         {
             let original = match exact_target_node {
                 Some(node) => node,
-                None => super::super::objects::exact(&window_element, self.pid, id, &self.objects)?,
+                None => resolve_original(id)?,
             };
             if unsafe { ffi::CFEqual(original.0, hit.0) == 0 } {
                 let label_window =

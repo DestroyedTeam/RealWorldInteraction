@@ -200,3 +200,31 @@ fn hosted_xpc_panel_anchor_wires_hosted_hit_test_label_window_and_focus_delegati
     assert!(prod.contains("delegation::label_window_for_hit("));
     assert!(prod.contains("delegation::validate_hosted_descendant(self.pid, focused_pid)"));
 }
+
+#[test]
+fn continuing_text_revalidates_retained_anchor_without_initial_id_exact_lookup() {
+    let anchor_src = include_str!("../anchor_native.rs");
+    let anchor_prod = anchor_src.split("#[cfg(test)]").next().unwrap();
+    assert!(anchor_prod.contains("continuing_text_hit: Option<&AxObject>"));
+    assert!(anchor_prod.contains("objects::revalidate_retained_element("));
+    assert!(anchor_prod.contains("let original = resolve_original(id)?;"));
+    assert!(anchor_prod.contains("None => resolve_original(id)?"));
+
+    let objects_src = include_str!("../../objects/native.rs");
+    let reval = objects_src
+        .split("pub(in crate::native) fn revalidate_retained_element(")
+        .nth(1)
+        .expect("revalidate_retained_element missing")
+        .split("pub(in crate::native) fn exact(")
+        .next()
+        .unwrap();
+    assert!(reval.contains("AXUIElementSetMessagingTimeout(element.0, 0.05)"));
+    assert!(reval.contains("delegation::validate_hosted_descendant(pid, owner)?"));
+    assert!(reval.contains("AXHidden"));
+    assert!(reval.contains("require_ancestor("));
+    assert!(reval.contains("process_epoch(owner)? != epoch"));
+    assert!(
+        !reval.contains("expected_attrs") && !reval.contains("describe_observed"),
+        "revalidate_retained_element must skip initial geometry-hash ID comparison so text_resized_in_place stays reachable"
+    );
+}

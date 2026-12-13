@@ -208,7 +208,7 @@ impl NativeMac {
             return Ok(None);
         }
         validate_keyboard_payload(intent, value)?;
-        let facts = self.read_input_batch(true, expected, target, intent)?;
+        let facts = self.read_input_batch(None, expected, target, intent)?;
         facts.validate(expected, target, Kind::of(intent))?;
         let witness = matches!(intent, Intent::Text)
             .then(|| Attempt(Witness::prepare(self, facts, value.unwrap_or_default())));

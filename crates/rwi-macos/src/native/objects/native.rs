@@ -63,23 +63,20 @@ fn describe_observed(
     Ok((description, snapshot))
 }
 
-pub(in crate::native) fn exact(
+/// Revalidate an already-retained native `AXUIElement` handle for real-time
+/// safety (bounded timeout, Apple-signed hosted descendant check, non-hidden,
+/// exact window/ancestry membership, and unchanged provider process epoch)
+/// without comparing against an initial geometry-derived public element ID.
+/// Used for `Kind::Text` continuation batches (`AUDIT-20261214-008` P1-R4-NEW-1)
+/// so in-place auto-resizing editors (`text_resized_in_place`) keep full
+/// `CFEqual` + XPC/layered-overlay safety without failing on old geometry hashes.
+pub(in crate::native) fn revalidate_retained_element(
     root: &Cf,
     pid: u32,
-    id: &str,
-    objects: &Mutex<Objects<Ax>>,
+    retained: &Cf,
 ) -> Result<Cf> {
     operation::checkpoint("macos_semantic_object_lookup")?;
-    let (element, before_identity) = {
-        let registry = objects.lock().map_err(|_| {
-            fault(
-                "semantic_object_registry_unavailable",
-                "Native object registry is unavailable; no substitution.",
-            )
-        })?;
-        let original = registry.get(&Ax::copy(root)?, id)?;
-        (original.0.retained(), registry.snapshot(id))
-    };
+    let element = Ax::copy(retained)?.0;
     // A previous AXPerformAction may have set 0.5s on this same retained
     // proxy. Restore the short probe budget before any metadata/ancestry read.
     let code = unsafe { ffi::AXUIElementSetMessagingTimeout(element.0, 0.05) };
@@ -133,6 +130,27 @@ pub(in crate::native) fn exact(
             "The exact retained provider changed during ancestry validation; no input.",
         ));
     }
+    Ok(element)
+}
+
+pub(in crate::native) fn exact(
+    root: &Cf,
+    pid: u32,
+    id: &str,
+    objects: &Mutex<Objects<Ax>>,
+) -> Result<Cf> {
+    operation::checkpoint("macos_semantic_object_lookup")?;
+    let (retained, before_identity) = {
+        let registry = objects.lock().map_err(|_| {
+            fault(
+                "semantic_object_registry_unavailable",
+                "Native object registry is unavailable; no substitution.",
+            )
+        })?;
+        let original = registry.get(&Ax::copy(root)?, id)?;
+        (original.0.retained(), registry.snapshot(id))
+    };
+    let element = revalidate_retained_element(root, pid, &retained)?;
     // Read-only re-check before mutating the object registry: if Chromium/Vivaldi
     // reports a transient pure-translation AXPosition glitch, one bounded 25ms settle
     // re-read can recover without bumping `entry.serial` or relaxing bounds safety.
@@ -151,7 +169,7 @@ pub(in crate::native) fn exact(
         && probe_evidence.pure_translation_from(be)
     {
         std::thread::sleep(Duration::from_millis(25));
-        checkpoint()?;
+        operation::checkpoint("macos_semantic_target_ancestry")?;
         let retried = element_description_observed(&element)?;
         probe_desc = retried.0;
         probe_evidence = retried.1;

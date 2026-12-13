@@ -212,7 +212,7 @@ fn move_wiring_preserves_exact_grounding_and_excludes_activation_and_global_fall
         "move_pointer::event_for(",
         "move_pointer::guarded_single",
         "crate::background::skylight::prepare_pointer(",
-        "self.read_input_batch(true, expected, target, intent)",
+        "self.read_input_batch(None, expected, target, intent)",
         ".validate(expected, target, Kind::Pointer)",
         "crate::background::deliver_pointer(&event, &delivery, target.point)",
     ] {
@@ -244,7 +244,7 @@ fn f05_appkit_move_wiring_changes_constructor_only_not_delivery_or_guards() {
     assert!(constructor.contains("event(point)"));
     assert!(branch.contains("crate::background::deliver_pointer(&event, &delivery, target.point)"));
     assert!(branch.contains("move_pointer::guarded_single"));
-    assert!(branch.contains("self.read_input_batch(true, expected, target, intent)"));
+    assert!(branch.contains("self.read_input_batch(None, expected, target, intent)"));
     assert!(!branch.contains("activate_background_window"));
     assert!(!branch.contains("click_pair"));
     assert!(!branch.contains("makeFirstResponder"));
