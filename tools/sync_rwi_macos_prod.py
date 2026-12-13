@@ -314,7 +314,18 @@ def verify_lockstep(
     src_root = canonical_skills_root(repo_root)
     canonical_hashes: dict[str, dict[str, str]] = {}
     for name in SKILL_NAMES:
-        canonical_hashes[name] = collect_skill_tree_hashes(src_root / name)
+        try:
+            canonical_hashes[name] = collect_skill_tree_hashes(src_root / name)
+        except ValueError as err:
+            canonical_hashes[name] = {}
+            drifts.append(
+                {
+                    "kind": "canonical_skill_symlink_rejected",
+                    "skill": name,
+                    "error": str(err),
+                }
+            )
+            continue
         if "SKILL.md" not in canonical_hashes[name]:
             drifts.append({"kind": "canonical_skill_missing", "skill": name})
 
@@ -463,7 +474,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         report["verification"] = verification
         print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 0 if (args.dry_run or verification["ok"]) else 1
+        if args.dry_run:
+            source_skill_error = any(
+                d.get("kind")
+                in {
+                    "canonical_skill_missing",
+                    "canonical_skill_symlink_rejected",
+                    "standalone_skill_missing",
+                }
+                for d in verification["drifts"]
+            )
+            return 1 if source_skill_error else 0
+        return 0 if verification["ok"] else 1
 
     resolved_cert = resolve_signing_cert(args.cert)
     report["deploy"] = deploy_macos_binaries(

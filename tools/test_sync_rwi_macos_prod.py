@@ -68,6 +68,37 @@ class SyncRwiMacosProdTest(unittest.TestCase):
         self.assertIn("canonical_skill_missing", kinds)
         self.assertIn("standalone_skill_missing", kinds)
 
+        # AUDIT-20261213-020 P3-1: --dry-run must exit non-zero on missing canonical source skills.
+        rc = syncer.main(["--repo-root", str(fake_repo), "--prefix", str(self.prefix), "--dry-run"])
+        self.assertEqual(rc, 1)
+
+    def test_verify_lockstep_catches_symlink_inside_canonical_skill_dir_as_drift(self):
+        fake_repo = self.root / "fake_repo_symlink"
+        src_root = (
+            fake_repo / "integrations" / "codex" / "plugin" / "real-world-interaction" / "skills"
+        )
+        for name in syncer.SKILL_NAMES:
+            d = src_root / name
+            d.mkdir(parents=True)
+            (d / "SKILL.md").write_text("---\ndescription: test\n---\n", encoding="utf-8")
+        standalone = (
+            fake_repo / "integrations" / "codex" / "skills" / "real-world-interaction" / "SKILL.md"
+        )
+        standalone.parent.mkdir(parents=True)
+        standalone.write_text("---\ndescription: test\n---\n", encoding="utf-8")
+        outside = self.root / "outside.txt"
+        outside.write_text("secret", encoding="utf-8")
+        (src_root / "rwi-macos" / "evil-link").symlink_to(outside)
+
+        report = syncer.verify_lockstep(
+            fake_repo, self.prefix, check_codesign=False, check_binaries=False
+        )
+        self.assertFalse(report["ok"])
+        kinds = [d["kind"] for d in report["drifts"]]
+        self.assertIn("canonical_skill_symlink_rejected", kinds)
+        rc = syncer.main(["--repo-root", str(fake_repo), "--prefix", str(self.prefix), "--dry-run"])
+        self.assertEqual(rc, 1)
+
     def test_binary_version_lockstep_detects_split_brain_and_passes_when_matched(self):
         mcp = self.prefix / "client-v1" / "bin" / "rwi-mcp"
         agent = self.prefix / "agent-mac-v1" / "RWI Agent.app" / "Contents" / "MacOS" / "rwi-agent"
