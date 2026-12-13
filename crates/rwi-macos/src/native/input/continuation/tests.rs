@@ -449,3 +449,61 @@ fn text_resize_allows_only_same_native_editor_at_original_origin() {
         assert_eq!(state.borrow().value, if replacement { "A" } else { "AB" });
     }
 }
+
+#[test]
+fn pair_with_final_guard_runs_final_guard_after_read_and_aborts_before_posting() {
+    let mut fake = Fake::new();
+    let (identity, binding, target) = fake.proposal();
+    let counter = AtomicU64::new(0);
+    let mut sequence = Sequence::with_kind(Kind::DoubleClick);
+    let trace = RefCell::new(Vec::<&'static str>::new());
+    sequence
+        .pair_with_final_guard(
+            &binding,
+            &target,
+            &counter,
+            ("down", "up"),
+            &mut fake,
+            |fake, first| {
+                assert!(first);
+                trace.borrow_mut().push("read");
+                fake.read(first, &identity, &binding, &target)
+            },
+            |_, completed| {
+                assert_eq!(completed, 0);
+                trace.borrow_mut().push("final_guard");
+                Ok(())
+            },
+            |ev| trace.borrow_mut().push(*ev),
+        )
+        .unwrap();
+    assert_eq!(*trace.borrow(), vec!["read", "final_guard", "down", "up"]);
+    assert_eq!(sequence.completed_pairs(), 1);
+    assert_eq!(counter.load(Ordering::Acquire), 2);
+
+    let second_trace = RefCell::new(Vec::<&'static str>::new());
+    let err = sequence
+        .pair_with_final_guard(
+            &binding,
+            &target,
+            &counter,
+            ("down2", "up2"),
+            &mut fake,
+            |fake, first| {
+                assert!(!first);
+                second_trace.borrow_mut().push("read2");
+                fake.read(first, &identity, &binding, &target)
+            },
+            |_, completed| {
+                assert_eq!(completed, 1);
+                second_trace.borrow_mut().push("final_guard2");
+                Err(fault("foreground_changed", "switched mid-click"))
+            },
+            |_| panic!("must not post when final_guard fails"),
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "foreground_changed");
+    assert_eq!(*second_trace.borrow(), vec!["read2", "final_guard2"]);
+    assert_eq!(sequence.completed_pairs(), 1);
+    assert_eq!(counter.load(Ordering::Acquire), 2);
+}

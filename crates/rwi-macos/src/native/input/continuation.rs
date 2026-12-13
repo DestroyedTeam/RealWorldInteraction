@@ -238,14 +238,43 @@ impl<K: PartialEq> Sequence<K> {
         read: impl FnOnce(bool) -> Result<Facts<K>>,
         post: impl FnMut(&T),
     ) -> Result<()> {
+        let mut ctx = ();
+        self.pair_with_final_guard(
+            expected,
+            target,
+            counter,
+            events,
+            &mut ctx,
+            |_, first| read(first),
+            |_, _| Ok(()),
+            post,
+        )
+    }
+
+    /// Same paired custody as [`Self::pair`], with a final synchronous guard
+    /// executed *after* slow grounding/continuation validation and *immediately
+    /// before* `macos_continuation_ready` and native posting.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn pair_with_final_guard<T, Ctx>(
+        &mut self,
+        expected: &Binding,
+        target: &Resolved,
+        counter: &AtomicU64,
+        events: (T, T),
+        ctx: &mut Ctx,
+        read: impl FnOnce(&mut Ctx, bool) -> Result<Facts<K>>,
+        final_guard: impl FnOnce(&mut Ctx, u64) -> Result<()>,
+        post: impl FnMut(&T),
+    ) -> Result<()> {
         let mut candidate = None;
+        let completed_before = self.completed_pairs;
         dispatch::pair(
             counter,
             events.0,
             events.1,
             || {
                 operation::checkpoint("macos_continuation_guard")?;
-                let mut facts = read(self.anchor.is_none())?;
+                let mut facts = read(ctx, self.anchor.is_none())?;
                 if let Some(anchor) = &self.anchor {
                     anchor.require_continuation(&facts, self.kind)?;
                     if anchor.text_resized_in_place(&facts, self.kind) {
@@ -259,6 +288,7 @@ impl<K: PartialEq> Sequence<K> {
                     facts.validate(expected, target, self.kind)?;
                     candidate = Some(facts);
                 }
+                final_guard(ctx, completed_before)?;
                 operation::checkpoint("macos_continuation_ready")
             },
             post,

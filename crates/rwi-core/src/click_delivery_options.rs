@@ -34,31 +34,45 @@ impl ClickEventSource {
     }
 }
 
+fn default_click_count() -> u8 {
+    1
+}
+fn is_single_click(count: &u8) -> bool {
+    *count == 1
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "delivery", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClickDeliveryOptions {
-    /// macOS private SPI experiment: no activation, auth, primer or fallback.
+    /// macOS private SPI click; no activation or fallback.
     BackgroundSkylightExperimental {},
-    /// Same private delivery, but a public AppKit mouse factory constructs the
-    /// pair. This is separately negotiated, never an inactive-app promise.
+    /// macOS private SPI click using AppKit factory.
     BackgroundSkylightAppkitExperimental {},
-    /// Same plain public AppKit construction, with explicit public PID posting.
-    /// Never a downgrade from an unavailable private route or an app guarantee.
+    /// macOS public AppKit click via CGEventPostToPid.
     BackgroundPublicAppkitExperimental {
-        /// Omit for unchanged ordinary mouse. Touch requires separate capability.
+        /// Default mouse; touch requires separate capability.
         #[serde(default, skip_serializing_if = "ClickMouseSubtype::is_mouse")]
         mouse_subtype: ClickMouseSubtype,
-        /// Omit for the same isolated invocation Private source. Factory is a
-        /// separately negotiated ordinary-mouse candidate, not a focus promise.
+        /// Default Private source; appkit_factory requires capability.
         #[serde(
             default,
             skip_serializing_if = "ClickEventSource::is_invocation_private"
         )]
         event_source: ClickEventSource,
     },
-    /// Explicit macOS zero-event-number experiment, ordinary left pair only.
-    /// No modifier, activation, focus restoration, fallback or effect guarantee.
+    /// macOS zero-event-number public AppKit left click.
     BackgroundPublicAppkitZeroNumberExperimental {},
+    /// macOS opt-in foreground HID click (`CGEventPost(HID)`).
+    ForegroundSystem {
+        expected_foreground: crate::ForegroundState,
+        #[serde(
+            default = "default_click_count",
+            skip_serializing_if = "is_single_click"
+        )]
+        click_count: u8,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        modifiers: Vec<crate::KeyModifier>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,12 +114,52 @@ impl ClickDeliveryOptions {
                 "Bound explicit click delivery options to 4096 bytes.",
             ));
         }
-        serde_json::from_str(value).map(Some).map_err(|_| {
+        let mut parsed: Self = serde_json::from_str(value).map_err(|_| {
             fault(
                 "invalid_input_value",
-                "Use the explicit experimental click delivery object; no extra options or fallback.",
+                "Use a valid explicit click delivery object; no extra options or fallback.",
             )
-        })
+        })?;
+        parsed.validate()?;
+        Ok(Some(parsed))
+    }
+
+    pub fn validate(&mut self) -> Result<()> {
+        if let Self::ForegroundSystem {
+            expected_foreground,
+            click_count,
+            modifiers,
+        } = self
+        {
+            expected_foreground.validate()?;
+            if !(1..=3).contains(click_count) {
+                return Err(fault(
+                    "invalid_input_value",
+                    "Foreground click_count must be 1, 2, or 3.",
+                ));
+            }
+            modifiers.sort_unstable();
+            modifiers.dedup();
+        }
+        Ok(())
+    }
+
+    pub fn requires_foreground(&self) -> bool {
+        matches!(self, Self::ForegroundSystem { .. })
+    }
+
+    pub fn click_count(&self) -> u8 {
+        match self {
+            Self::ForegroundSystem { click_count, .. } => *click_count,
+            _ => 1,
+        }
+    }
+
+    pub fn modifiers(&self) -> &[crate::KeyModifier] {
+        match self {
+            Self::ForegroundSystem { modifiers, .. } => modifiers.as_slice(),
+            _ => &[],
+        }
     }
 
     /// Capability is specific to clicks: movement support cannot authorize it.
@@ -136,7 +190,9 @@ impl ClickDeliveryOptions {
         {
             return Err(fault(
                 "capability_unavailable",
-                if matches!(self, Self::BackgroundPublicAppkitExperimental { .. }) {
+                if matches!(self, Self::ForegroundSystem { .. }) {
+                    "Explicit macOS foreground_system click delivery is unavailable; no fallback."
+                } else if matches!(self, Self::BackgroundPublicAppkitExperimental { .. }) {
                     "Explicit public AppKit click delivery, subtype or event source is unavailable; no fallback."
                 } else {
                     "Experimental macOS SkyLight click delivery is unavailable; no fallback."
@@ -169,6 +225,7 @@ impl ClickDeliveryOptions {
             Self::BackgroundPublicAppkitZeroNumberExperimental {} => {
                 "background_public_appkit_zero_number_experimental"
             }
+            Self::ForegroundSystem { .. } => "foreground_system",
         }
     }
 
@@ -509,69 +566,13 @@ mod public_pid_appkit_tests {
 }
 
 #[cfg(test)]
-mod touch_policy_tests {
-    use super::*;
-    use serde_json::json;
-    const PLAIN: &str = r#"{"delivery":"background_public_appkit_experimental"}"#;
-    const TOUCH: &str =
-        r#"{"delivery":"background_public_appkit_experimental","mouse_subtype":"touch"}"#;
-    #[test]
-    fn f188_touch_click_is_explicit_and_preserves_legacy_default_encoding() {
-        let plain = ClickDeliveryOptions::parse(Some(PLAIN)).unwrap().unwrap();
-        assert_eq!(serde_json::to_string(&plain).unwrap(), PLAIN);
-        let explicit_mouse = ClickDeliveryOptions::parse(Some(
-            r#"{"delivery":"background_public_appkit_experimental","mouse_subtype":"mouse"}"#,
-        ))
-        .unwrap()
-        .unwrap();
-        assert_eq!(plain, explicit_mouse);
-        let touch = ClickDeliveryOptions::parse(Some(TOUCH)).unwrap().unwrap();
-        assert_ne!(plain, touch);
-        assert_eq!(serde_json::to_string(&touch).unwrap(), TOUCH);
-        assert_eq!(touch.event_pair(), plain.event_pair());
-        for subtype in [json!(3), json!(null), json!("auto"), json!(false)] {
-            let value =
-                json!({"delivery":"background_public_appkit_experimental","mouse_subtype":subtype})
-                    .to_string();
-            assert!(ClickDeliveryOptions::parse(Some(&value)).is_err());
-        }
-        assert!(
-            ClickDeliveryOptions::parse(Some(
-                r#"{"delivery":"background_skylight_appkit_experimental","mouse_subtype":"touch"}"#
-            ))
-            .is_err()
-        );
-    }
-    #[test]
-    fn f188_touch_click_requires_both_route_and_exact_subtype_capability() {
-        let plain = ClickDeliveryOptions::parse(Some(PLAIN)).unwrap().unwrap();
-        let touch = ClickDeliveryOptions::parse(Some(TOUCH)).unwrap().unwrap();
-        let mut cap = json!({"pointer_click":{"background_public_appkit_experimental":{"implemented":true,"available":true}}});
-        assert!(plain.require_capability(&cap).is_ok());
-        assert!(touch.require_capability(&cap).is_err());
-        for (implemented, available) in [
-            (json!(true), json!(false)),
-            (json!(false), json!(true)),
-            (json!("true"), json!(true)),
-            (json!(true), json!(true)),
-        ] {
-            cap["pointer_click"]["background_public_appkit_experimental"]["mouse_subtypes"]["touch"] =
-                json!({"implemented":implemented,"available":available});
-            assert_eq!(
-                touch.require_capability(&cap).is_ok(),
-                implemented == true && available == true
-            );
-        }
-        cap["pointer_click"]["background_public_appkit_experimental"]["available"] = json!(false);
-        assert!(touch.require_capability(&cap).is_err());
-        for name in ["modifiers", "fallback", "activate", "subtype"] {
-            let mut value: serde_json::Value = serde_json::from_str(TOUCH).unwrap();
-            value[name] = json!(true);
-            assert!(ClickDeliveryOptions::parse(Some(&value.to_string())).is_err());
-        }
-    }
-}
+#[path = "click_delivery_options/touch_policy_tests.rs"]
+mod touch_policy_tests;
 
 #[cfg(test)]
 #[path = "click_delivery_options/factory_source_tests.rs"]
 mod factory_source_tests;
+
+#[cfg(test)]
+#[path = "click_delivery_options/foreground_tests.rs"]
+mod foreground_tests;

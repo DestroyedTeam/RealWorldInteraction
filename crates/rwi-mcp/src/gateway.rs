@@ -11,6 +11,9 @@ mod control_lane_tests;
 mod convenience;
 mod handshake;
 mod hotkey_result;
+mod image_delivery;
+#[cfg(test)]
+mod image_delivery_tests;
 mod invocation;
 mod native_live;
 mod numbers;
@@ -519,11 +522,22 @@ impl Gateway {
             let text = presentation::snapshot_summary::project(snapshot_summary, &result);
             return Ok(self.finish_tool_reply(&p.name, &args, result, text).await);
         }
+        let image_delivery = if p.name == "computer.image" {
+            match image_delivery::ImageDeliveryRequest::take_for_image(&mut p.arguments) {
+                Ok(req) => Some(req),
+                Err(error) => return Ok(mcp_result(error)),
+            }
+        } else {
+            None
+        };
         let args = Value::Object(p.arguments.unwrap_or_default());
         let mut result = self.invoke(&p.name, args.clone(), Some(context)).await;
         portable_numbers(&mut result.data);
         self.annotate_app_icons(&p.name, &args, &mut result);
         let mut text_projection = None;
+        if let Some(delivery) = image_delivery.as_ref() {
+            delivery.apply(&mut result);
+        }
         if p.name == "computer.image"
             && !result.is_error
             && let (Some(target), Some(view_id)) = (

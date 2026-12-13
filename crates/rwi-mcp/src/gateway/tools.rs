@@ -57,19 +57,19 @@ fn compact_description(name: &str) -> Option<&'static str> {
             "Retire one attached window target without closing its window (release lease first). Drops frames/refs; durable receipts remain queryable.",
         ),
         "computer.snapshot" => Some(
-            "Inspect window: compact controls (limit=1..=128) + screenshot (default max_edge=1280 JPEG q70; diff_from=last, max_element_bytes). AX-incompatible macOS windows return visual_only=true without frame/input. Pass native_details/observation_ref/details_ref to computer.result.",
+            "Inspect window: controls (limit=1..=128) + screenshot (default 1280px JPEG q70; diff_from=last, max_element_bytes, include_image=false, save_path). AX-incompatible macOS returns visual_only=true without frame/input. Pass observation_ref/details_ref to computer.result.",
         ),
         "computer.controls" => Some(
             "Find/page compact controls from an existing snapshot (observation_ref + frame, optional query/offset). Read-only; preserves native_complete.",
         ),
         "computer.image" => Some(
-            "Return mapped preview (JPEG q70) or lossless PNG crop=[x,y,width,height] (max_edge=64..2048) from a preserved artifact. Read-only.",
+            "Return mapped preview (JPEG q70) or PNG crop=[x,y,width,height] (max_edge=64..2048) from an artifact; optional include_image=false, save_path (writes Host file; device read-only).",
         ),
         "computer.result" => Some(
             "Read retained metadata from result_ref via JSON pointer, array pages, or byte_offset chunks. Read-only; never replay input if expired.",
         ),
         "computer.click" => Some(
-            "Click exact element or view_id point (click_count=1..=3, optional modifiers; optional macOS background_skylight_experimental). Stable request_id; no retry, activation, or goal proof.",
+            "Click element or view_id point (click_count=1..=3, modifiers; optional macOS delivery=foreground_system or background_skylight_experimental). Stable request_id; no retry, activation, or goal proof.",
         ),
         "computer.reveal" => Some(
             "Invoke an element's advertised AXScrollToVisible action (frame, element, request_id). One durable action; no retry or visibility proof.",
@@ -140,6 +140,9 @@ pub(super) fn advertised_tools_for_surface(ui_supported: bool, mode: ToolSurface
             schema_numbers(&mut d.input_schema);
             if d.name == "computer.targets" {
                 presentation::targets_text_schema(&mut d.input_schema);
+            }
+            if d.name == "computer.image" {
+                image_delivery::advertise_image_schema(&mut d.input_schema);
             }
             if d.name == "computer.attach_window" {
                 d.description = "Attach a NEW independent window target from the original desktop and exact discover selection (window/PID/native_epoch, relation initial). An expired catalog may be refreshed once after proven clean pre-dispatch rejection; only the identical selection in a complete bounded PID catalog is eligible. No activation, input, context/epoch substitution or uncertain retry. Other bindings remain unchanged; input leases remain shared. Inspect selection_preparation/details_ref if present.";

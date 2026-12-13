@@ -331,6 +331,12 @@ pub(crate) fn prepare_selected_click_pair(
         rwi_core::ClickDeliveryOptions::BackgroundPublicAppkitZeroNumberExperimental {} => {
             return zero_number::prepare_pair(down, up, source, delivery, point);
         }
+        rwi_core::ClickDeliveryOptions::ForegroundSystem { .. } => {
+            return Err(fault(
+                "invalid_pointer_delivery",
+                "Foreground HID click must not enter background SkyLight/AppKit click preparation.",
+            ));
+        }
     };
     Ok((
         PreparedSelectedClickEvent::Private(pair.0),

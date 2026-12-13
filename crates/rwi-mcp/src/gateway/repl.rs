@@ -175,6 +175,11 @@ impl Repl {
                         let Some(arguments) = arguments.as_object().cloned() else {
                             return Err(io::Error::other("js_arguments_not_object"));
                         };
+                        if tool == "computer.image" && arguments.contains_key("save_path") {
+                            return Err(io::Error::other(
+                                "js_filesystem_disabled: computer.js cannot write Host files via save_path; call computer.snapshot or computer.image directly from MCP.",
+                            ));
+                        }
                         let mut nested = context.clone();
                         nested.ct = context.ct.child_token();
                         let token = nested.ct.clone();

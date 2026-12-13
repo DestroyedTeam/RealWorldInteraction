@@ -257,6 +257,7 @@ const POINTER_CLICK_BRANCHES: &[&str] = &[
     "background_skylight_appkit_experimental",
     "background_public_appkit_experimental",
     "background_public_appkit_zero_number_experimental",
+    "foreground_system",
 ];
 
 /// Scoped fault check for `pointer_click` (`RWI-TICKET-20261213-021`,
