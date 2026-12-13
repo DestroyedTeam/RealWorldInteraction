@@ -1,7 +1,7 @@
 //! Authorized cached pixels, independent of native input and execution retention.
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-#[cfg(test)]
+#[cfg(all(test, feature = "fixture"))]
 use rwi_core::live_image::MAX_LIVE_IMAGE_BYTES;
 use rwi_core::{
     device::api::LiveImageArgs,

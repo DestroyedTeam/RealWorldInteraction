@@ -81,7 +81,7 @@ pub(super) fn tools() -> Vec<Tool> {
         ),
         tool::<DragArgs>(
             "computer.drag",
-            "Drag along from/to OR a 2..=128 point curve (points) in one delivered view_id; native mapping, smooth arc-length pacing and short lease handled internally. No JS or desktop-coordinate arithmetic. duration_ms 16..5000, default 500. Stable request_id required. No replay or activation; inspect computer.snapshot afterward.",
+            "Drag along from/to OR a 2..=128 point curve (points) in one delivered view_id; native mapping, smooth arc-length pacing and short lease handled internally. Default is non-stealing background delivery (macOS postToPid does not update global NSEvent.pressedMouseButtons); for macOS Chromium/Electron web drags/sliders/canvas, call computer.bring_to_front first and pass delivery={delivery:\"foreground_system\",expected_foreground:...}. duration_ms 16..5000, default 500. Stable request_id required. No replay or activation; inspect computer.snapshot afterward.",
         ),
         tool::<BatchArgs>(
             "computer.batch",

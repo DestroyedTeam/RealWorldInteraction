@@ -7,7 +7,10 @@ use rwi_core::{
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+
+#[path = "recovery_policy.rs"]
+mod policy;
 
 // Core momentary modifiers (Shift, Control, Option, Command) always block.
 const CORE_MOMENTARY_FLAGS: u64 = (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20);
@@ -20,6 +23,9 @@ const MOMENTARY_FLAGS: u64 = CORE_MOMENTARY_FLAGS | SECONDARY_FN_FLAG;
 // Set only when this agent process cleanly completes a paired HID arrow-key
 // post; cleared once readback observes bit 23 absent from both tables.
 static OWN_ARROW_SECONDARY_FN_POSTED: AtomicBool = AtomicBool::new(false);
+// Single ordinary HID keycode previously proven stale-latched by a raw >= 10s
+// HID-idle sample; sentinel u16::MAX means none.
+static PROVEN_STALE_HID_LATCH_KEY: AtomicU16 = AtomicU16::new(u16::MAX);
 
 pub(crate) fn note_own_arrow_hid_post() {
     OWN_ARROW_SECONDARY_FN_POSTED.store(true, Ordering::Release);
@@ -32,57 +38,89 @@ struct State {
     buttons: Vec<u32>,
     flags: u64,
 }
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ReleasedObservation {
+    stale_secondary_fn_states: Vec<i32>,
+    stale_hid_latched_keys: Vec<u16>,
+}
 #[cfg(test)]
 fn require_released(states: &[State]) -> Result<()> {
     require_released_with_policy(states, false).map(|_| ())
 }
 
+#[cfg(test)]
 fn require_released_with_policy(
     states: &[State],
     allow_own_arrow_secondary_fn: bool,
 ) -> Result<Vec<i32>> {
+    require_released_with_idle(
+        states,
+        allow_own_arrow_secondary_fn,
+        policy::HidIdleSample::default(),
+    )
+    .map(|obs| obs.stale_secondary_fn_states)
+}
+
+fn require_released_with_idle(
+    states: &[State],
+    allow_own_arrow_secondary_fn: bool,
+    idle: policy::HidIdleSample,
+) -> Result<ReleasedObservation> {
     // Legacy conservative reconciliation for potentially interrupted CGEvent
     // sequences, not a precondition for background input. These global tables
     // do not attribute a user's keys in another app to an RWI operation.
     // Native AX actions acquire no held key/button resources and must not
     // enter this recovery path merely because their business effect is unknown.
-    // Preserve the existing policy: HID-system keys block, while buttons and
-    // momentary flags block from either table. Combined-session ordinary keys
-    // alone do not block (historically observed session keycode 118).
-    // Explicit global hotkeys also exist: insertion location is not a source
-    // table identity or evidence of which actor owns a reported down state.
-    let any_hard_block = states.iter().any(|s| {
-        !s.buttons.is_empty()
-            || s.flags & CORE_MOMENTARY_FLAGS != 0
-            || (s.source == 1 && !s.keys.is_empty())
-    });
+    // Preserve the existing policy: HID-system keys block unless proven to be
+    // a single ordinary non-modifier key latched across >=10s of HID inactivity
+    // with zero buttons and zero blocking modifiers; buttons and momentary
+    // flags block from either table. Combined-session ordinary keys alone do
+    // not block (historically observed session keycode 118).
+    let any_button_or_core_modifier = states
+        .iter()
+        .any(|s| !s.buttons.is_empty() || s.flags & CORE_MOMENTARY_FLAGS != 0);
     let mut stale_secondary_fn_states = Vec::new();
-    let blocked = any_hard_block
-        || states.iter().any(|s| {
-            if s.flags & SECONDARY_FN_FLAG == 0 {
-                return false;
-            }
-            if allow_own_arrow_secondary_fn && matches!(s.source, 0 | 1) {
-                stale_secondary_fn_states.push(s.source);
-                false
-            } else {
-                true
-            }
-        });
-    if blocked {
+    let any_blocking_secondary_fn = states.iter().any(|s| {
+        if s.flags & SECONDARY_FN_FLAG == 0 {
+            return false;
+        }
+        if allow_own_arrow_secondary_fn && matches!(s.source, 0 | 1) {
+            stale_secondary_fn_states.push(s.source);
+            false
+        } else {
+            true
+        }
+    });
+    let hid_states: Vec<&State> = states.iter().filter(|s| s.source == 1).collect();
+    let mut stale_hid_latched_keys = Vec::new();
+    let hid_keys_blocked = if hid_states.iter().all(|s| s.keys.is_empty()) {
+        false
+    } else if any_button_or_core_modifier || any_blocking_secondary_fn || hid_states.len() != 1 {
+        true
+    } else if let Some(latched) = policy::stale_hid_latched_ordinary_key(&hid_states[0].keys, idle)
+    {
+        stale_hid_latched_keys.push(latched);
+        false
+    } else {
+        true
+    };
+    if any_button_or_core_modifier || any_blocking_secondary_fn || hid_keys_blocked {
         let mut error = fault(
             "native_input_resources_held",
-            "Transient input occupancy: keys, mouse buttons or modifiers are currently held in this session (likely by a human or another app). This is not an RWI policy denial. Wait about 1000ms for input to settle, then retry computer.recover_input. RWI never injects key/button release events or replays prior actions.",
+            "Transient input occupancy: keys, mouse buttons or modifiers are currently held in this session (likely by a human or another app). This is not an RWI policy denial. Wait about 1000ms for input to settle, then retry computer.recover_input; for input to a specific attached window (which does not require global HID recovery), use window-scoped computer.press_key / computer.type_text / computer.set_text. RWI never injects key/button release events or replays prior actions.",
         );
-        error.diagnostic = Some(Box::new(held_resource_diagnostic(states)));
+        error.diagnostic = Some(Box::new(held_resource_diagnostic(states, idle)));
         fault_class::annotate(&mut error, FaultClass::TransientInputHeld, None);
         return Err(error);
     }
-    Ok(stale_secondary_fn_states)
+    Ok(ReleasedObservation {
+        stale_secondary_fn_states,
+        stale_hid_latched_keys,
+    })
 }
 
 /// Only format values already sampled by input_resources; never query or post.
-fn held_resource_diagnostic(states: &[State]) -> Value {
+fn held_resource_diagnostic(states: &[State], idle: policy::HidIdleSample) -> Value {
     let mut hid_keys = BTreeSet::new();
     let mut held_buttons = BTreeSet::new();
     let mut held_modifiers = BTreeSet::new();
@@ -104,14 +142,19 @@ fn held_resource_diagnostic(states: &[State]) -> Value {
             "modifiers":modifiers,
             "blocking":{"keys":s.source==1 && !s.keys.is_empty(),"buttons":!s.buttons.is_empty(),"modifiers":s.flags & MOMENTARY_FLAGS != 0}})
     }).collect::<Vec<_>>();
+    let hid_key_names: Vec<String> = hid_keys.iter().map(|&k| policy::keycode_name(k)).collect();
     json!({"scope":"current_input_resource_sample","atomic":false,
         "source":"CGEventSourceKeyState/ButtonState/FlagsState",
         "query_error_status":"not exposed by these native state queries",
         "input_ownership":"unknown","resource_probe_sent_input":false,
         "cleanup_authority":false,"replay_allowed":false,
         "momentary_modifier_mask":MOMENTARY_FLAGS.to_string(),
+        "hid_idle_seconds":idle.effective_hid_idle_secs,
+        "hid_key_down_idle_seconds":idle.raw_hid_key_down_secs,
+        "stale_hid_latch_threshold_seconds":policy::STALE_HID_LATCH_IDLE_SECS,
         "held_summary":{
             "hid_keys":hid_keys.into_iter().collect::<Vec<_>>(),
+            "hid_key_names":hid_key_names,
             "buttons":held_buttons.into_iter().collect::<Vec<_>>(),
             "modifiers":held_modifiers.into_iter().collect::<Vec<_>>(),
         },
@@ -160,16 +203,49 @@ pub fn input_resources(uid: u32) -> Result<Value> {
         ));
     }
     let allow_own_arrow_fn = OWN_ARROW_SECONDARY_FN_POSTED.load(Ordering::Acquire);
-    let stale_secondary_fn_states = require_released_with_policy(&states, allow_own_arrow_fn)?;
-    if stale_secondary_fn_states.is_empty() {
+    let prior_proven_stale_key = match PROVEN_STALE_HID_LATCH_KEY.load(Ordering::Acquire) {
+        u16::MAX => None,
+        key => Some(key),
+    };
+    let idle = policy::HidIdleSample {
+        effective_hid_idle_secs: crate::activity::seconds_since_hid_input(),
+        raw_hid_key_down_secs: crate::activity::raw_seconds_since_hid_key_down(),
+        prior_proven_stale_key,
+    };
+    let obs = match require_released_with_idle(&states, allow_own_arrow_fn, idle) {
+        Ok(obs) => obs,
+        Err(error) => {
+            if idle
+                .effective_hid_idle_secs
+                .is_none_or(|s| !s.is_finite() || s < policy::STALE_HID_LATCH_IDLE_SECS)
+            {
+                PROVEN_STALE_HID_LATCH_KEY.store(u16::MAX, Ordering::Release);
+            }
+            return Err(error);
+        }
+    };
+    if obs.stale_secondary_fn_states.is_empty() {
         OWN_ARROW_SECONDARY_FN_POSTED.store(false, Ordering::Release);
     }
+    match obs.stale_hid_latched_keys.as_slice() {
+        [key] => PROVEN_STALE_HID_LATCH_KEY.store(*key, Ordering::Release),
+        _ => PROVEN_STALE_HID_LATCH_KEY.store(u16::MAX, Ordering::Release),
+    }
+    let stale_hid_latched_key_names: Vec<String> = obs
+        .stale_hid_latched_keys
+        .iter()
+        .map(|&k| policy::keycode_name(k))
+        .collect();
     Ok(json!({
         "source":"CoreGraphics.CGEventSourceKeyState/ButtonState/FlagsState",
         "evidence":"native_api_observed","identity":before,"input_sent":false,
         "listen_event_preflight":true,"pressed_keys":0,"pressed_buttons":0,
         "stale_session_keys":states.iter().filter(|s|s.source==0).flat_map(|s|s.keys.clone()).collect::<Vec<_>>(),
-        "stale_arrow_secondary_fn_states":stale_secondary_fn_states,
+        "stale_arrow_secondary_fn_states":obs.stale_secondary_fn_states,
+        "stale_hid_latched_keys":obs.stale_hid_latched_keys,
+        "stale_hid_latched_key_names":stale_hid_latched_key_names,
+        "hid_idle_seconds":idle.effective_hid_idle_secs,
+        "hid_key_down_idle_seconds":idle.raw_hid_key_down_secs,
         "states":states.iter().map(|s|json!({"state_id":s.source,"flags":s.flags.to_string()})).collect::<Vec<_>>(),
         "keycode_range":[0,255],"button_range":[0,31],"momentary_modifier_mask":MOMENTARY_FLAGS.to_string(),
         "coverage":"bounded HID and combined-session samples, non-atomic; not proof that every OS event queue is empty or that no human will input next",

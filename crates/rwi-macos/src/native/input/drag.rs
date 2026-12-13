@@ -1,5 +1,10 @@
-//! One bounded, guarded, device-paced background left-button drag.
+//! One bounded, guarded, device-paced left-button drag.
+//! Default delivery is non-stealing background `CGEventPostToPid`; opt-in
+//! `DragDeliveryOptions::ForegroundSystem` posts via `CGEventPost(HID)` so
+//! WindowServer updates global `+[NSEvent pressedMouseButtons]` for Chromium /
+//! Electron web drags (`hush#486`) while enforcing exact foreground + RAII release.
 use super::*;
+use core_graphics::event::CGEventTapLocation;
 use rwi_core::input_trajectory::{self, TrajectorySink};
 use rwi_core::trajectory::DragPath;
 use std::sync::Arc;
@@ -9,14 +14,60 @@ use std::time::Instant;
 /// This is a development cadence, not a frame-rate or latency guarantee.
 pub(crate) const NATIVE_SAMPLE_INTERVAL_MS: u64 = 64;
 
+enum DragRoute {
+    Background(crate::background::Delivery),
+    ForegroundHid {
+        expected_foreground: rwi_core::ForegroundState,
+        displays: Vec<Display>,
+    },
+}
+
 struct Sink<'a> {
     native: &'a mut NativeMac,
-    delivery: crate::background::Delivery,
+    frame: Rect,
+    route: DragRoute,
     expected: &'a Binding,
     target: &'a Resolved,
     counters: Arc<std::sync::atomic::AtomicU64>,
     started: Instant,
     gesture: MouseGesture,
+    primer_posted: bool,
+    down_posted: bool,
+}
+
+impl Sink<'_> {
+    fn deliver(&self, event: &CGEvent, point: [f64; 2]) {
+        match &self.route {
+            DragRoute::Background(delivery) => {
+                crate::background::deliver_pointer(event, delivery, point);
+            }
+            DragRoute::ForegroundHid { .. } => {
+                crate::activity::record_cg_event_post(
+                    crate::activity::PostScope::HidAndCombined,
+                    event,
+                    || event.post(CGEventTapLocation::HID),
+                );
+            }
+        }
+    }
+}
+
+fn validate_drag_point(
+    frame: Rect,
+    point: [f64; 2],
+    foreground_displays: Option<&[Display]>,
+) -> Result<()> {
+    if !point.iter().all(|v| v.is_finite()) || !frame.contains(point) {
+        return Err(fault(
+            "drag_point_outside_window",
+            "Every drag sample must stay inside the pinned window frame; no input.",
+        ));
+    }
+    validate_capture_fringe(frame, point, &Intent::Click)?;
+    if let Some(displays) = foreground_displays {
+        foreground_move::require_display_point(displays, point)?;
+    }
+    Ok(())
 }
 
 impl TrajectorySink for Sink<'_> {
@@ -30,14 +81,11 @@ impl TrajectorySink for Sink<'_> {
         std::thread::sleep(std::time::Duration::from_millis(ms));
     }
     fn validate_point(&mut self, point: [f64; 2]) -> Result<()> {
-        if !point.iter().all(|v| v.is_finite()) || !self.delivery.frame.contains(point) {
-            return Err(fault(
-                "drag_point_outside_window",
-                "Every drag sample must stay inside the pinned window frame; no input.",
-            ));
-        }
-        validate_capture_fringe(self.delivery.frame, point, &Intent::Click)?;
-        Ok(())
+        let fg_displays = match &self.route {
+            DragRoute::Background(_) => None,
+            DragRoute::ForegroundHid { displays, .. } => Some(displays.as_slice()),
+        };
+        validate_drag_point(self.frame, point, fg_displays)
     }
     fn guard_point(&mut self, point: [f64; 2], held: bool) -> Result<()> {
         operation::checkpoint(if held {
@@ -46,13 +94,29 @@ impl TrajectorySink for Sink<'_> {
             "macos_drag_guard_idle"
         })?;
         if !held {
+            if let DragRoute::ForegroundHid {
+                expected_foreground,
+                ..
+            } = &self.route
+            {
+                if !self.primer_posted {
+                    // Debounce HID activity only before the primer move; post-primer
+                    // pre-down verification stays immediate and strict.
+                    crate::activity::require_settled(
+                        crate::activity::ActivitySource::Hid,
+                        "macos_foreground_drag_user_active_debounce",
+                        "Foreground HID drag yields to sustained or unknown HID activity.",
+                    )?;
+                }
+                foreground_move::guard(self.native, expected_foreground, point)?;
+            }
             // First input of this invocation: full grounding like any first pair.
             let facts = self.native.drag_anchor_facts(self.target)?;
             facts.validate(self.expected, self.target, Kind::Pointer)?;
             return Ok(());
         }
-        // Held guards stay cheap and bounded: identity, process, exact window
-        // and point containment only; no AX tree reads inside the schedule.
+        // Held guards stay cheap and bounded: identity, process, exact window,
+        // point containment, and (for foreground HID) exact foreground + display.
         let identity = console_identity()?;
         if identity != self.native.identity
             || process_epoch(self.native.pid)? != self.native.process
@@ -71,39 +135,67 @@ impl TrajectorySink for Sink<'_> {
                     "The pinned window disappeared mid-drag; stop and release.",
                 )
             })?;
-        if !window.rect.same(self.delivery.frame) || !self.delivery.frame.contains(point) {
+        if !window.rect.same(self.frame) || !self.frame.contains(point) {
             return Err(fault(
                 "drag_binding_changed",
                 "Window bounds or drag point changed mid-drag; stop and release.",
             ));
         }
+        if let DragRoute::ForegroundHid {
+            expected_foreground,
+            ..
+        } = &self.route
+        {
+            if !unsafe { ffi::CGPreflightPostEventAccess() }
+                || !unsafe { ffi::CGPreflightListenEventAccess() }
+            {
+                return Err(fault(
+                    "input_permission_missing",
+                    "Foreground drag permissions changed mid-drag; stop and release.",
+                ));
+            }
+            foreground_move::require_display_point(&displays()?, point)?;
+            if activation::foreground_state()? != *expected_foreground {
+                return Err(fault(
+                    "foreground_changed",
+                    "Exact foreground receiver changed mid-drag; stop and release.",
+                ));
+            }
+        }
         Ok(())
     }
     fn press_left(&mut self, point: [f64; 2]) -> Result<()> {
-        // Background AppKit views can retain stale pointer-tracking state.
-        // Prime only the already-grounded start point, not an arbitrary titlebar
-        // click. There is still exactly one mouse-down and no system cursor warp.
+        // Background AppKit views can retain stale pointer-tracking state, and
+        // foreground HID drags move the cursor to the grounded origin before down.
+        // Guard immediately before LeftMouseDown so a failure never posts a
+        // spurious LeftMouseUp (down_posted remains false until down is posted).
         let moved = self.gesture.tracking_event()?;
+        self.primer_posted = true;
         dispatch::count(&self.counters);
-        crate::background::deliver_pointer(&moved, &self.delivery, point);
+        self.deliver(&moved, point);
         std::thread::sleep(std::time::Duration::from_millis(12));
         self.guard_point(point, false)?;
         let event = self.gesture.down_event()?;
+        self.down_posted = true;
         dispatch::count(&self.counters);
-        crate::background::deliver_pointer(&event, &self.delivery, point);
+        self.deliver(&event, point);
         Ok(())
     }
     fn move_held(&mut self, point: [f64; 2]) -> Result<()> {
         let (event, motion) = self.gesture.motion_event(point)?;
         dispatch::count(&self.counters);
-        crate::background::deliver_pointer(&event, &self.delivery, point);
+        self.deliver(&event, point);
         self.gesture.commit_motion(motion);
         Ok(())
     }
     fn release_left(&mut self) -> Result<()> {
+        if !self.down_posted {
+            return Ok(());
+        }
+        self.down_posted = false;
         let event = self.gesture.release_event()?;
         dispatch::count(&self.counters);
-        crate::background::deliver_pointer(&event, &self.delivery, self.gesture.last_point());
+        self.deliver(&event, self.gesture.last_point());
         Ok(())
     }
 }
@@ -114,30 +206,118 @@ impl NativeMac {
         expected: &Binding,
         target: &Resolved,
         path: &DragPath,
+        options: &rwi_core::DragDeliveryOptions,
     ) -> Result<()> {
-        let delivery = crate::background::Delivery {
-            pid: self.pid,
-            window: self.window,
-            frame: self.window_frame()?,
+        let frame = self.window_frame()?;
+        let route = match options {
+            rwi_core::DragDeliveryOptions::BackgroundWindow {} => {
+                if !crate::background::pointer_delivery_available() {
+                    return Err(fault(
+                        "background_delivery_unavailable",
+                        "Window-local background event addressing is unavailable on this macOS build; no input dispatched.",
+                    ));
+                }
+                DragRoute::Background(crate::background::Delivery {
+                    pid: self.pid,
+                    window: self.window,
+                    frame,
+                })
+            }
+            rwi_core::DragDeliveryOptions::ForegroundSystem {
+                expected_foreground,
+            } => {
+                expected_foreground.validate()?;
+                DragRoute::ForegroundHid {
+                    expected_foreground: expected_foreground.clone(),
+                    displays: displays()?,
+                }
+            }
         };
-        if !crate::background::pointer_delivery_available() {
-            return Err(fault(
-                "background_delivery_unavailable",
-                "Window-local background event addressing is unavailable on this macOS build; no input dispatched.",
-            ));
-        }
         let counters = self.dispatches.clone();
         let mut sink = Sink {
             native: self,
-            delivery,
+            frame,
+            route,
             expected,
             target,
             counters,
             started: Instant::now(),
             gesture: MouseGesture::new(target.point, CGMouseButton::Left)?,
+            primer_posted: false,
+            down_posted: false,
         };
         let stats = input_trajectory::execute(path, target.point, &mut sink)?;
         let _ = stats;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreground_drag_point_validation_enforces_frame_and_single_unrotated_display() {
+        let frame = Rect {
+            x: 100.0,
+            y: 100.0,
+            w: 400.0,
+            h: 300.0,
+        };
+        let display = Display {
+            id: 1,
+            uuid: None,
+            built_in: true,
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 350.0,
+                h: 600.0,
+            },
+            pixels: [350, 600],
+            rotation: 0.0,
+        };
+        // Inside both frame and display -> OK for both routes.
+        assert!(validate_drag_point(frame, [200.0, 200.0], None).is_ok());
+        assert!(
+            validate_drag_point(frame, [200.0, 200.0], Some(std::slice::from_ref(&display)))
+                .is_ok()
+        );
+        // Inside frame (x=420) but outside physical display (max x=350):
+        // background allows window-local point, foreground HID fails closed!
+        assert!(validate_drag_point(frame, [420.0, 200.0], None).is_ok());
+        assert_eq!(
+            validate_drag_point(frame, [420.0, 200.0], Some(std::slice::from_ref(&display)))
+                .unwrap_err()
+                .code,
+            "foreground_point_unmapped"
+        );
+        // Outside window frame fails closed for both routes.
+        assert_eq!(
+            validate_drag_point(frame, [50.0, 200.0], Some(std::slice::from_ref(&display)))
+                .unwrap_err()
+                .code,
+            "drag_point_outside_window"
+        );
+        // Rotated display fails closed for foreground HID.
+        let mut rotated = display;
+        rotated.rotation = 90.0;
+        assert_eq!(
+            validate_drag_point(frame, [200.0, 200.0], Some(std::slice::from_ref(&rotated)))
+                .unwrap_err()
+                .code,
+            "foreground_point_unmapped"
+        );
+    }
+
+    #[test]
+    fn foreground_drag_route_is_opt_in_and_preserves_default_background_delivery() {
+        let input_src = include_str!("../input.rs");
+        assert!(input_src.contains("DragDeliveryOptions::parse(value)"));
+        assert!(input_src.contains("self.dispatch_drag(expected, target, path, &drag_options)"));
+        let drag_src = include_str!("drag.rs");
+        assert!(drag_src.contains("CGEventTapLocation::HID"));
+        assert!(drag_src.contains("PostScope::HidAndCombined"));
+        assert!(drag_src.contains("if !self.down_posted"));
     }
 }

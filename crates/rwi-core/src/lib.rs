@@ -8,6 +8,8 @@ mod click_delivery_options;
 pub use click_delivery_options::{
     ClickDeliveryOptions, ClickEventSource, ClickMouseSubtype, ExperimentalClickPhase,
 };
+mod drag_delivery_options;
+pub use drag_delivery_options::DragDeliveryOptions;
 mod click_options;
 pub use click_options::{ClickGestureOptions, KeyModifier, parse_click_value};
 mod scroll_options;
@@ -273,12 +275,7 @@ impl Intent {
             MovePointerOptions::parse(value)?;
         }
         if let Self::Drag(path) = self {
-            if value.is_some() {
-                return Err(fault(
-                    "invalid_input_value",
-                    "Drag carries a typed path, not a text value.",
-                ));
-            }
+            DragDeliveryOptions::parse(value)?;
             path.validate()?;
         }
         if let Self::DragBetween(destination) = self {

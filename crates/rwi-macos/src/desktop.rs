@@ -487,6 +487,18 @@ pub(crate) fn native_capabilities(
     });
     capabilities["pointer_move"]["visible_desktop_system"] =
         visible_desktop_capability::describe(allow_input);
+    capabilities["pointer_drag"]["default_delivery"] = json!("background_window");
+    capabilities["pointer_drag"]["background_chromium_electron_note"] = json!(
+        "postToPid does not update global NSEvent.pressedMouseButtons; use delivery=foreground_system after bring_to_front for Chromium/Electron web drags"
+    );
+    capabilities["pointer_drag"]["foreground_system"] = json!({
+        "implemented": true,
+        "route": "explicit CGEventPost(HID)",
+        "updates_pressed_mouse_buttons": true,
+        "moves_system_cursor": true,
+        "activation_requested": false,
+        "fallback": false
+    });
     capabilities
 }
 

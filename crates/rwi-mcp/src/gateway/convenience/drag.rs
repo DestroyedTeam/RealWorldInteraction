@@ -97,6 +97,21 @@ where
         Ok(pts) => pts,
         Err(error) => return error,
     };
+    let delivery_value = match args.delivery {
+        None => None,
+        Some(options) => {
+            let encoded = match serde_json::to_string(&options) {
+                Ok(value) => value,
+                Err(_) => {
+                    return DeviceResult::error("encoding_failed", "No drag options encoded.");
+                }
+            };
+            if let Err(error) = rwi_core::DragDeliveryOptions::parse(Some(&encoded)) {
+                return DeviceResult::error(&error.code, &error.next_step);
+            }
+            Some(encoded)
+        }
+    };
     let first = call(
         "computer.resolve_view",
         json!({"target":args.target,"view_id":args.view_id,"x":pts[0][0],"y":pts[0][1]}),
@@ -143,12 +158,126 @@ where
         }
     }
     let waypoints = build_drag_waypoints(&desktop_points, args.duration_ms);
-    leased(
-        &args.target,
-        &args.request_id,
-        "computer.act",
-        json!({"reference":reference,"intent":{"drag":{"waypoints":waypoints}}}),
-        call,
-    )
-    .await
+    let mut action = json!({"reference":reference,"intent":{"drag":{"waypoints":waypoints}}});
+    if let Some(value) = delivery_value {
+        action["value"] = json!(value);
+    }
+    leased(&args.target, &args.request_id, "computer.act", action, call).await
+}
+
+#[cfg(test)]
+mod drag_delivery_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[tokio::test]
+    async fn drag_omits_value_by_default_and_forwards_explicit_foreground_delivery() {
+        let calls = RefCell::new(Vec::<Value>::new());
+        let default_args: DragArgs = serde_json::from_value(json!({
+            "target": "mac-w1",
+            "request_id": "drag-default-1",
+            "view_id": "v1",
+            "from": [10.0, 10.0],
+            "to": [40.0, 10.0],
+            "duration_ms": 100
+        }))
+        .unwrap();
+        let res = drag(default_args, None, |tool, args, cleanup| {
+            calls
+                .borrow_mut()
+                .push(json!({"tool": tool, "args": args, "cleanup": cleanup}));
+            std::future::ready(match tool {
+                "computer.resolve_view" => {
+                    DeviceResult::value(json!({"reference": "ref-1", "point": [100.0, 200.0]}))
+                }
+                "computer.claim" => DeviceResult::value(json!({"lease": "lease-1"})),
+                "computer.release" => DeviceResult::value(json!({"released": true})),
+                _ => DeviceResult::value(json!({"dispatch": "returned", "goal_verified": false})),
+            })
+        })
+        .await;
+        assert!(!res.is_error);
+        let recorded = calls.into_inner();
+        let act = recorded
+            .iter()
+            .find(|c| c["tool"] == "computer.act")
+            .unwrap();
+        assert!(
+            act["args"].get("value").is_none(),
+            "default drag must omit value for backward wire compatibility"
+        );
+
+        let fg_calls = RefCell::new(Vec::<Value>::new());
+        let delivery = json!({
+            "delivery": "foreground_system",
+            "expected_foreground": {
+                "pid": 42,
+                "window": "cgwindow:7",
+                "process_start": "42:1:2",
+                "native_epoch": "a".repeat(64)
+            }
+        });
+        let fg_args: DragArgs = serde_json::from_value(json!({
+            "target": "mac-w1",
+            "request_id": "drag-fg-1",
+            "view_id": "v1",
+            "from": [10.0, 10.0],
+            "to": [40.0, 10.0],
+            "duration_ms": 100,
+            "delivery": delivery
+        }))
+        .unwrap();
+        let fg_res = drag(fg_args, None, |tool, args, cleanup| {
+            fg_calls
+                .borrow_mut()
+                .push(json!({"tool": tool, "args": args, "cleanup": cleanup}));
+            std::future::ready(match tool {
+                "computer.resolve_view" => {
+                    DeviceResult::value(json!({"reference": "ref-1", "point": [100.0, 200.0]}))
+                }
+                "computer.claim" => DeviceResult::value(json!({"lease": "lease-1"})),
+                "computer.release" => DeviceResult::value(json!({"released": true})),
+                _ => DeviceResult::value(json!({"dispatch": "returned", "goal_verified": false})),
+            })
+        })
+        .await;
+        assert!(!fg_res.is_error);
+        let fg_recorded = fg_calls.into_inner();
+        let fg_act = fg_recorded
+            .iter()
+            .find(|c| c["tool"] == "computer.act")
+            .unwrap();
+        let parsed: Value =
+            serde_json::from_str(fg_act["args"]["value"].as_str().unwrap()).unwrap();
+        assert_eq!(parsed, delivery);
+
+        // Invalid expected_foreground (pid=0) rejects BEFORE any resolve_view or lease claim.
+        let bad_calls = RefCell::new(Vec::<Value>::new());
+        let bad_args: DragArgs = serde_json::from_value(json!({
+            "target": "mac-w1",
+            "request_id": "drag-bad-1",
+            "view_id": "v1",
+            "from": [10.0, 10.0],
+            "to": [40.0, 10.0],
+            "delivery": {
+                "delivery": "foreground_system",
+                "expected_foreground": {
+                    "pid": 0,
+                    "window": "cgwindow:7",
+                    "process_start": "42:1:2",
+                    "native_epoch": "a".repeat(64)
+                }
+            }
+        }))
+        .unwrap();
+        let bad_res = drag(bad_args, None, |tool, args, cleanup| {
+            bad_calls
+                .borrow_mut()
+                .push(json!({"tool": tool, "args": args, "cleanup": cleanup}));
+            std::future::ready(DeviceResult::value(json!({})))
+        })
+        .await;
+        assert!(bad_res.is_error);
+        assert!(bad_calls.into_inner().is_empty());
+    }
 }

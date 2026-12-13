@@ -58,7 +58,13 @@ impl NativeMac {
         } else {
             rwi_core::MovePointerOptions::BackgroundWindow {}
         };
-        let foreground_pointer = move_options.requires_foreground();
+        let drag_options = if matches!(intent, Intent::Drag(_)) {
+            rwi_core::DragDeliveryOptions::parse(value)?
+        } else {
+            rwi_core::DragDeliveryOptions::BackgroundWindow {}
+        };
+        let foreground_pointer =
+            move_options.requires_foreground() || drag_options.requires_foreground();
         let desktop_pointer = matches!(
             move_options,
             rwi_core::MovePointerOptions::VisibleDesktopSystem { .. }
@@ -297,7 +303,7 @@ impl NativeMac {
                     }
                 }
                 Intent::Drag(path) => {
-                    self.dispatch_drag(expected, target, path)?;
+                    self.dispatch_drag(expected, target, path, &drag_options)?;
                 }
                 Intent::Click | Intent::DoubleClick | Intent::ContextMenu => {
                     if native_press {

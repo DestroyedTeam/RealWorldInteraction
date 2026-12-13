@@ -192,6 +192,10 @@ impl Engine {
             MovePointerOptions::parse(value.as_deref())?
                 .require_capability(&self.backend(target)?.capabilities())?;
         }
+        if matches!(intent, Intent::Drag(_)) && value.is_some() {
+            DragDeliveryOptions::parse(value.as_deref())?
+                .require_capability(&self.backend(target)?.capabilities())?;
+        }
         let mut resolved = self
             .refs
             .iter()

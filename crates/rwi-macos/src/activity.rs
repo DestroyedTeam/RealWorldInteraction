@@ -136,6 +136,13 @@ pub(crate) fn seconds_since_hid_input() -> Option<f64> {
     seconds_since_input(HID_SYSTEM)
 }
 
+/// Raw unfiltered seconds since the last HID-system KeyDown event (`kCGEventKeyDown`).
+/// Returns `None` if CoreGraphics reports NaN, negative, or infinite.
+pub(crate) fn raw_seconds_since_hid_key_down() -> Option<f64> {
+    let seconds = unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM, 10) };
+    (seconds.is_finite() && seconds >= 0.0).then_some(seconds)
+}
+
 fn seconds_since_input(state: u32) -> Option<f64> {
     let samples = CLICKS_AND_KEYS
         .map(|event_type| unsafe { CGEventSourceSecondsSinceLastEventType(state, event_type) });
