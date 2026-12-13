@@ -483,6 +483,8 @@ impl NativeMac {
         target: &Resolved,
         action_name: &str,
     ) -> Result<Option<bool>> {
+        // Wait for cold-activated Chromium/Electron action bridge before final facts & dispatch.
+        super::metadata::wait_for_cold_action_readiness(self.pid, &self.process)?;
         let facts = self.drag_anchor_facts(target)?;
         facts.validate(expected, target, Kind::Pointer)?;
         if !crate::native::action_names(facts.hit.native())

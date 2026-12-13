@@ -645,15 +645,12 @@ fn element_description_observed(el: &Cf) -> Result<(AxElement, objects::identity
     });
     let (actions, actions_known) = ax_walk::passive_text::action_names_checked(el);
     let enabled = attrs.enabled;
-    let ax_description = if name.trim().is_empty() {
-        [attrs.description, attrs.help]
-            .into_iter()
-            .flatten()
-            .find(|text| !text.trim().is_empty())
-            .map(|text| text.chars().take(64).collect::<String>())
-    } else {
-        None
-    };
+    let ax_description = ax_batch::resolve_description_fallback(
+        &name,
+        attrs.description,
+        attrs.help,
+        attrs.placeholder,
+    );
     let ax_selected = attrs.selected;
     let ax_expanded = attrs.expanded;
     let (ax_value, ax_value_truncated) = bounded_observed_ax_value(value.as_deref());

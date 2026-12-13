@@ -238,7 +238,7 @@ impl Presenter {
                 let scope_visible = host_scope::host_scope_visible(
                     state.options.companion,
                     state.options.pinned,
-                    state.host_scope.and_then(|(_, app)| app),
+                    state.host_scope.and_then(|c| c.app_pid),
                     state.source.as_ref().map(|src| src.pid),
                     frontmost_pid,
                     self_pid,

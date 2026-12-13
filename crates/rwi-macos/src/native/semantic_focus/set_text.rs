@@ -327,6 +327,8 @@ impl NativeMac {
         text: &str,
     ) -> Result<SetTextReadback> {
         validate_text(text)?;
+        // Wait for cold-activated Chromium/Electron action bridge before sampling & writing AXValue.
+        crate::native::metadata::wait_for_cold_action_readiness(self.pid, &self.process)?;
         let first = self.semantic_focus_sample(target, Some(expected), None)?;
         require_eligibility(&first)?;
         if first.foreground.identity.pid == self.pid {

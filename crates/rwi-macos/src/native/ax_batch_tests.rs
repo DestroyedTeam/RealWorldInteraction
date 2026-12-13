@@ -44,7 +44,8 @@ fn batch_attribute_list_never_includes_ax_value_or_selected_text() {
     assert!(!BATCH_ATTR_NAMES.contains(&"AXValue"));
     assert!(!BATCH_ATTR_NAMES.contains(&"AXSelectedText"));
     assert!(!BATCH_ATTR_NAMES.contains(&"AXSelectedTextRange"));
-    assert_eq!(BATCH_ATTR_NAMES.len(), 12);
+    assert!(BATCH_ATTR_NAMES.contains(&"AXPlaceholderValue"));
+    assert_eq!(BATCH_ATTR_NAMES.len(), 13);
 }
 
 #[test]
@@ -109,7 +110,7 @@ fn decode_raw_slot_distinguishes_absent_ax_errors_kcfnull_and_real_ipc_failures(
 #[test]
 fn decode_batch_slots_preserves_expanded_rubric_v1_10_and_secure_text_zero_value_read() {
     // 1. AXRow with absent AXExpanded (-25205) falls back to AXDisclosing=true.
-    let row_slots: [Result<Cf>; 12] = [
+    let row_slots: [Result<Cf>; 13] = [
         Ok(cf_str("AXRow")),
         Err(ffi::attribute_read_fault("AXSubrole", -25205)),
         Ok(cf_point(10.0, 20.0)),
@@ -122,6 +123,7 @@ fn decode_batch_slots_preserves_expanded_rubric_v1_10_and_secure_text_zero_value
         Ok(cf_bool(true)),
         Err(ffi::attribute_read_fault("AXExpanded", -25205)),
         Ok(cf_bool(true)),
+        Err(ffi::attribute_read_fault("AXPlaceholderValue", -25205)),
     ];
     let row = decode_batch_slots(row_slots).unwrap();
     assert_eq!(row.role, "AXRow");
@@ -131,7 +133,7 @@ fn decode_batch_slots_preserves_expanded_rubric_v1_10_and_secure_text_zero_value
     assert_eq!(row.rect.w, 200.0);
 
     // 2. AXRow with real IPC error (-25204) on AXExpanded fails closed to None (ignores AXDisclosing).
-    let row_timeout_slots: [Result<Cf>; 12] = [
+    let row_timeout_slots: [Result<Cf>; 13] = [
         Ok(cf_str("AXRow")),
         Err(ffi::attribute_read_fault("AXSubrole", -25212)),
         Ok(cf_point(10.0, 20.0)),
@@ -144,6 +146,7 @@ fn decode_batch_slots_preserves_expanded_rubric_v1_10_and_secure_text_zero_value
         Ok(cf_bool(false)),
         Err(ffi::attribute_read_fault("AXExpanded", -25204)),
         Ok(cf_bool(true)),
+        Err(ffi::attribute_read_fault("AXPlaceholderValue", -25205)),
     ];
     let row_timeout = decode_batch_slots(row_timeout_slots).unwrap();
     assert_eq!(row_timeout.expanded, None);
@@ -161,7 +164,7 @@ fn decode_batch_slots_preserves_expanded_rubric_v1_10_and_secure_text_zero_value
             TextClass::Plain,
         ),
     ] {
-        let slots: [Result<Cf>; 12] = [
+        let slots: [Result<Cf>; 13] = [
             Ok(cf_str("AXTextField")),
             subrole_slot,
             Ok(cf_point(0.0, 0.0)),
@@ -174,6 +177,7 @@ fn decode_batch_slots_preserves_expanded_rubric_v1_10_and_secure_text_zero_value
             Err(ffi::attribute_read_fault("AXSelected", -25205)),
             Err(ffi::attribute_read_fault("AXExpanded", -25205)),
             Err(ffi::attribute_read_fault("AXDisclosing", -25205)),
+            Err(ffi::attribute_read_fault("AXPlaceholderValue", -25205)),
         ];
         let attrs = decode_batch_slots(slots).unwrap();
         let subrole = match attrs.subrole_result {
@@ -208,7 +212,7 @@ fn batch_disposition_falls_back_on_unsupported_or_malformed_and_fast_fails_dead_
         classify_batch_call(0, Some(BATCH_ATTR_NAMES.len())),
         BatchDisposition::Decode
     );
-    for bad_len in [None, Some(0), Some(11), Some(13)] {
+    for bad_len in [None, Some(0), Some(12), Some(14)] {
         assert_eq!(
             classify_batch_call(0, bad_len),
             BatchDisposition::FallbackSingleReads
@@ -248,6 +252,7 @@ fn batch_disposition_falls_back_on_unsupported_or_malformed_and_fast_fails_dead_
                 title: Some("OK".into()),
                 description: None,
                 help: None,
+                placeholder: None,
                 enabled: Some(true),
                 selected: None,
                 expanded: None,
@@ -272,4 +277,56 @@ fn batch_disposition_falls_back_on_unsupported_or_malformed_and_fast_fails_dead_
         err.diagnostic.as_ref().unwrap()["ax_error"],
         AX_ERROR_INVALID_UI_ELEMENT
     );
+}
+
+#[test]
+fn placeholder_populates_bounded_description_fallback_without_conflating_value() {
+    let long_placeholder =
+        "Search messages, people, files, channels, and archived threads in this workspace";
+    let slots: [Result<Cf>; 13] = [
+        Ok(cf_str("AXTextField")),
+        Err(ffi::attribute_read_fault("AXSubrole", -25212)),
+        Ok(cf_point(12.0, 24.0)),
+        Ok(cf_size(240.0, 28.0)),
+        Err(ffi::attribute_read_fault("AXIdentifier", -25205)),
+        Ok(cf_str("")),
+        Err(ffi::attribute_read_fault("AXDescription", -25212)),
+        Ok(cf_bool(true)),
+        Err(ffi::attribute_read_fault("AXHelp", -25205)),
+        Err(ffi::attribute_read_fault("AXSelected", -25205)),
+        Err(ffi::attribute_read_fault("AXExpanded", -25205)),
+        Err(ffi::attribute_read_fault("AXDisclosing", -25205)),
+        Ok(cf_str(long_placeholder)),
+    ];
+    let attrs = decode_batch_slots(slots).unwrap();
+    assert_eq!(attrs.placeholder.as_deref(), Some(long_placeholder));
+
+    // Unlabeled empty field gets bounded (<= 64 chars) description fallback from placeholder.
+    let desc = resolve_description_fallback("", attrs.description, attrs.help, attrs.placeholder);
+    assert_eq!(desc.as_deref(), Some(&long_placeholder[..64]));
+    assert_eq!(desc.as_ref().unwrap().chars().count(), 64);
+
+    // Non-empty name, AXDescription, or AXHelp takes strict precedence over placeholder.
+    assert_eq!(
+        resolve_description_fallback("Search", None, None, Some("Placeholder".into())),
+        None
+    );
+    assert_eq!(
+        resolve_description_fallback(
+            "",
+            Some("Explicit desc".into()),
+            Some("Help".into()),
+            Some("Placeholder".into())
+        )
+        .as_deref(),
+        Some("Explicit desc")
+    );
+    assert_eq!(
+        resolve_description_fallback("", None, Some("Help".into()), Some("Placeholder".into()))
+            .as_deref(),
+        Some("Help")
+    );
+    // Element.value path remains driven strictly by read_classified_value (never placeholder).
+    let (observed_val, _) = bounded_observed_ax_value(Some(""));
+    assert_eq!(observed_val.as_deref(), Some(""));
 }

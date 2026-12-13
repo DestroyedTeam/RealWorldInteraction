@@ -104,15 +104,12 @@ impl Controls {
         duration_ms: u64,
         host_client_pid: Option<u32>,
     ) -> Result<Option<Value>> {
-        // Only walk process tree / call AppKit when `host_client_pid` actually changes (B4).
+        // Only walk process tree / call AppKit when `host_client_pid` changes or unresolved TTL expires (B4 + P3).
         let resolved_scope = {
-            let needs_resolve = host_client_pid.is_some()
-                && self
-                    .shared
-                    .state
-                    .lock()
-                    .ok()
-                    .is_some_and(|s| s.host_scope.map(|(p, _)| p) != host_client_pid);
+            let now = Instant::now();
+            let needs_resolve = self.shared.state.lock().ok().is_some_and(|s| {
+                host_scope::HostScopeCache::needs_refresh(s.host_scope, host_client_pid, now)
+            });
             needs_resolve.then(|| host_scope::init_host_scope(host_client_pid))
         };
         let mut s = self
