@@ -551,30 +551,7 @@ pub(super) fn compact_over_budget(
             sync_omitted(data, omitted);
         }
     }
-    if json_bytes(data) > budget
-        && let Some(warnings) = data
-            .get_mut("version_drift_warnings")
-            .and_then(Value::as_array_mut)
-    {
-        let mut compacted_warnings = false;
-        for (idx, w) in warnings.iter_mut().enumerate() {
-            if let Some(obj) = w.as_object_mut() {
-                let removed_msg = obj.remove("message").is_some();
-                let removed_rem = obj.remove("remediation").is_some();
-                if removed_msg || removed_rem {
-                    obj.insert(
-                        "details_pointer".into(),
-                        Value::String(format!("/version_drift_warnings/{idx}")),
-                    );
-                    compacted_warnings = true;
-                }
-            }
-        }
-        if compacted_warnings {
-            omitted.push(
-                "/version_drift_warnings/*/{message,remediation} prose (raw in computer.result)",
-            );
-            sync_omitted(data, omitted);
-        }
+    if super::super::version_drift::compact_for_targets_budget(data, budget, omitted) {
+        sync_omitted(data, omitted);
     }
 }

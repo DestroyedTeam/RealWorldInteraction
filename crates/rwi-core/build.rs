@@ -30,7 +30,9 @@ fn resolve_git_dir(start: &Path) -> Option<(PathBuf, PathBuf)> {
                 dir.join(raw)
             };
             let commondir_file = git_dir.join("commondir");
-            println!("cargo:rerun-if-changed={}", commondir_file.display());
+            if commondir_file.exists() {
+                println!("cargo:rerun-if-changed={}", commondir_file.display());
+            }
             let common_dir = fs::read_to_string(&commondir_file)
                 .ok()
                 .map(|c| {
@@ -79,7 +81,9 @@ fn detect_git_sha() -> String {
         return "unknown".into();
     };
     let head_path = git_dir.join("HEAD");
-    println!("cargo:rerun-if-changed={}", head_path.display());
+    if head_path.exists() {
+        println!("cargo:rerun-if-changed={}", head_path.display());
+    }
     let Ok(head) = fs::read_to_string(&head_path) else {
         return "unknown".into();
     };
@@ -88,13 +92,24 @@ fn detect_git_sha() -> String {
         let loose_git = git_dir.join(ref_name);
         let loose_common = common_dir.join(ref_name);
         let packed = common_dir.join("packed-refs");
-        // Always register both loose ref paths and packed-refs so creating a new
-        // loose ref on commit invalidates the build even if HEAD came from packed-refs.
-        println!("cargo:rerun-if-changed={}", loose_git.display());
-        if loose_common != loose_git {
+        // Emit rerun-if-changed only for paths that exist on disk so Cargo never
+        // triggers perpetual rebuilds for absent worktree loose refs or packed-refs.
+        if loose_git.exists() {
+            println!("cargo:rerun-if-changed={}", loose_git.display());
+        }
+        if loose_common != loose_git && loose_common.exists() {
             println!("cargo:rerun-if-changed={}", loose_common.display());
         }
-        println!("cargo:rerun-if-changed={}", packed.display());
+        if packed.exists() {
+            println!("cargo:rerun-if-changed={}", packed.display());
+        }
+        if !loose_git.exists()
+            && !loose_common.exists()
+            && let Some(parent) = loose_common.parent()
+            && parent.exists()
+        {
+            println!("cargo:rerun-if-changed={}", parent.display());
+        }
         if loose_git.exists()
             && let Ok(raw) = fs::read_to_string(&loose_git)
             && let Some(norm) = normalize_sha(&raw)

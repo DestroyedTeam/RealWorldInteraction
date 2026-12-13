@@ -87,15 +87,17 @@ fn bounded_string(value: &Value, max: usize) -> Option<&str> {
 }
 
 fn finished(
+    tool: &'static str,
     result: DeviceResult,
     initial: &DeviceResult,
     pages: Vec<Value>,
     reason: &str,
-    attached: bool,
+    attempted: bool,
 ) -> (DeviceResult, Option<Value>) {
     let summary = json!({
-        "reason": reason, "catalog_pages": pages.len(),
-        "fresh_attachment_attempted": attached,
+        "tool": tool, "reason": reason, "catalog_pages": pages.len(),
+        "fresh_selection_attempted": attempted,
+        "fresh_attachment_attempted": attempted,
         "selection_substituted": false, "requested_input_replayed": false
     });
     let details = json!({"summary":summary, "initial_error":initial.data,
@@ -104,15 +106,19 @@ fn finished(
 }
 
 fn refused(
+    tool: &'static str,
     initial: &DeviceResult,
     pages: Vec<Value>,
     reason: &str,
 ) -> (DeviceResult, Option<Value>) {
+    let message = if tool == "computer.bind_window" {
+        "No fresh bind sent. Inspect selection_preparation and discover explicitly; do not substitute a new window or epoch."
+    } else {
+        "No fresh attachment sent. Inspect selection_preparation and discover explicitly; do not substitute a new window or epoch."
+    };
     finished(
-        DeviceResult::error(
-            "selection_refresh_unverified",
-            "No fresh attachment sent. Inspect selection_preparation and discover explicitly; do not substitute a new window or epoch.",
-        ),
+        tool,
+        DeviceResult::error("selection_refresh_unverified", message),
         initial,
         pages,
         reason,
@@ -168,7 +174,7 @@ where
         let page = call("computer.discover", query).await;
         pages.push(page.data.clone());
         if page.is_error {
-            return finished(page, &initial, pages, "discovery_error", false);
+            return finished(tool, page, &initial, pages, "discovery_error", false);
         }
         if !clean(&page)
             || !page.images.is_empty()
@@ -182,41 +188,46 @@ where
                 .get("owner_contains")
                 .is_none_or(Value::is_null)
         {
-            return refused(&initial, pages, "discovery_not_clean_complete_same_context");
+            return refused(
+                tool,
+                &initial,
+                pages,
+                "discovery_not_clean_complete_same_context",
+            );
         }
         let id = bounded_string(&page.data["catalog_id"], 128).map(str::to_owned);
         let count = page.data["matching_windows"]
             .as_u64()
             .filter(|n| *n <= MAX_ROWS as u64);
         if id.is_none() || count.is_none() {
-            return refused(&initial, pages, "catalog_header_invalid");
+            return refused(tool, &initial, pages, "catalog_header_invalid");
         }
         if catalog.as_ref().is_some_and(|old| Some(old) != id.as_ref())
             || total.is_some_and(|old| Some(old) != count)
         {
-            return refused(&initial, pages, "catalog_changed_between_pages");
+            return refused(tool, &initial, pages, "catalog_changed_between_pages");
         }
         catalog = id;
         total = count;
         let Some(rows) = page.data["windows"].as_array() else {
-            return refused(&initial, pages, "rows_invalid");
+            return refused(tool, &initial, pages, "rows_invalid");
         };
         for row in rows {
             let Some(window) = bounded_string(&row["window"], 512) else {
-                return refused(&initial, pages, "window_identity_invalid");
+                return refused(tool, &initial, pages, "window_identity_invalid");
             };
             let Some(epoch) = bounded_string(&row["native_epoch"], 512) else {
-                return refused(&initial, pages, "epoch_invalid");
+                return refused(tool, &initial, pages, "epoch_invalid");
             };
             if row["pid"].as_u64() != Some(u64::from(selection.pid))
                 || !windows.insert(window.to_owned())
                 || windows.len() > MAX_ROWS
             {
-                return refused(&initial, pages, "foreign_or_duplicate_window");
+                return refused(tool, &initial, pages, "foreign_or_duplicate_window");
             }
             if window == selection.window {
                 if epoch != selection.native_epoch {
-                    return refused(&initial, pages, "selection_epoch_changed");
+                    return refused(tool, &initial, pages, "selection_epoch_changed");
                 }
                 found = true;
             }
@@ -224,42 +235,60 @@ where
         match page.data.get("next_cursor") {
             Some(Value::Null) => {
                 if total != Some(windows.len() as u64) || !found {
-                    return refused(&initial, pages, "selection_not_verified_in_bounded_catalog");
+                    return refused(
+                        tool,
+                        &initial,
+                        pages,
+                        "selection_not_verified_in_bounded_catalog",
+                    );
                 }
                 // The original args, including relation and correlation, are exact.
                 // The native backend still revalidates authority and window identity.
                 let selected = call(tool, args).await;
                 if !selected.data.is_object() {
+                    let (code, field, reason) = if tool == "computer.bind_window" {
+                        (
+                            "selection_result_unstructured",
+                            "original_selection_reply",
+                            "bind_reply_unknown",
+                        )
+                    } else {
+                        (
+                            "attachment_result_unstructured",
+                            "original_attachment_reply",
+                            "attachment_reply_unknown",
+                        )
+                    };
                     let mut invalid = DeviceResult::error(
-                        "attachment_result_unstructured",
+                        code,
                         "Fresh selection result is unknown. Inspect retained details; do not retry.",
                     );
-                    invalid.data["original_attachment_reply"] = selected.data;
-                    return finished(invalid, &initial, pages, "attachment_reply_unknown", true);
+                    invalid.data[field] = selected.data;
+                    return finished(tool, invalid, &initial, pages, reason, true);
                 }
                 let ok_reason = if tool == "computer.bind_window" {
                     "fresh_bind_returned"
                 } else {
                     "fresh_attach_returned"
                 };
-                return finished(selected, &initial, pages, ok_reason, true);
+                return finished(tool, selected, &initial, pages, ok_reason, true);
             }
             Some(cursor) => {
                 let Some(cursor) = bounded_string(cursor, 96) else {
-                    return refused(&initial, pages, "cursor_invalid");
+                    return refused(tool, &initial, pages, "cursor_invalid");
                 };
                 if rows.is_empty()
                     || total.is_some_and(|n| windows.len() as u64 >= n)
                     || !cursors.insert(cursor.to_owned())
                 {
-                    return refused(&initial, pages, "cursor_loop_or_count_mismatch");
+                    return refused(tool, &initial, pages, "cursor_loop_or_count_mismatch");
                 }
                 query = json!({"target":parsed.target,"cursor":cursor});
             }
-            None => return refused(&initial, pages, "cursor_unknown"),
+            None => return refused(tool, &initial, pages, "cursor_unknown"),
         }
     }
-    refused(&initial, pages, "page_budget_exhausted")
+    refused(tool, &initial, pages, "page_budget_exhausted")
 }
 
 #[cfg(test)]

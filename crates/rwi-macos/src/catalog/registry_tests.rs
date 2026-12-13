@@ -407,4 +407,8 @@ fn snapshot_ttl_boundary_90000ms_fresh_and_90001ms_expired() {
     assert!(snap.fresh(at + Duration::from_millis(89_999)));
     assert!(snap.fresh(at + Duration::from_millis(90_000)));
     assert!(!snap.fresh(at + Duration::from_millis(90_001)));
+    assert_eq!(
+        crate::desktop::native_capabilities(false, json!({}), None)["window_discovery"]["catalog_ttl_ms"],
+        json!(CATALOG_TTL_MS)
+    );
 }

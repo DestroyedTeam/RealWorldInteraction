@@ -19,4 +19,11 @@ fn catalog_ttl_boundaries_use_strict_greater_than_matching_macos_and_windows() {
     assert!(!is_read_catalog_expired(Duration::from_millis(89_999)));
     assert!(!is_read_catalog_expired(Duration::from_millis(90_000)));
     assert!(is_read_catalog_expired(Duration::from_millis(90_001)));
+
+    // Supported catalog TTLs allow current 90s and transitional 30s Windows agents only.
+    assert!(is_supported_catalog_ttl_ms(CATALOG_TTL_MS));
+    assert!(is_supported_catalog_ttl_ms(LEGACY_CATALOG_TTL_MS));
+    assert!(!is_supported_catalog_ttl_ms(0));
+    assert!(!is_supported_catalog_ttl_ms(60_000));
+    assert!(!is_supported_catalog_ttl_ms(90_001));
 }

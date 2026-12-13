@@ -318,7 +318,40 @@ async fn bind_window_initial_refreshes_expired_catalog_while_non_initial_stays_u
             ("computer.bind_window", args())
         ]
     );
-    assert_eq!(d.unwrap()["summary"]["reason"], "fresh_bind_returned");
+    let d = d.unwrap();
+    assert_eq!(d["summary"]["tool"], "computer.bind_window");
+    assert_eq!(d["summary"]["reason"], "fresh_bind_returned");
+    assert_eq!(d["summary"]["fresh_selection_attempted"], true);
+
+    let mut wrong_epoch = page();
+    wrong_epoch.data["windows"][0]["native_epoch"] = json!("new-epoch");
+    let (r_refused, d_refused, _) =
+        run_for("computer.bind_window", args(), expired(), vec![wrong_epoch]).await;
+    assert!(r_refused.is_error);
+    assert!(
+        r_refused.data["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("No fresh bind sent.")
+    );
+    assert_eq!(
+        d_refused.unwrap()["summary"]["fresh_selection_attempted"],
+        false
+    );
+
+    let (r_unstruct, d_unstruct, _) = run_for(
+        "computer.bind_window",
+        args(),
+        expired(),
+        vec![page(), DeviceResult::value(Value::Null)],
+    )
+    .await;
+    assert_eq!(r_unstruct.data["code"], "selection_result_unstructured");
+    assert_eq!(r_unstruct.data["original_selection_reply"], Value::Null);
+    assert_eq!(
+        d_unstruct.unwrap()["summary"]["reason"],
+        "bind_reply_unknown"
+    );
 
     let mut popup = args();
     popup["selection"]["relation"] = json!("owned_popup");
