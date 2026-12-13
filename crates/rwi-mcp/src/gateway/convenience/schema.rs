@@ -567,9 +567,7 @@ pub(super) fn tool<T: JsonSchema>(name: &'static str, description: &'static str)
         "computer.drag_between" => "Drag between selected windows",
         _ => "Drag in screenshot",
     })
-    .with_annotations(
-        ToolAnnotations::new().read_only(matches!(name, "computer.snapshot" | "computer.controls")),
-    );
+    .with_annotations(ToolAnnotations::new().read_only(matches!(name, "computer.controls")));
     match name {
         "computer.snapshot" => tool.with_title("Inspect selected window"),
         "computer.controls" => tool.with_title("Find observed controls"),

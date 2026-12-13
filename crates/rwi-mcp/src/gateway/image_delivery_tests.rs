@@ -1,5 +1,5 @@
 use super::image_delivery::{
-    ImageDeliveryRequest, format_saved_path, sensitive_path_reason_with_home,
+    ImageDeliveryRequest, format_saved_path, is_canonical_unc_path, sensitive_path_reason_with_home,
 };
 use super::tools;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -229,6 +229,31 @@ fn save_path_rejects_trailing_separators_unc_reserved_device_names_and_sensitive
         format_saved_path(Path::new(r"\\?\C:\Users\alice\shot.jpg")),
         r"C:\Users\alice\shot.jpg"
     );
+    assert_eq!(
+        format_saved_path(Path::new(r"\\?\UNC\server\share\shot.jpg")),
+        r"\\server\share\shot.jpg"
+    );
+    assert_eq!(
+        format_saved_path(Path::new(r"\\?\unc\server\share\shot.jpg")),
+        r"\\server\share\shot.jpg"
+    );
+    for unc in [
+        r"\\?\UNC\server\share\dir",
+        r"\\?\unc\server\share\dir",
+        "//?/UNC/server/share/dir",
+        r"\\server\share\dir",
+    ] {
+        assert!(
+            is_canonical_unc_path(Path::new(unc)),
+            "expected canonical UNC rejection for {unc}"
+        );
+    }
+    for local in [r"\\?\C:\Users\alice\tmp", "/private/tmp"] {
+        assert!(
+            !is_canonical_unc_path(Path::new(local)),
+            "unexpected canonical UNC rejection for {local}"
+        );
+    }
 
     if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
         let ssh_target = PathBuf::from(home).join(".ssh").join("rwi-test.png");
@@ -290,6 +315,39 @@ fn save_path_fails_closed_on_existing_dir_truncated_png_jpeg_and_missing_image()
     assert_eq!(no_eoi.data["code"], json!("image_save_failed"));
     assert!(!out.exists());
 
+    // JPEG with mismatched SOF0 component length (`nf=3` requires seg_len=17, not 11).
+    let bad_sof_len = [
+        0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x09, 0x00, 0x10, 0x03, 0x01, 0x11, 0x00,
+        0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, 0x42, 0xFF, 0xD9,
+    ];
+    let mut bad_sof = image_result(&bad_sof_len, "image/jpeg");
+    req.apply(&mut bad_sof);
+    assert!(bad_sof.is_error);
+    assert_eq!(bad_sof.data["code"], json!("image_save_failed"));
+    assert!(!out.exists());
+
+    // JPEG with mismatched SOS component length (`ns=2` requires seg_len=10, not 8).
+    let bad_sos_len = [
+        0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x09, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00,
+        0xFF, 0xDA, 0x00, 0x08, 0x02, 0x01, 0x00, 0x00, 0x3F, 0x00, 0x42, 0xFF, 0xD9,
+    ];
+    let mut bad_sos = image_result(&bad_sos_len, "image/jpeg");
+    req.apply(&mut bad_sos);
+    assert!(bad_sos.is_error);
+    assert_eq!(bad_sos.data["code"], json!("image_save_failed"));
+    assert!(!out.exists());
+
+    // JPEG with valid SOF0 + valid SOS but empty entropy payload immediately followed by EOI.
+    let empty_entropy = [
+        0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x09, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00,
+        0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, 0xFF, 0xD9,
+    ];
+    let mut no_entropy = image_result(&empty_entropy, "image/jpeg");
+    req.apply(&mut no_entropy);
+    assert!(no_entropy.is_error);
+    assert_eq!(no_entropy.data["code"], json!("image_save_failed"));
+    assert!(!out.exists());
+
     let mut no_img = DeviceResult::value(json!({"visual_available": false}));
     req.apply(&mut no_img);
     assert!(no_img.is_error);
@@ -316,6 +374,8 @@ fn save_path_fails_closed_on_symlink_target_without_modifying_link_target() {
 fn advertised_image_and_snapshot_schemas_expose_include_image_and_save_path() {
     for mode in [ToolSurfaceMode::Full, ToolSurfaceMode::Compact] {
         let advertised = tools::advertised_tools_for_surface(false, mode);
+        let serialized = serde_json::to_value(&advertised).unwrap();
+        let rows = serialized.as_array().unwrap();
         for name in ["computer.snapshot", "computer.image"] {
             let tool = advertised
                 .iter()
@@ -331,6 +391,20 @@ fn advertised_image_and_snapshot_schemas_expose_include_image_and_save_path() {
                 "{name} missing include_image"
             );
             assert!(props.contains_key("save_path"), "{name} missing save_path");
+
+            // AUDIT-20261213-030 P1-1: tools accepting Host `save_path` must
+            // NEVER advertise MCP `readOnlyHint: true`.
+            let row = rows.iter().find(|r| r["name"] == name).unwrap();
+            assert_ne!(
+                row["annotations"]["readOnlyHint"],
+                json!(true),
+                "{name} must not advertise readOnlyHint=true while supporting Host save_path"
+            );
         }
+        let controls = rows
+            .iter()
+            .find(|r| r["name"] == "computer.controls")
+            .unwrap();
+        assert_eq!(controls["annotations"]["readOnlyHint"], json!(true));
     }
 }

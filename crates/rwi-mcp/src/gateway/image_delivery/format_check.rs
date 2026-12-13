@@ -142,8 +142,14 @@ pub(super) fn parse_jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
                 | 0xCD
                 | 0xCE
                 | 0xCF
-        ) && seg_len >= 7
-        {
+        ) {
+            if seg_len < 8 {
+                return None;
+            }
+            let nf = usize::from(bytes[i + 7]);
+            if nf == 0 || seg_len != 8 + 3 * nf {
+                return None;
+            }
             let height = u32::from(u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]));
             let width = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
             if width == 0 || height == 0 {
@@ -151,7 +157,11 @@ pub(super) fn parse_jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             }
             dims = Some((width, height));
         } else if marker == 0xDA {
-            if seg_len < 6 {
+            if seg_len < 8 {
+                return None;
+            }
+            let ns = usize::from(bytes[i + 2]);
+            if ns == 0 || seg_len != 6 + 2 * ns {
                 return None;
             }
             i += seg_len;
@@ -165,11 +175,13 @@ pub(super) fn parse_jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
         return None;
     }
     let dims = dims?;
-    // Scan entropy-coded payload for a real EOI (`FF D9`), skipping stuffed
-    // `FF 00` bytes and restart markers `FF D0..=D7`.
+    // Scan entropy-coded payload for at least one entropy byte followed by EOI
+    // (`FF D9`), skipping stuffed `FF 00` bytes and restart markers `FF D0..=D7`.
     let mut j = i;
+    let mut entropy_bytes = 0usize;
     while j + 1 < bytes.len() {
         if bytes[j] != 0xFF {
+            entropy_bytes += 1;
             j += 1;
             continue;
         }
@@ -181,11 +193,15 @@ pub(super) fn parse_jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
         }
         let marker = bytes[j];
         j += 1;
-        if marker == 0x00 || (0xD0..=0xD7).contains(&marker) {
+        if marker == 0x00 {
+            entropy_bytes += 1;
+            continue;
+        }
+        if (0xD0..=0xD7).contains(&marker) {
             continue;
         }
         if marker == 0xD9 {
-            return Some(dims);
+            return (entropy_bytes > 0).then_some(dims);
         }
         // Progressive JPEGs may carry subsequent DHT/SOS scans before EOI.
         if j + 2 > bytes.len() {
@@ -194,6 +210,15 @@ pub(super) fn parse_jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
         let seg_len = u16::from_be_bytes([bytes[j], bytes[j + 1]]) as usize;
         if seg_len < 2 || j + seg_len > bytes.len() {
             return None;
+        }
+        if marker == 0xDA {
+            if seg_len < 8 {
+                return None;
+            }
+            let ns = usize::from(bytes[j + 2]);
+            if ns == 0 || seg_len != 6 + 2 * ns {
+                return None;
+            }
         }
         j += seg_len;
     }

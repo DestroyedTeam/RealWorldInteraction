@@ -292,6 +292,12 @@ impl ValidatedSavePath {
                 &format!("save_path parent directory is unavailable: {e}"),
             )
         })?;
+        if is_canonical_unc_path(&canon_parent) {
+            return Err(DeviceResult::error(
+                "save_path_rejected",
+                "Canonicalized save_path parent resolves to a UNC network path; forbidden for save_path.",
+            ));
+        }
         let parent_meta = fs::metadata(&canon_parent).map_err(|e| {
             DeviceResult::error(
                 "invalid_save_path",
@@ -411,11 +417,25 @@ fn check_target_entry(target: &Path) -> Result<(), DeviceResult> {
 
 pub(super) fn format_saved_path(path: &Path) -> String {
     let text = path.to_string_lossy();
-    if let Some(stripped) = text.strip_prefix(r"\\?\") {
-        stripped.to_owned()
-    } else {
-        text.into_owned()
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if rest
+            .get(0..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(r"UNC\"))
+        {
+            return format!(r"\\{}", &rest[4..]);
+        }
+        return rest.to_owned();
     }
+    text.into_owned()
+}
+
+pub(super) fn is_canonical_unc_path(path: &Path) -> bool {
+    let text = path.to_string_lossy().replace('\\', "/");
+    if let Some(rest) = text.strip_prefix("//?/") {
+        let lower = rest.to_ascii_lowercase();
+        return lower == "unc" || lower.starts_with("unc/");
+    }
+    text.starts_with("//")
 }
 
 fn is_unc_or_device_path(raw: &str) -> bool {
