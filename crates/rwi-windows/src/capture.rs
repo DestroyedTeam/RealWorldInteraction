@@ -96,6 +96,7 @@ pub(crate) fn capture_window(
     w: HWND,
     window_rect: Option<Rect>,
     dwm_rect: Option<Rect>,
+    clamped_window_rect: Option<Rect>,
     crop_rect: Rect,
     occluded: bool,
 ) -> Result<(Vec<u8>, Timing, &'static str, Option<String>)> {
@@ -109,6 +110,7 @@ pub(crate) fn capture_window(
         w,
         window_rect,
         dwm_rect,
+        clamped_window_rect,
         crop_rect,
         occluded,
         VisualFeedbackMode::Exclude,
@@ -135,9 +137,9 @@ fn dpi_virtualized_window(w: HWND) -> bool {
 
 fn print_window_skip_reason(w: HWND) -> Result<Option<&'static str>> {
     use crate::window_ready_policy::{
-        WIN32_ERROR_ACCESS_DENIED, WIN32_ERROR_TIMEOUT, WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS,
+        WIN32_ERROR_ACCESS_DENIED, WIN32_ERROR_INVALID_WINDOW_HANDLE, WIN32_ERROR_TIMEOUT,
+        WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS,
     };
-    const WIN32_ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 
     checkpoint("print_window_responsive_probe")?;
     let cap_ms = match rwi_core::operation::dispatch_budget() {
@@ -197,6 +199,7 @@ pub(crate) fn capture_window_rgb(
     w: HWND,
     window_rect: Option<Rect>,
     dwm_rect: Option<Rect>,
+    clamped_window_rect: Option<Rect>,
     crop_rect: Rect,
     occluded: bool,
     mode: VisualFeedbackMode,
@@ -217,6 +220,7 @@ pub(crate) fn capture_window_rgb(
                     w,
                     win_rect,
                     dwm_rect,
+                    clamped_window_rect,
                     crop_rect,
                     dpi_virtualized,
                     mode,

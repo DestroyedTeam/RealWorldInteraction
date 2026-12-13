@@ -527,9 +527,9 @@ fn catalog_page_with_optional_modals_handles_heavy_cjk_rows_and_displays_within_
     assert!(encoded.len() <= CATALOG_METADATA_BUDGET_BYTES);
     assert!(!page["windows"].as_array().unwrap().is_empty());
 
-    // Ultra-tight boundary: base header + first row leaves < 200 bytes -> modals omitted cleanly.
+    // Ultra-tight boundary: base header + first row leaves < 250 bytes -> modals omitted cleanly.
     let mut huge_row = rows[0].clone();
-    huge_row.title = "汉".repeat(2_750);
+    huge_row.title = "汉".repeat(3_380);
     let tight_page = catalog_page_with_optional_modals(
         serde_json::json!({"enumeration_complete": true}),
         &modals,
@@ -540,4 +540,5 @@ fn catalog_page_with_optional_modals_handles_heavy_cjk_rows_and_displays_within_
     .expect("tight Page 0 must gracefully omit modals instead of failing");
     assert!(serde_json::to_vec(&tight_page).unwrap().len() <= CATALOG_METADATA_BUDGET_BYTES);
     assert_eq!(tight_page["windows"].as_array().unwrap().len(), 1);
+    assert!(tight_page.get("desktop_system_modals").is_none());
 }

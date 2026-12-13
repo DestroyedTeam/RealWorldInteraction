@@ -44,9 +44,10 @@ impl NativeWindows {
                 "Window hidden, minimized, or cloak state unknown. No restore/focus side effect.",
             ));
         }
+        let full_window_rect = rectangle;
         let rectangle = match region {
-            Some(r) => crate::scoped_region(rectangle, r)?,
-            None => rectangle,
+            Some(r) => crate::scoped_region(full_window_rect, r)?,
+            None => full_window_rect,
         };
         let epoch = before.native_epoch.as_deref().ok_or_else(|| {
             fault(
@@ -115,6 +116,7 @@ impl NativeWindows {
                 target_hwnd,
                 before.rectangle,
                 before.dwm_visible_frame,
+                Some(full_window_rect),
                 rectangle,
                 window_occluded,
             )?;

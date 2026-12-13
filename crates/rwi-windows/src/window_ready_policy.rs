@@ -12,6 +12,10 @@ pub(crate) const WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS: u32 = 150;
 /// blocks a Medium-IL `SendMessageTimeoutW(WM_NULL)` probe to a High-IL window.
 pub(crate) const WIN32_ERROR_ACCESS_DENIED: u32 = 5;
 
+/// Win32 `ERROR_INVALID_WINDOW_HANDLE` (`1400`) returned by `GetLastError()`
+/// when the target HWND was destroyed before `SendMessageTimeoutW(WM_NULL)`.
+pub(crate) const WIN32_ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+
 /// Win32 `ERROR_TIMEOUT` (`1460`) returned by `GetLastError()` when
 /// `SendMessageTimeoutW` times out (`P2-1` / `RWI-TICKET-20261213-013`).
 pub(crate) const WIN32_ERROR_TIMEOUT: u32 = 1460;
@@ -23,6 +27,7 @@ pub(crate) enum ResponsiveProbe {
     Responsive,
     IsHungAppWindow,
     UipiAccessDenied,
+    InvalidWindowHandle,
     WmNullTimeout,
     WmNullError,
 }
@@ -33,6 +38,7 @@ impl ResponsiveProbe {
             Self::Responsive => "responsive",
             Self::IsHungAppWindow => "IsHungAppWindow",
             Self::UipiAccessDenied => "SendMessageTimeoutW(WM_NULL)_uipi_access_denied",
+            Self::InvalidWindowHandle => "SendMessageTimeoutW(WM_NULL)_invalid_window_handle",
             Self::WmNullTimeout => "SendMessageTimeoutW(WM_NULL)",
             Self::WmNullError => "SendMessageTimeoutW(WM_NULL)_error",
         }
@@ -40,10 +46,10 @@ impl ResponsiveProbe {
 }
 
 /// Pure-Rust responsiveness combiner (`RWI-PROP-20261213-002`, `RWI-TICKET-20261213-013`,
-/// `AUDIT-20261213-021` P1-1): short-circuits on `is_hung == true`; when
-/// `SendMessageTimeoutW` returns 0, distinguishes UIPI `ERROR_ACCESS_DENIED (5)`
-/// and timeout (`ERROR_TIMEOUT = 1460` or `0`/`None`) from concrete Win32 errors
-/// such as `ERROR_INVALID_WINDOW_HANDLE (1400)`.
+/// `AUDIT-20261213-021` P1-1, `AUDIT-20261213-023` P2-1): short-circuits on
+/// `is_hung == true`; when `SendMessageTimeoutW` returns 0, distinguishes UIPI
+/// `ERROR_ACCESS_DENIED (5)`, destroyed `ERROR_INVALID_WINDOW_HANDLE (1400)`,
+/// and timeout (`ERROR_TIMEOUT = 1460` or `0`/`None`) from other Win32 errors.
 pub(crate) fn classify_window_responsiveness(
     is_hung: bool,
     wm_null_acked: Option<bool>,
@@ -55,6 +61,8 @@ pub(crate) fn classify_window_responsiveness(
         ResponsiveProbe::Responsive
     } else if win32_error == Some(WIN32_ERROR_ACCESS_DENIED) {
         ResponsiveProbe::UipiAccessDenied
+    } else if win32_error == Some(WIN32_ERROR_INVALID_WINDOW_HANDLE) {
+        ResponsiveProbe::InvalidWindowHandle
     } else if matches!(win32_error, None | Some(0) | Some(WIN32_ERROR_TIMEOUT)) {
         ResponsiveProbe::WmNullTimeout
     } else {
@@ -63,10 +71,11 @@ pub(crate) fn classify_window_responsiveness(
 }
 
 /// Reject input/hotkey dispatch with `uipi_blocked` when UIPI refuses `WM_NULL`
-/// (`ERROR_ACCESS_DENIED = 5`) or `window_unresponsive` (zero events queued)
-/// when the target window is hung or fails a bounded `WM_NULL` probe.
-/// `timeout_ms` records the actual effective `SendMessageTimeoutW` timeout used
-/// (`None` when fast-failed by `IsHungAppWindow` without sending `WM_NULL`).
+/// (`ERROR_ACCESS_DENIED = 5`), `window_gone` when the HWND was destroyed
+/// (`ERROR_INVALID_WINDOW_HANDLE = 1400`), or `window_unresponsive` (zero
+/// events queued) when the target window is hung or fails a bounded `WM_NULL`
+/// probe. `timeout_ms` records the actual effective `SendMessageTimeoutW`
+/// timeout used (`None` when fast-failed by `IsHungAppWindow`).
 pub(crate) fn check_window_responsive(
     window: &str,
     responsive: bool,
@@ -85,6 +94,24 @@ pub(crate) fn check_window_responsive(
             err.diagnostic = Some(Box::new(json!({
                 "window": window,
                 "uipi_blocked": true,
+                "probe": probe,
+                "timeout_ms": timeout_ms,
+                "win32_error": win32_error,
+                "input_sent": false,
+                "replay_allowed": false,
+            })));
+            return Err(err);
+        }
+        if win32_error == Some(WIN32_ERROR_INVALID_WINDOW_HANDLE)
+            || probe == ResponsiveProbe::InvalidWindowHandle.as_str()
+        {
+            let mut err = fault(
+                "window_gone",
+                "Target window handle is no longer valid (ERROR_INVALID_WINDOW_HANDLE); zero input events were queued. Discover and bind a live window before retrying.",
+            );
+            err.diagnostic = Some(Box::new(json!({
+                "window": window,
+                "window_gone": true,
                 "probe": probe,
                 "timeout_ms": timeout_ms,
                 "win32_error": win32_error,

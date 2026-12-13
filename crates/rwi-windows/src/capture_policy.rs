@@ -165,22 +165,31 @@ pub fn scale_and_crop_bgra_to_rgb(
 }
 
 /// Convert/crop a WGC BGRA texture into packed 24-bpp RGB for `crop_rect`.
-/// When `dpi_virtualized` is true, always routes through
-/// `scale_and_crop_bgra_to_rgb` against the DWM/window origin so cross-DPI
-/// secondary monitors (where `tex_w > crop_rect.width`) and partial `region`
-/// ROIs map accurately without unscaled top-left crop drift.
+/// - When `dpi_virtualized` is true, always routes through
+///   `scale_and_crop_bgra_to_rgb` against the texture's physical origin so
+///   cross-DPI secondary monitors (where `tex_w > crop_rect.width`) and partial
+///   `region` ROIs map accurately without unscaled top-left crop drift.
+/// - When `clamped_window_rect` is supplied (e.g., a maximized window whose
+///   negative DWM overhang was clamped to its owning monitor) and the WGC
+///   texture matches `clamped_window_rect`'s dimensions, partial ROIs crop
+///   relative to `clamped_window_rect`'s origin so full-frame and partial-ROI
+///   outputs stay pixel-identical (`AUDIT-20261213-023` P2-2).
+#[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn convert_or_crop_wgc_bgra_with_policy(
     win_rect: Rect,
     dwm_rect: Option<Rect>,
+    clamped_window_rect: Option<Rect>,
     crop_rect: Rect,
     tex_w: u32,
     tex_h: u32,
     dpi_virtualized: bool,
     bgra: &[u8],
 ) -> std::result::Result<Vec<u8>, String> {
-    let origin = dwm_rect
-        .filter(|d| d.contains(crop_rect))
+    let origin = clamped_window_rect
+        .filter(|c| c.contains(crop_rect) && tex_w == c.width && tex_h == c.height)
+        .or_else(|| dwm_rect.filter(|d| d.contains(crop_rect)))
+        .or_else(|| clamped_window_rect.filter(|c| c.contains(crop_rect)))
         .unwrap_or(win_rect);
     if dpi_virtualized {
         if tex_w > 0 && tex_h > 0 {
@@ -189,9 +198,12 @@ pub(crate) fn convert_or_crop_wgc_bgra_with_policy(
         }
         return Err("wgc_texture_zero_size".into());
     }
-    if tex_w == crop_rect.width && tex_h == crop_rect.height {
-        return bgra_to_rgb([tex_w, tex_h], (tex_w as usize).saturating_mul(4), bgra)
-            .map_err(|e| e.code);
+    if let Some(clamped) = clamped_window_rect
+        && tex_w == clamped.width
+        && tex_h == clamped.height
+        && clamped.contains(crop_rect)
+    {
+        return crop_bgra_window_to_rgb(clamped, crop_rect, bgra).map_err(|e| e.code);
     }
     if let Some(dwm) = dwm_rect
         && tex_w == dwm.width
@@ -202,6 +214,10 @@ pub(crate) fn convert_or_crop_wgc_bgra_with_policy(
     }
     if tex_w == win_rect.width && tex_h == win_rect.height && win_rect.contains(crop_rect) {
         return crop_bgra_window_to_rgb(win_rect, crop_rect, bgra).map_err(|e| e.code);
+    }
+    if tex_w == crop_rect.width && tex_h == crop_rect.height {
+        return bgra_to_rgb([tex_w, tex_h], (tex_w as usize).saturating_mul(4), bgra)
+            .map_err(|e| e.code);
     }
     if tex_w >= crop_rect.width && tex_h >= crop_rect.height {
         let max_dx = (tex_w - crop_rect.width) as i32;

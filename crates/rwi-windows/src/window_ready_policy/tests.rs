@@ -31,6 +31,10 @@ fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_inp
     );
     assert_eq!(
         classify_window_responsiveness(false, Some(false), Some(1400)),
+        ResponsiveProbe::InvalidWindowHandle
+    );
+    assert_eq!(
+        classify_window_responsiveness(false, Some(false), Some(87)),
         ResponsiveProbe::WmNullError
     );
     assert_eq!(
@@ -71,19 +75,41 @@ fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_inp
     assert_eq!(hdiag["input_sent"], false);
     assert_eq!(hdiag["replay_allowed"], false);
 
+    // P2-1: ERROR_INVALID_WINDOW_HANDLE (1400) classifies as window_gone, not window_unresponsive.
+    let gone = check_window_responsive(
+        "hwnd:42",
+        false,
+        ResponsiveProbe::InvalidWindowHandle.as_str(),
+        Some(42),
+        Some(WIN32_ERROR_INVALID_WINDOW_HANDLE),
+    )
+    .unwrap_err();
+    assert_eq!(gone.code, "window_gone");
+    let gdiag = gone.diagnostic.as_deref().unwrap();
+    assert_eq!(gdiag["window_gone"], true);
+    assert_eq!(
+        gdiag["probe"],
+        ResponsiveProbe::InvalidWindowHandle.as_str()
+    );
+    assert_eq!(gdiag["timeout_ms"], 42);
+    assert_eq!(gdiag["win32_error"], WIN32_ERROR_INVALID_WINDOW_HANDLE);
+    assert_eq!(gdiag["input_sent"], false);
+    assert_eq!(gdiag["replay_allowed"], false);
+
+    // Other non-timeout Win32 errors retain WmNullError -> window_unresponsive.
     let win_err = check_window_responsive(
         "hwnd:42",
         false,
         ResponsiveProbe::WmNullError.as_str(),
         Some(42),
-        Some(1400),
+        Some(87),
     )
     .unwrap_err();
     assert_eq!(win_err.code, "window_unresponsive");
     let ediag = win_err.diagnostic.as_deref().unwrap();
     assert_eq!(ediag["probe"], ResponsiveProbe::WmNullError.as_str());
     assert_eq!(ediag["timeout_ms"], 42);
-    assert_eq!(ediag["win32_error"], 1400);
+    assert_eq!(ediag["win32_error"], 87);
 
     // B2: pre-probe expired dispatch_budget must fail BEFORE IsHungAppWindow.
     let mut is_hung_calls = 0;

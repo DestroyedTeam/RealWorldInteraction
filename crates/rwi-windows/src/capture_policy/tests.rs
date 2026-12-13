@@ -226,6 +226,7 @@ fn wgc_dpi_virtualized_conversion_scales_cross_dpi_secondary_and_partial_roi() {
     let rgb_scaled = convert_or_crop_wgc_bgra_with_policy(
         phys_win,
         Some(phys_win),
+        Some(phys_win),
         phys_win,
         6,
         6,
@@ -254,9 +255,121 @@ fn wgc_dpi_virtualized_conversion_scales_cross_dpi_secondary_and_partial_roi() {
         width: 2,
         height: 2,
     };
-    let roi_rgb =
-        convert_or_crop_wgc_bgra_with_policy(hi_win, Some(hi_win), roi, 4, 4, true, &logical_tex)
-            .unwrap();
+    let roi_rgb = convert_or_crop_wgc_bgra_with_policy(
+        hi_win,
+        Some(hi_win),
+        Some(hi_win),
+        roi,
+        4,
+        4,
+        true,
+        &logical_tex,
+    )
+    .unwrap();
     assert_eq!(roi_rgb.len(), 2 * 2 * 3);
     assert_eq!(&roi_rgb[..3], &[33, 22, 11]);
+}
+
+#[test]
+fn maximized_overhang_wgc_full_frame_and_partial_roi_match_pixel_for_pixel() {
+    // Maximized window overhanging by 9px on left/top/right/bottom -> clamped to (0,0,16,12).
+    let raw_win = Rect {
+        x: -9,
+        y: -9,
+        width: 34,
+        height: 21,
+    };
+    let clamped = Rect {
+        x: 0,
+        y: 0,
+        width: 16,
+        height: 12,
+    };
+    let roi = Rect {
+        x: 4,
+        y: 3,
+        width: 6,
+        height: 5,
+    };
+
+    let slice_from_full = |full: &[u8]| -> Vec<u8> {
+        let mut out = Vec::with_capacity((roi.width * roi.height * 3) as usize);
+        for row in 0..roi.height as usize {
+            let y = (roi.y - clamped.y) as usize + row;
+            let x = (roi.x - clamped.x) as usize;
+            let off = (y * clamped.width as usize + x) * 3;
+            out.extend_from_slice(&full[off..off + roi.width as usize * 3]);
+        }
+        out
+    };
+
+    // Case 1: WGC texture equals the clamped monitor-visible dimensions (16x12).
+    let mut clamped_tex = vec![0u8; (clamped.width * clamped.height * 4) as usize];
+    for y in 0..clamped.height as usize {
+        for x in 0..clamped.width as usize {
+            let idx = (y * clamped.width as usize + x) * 4;
+            clamped_tex[idx] = (x * 13) as u8;
+            clamped_tex[idx + 1] = (y * 17) as u8;
+            clamped_tex[idx + 2] = ((x + y) * 7) as u8;
+            clamped_tex[idx + 3] = 255;
+        }
+    }
+    let full_clamped = convert_or_crop_wgc_bgra_with_policy(
+        raw_win,
+        Some(raw_win),
+        Some(clamped),
+        clamped,
+        clamped.width,
+        clamped.height,
+        false,
+        &clamped_tex,
+    )
+    .unwrap();
+    let roi_clamped = convert_or_crop_wgc_bgra_with_policy(
+        raw_win,
+        Some(raw_win),
+        Some(clamped),
+        roi,
+        clamped.width,
+        clamped.height,
+        false,
+        &clamped_tex,
+    )
+    .unwrap();
+    assert_eq!(roi_clamped, slice_from_full(&full_clamped));
+
+    // Case 2: WGC texture equals the full unclamped DWM dimensions (34x21).
+    let mut full_dwm_tex = vec![0u8; (raw_win.width * raw_win.height * 4) as usize];
+    for y in 0..raw_win.height as usize {
+        for x in 0..raw_win.width as usize {
+            let idx = (y * raw_win.width as usize + x) * 4;
+            full_dwm_tex[idx] = (x * 5) as u8;
+            full_dwm_tex[idx + 1] = (y * 11) as u8;
+            full_dwm_tex[idx + 2] = ((x * 3 + y) % 251) as u8;
+            full_dwm_tex[idx + 3] = 255;
+        }
+    }
+    let full_unclamped = convert_or_crop_wgc_bgra_with_policy(
+        raw_win,
+        Some(raw_win),
+        Some(clamped),
+        clamped,
+        raw_win.width,
+        raw_win.height,
+        false,
+        &full_dwm_tex,
+    )
+    .unwrap();
+    let roi_unclamped = convert_or_crop_wgc_bgra_with_policy(
+        raw_win,
+        Some(raw_win),
+        Some(clamped),
+        roi,
+        raw_win.width,
+        raw_win.height,
+        false,
+        &full_dwm_tex,
+    )
+    .unwrap();
+    assert_eq!(roi_unclamped, slice_from_full(&full_unclamped));
 }

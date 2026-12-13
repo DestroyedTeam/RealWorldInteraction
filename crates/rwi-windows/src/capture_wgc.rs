@@ -73,10 +73,12 @@ impl Drop for SessionGuard {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn capture_hwnd_rgb(
     w: HWND,
     win_rect: Rect,
     dwm_rect: Option<Rect>,
+    clamped_window_rect: Option<Rect>,
     crop_rect: Rect,
     dpi_virtualized: bool,
     mode: VisualFeedbackMode,
@@ -84,8 +86,12 @@ pub(crate) fn capture_hwnd_rgb(
 ) -> std::result::Result<RawCapture, String> {
     let win_rect = win_rect.checked().map_err(|e| e.code)?;
     let dwm_rect = dwm_rect.and_then(|r| r.checked().ok());
+    let clamped_window_rect = clamped_window_rect.and_then(|r| r.checked().ok());
     let crop_rect = crop_rect.checked().map_err(|e| e.code)?;
-    if !win_rect.contains(crop_rect) && !dwm_rect.is_some_and(|d| d.contains(crop_rect)) {
+    if !win_rect.contains(crop_rect)
+        && !dwm_rect.is_some_and(|d| d.contains(crop_rect))
+        && !clamped_window_rect.is_some_and(|c| c.contains(crop_rect))
+    {
         return Err(format!("{prior_reason}; wgc_crop_out_of_bounds"));
     }
     if unsafe { IsIconic(w) }.as_bool() {
@@ -95,6 +101,7 @@ pub(crate) fn capture_hwnd_rgb(
         w,
         win_rect,
         dwm_rect,
+        clamped_window_rect,
         crop_rect,
         dpi_virtualized,
         mode,
@@ -111,6 +118,7 @@ pub(crate) fn capture_hwnd_rgb(
                 w,
                 win_rect,
                 dwm_rect,
+                clamped_window_rect,
                 crop_rect,
                 dpi_virtualized,
                 mode,
@@ -129,6 +137,7 @@ fn capture_with_driver(
     w: HWND,
     win_rect: Rect,
     dwm_rect: Option<Rect>,
+    clamped_window_rect: Option<Rect>,
     crop_rect: Rect,
     dpi_virtualized: bool,
     mode: VisualFeedbackMode,
@@ -155,6 +164,7 @@ fn capture_with_driver(
     let rgb = crate::capture_policy::convert_or_crop_wgc_bgra_with_policy(
         win_rect,
         dwm_rect,
+        clamped_window_rect,
         crop_rect,
         tex_w,
         tex_h,

@@ -59,6 +59,7 @@ impl NativeWindows {
             target_hwnd,
             before.rectangle,
             before.dwm_visible_frame,
+            Some(rectangle),
             rectangle,
             window_occluded,
             options.feedback,

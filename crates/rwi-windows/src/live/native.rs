@@ -166,6 +166,7 @@ impl SourceCapture for WindowsLiveSource {
             target_hwnd,
             before.rectangle,
             before.dwm_visible_frame,
+            Some(rect),
             rect,
             occluded,
             VisualFeedbackMode::Exclude,

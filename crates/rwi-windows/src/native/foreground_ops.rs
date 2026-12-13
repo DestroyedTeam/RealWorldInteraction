@@ -397,79 +397,27 @@ impl NativeWindows {
                 )
             })?;
         }
-        let (has_dispatch_budget, settle_cap) = match rwi_core::operation::dispatch_budget() {
-            Ok(rem) => (
-                true,
-                rem.min(Duration::from_millis(WINDOW_GEOMETRY_SETTLE_TIMEOUT_MS)),
-            ),
-            Err(err) if err.code == "dispatch_budget_unavailable" => (
-                false,
-                Duration::from_millis(WINDOW_GEOMETRY_SETTLE_TIMEOUT_MS),
-            ),
-            Err(err) => return Err(err),
-        };
-        let is_cooperative_abort = |err: &rwi_core::Fault| {
-            matches!(
-                err.code.as_str(),
-                "operation_cancelled"
-                    | "operation_deadline"
-                    | "operation_finishing"
-                    | "lease_expired_during_dispatch"
-            )
-        };
-        let settle_start = Instant::now();
-        let mut settled = false;
-        while settle_start.elapsed() < settle_cap {
-            checkpoint("windows_move_window_settle")?;
-            if has_dispatch_budget {
-                let _ = rwi_core::operation::dispatch_budget()?;
-            }
-            let live = match self.current() {
-                Ok(live) => live,
-                Err(err) if is_cooperative_abort(&err) => return Err(err),
-                Err(_) => break,
-            };
-            if selected.key() != live.key() || selected.native_epoch != live.native_epoch {
-                break;
-            }
-            if crate::window_geometry_policy::move_transition_settled(
-                win_rect,
-                live.rectangle,
-                [target_x, target_y],
-            ) {
-                settled = true;
-                break;
-            }
-            let remaining = settle_cap.saturating_sub(settle_start.elapsed());
-            if remaining.is_zero() {
-                break;
-            }
-            std::thread::sleep(
-                Duration::from_millis(WINDOW_GEOMETRY_SETTLE_POLL_MS).min(remaining),
-            );
-        }
-        checkpoint("windows_move_window_after_settle")?;
-        if has_dispatch_budget {
-            let _ = rwi_core::operation::dispatch_budget()?;
-        }
-        let after = match self.current() {
-            Ok(r) if selected.key() == r.key() && selected.native_epoch == r.native_epoch => {
-                Some(r)
-            }
-            Ok(_) => None,
-            Err(err) if is_cooperative_abort(&err) => return Err(err),
-            Err(_) => None,
-        };
+        let (settled, final_obs) = crate::window_geometry_policy::poll_move_settle(
+            win_rect,
+            [target_x, target_y],
+            Duration::from_millis(WINDOW_GEOMETRY_SETTLE_TIMEOUT_MS),
+            Duration::from_millis(WINDOW_GEOMETRY_SETTLE_POLL_MS),
+            rwi_core::operation::dispatch_budget,
+            checkpoint,
+            || {
+                let live = self.current().ok()?;
+                if selected.key() != live.key() || selected.native_epoch != live.native_epoch {
+                    return None;
+                }
+                let rect = live.rectangle?;
+                Some((rect, live))
+            },
+            std::thread::sleep,
+        );
+        let after = final_obs.map(|(_, live)| live);
         let after_rect = after.as_ref().and_then(|r| r.rectangle);
         let after_visible = after.as_ref().and_then(|r| r.dwm_visible_frame);
         let foreground_after = after.as_ref().map(|r| r.foreground);
-        if !settled {
-            settled = crate::window_geometry_policy::move_transition_settled(
-                win_rect,
-                after_rect,
-                [target_x, target_y],
-            );
-        }
         Ok(json!({
             "window": selected.window,
             "display": {

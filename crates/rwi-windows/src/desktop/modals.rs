@@ -10,15 +10,12 @@ use crate::{
     capture_policy::occlusion_probe_points,
     desktop::integrity::inspect_target_process,
     integrity_policy::TargetSecurityFacts,
-    popup_policy::{
-        PopupStyleFacts, WS_EX_TOOLWINDOW_MASK, WS_EX_TOPMOST_MASK, WS_POPUP_MASK,
-        classify_interruption, display_affinity_label, is_non_blocking_overlay,
-    },
+    popup_policy::is_non_blocking_overlay,
     system_modal_policy::{
-        DesktopModalCandidate, DesktopSystemModal, classify_desktop_system_modal,
-        finalize_desktop_system_modals, resolve_modal_display,
+        DesktopModalCandidate, DesktopSystemModal, OcclusionEntryInput,
+        build_redacted_occlusion_entry, classify_desktop_system_modal,
+        finalize_desktop_system_modals, resolve_modal_display, resolve_non_host_owner,
     },
-    window_geometry_policy::is_application_frame_host_path,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -36,16 +33,7 @@ fn is_abort_fault(err: &rwi_core::Fault) -> bool {
 /// Resolve process display name without resurrecting `ApplicationFrameHost.exe`
 /// after `desktop::record` intentionally cleared an unresolved UWP host to `None`.
 fn resolved_owner_name<'a>(rec: &'a WindowRecord, sec: &'a TargetSecurityFacts) -> Option<&'a str> {
-    rec.owner_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !is_application_frame_host_path(s))
-        .or_else(|| {
-            sec.process_name
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && !is_application_frame_host_path(s))
-        })
+    resolve_non_host_owner(rec.owner_name.as_deref(), sec.process_name.as_deref())
 }
 
 fn display_tuples(displays: &[Display]) -> Vec<(u32, bool, Rect)> {
@@ -65,47 +53,22 @@ fn build_occlusion_entry(
     bounds: Option<([i32; 4], [i64; 4], f64)>,
 ) -> Value {
     let affinity = window_display_affinity(cur);
-    let process_name = resolved_owner_name(rec, sec);
-    let classif = classify_interruption(&PopupStyleFacts {
+    build_redacted_occlusion_entry(&OcclusionEntryInput {
+        window: &rec.window,
+        pid: rec.pid,
+        rec_owner_name: rec.owner_name.as_deref(),
+        sec_process_name: sec.process_name.as_deref(),
         class: &rec.class,
         title: &rec.title,
-        process_name,
+        owned_by_target,
         style,
         ex_style,
         display_affinity: affinity,
-        uipi_blocked: sec.uipi_blocked,
+        target_integrity: sec.target_integrity,
         target_elevated: sec.target_elevated,
-        owned_by_target,
-    });
-    let mut obj = json!({
-        "window": rec.window,
-        "pid": rec.pid,
-        "process_name": process_name,
-        "class": rec.class,
-        "title": rec.title,
-        "owned_by_target": owned_by_target,
-        "topmost": (ex_style & WS_EX_TOPMOST_MASK) != 0,
-        "tool_window": (ex_style & WS_EX_TOOLWINDOW_MASK) != 0,
-        "popup_style": (style & WS_POPUP_MASK) != 0,
-        "integrity_level": sec.target_integrity,
-        "target_elevated": sec.target_elevated,
-        "uipi_blocked": sec.uipi_blocked,
-        "display_affinity": display_affinity_label(affinity),
-        "capture_protected": classif.capture_protected,
-        "system_modal_likely": classif.system_modal_likely,
-        "interruption_class": classif.interruption_class,
-        "popup_subtype": classif.popup_subtype,
-        "requires_human_action": classif.requires_human_action,
-        "recommended_action": classif.recommended_action,
-    });
-    if let Some((b, ob, ratio)) = bounds
-        && let Some(map) = obj.as_object_mut()
-    {
-        map.insert("bounds".into(), json!(b));
-        map.insert("overlap_bounds".into(), json!(ob));
-        map.insert("overlap_ratio".into(), json!(ratio));
-    }
-    obj
+        uipi_blocked: sec.uipi_blocked,
+        bounds,
+    })
 }
 
 /// Extract desktop-wide high-priority system modals from an already-enumerated

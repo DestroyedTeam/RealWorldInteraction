@@ -7,8 +7,9 @@
 use crate::{
     WindowRecord, catalog_page,
     popup_policy::{
-        PopupStyleFacts, WS_EX_TOOLWINDOW_MASK, WS_POPUP_MASK, classify_interruption,
-        interruption_priority, is_non_blocking_overlay, is_os_dialog_class,
+        PopupStyleFacts, WS_EX_TOOLWINDOW_MASK, WS_EX_TOPMOST_MASK, WS_POPUP_MASK,
+        classify_interruption, display_affinity_label, interruption_priority,
+        is_non_blocking_overlay, is_os_dialog_class,
     },
     uia_semantics::is_excluded_wechat_process,
     window_geometry_policy::is_application_frame_host_path,
@@ -212,8 +213,11 @@ pub fn classify_desktop_system_modal(
             "system_security_modal" => true,
             "capture_protected_modal" => {
                 exact_native_security_class
-                    || os_dialog
                     || is_known_os_security_process(&proc_lower)
+                    || matches!(
+                        candidate.class,
+                        "Shell_Dialog" | "Shell_SystemDialog" | "TaskDialog"
+                    )
             }
             _ => false,
         },
@@ -359,5 +363,134 @@ pub fn catalog_page_with_optional_modals(
     catalog_page(base_header, rows, catalog_id, 0, native_complete)
 }
 
+/// Resolve a process display name from `rec_owner_name` / `sec_process_name`
+/// without ever resurrecting `ApplicationFrameHost.exe` after `desktop::record`
+/// intentionally cleared an unresolved UWP host to `None`.
+pub fn resolve_non_host_owner<'a>(
+    rec_owner_name: Option<&'a str>,
+    sec_process_name: Option<&'a str>,
+) -> Option<&'a str> {
+    rec_owner_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !is_application_frame_host_path(s))
+        .or_else(|| {
+            sec_process_name
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !is_application_frame_host_path(s))
+        })
+}
+
+/// Portable input for building a privacy-redacted `occluding_windows` entry
+/// (`AUDIT-20261213-023` P1-2), sharing the exact 0-WeChat and unreadable-owner
+/// title-suppression policy used by `desktop_system_modals`.
+#[derive(Debug, Clone)]
+pub struct OcclusionEntryInput<'a> {
+    pub window: &'a str,
+    pub pid: u32,
+    pub rec_owner_name: Option<&'a str>,
+    pub sec_process_name: Option<&'a str>,
+    pub class: &'a str,
+    pub title: &'a str,
+    pub owned_by_target: bool,
+    pub style: u32,
+    pub ex_style: u32,
+    pub display_affinity: u32,
+    pub target_integrity: Option<&'a str>,
+    pub target_elevated: Option<bool>,
+    pub uipi_blocked: Option<bool>,
+    pub bounds: Option<([i32; 4], [i64; 4], f64)>,
+}
+
+/// Build an `occluding_windows` JSON entry with Pillar-3 redaction:
+/// - Any excluded WeChat/WeWork/WeCom match emits an anonymous redacted entry
+///   (`window`/`pid`/`process_name`/`class`/`title` all `null`,
+///   `redacted_excluded_app: true`) while preserving `window_occluded: true`.
+/// - Any unreadable/protected process or unresolved UWP host
+///   (`resolve_non_host_owner == None`) suppresses the unverified `title`
+///   (`null`) and disables title-based heuristics.
+pub fn build_redacted_occlusion_entry(input: &OcclusionEntryInput<'_>) -> serde_json::Value {
+    if input.rec_owner_name.is_some_and(is_excluded_wechat_process)
+        || input
+            .sec_process_name
+            .is_some_and(is_excluded_wechat_process)
+        || is_excluded_wechat_process(input.class)
+        || is_excluded_wechat_process(input.title)
+    {
+        let mut obj = serde_json::json!({
+            "window": serde_json::Value::Null,
+            "pid": serde_json::Value::Null,
+            "process_name": serde_json::Value::Null,
+            "class": serde_json::Value::Null,
+            "title": serde_json::Value::Null,
+            "redacted_excluded_app": true,
+            "owned_by_target": false,
+            "interruption_class": "ordinary_app_interruption",
+            "popup_subtype": "excluded_app_window",
+            "requires_human_action": true,
+            "recommended_action": "escalate_to_human_and_wait",
+        });
+        if let Some((_, _, ratio)) = input.bounds
+            && let Some(map) = obj.as_object_mut()
+        {
+            map.insert("overlap_ratio".into(), serde_json::json!(ratio));
+        }
+        return obj;
+    }
+
+    let process_name = resolve_non_host_owner(input.rec_owner_name, input.sec_process_name);
+    let effective_title = if process_name.is_some() {
+        input.title
+    } else {
+        ""
+    };
+    let title_value = if process_name.is_some() {
+        serde_json::json!(input.title)
+    } else {
+        serde_json::Value::Null
+    };
+    let classif = classify_interruption(&PopupStyleFacts {
+        class: input.class,
+        title: effective_title,
+        process_name,
+        style: input.style,
+        ex_style: input.ex_style,
+        display_affinity: input.display_affinity,
+        uipi_blocked: input.uipi_blocked,
+        target_elevated: input.target_elevated,
+        owned_by_target: input.owned_by_target,
+    });
+    let mut obj = serde_json::json!({
+        "window": input.window,
+        "pid": input.pid,
+        "process_name": process_name,
+        "class": input.class,
+        "title": title_value,
+        "owned_by_target": input.owned_by_target,
+        "topmost": (input.ex_style & WS_EX_TOPMOST_MASK) != 0,
+        "tool_window": (input.ex_style & WS_EX_TOOLWINDOW_MASK) != 0,
+        "popup_style": (input.style & WS_POPUP_MASK) != 0,
+        "integrity_level": input.target_integrity,
+        "target_elevated": input.target_elevated,
+        "uipi_blocked": input.uipi_blocked,
+        "display_affinity": display_affinity_label(input.display_affinity),
+        "capture_protected": classif.capture_protected,
+        "system_modal_likely": classif.system_modal_likely,
+        "interruption_class": classif.interruption_class,
+        "popup_subtype": classif.popup_subtype,
+        "requires_human_action": classif.requires_human_action,
+        "recommended_action": classif.recommended_action,
+    });
+    if let Some((b, ob, ratio)) = input.bounds
+        && let Some(map) = obj.as_object_mut()
+    {
+        map.insert("bounds".into(), serde_json::json!(b));
+        map.insert("overlap_bounds".into(), serde_json::json!(ob));
+        map.insert("overlap_ratio".into(), serde_json::json!(ratio));
+    }
+    obj
+}
+
+#[cfg(test)]
+mod occlusion_tests;
 #[cfg(test)]
 mod tests;
