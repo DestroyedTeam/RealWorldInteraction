@@ -9,7 +9,9 @@ pub(in crate::uia) use text_focus::classify_editable_and_writable;
 pub(crate) use text_focus::{
     focus_element_execute, focus_element_preflight, set_text_execute, set_text_preflight,
 };
-pub(in crate::uia) use win32_text::is_win32_password_edit_hwnd;
+pub(in crate::uia) use win32_text::{
+    is_win32_password_edit_hwnd, is_win32_password_edit_hwnd_within,
+};
 pub(crate) use window_local::{select_window_local_execute, select_window_local_preflight};
 
 use super::*;
@@ -67,7 +69,7 @@ pub(super) fn locate_exact_element(
 ) -> Result<(IUIAutomationElement, Option<Vec<i32>>, Option<String>)> {
     let (focused, focus_unavailable) = match focus::read(client, root) {
         Ok(sample) => (Some(sample), None),
-        Err(e) if e.code == "operation_cancelled" || e.code == "operation_deadline" => {
+        Err(e) if crate::uia_walk::is_abort_fault(&e) => {
             return Err(e);
         }
         Err(e) => (None, Some(e.code)),
@@ -96,9 +98,12 @@ pub(super) fn locate_exact_element(
             }
             if let Ok(rid) = runtime_id(&e)
                 && element_id(w, pid, epoch, &rid) == wanted
-                && client.under_root(root, &e).is_ok()
             {
-                return Ok((e, focused_runtime, focus_unavailable));
+                match client.under_root(root, &e) {
+                    Ok(()) => return Ok((e, focused_runtime, focus_unavailable)),
+                    Err(err) if crate::uia_walk::is_abort_fault(&err) => return Err(err),
+                    Err(_) => {}
+                }
             }
             let is_root = unsafe { client.automation.CompareElements(root, &e) }
                 .ok()
@@ -108,6 +113,7 @@ pub(super) fn locate_exact_element(
             }
             match client.related(&e, 2) {
                 Ok(Some(parent)) => e = parent,
+                Err(err) if crate::uia_walk::is_abort_fault(&err) => return Err(err),
                 _ => break,
             }
         }

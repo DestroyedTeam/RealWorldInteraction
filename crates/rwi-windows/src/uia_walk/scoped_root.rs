@@ -2,9 +2,10 @@
 //! sharing transparent Web wrapper skipping, offscreen virtual-row pruning, and
 //! bounded Chromium/Electron passive `UIAText` leaf pruning with `run_bounded_uia_walk`.
 use super::{
-    PassiveTextDecision, PassiveTextNodeFacts, UIA_TREE_MAX_PASSIVE_TEXT_SCANNED,
-    UIA_TREE_MAX_SIBLINGS_PER_NODE, UIA_TREE_QUEUE_HEADROOM, classify_document_passive_text_leaf,
-    interactive_parent_label, is_abort_fault, stale_root_fault,
+    PassiveTextContext, PassiveTextDecision, PassiveTextNodeFacts,
+    UIA_TREE_MAX_PASSIVE_TEXT_SCANNED, UIA_TREE_MAX_SIBLINGS_PER_NODE, UIA_TREE_QUEUE_HEADROOM,
+    classify_document_passive_text_leaf, interactive_parent_label, is_abort_fault,
+    is_unnamed_row_label_container, stale_root_fault,
 };
 use crate::uia_semantics::{
     RowContainerScope, UIA_TREE_MAX_DEPTH, UIA_TREE_MAX_DURATION_MS, UIA_TREE_MAX_NODES,
@@ -13,7 +14,7 @@ use crate::uia_semantics::{
 };
 use rwi_core::Result;
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     time::Duration,
 };
 
@@ -47,6 +48,14 @@ struct ScopedQueueItem<N> {
     row_scope: Option<RowContainerScope>,
     in_document: bool,
     interactive_parent: Option<String>,
+    unnamed_row_container_id: Option<usize>,
+}
+
+struct ScopedCounters {
+    doc_passive_text_kept: usize,
+    doc_row_labels_kept: usize,
+    row_labels_by_container: HashMap<usize, usize>,
+    next_unnamed_row_container_id: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -61,7 +70,8 @@ fn enqueue_scoped_children<H: ScopedRootHost>(
     row_scope: Option<RowContainerScope>,
     in_document: bool,
     interactive_parent: Option<&str>,
-    doc_passive_text_kept: &mut usize,
+    unnamed_row_container_id: Option<usize>,
+    counters: &mut ScopedCounters,
     budget: Duration,
 ) -> Result<()> {
     let mut cursor = match host.first_child(element) {
@@ -88,14 +98,29 @@ fn enqueue_scoped_children<H: ScopedRootHost>(
             && host.element_id(&cursor).as_deref() != Some(wanted)
         {
             let facts = host.node_passive_text_facts(&cursor);
+            let parent_row_labels_kept = unnamed_row_container_id
+                .and_then(|id| counters.row_labels_by_container.get(&id).copied())
+                .unwrap_or(0);
             match classify_document_passive_text_leaf(
                 &facts,
-                interactive_parent,
-                *doc_passive_text_kept,
+                PassiveTextContext {
+                    interactive_parent_name: interactive_parent,
+                    unnamed_row_container: unnamed_row_container_id.is_some(),
+                    child_offscreen,
+                    doc_passive_text_kept: counters.doc_passive_text_kept,
+                    parent_row_labels_kept,
+                    doc_row_labels_kept: counters.doc_row_labels_kept,
+                },
             ) {
                 PassiveTextDecision::KeepNormal => {}
+                PassiveTextDecision::KeepUnnamedRowLabel => {
+                    counters.doc_row_labels_kept += 1;
+                    if let Some(id) = unnamed_row_container_id {
+                        *counters.row_labels_by_container.entry(id).or_insert(0) += 1;
+                    }
+                }
                 PassiveTextDecision::KeepStandaloneWithinBudget => {
-                    *doc_passive_text_kept += 1;
+                    counters.doc_passive_text_kept += 1;
                 }
                 PassiveTextDecision::PruneIfLeaf => match host.first_child(&cursor) {
                     Ok(None) => {
@@ -124,6 +149,7 @@ fn enqueue_scoped_children<H: ScopedRootHost>(
                 row_scope,
                 in_document,
                 interactive_parent: interactive_parent.map(str::to_owned),
+                unnamed_row_container_id,
             });
             siblings += 1;
         }
@@ -167,11 +193,17 @@ pub(crate) fn resolve_scoped_root_bfs<H: ScopedRootHost>(
         row_scope: None,
         in_document: false,
         interactive_parent: None,
+        unnamed_row_container_id: None,
     }]);
     let mut counted_visited = 0usize;
     let mut seen_ids = HashSet::new();
     let mut skipped_transparent_wrappers = 0usize;
-    let mut doc_passive_text_kept = 0usize;
+    let mut counters = ScopedCounters {
+        doc_passive_text_kept: 0,
+        doc_row_labels_kept: 0,
+        row_labels_by_container: HashMap::new(),
+        next_unnamed_row_container_id: 0,
+    };
     while let Some(item) = queue.pop_front() {
         host.checkpoint("uia_scoped_root_bfs")?;
         if counted_visited >= UIA_TREE_MAX_NODES || host.elapsed() > budget {
@@ -194,7 +226,8 @@ pub(crate) fn resolve_scoped_root_bfs<H: ScopedRootHost>(
                 item.row_scope,
                 item.in_document,
                 item.interactive_parent.as_deref(),
-                &mut doc_passive_text_kept,
+                item.unnamed_row_container_id,
+                &mut counters,
                 budget,
             )?;
             continue;
@@ -216,11 +249,18 @@ pub(crate) fn resolve_scoped_root_bfs<H: ScopedRootHost>(
         let role = host.node_role(&item.node);
         let child_row_scope = row_container_scope(role.as_deref());
         let child_in_document = item.in_document || role.as_deref() == Some("UIADocument");
-        let child_interactive_parent = if child_in_document {
+        let (child_interactive_parent, child_unnamed_row_container_id) = if child_in_document {
             let name = host.node_name(&item.node);
-            interactive_parent_label(role.as_deref(), name.as_deref())
+            let interactive = interactive_parent_label(role.as_deref(), name.as_deref());
+            let unnamed_row = is_unnamed_row_label_container(role.as_deref(), name.as_deref())
+                .then(|| {
+                    let id = counters.next_unnamed_row_container_id;
+                    counters.next_unnamed_row_container_id += 1;
+                    id
+                });
+            (interactive, unnamed_row)
         } else {
-            None
+            (None, None)
         };
         enqueue_scoped_children(
             host,
@@ -233,7 +273,8 @@ pub(crate) fn resolve_scoped_root_bfs<H: ScopedRootHost>(
             child_row_scope,
             child_in_document,
             child_interactive_parent.as_deref(),
-            &mut doc_passive_text_kept,
+            child_unnamed_row_container_id,
+            &mut counters,
             budget,
         )?;
     }

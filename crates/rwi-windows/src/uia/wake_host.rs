@@ -7,9 +7,12 @@ use std::{
     time::Duration,
 };
 use windows::{
-    Win32::UI::WindowsAndMessaging::{
-        EnumChildWindows, GetClassNameW, GetWindowThreadProcessId, IsWindow, OBJID_CLIENT,
-        SMTO_ABORTIFHUNG, SMTO_NORMAL, SendMessageTimeoutW, WM_GETOBJECT,
+    Win32::{
+        Foundation::{GetLastError, SetLastError, WIN32_ERROR},
+        UI::WindowsAndMessaging::{
+            EnumChildWindows, GetClassNameW, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
+            OBJID_CLIENT, SMTO_ABORTIFHUNG, SMTO_NORMAL, SendMessageTimeoutW, WM_GETOBJECT,
+        },
     },
     core::BOOL,
 };
@@ -57,6 +60,25 @@ impl ChromiumWakeHost for NativeWakeHost {
             return None;
         }
         Some(String::from_utf16_lossy(&class_buf[..class_len]))
+    }
+
+    fn window_title(&self) -> Option<String> {
+        let mut buf = [0u16; 4096];
+        unsafe { SetLastError(WIN32_ERROR(0)) };
+        let raw_len = unsafe { GetWindowTextW(self.w, &mut buf) };
+        if raw_len < 0 {
+            return None;
+        }
+        let len = raw_len as usize;
+        if len == 0 {
+            return (unsafe { GetLastError() }.0 == 0).then(String::new);
+        }
+        // Fail closed when truncated at buffer capacity so a suffix WeChat/WeCom
+        // token past index 4094 can never evade exclusion.
+        if len >= buf.len() - 1 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buf[..len]))
     }
 
     fn send_wm_getobject(&mut self) -> bool {
@@ -136,7 +158,7 @@ fn collect_same_pid_chromium_render_children(parent: HWND, expected_pid: u32, ou
                 let cls = String::from_utf16_lossy(&buf[..len]);
                 if matches!(
                     cls.as_str(),
-                    "Chrome_RenderWidgetHostHWND" | "LegacyRenderWidgetHostHWND"
+                    "Chrome_RenderWidgetHostHWND" | "LegacyRenderWidgetHostHWND" | "SALSUBFRAME"
                 ) {
                     state.out.push(hwnd);
                 }

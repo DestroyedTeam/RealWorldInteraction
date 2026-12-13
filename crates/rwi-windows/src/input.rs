@@ -389,6 +389,7 @@ pub(crate) fn physical_input_clear(owned_left: bool) -> Result<()> {
             "held_virtual_keys": held,
             "held_virtual_key_names": held_names,
             "idle_seconds": idle.raw_idle_secs,
+            "last_input_matches_own_send_input": idle.last_input_matches_own_send_input,
             "stale_vk_latch_threshold_seconds": crate::recovery_policy::STALE_VK_LATCH_IDLE_SECS,
             "input_sent": false,
             "replay_allowed": false,

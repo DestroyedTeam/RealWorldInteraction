@@ -108,6 +108,7 @@ impl InputScope {
             let start = Instant::now();
             let mut proof = crate::uia_ancestry::PointerAncestry::new(self.wanted.is_some());
             let mut root_proven = false;
+            let mut layered_target: Option<IUIAutomationElement> = None;
             for _ in 0..32 {
                 checkpoint("uia_pointer_ancestry")?;
                 if start.elapsed() > Duration::from_millis(1500) {
@@ -133,9 +134,62 @@ impl InputScope {
                 } else {
                     false
                 };
-                if proof.visit(root, matches)? {
-                    root_proven = true;
-                    break;
+                match proof.visit(root, matches) {
+                    Ok(true) => {
+                        root_proven = true;
+                        break;
+                    }
+                    Ok(false) => {}
+                    Err(err)
+                        if err.code == "pointer_target_changed"
+                            && root
+                            && self.wanted.is_some() =>
+                    {
+                        let wanted = self.wanted.as_deref().expect("checked");
+                        if !layered_text_native::is_layered_text_overlay_candidate(&leaf)? {
+                            return Err(err);
+                        }
+                        let lookup_client = self.client.with_full_cache()?;
+                        let lookup_root = api("uia_window_unavailable", unsafe {
+                            self.root.BuildUpdatedCache(&lookup_client.cache)
+                        })?;
+                        match actions::locate_exact_element(
+                            &lookup_client,
+                            &lookup_root,
+                            self.window,
+                            self.pid,
+                            &self.epoch,
+                            wanted,
+                            self.point,
+                            start,
+                        ) {
+                            Ok((target, _, _)) => {
+                                if layered_text_native::equivalent_layered_text_overlay(
+                                    &lookup_client,
+                                    &self.root,
+                                    &target,
+                                    &leaf,
+                                    self.pid,
+                                    self.point,
+                                    start + Duration::from_millis(1500),
+                                )? {
+                                    layered_target = Some(target);
+                                    root_proven = true;
+                                    break;
+                                }
+                                checkpoint("uia_pointer_layered_settled")?;
+                                return Err(err);
+                            }
+                            Err(loc_err) if crate::uia_walk::is_abort_fault(&loc_err) => {
+                                return Err(loc_err);
+                            }
+                            Err(_) => {
+                                checkpoint("uia_pointer_layered_settled")?;
+                                return Err(err);
+                            }
+                        }
+                    }
+                    Err(err) => return Err(err),
                 }
                 match self.client.related(&e, 2)? {
                     Some(parent) => e = parent,
@@ -155,14 +209,28 @@ impl InputScope {
             }
             // These remain current reads AFTER potentially blocking ancestry,
             // not stale classifications cached before walking the tree.
-            if api("uia_password_unknown", unsafe { leaf.CurrentIsPassword() })?.as_bool()
-                || actions::is_win32_password_edit_hwnd(&self.client, &leaf, self.pid)
-                || !api("uia_enabled_unknown", unsafe { leaf.CurrentIsEnabled() })?.as_bool()
-            {
-                return Err(fault(
-                    "pointer_sensitive_or_disabled",
-                    "Pointer input cannot bypass password/enabled classification through a pixel locator.",
-                ));
+            let check_target = |node: &IUIAutomationElement| -> Result<()> {
+                let extra_pid = unsafe { node.CurrentProcessId() }
+                    .ok()
+                    .filter(|&p| p > 0 && p as u32 != self.pid)
+                    .map(|p| p as u32);
+                if api("uia_password_unknown", unsafe { node.CurrentIsPassword() })?.as_bool()
+                    || actions::is_win32_password_edit_hwnd(&self.client, node, self.pid)
+                    || extra_pid.is_some_and(|p| {
+                        actions::is_win32_password_edit_hwnd(&self.client, node, p)
+                    })
+                    || !api("uia_enabled_unknown", unsafe { node.CurrentIsEnabled() })?.as_bool()
+                {
+                    return Err(fault(
+                        "pointer_sensitive_or_disabled",
+                        "Pointer input cannot bypass password/enabled classification through a pixel locator.",
+                    ));
+                }
+                Ok(())
+            };
+            check_target(&leaf)?;
+            if let Some(target) = &layered_target {
+                check_target(target)?;
             }
         }
         Ok(())

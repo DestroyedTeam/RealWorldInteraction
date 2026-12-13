@@ -1,11 +1,34 @@
+use super::wake::is_libreoffice_vcl_wake_target;
 use super::*;
 use std::cell::Cell;
 use std::sync::Mutex;
+
+fn make_wake_el(id: &str, role: &str) -> rwi_core::Element {
+    rwi_core::Element {
+        id: id.into(),
+        name: role.into(),
+        role: Some(role.into()),
+        enabled: Some(true),
+        actions: vec![],
+        point: [10.0, 10.0],
+        visible: Some(true),
+        occluded: Some(false),
+        state_revision: None,
+        selected: None,
+        expanded: None,
+        focused: None,
+        value: None,
+        value_truncated: false,
+        children_truncated: false,
+        description: None,
+    }
+}
 
 struct MockWakeHost {
     is_window: bool,
     process_identity: Option<String>,
     window_class: Option<String>,
+    window_title: Option<String>,
     send_result: bool,
     window_class_calls: Cell<usize>,
     send_calls: usize,
@@ -18,11 +41,22 @@ impl MockWakeHost {
             is_window: true,
             process_identity: process_identity.map(ToOwned::to_owned),
             window_class: window_class.map(ToOwned::to_owned),
+            window_title: Some(String::new()),
             send_result,
             window_class_calls: Cell::new(0),
             send_calls: 0,
             sleep_durations: Vec::new(),
         }
+    }
+
+    fn with_title(mut self, title: &str) -> Self {
+        self.window_title = Some(title.to_owned());
+        self
+    }
+
+    fn with_unreadable_title(mut self) -> Self {
+        self.window_title = None;
+        self
     }
 }
 
@@ -39,6 +73,10 @@ impl ChromiumWakeHost for MockWakeHost {
         self.window_class_calls
             .set(self.window_class_calls.get() + 1);
         self.window_class.clone()
+    }
+
+    fn window_title(&self) -> Option<String> {
+        self.window_title.clone()
     }
 
     fn send_wm_getobject(&mut self) -> bool {
@@ -421,6 +459,123 @@ fn should_adopt_wake_retry_preserves_richer_initial_walk_during_uia_rebuild() {
         &small_with_doc,
         &clean,
         &materialized_doc,
+        &clean
+    ));
+}
+
+#[test]
+fn libreoffice_salframe_wakes_at_most_once_and_fails_closed_for_non_libreoffice_or_wechat() {
+    let probes = Mutex::new(HashSet::new());
+
+    // 1. Legitimate LibreOffice VCL `SALFRAME` (`soffice.bin`) wakes once, settles 200ms,
+    //    and suppresses duplicate probes for the same (hwnd, pid, epoch).
+    let mut lo = MockWakeHost::new(
+        Some(r"C:\Program Files\LibreOffice\program\soffice.bin"),
+        Some("SALFRAME"),
+        true,
+    )
+    .with_title("Untitled 1 - LibreOffice Writer");
+    assert!(run_chromium_uia_wake(
+        &probes, 0x7001, 9101, "ep-lo", &mut lo
+    ));
+    assert_eq!(lo.send_calls, 1);
+    assert_eq!(
+        lo.sleep_durations,
+        vec![Duration::from_millis(CHROMIUM_WAKE_SETTLE_MS)]
+    );
+    // Same epoch never probes twice.
+    assert!(!run_chromium_uia_wake(
+        &probes, 0x7001, 9101, "ep-lo", &mut lo
+    ));
+    assert_eq!(lo.send_calls, 1);
+
+    // Other LibreOffice executables (`swriter.exe`, `scalc.exe`) also qualify strictly on SALFRAME.
+    assert!(is_libreoffice_vcl_wake_target(
+        "SALFRAME",
+        r"C:\Program Files\LibreOffice\program\swriter.exe"
+    ));
+    assert!(is_libreoffice_vcl_wake_target(
+        "SALFRAME",
+        r"C:\Program Files\LibreOffice\program\SCALC.EXE"
+    ));
+    assert!(!is_libreoffice_vcl_wake_target(
+        "SALSUBFRAME",
+        r"C:\Program Files\LibreOffice\program\soffice.bin"
+    ));
+
+    // 2. Unrelated process on `SALFRAME`, unreadable process (`None`), or any WeChat/WeCom
+    //    token in process path / window title MUST fail closed with zero WM_GETOBJECT sends.
+    for (proc_opt, title_opt) in [
+        (Some(r"C:\Windows\System32\notepad.exe"), Some("Notes")),
+        (None, Some("Untitled 1 - LibreOffice Writer")),
+        (
+            Some(r"C:\Program Files\Tencent\WeChat\WeChat.exe"),
+            Some("SALFRAME"),
+        ),
+        (
+            Some(r"C:\Program Files\LibreOffice\program\soffice.bin"),
+            Some("微信 - LibreOffice Writer"),
+        ),
+        (
+            Some(r"C:\Program Files\LibreOffice\program\soffice.bin"),
+            Some("WeCom Draft.odt - LibreOffice Writer"),
+        ),
+    ] {
+        let mut denied = MockWakeHost::new(proc_opt, Some("SALFRAME"), true);
+        if let Some(t) = title_opt {
+            denied = denied.with_title(t);
+        }
+        assert!(
+            !run_chromium_uia_wake(&probes, 0x7002, 9102, "ep-denied", &mut denied),
+            "must fail closed for proc={proc_opt:?} title={title_opt:?}"
+        );
+        assert_eq!(denied.send_calls, 0);
+        assert!(denied.sleep_durations.is_empty());
+    }
+
+    // Unreadable/truncated window title (`None`) MUST fail closed with zero sends.
+    let mut unreadable_title = MockWakeHost::new(
+        Some(r"C:\Program Files\LibreOffice\program\soffice.bin"),
+        Some("SALFRAME"),
+        true,
+    )
+    .with_unreadable_title();
+    assert!(!run_chromium_uia_wake(
+        &probes,
+        0x7003,
+        9103,
+        "ep-unreadable-title",
+        &mut unreadable_title
+    ));
+    assert_eq!(unreadable_title.send_calls, 0);
+    assert!(unreadable_title.sleep_durations.is_empty());
+
+    // 3. Initial LibreOffice walk returning only 5 titlebar elements (UIAWindow + 4 buttons)
+    //    triggers wake (`needs_chromium_uia_wake == true`) and adopts post-wake document tree.
+    let titlebar_only = vec![
+        make_wake_el("w0", "UIAWindow"),
+        make_wake_el("b1", "UIAButton"),
+        make_wake_el("b2", "UIAButton"),
+        make_wake_el("b3", "UIAButton"),
+        make_wake_el("b4", "UIAButton"),
+    ];
+    assert!(needs_chromium_uia_wake(&titlebar_only));
+    let lo_materialized = vec![
+        make_wake_el("w0", "UIAWindow"),
+        make_wake_el("doc", "UIADocument"),
+        make_wake_el("p1", "UIAText"),
+    ];
+    let clean = WalkOutcome {
+        truncation: None,
+        focus_unavailable: None,
+        skipped_transparent_wrappers: 0,
+        offscreen_rows_omitted: 0,
+        passive_text_nodes_omitted: 0,
+    };
+    assert!(should_adopt_wake_retry(
+        &titlebar_only,
+        &clean,
+        &lo_materialized,
         &clean
     ));
 }

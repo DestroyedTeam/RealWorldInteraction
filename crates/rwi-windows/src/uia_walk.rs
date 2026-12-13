@@ -13,16 +13,20 @@ use crate::uia_semantics::{
 };
 use rwi_core::{Fault, Result, fault};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     time::Duration,
 };
 
 #[cfg(test)]
-pub(crate) use passive_text::UIA_DOCUMENT_MAX_PASSIVE_TEXT_NODES;
+pub(crate) use passive_text::{
+    MAX_UNNAMED_ROW_LABELS_PER_CONTAINER, UIA_DOCUMENT_MAX_PASSIVE_TEXT_NODES,
+    UIA_DOCUMENT_MAX_ROW_LABEL_TEXT_NODES,
+};
 #[cfg_attr(not(windows), allow(unused_imports))]
 pub(crate) use passive_text::{
-    PassiveTextDecision, PassiveTextNodeFacts, UIA_TREE_MAX_PASSIVE_TEXT_SCANNED,
-    classify_document_passive_text_leaf, interactive_parent_label, is_pruning_only_truncation,
+    PassiveTextContext, PassiveTextDecision, PassiveTextNodeFacts,
+    UIA_TREE_MAX_PASSIVE_TEXT_SCANNED, classify_document_passive_text_leaf,
+    interactive_parent_label, is_pruning_only_truncation, is_unnamed_row_label_container,
     omission_truncation_reason, passive_text_occluded, passive_text_scan_budget_message,
     skip_hit_test_for_passive_text,
 };
@@ -39,11 +43,18 @@ pub(crate) const UIA_TREE_MAX_ELEMENTS: usize = 384;
 pub(crate) const UIA_TREE_MAX_SIBLINGS_PER_NODE: usize = 256;
 pub(crate) const UIA_TREE_QUEUE_HEADROOM: usize = UIA_TREE_MAX_NODES + 64;
 
-pub(crate) fn is_abort_fault(error: &Fault) -> bool {
+pub(crate) fn is_abort_fault_code(code: &str) -> bool {
     matches!(
-        error.code.as_str(),
-        "operation_cancelled" | "operation_deadline"
+        code,
+        "operation_cancelled"
+            | "operation_deadline"
+            | "operation_finishing"
+            | "lease_expired_during_dispatch"
     )
+}
+
+pub(crate) fn is_abort_fault(error: &Fault) -> bool {
+    is_abort_fault_code(error.code.as_str())
 }
 
 pub(crate) fn stale_root_fault() -> Fault {
@@ -124,12 +135,16 @@ struct WalkQueueItem<N> {
     row_scope: Option<RowContainerScope>,
     in_document: bool,
     interactive_parent: Option<String>,
+    unnamed_row_container_id: Option<usize>,
 }
 
 struct WalkCounters {
     offscreen_rows_omitted: usize,
     passive_text_nodes_omitted: usize,
     doc_passive_text_kept: usize,
+    doc_row_labels_kept: usize,
+    row_labels_by_container: HashMap<usize, usize>,
+    next_unnamed_row_container_id: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -144,6 +159,7 @@ fn enqueue_walk_children<H: UiaWalkHost>(
     scoped: bool,
     in_document: bool,
     interactive_parent: Option<&str>,
+    unnamed_row_container_id: Option<usize>,
     counters: &mut WalkCounters,
     budget: Duration,
 ) -> Result<EnqueueOutcome> {
@@ -179,12 +195,27 @@ fn enqueue_walk_children<H: UiaWalkHost>(
             }
         } else if !scoped && in_document && child_role.as_deref() == Some("UIAText") {
             let facts = host.node_passive_text_facts(&cursor);
+            let parent_row_labels_kept = unnamed_row_container_id
+                .and_then(|id| counters.row_labels_by_container.get(&id).copied())
+                .unwrap_or(0);
             match classify_document_passive_text_leaf(
                 &facts,
-                interactive_parent,
-                counters.doc_passive_text_kept,
+                PassiveTextContext {
+                    interactive_parent_name: interactive_parent,
+                    unnamed_row_container: unnamed_row_container_id.is_some(),
+                    child_offscreen,
+                    doc_passive_text_kept: counters.doc_passive_text_kept,
+                    parent_row_labels_kept,
+                    doc_row_labels_kept: counters.doc_row_labels_kept,
+                },
             ) {
                 PassiveTextDecision::KeepNormal => {}
+                PassiveTextDecision::KeepUnnamedRowLabel => {
+                    counters.doc_row_labels_kept += 1;
+                    if let Some(id) = unnamed_row_container_id {
+                        *counters.row_labels_by_container.entry(id).or_insert(0) += 1;
+                    }
+                }
                 PassiveTextDecision::KeepStandaloneWithinBudget => {
                     counters.doc_passive_text_kept += 1;
                 }
@@ -225,6 +256,7 @@ fn enqueue_walk_children<H: UiaWalkHost>(
                 row_scope,
                 in_document,
                 interactive_parent: interactive_parent.map(str::to_owned),
+                unnamed_row_container_id,
             });
             siblings_enqueued += 1;
         }
@@ -277,6 +309,7 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
         row_scope: None,
         in_document: false,
         interactive_parent: None,
+        unnamed_row_container_id: None,
     }]);
     let mut truncation = None;
     let mut skipped_transparent_wrappers = 0usize;
@@ -284,6 +317,9 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
         offscreen_rows_omitted: 0,
         passive_text_nodes_omitted: 0,
         doc_passive_text_kept: 0,
+        doc_row_labels_kept: 0,
+        row_labels_by_container: HashMap::new(),
+        next_unnamed_row_container_id: 0,
     };
     let budget = Duration::from_millis(UIA_TREE_MAX_DURATION_MS);
     while let Some(item) = queue.pop_front() {
@@ -321,6 +357,7 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
                 scoped,
                 item.in_document,
                 item.interactive_parent.as_deref(),
+                item.unnamed_row_container_id,
                 &mut counters,
                 budget,
             )? {
@@ -359,11 +396,18 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
         let role = host.node_role(&item.node);
         let child_row_scope = row_container_scope(role.as_deref());
         let child_in_document = item.in_document || role.as_deref() == Some("UIADocument");
-        let child_interactive_parent = if child_in_document {
+        let (child_interactive_parent, child_unnamed_row_container_id) = if child_in_document {
             let name = host.node_name(&item.node);
-            interactive_parent_label(role.as_deref(), name.as_deref())
+            let interactive = interactive_parent_label(role.as_deref(), name.as_deref());
+            let unnamed_row = is_unnamed_row_label_container(role.as_deref(), name.as_deref())
+                .then(|| {
+                    let id = counters.next_unnamed_row_container_id;
+                    counters.next_unnamed_row_container_id += 1;
+                    id
+                });
+            (interactive, unnamed_row)
         } else {
-            None
+            (None, None)
         };
         match enqueue_walk_children(
             host,
@@ -376,6 +420,7 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
             scoped,
             child_in_document,
             child_interactive_parent.as_deref(),
+            child_unnamed_row_container_id,
             &mut counters,
             budget,
         )? {
@@ -436,6 +481,8 @@ mod edge_tests;
 mod offscreen_tests;
 #[cfg(test)]
 mod passive_text_tests;
+#[cfg(test)]
+mod row_label_tests;
 #[cfg(test)]
 mod wake_tests;
 #[cfg(test)]

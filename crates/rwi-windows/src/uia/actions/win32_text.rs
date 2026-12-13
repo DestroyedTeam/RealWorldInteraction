@@ -194,7 +194,7 @@ pub(super) fn hwnd_has_win32_es_password(h: HWND, pid: u32) -> bool {
 /// Fails closed if HWND discovery fails or the shared `budget` expires before all
 /// candidate HWNDs are checked. Controls without a native text HWND
 /// (Chromium/Edge/Electron/WinUI) return `false` and rely on UIA `CurrentIsPassword`.
-pub(super) fn is_win32_password_edit_hwnd_within(
+pub(in crate::uia) fn is_win32_password_edit_hwnd_within(
     client: &Client,
     e: &IUIAutomationElement,
     pid: u32,

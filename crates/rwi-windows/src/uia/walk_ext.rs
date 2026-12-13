@@ -320,7 +320,7 @@ fn walk_once<'a>(
     w: HWND,
     pid: u32,
     epoch: &'a str,
-    window_root: &IUIAutomationElement,
+    window_root: &'a IUIAutomationElement,
     traversal_root: IUIAutomationElement,
     scoped: bool,
     blocked_by_modal: Option<bool>,
@@ -329,6 +329,7 @@ fn walk_once<'a>(
     let (window_bounds, window_blocked) = root_window_context(w, blocked_by_modal);
     let mut reader = observation::Reader::new(
         client,
+        window_root,
         w,
         pid,
         epoch,
@@ -401,6 +402,7 @@ pub(super) fn walk_scoped(
         },
     )?;
     let mut chromium_uia_wake_attempted = false;
+    let retry_root: IUIAutomationElement;
     let enough_budget_for_wake = start.elapsed() + Duration::from_millis(600)
         < Duration::from_millis(UIA_TREE_MAX_DURATION_MS);
     if root_element.is_none()
@@ -411,7 +413,7 @@ pub(super) fn walk_scoped(
         && maybe_wake_chromium_uia(w, pid, epoch)
     {
         chromium_uia_wake_attempted = true;
-        let retry_root = client.root(w)?;
+        retry_root = client.root(w)?;
         let retry_runtime_id = runtime_id(&retry_root)?;
         let retry_window_state = root_window_state(&retry_root);
         let (retry_reader, retry_outcome) = walk_once(

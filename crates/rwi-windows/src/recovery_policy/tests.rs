@@ -255,4 +255,47 @@ fn stale_latch_state_machine_enforces_continuity_aborts_unicode_and_session_isol
     let (clr, _) = state.evaluate(Some("s2"), &[], Some((1_000, 500.0)), t3);
     assert_eq!(clr, HeldKeysDecision::Clear);
     assert!(!state.has_proven_stale_vk());
+
+    // 12. PR64-P3-2: Out-of-window post_last_input_tick (beyond +16ms quantization skew)
+    //     and over-span (> 5_000ms OWN_SEND_INPUT_MAX_SPAN_MS) both clear carry-over cleanly.
+    let (rearm6, _) = state.evaluate(Some("s2"), &[0x20], Some((1_000, 500.0)), t3);
+    assert_eq!(rearm6, HeldKeysDecision::StaleLatched(0x20));
+    let pre_oob = state.prepare_own_send_input(Some("s2"), Some((1_000, 500.0)), &[0x27], true, t3);
+    assert_eq!(pre_oob, Some(1_000));
+    state.finish_own_send_input(pre_oob, true, 800_000, 800_010, Some(800_120), t3);
+    assert!(!state.has_proven_stale_vk());
+    let (dec_oob, sample_oob) = state.evaluate(Some("s2"), &[0x20], Some((800_120, 0.05)), t3);
+    assert_eq!(
+        dec_oob,
+        HeldKeysDecision::Blocked {
+            clear_prior_stale: true
+        }
+    );
+    assert!(!sample_oob.last_input_matches_own_send_input);
+
+    let (rearm_span, _) = state.evaluate(Some("s2"), &[0x20], Some((1_000, 500.0)), t3);
+    assert_eq!(rearm_span, HeldKeysDecision::StaleLatched(0x20));
+    let pre_span =
+        state.prepare_own_send_input(Some("s2"), Some((1_000, 500.0)), &[0x27], true, t3);
+    assert_eq!(pre_span, Some(1_000));
+    state.finish_own_send_input(pre_span, true, 810_000, 815_001, Some(812_000), t3);
+    assert!(!state.has_proven_stale_vk());
+
+    // 13. PR64-P3-2: u32::MAX -> 0 tick wraparound in finish_own_send_input preserves
+    //     carry-over across the 49.7-day rollover and matches exact wrapped post_tick.
+    let wrap_pre = u32::MAX.wrapping_sub(60_000);
+    let (rearm7, _) = state.evaluate(Some("s2"), &[0x20], Some((wrap_pre, 60.0)), t3);
+    assert_eq!(rearm7, HeldKeysDecision::StaleLatched(0x20));
+    let pre_wrap =
+        state.prepare_own_send_input(Some("s2"), Some((wrap_pre, 60.0)), &[0x27], true, t3);
+    assert_eq!(pre_wrap, Some(wrap_pre));
+    let start_wrap = u32::MAX.wrapping_sub(5);
+    let end_wrap = 5u32;
+    let post_wrap = 2u32;
+    state.finish_own_send_input(pre_wrap, true, start_wrap, end_wrap, Some(post_wrap), t3);
+    assert!(state.has_proven_stale_vk());
+    let t4 = t3 + Duration::from_millis(20);
+    let (dec_wrap, sample_wrap) = state.evaluate(Some("s2"), &[0x20], Some((post_wrap, 0.02)), t4);
+    assert_eq!(dec_wrap, HeldKeysDecision::StaleLatched(0x20));
+    assert!(sample_wrap.last_input_matches_own_send_input);
 }
