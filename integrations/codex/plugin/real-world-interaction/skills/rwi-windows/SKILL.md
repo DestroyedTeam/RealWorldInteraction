@@ -29,7 +29,7 @@ Read the sibling `../real-world-interaction/SKILL.md` first and retain its selec
 
 ## 4. Windows Live View & Pointer Feedback
 
-- When `computer.show_native_live` is advertised on Windows, start the non-activating rounded Win32 Live overlay (`RWI.LivePanel.v1`, `WDA_EXCLUDEFROMCAPTURE`) on the user's viewing display during desktop operations so the user sees virtual cursor beacons, click ripples, drag trails, and password-redacted keyboard HUD. Call `computer.live(action="hide")` or `"stop"` during long pauses, and `computer.live(action="complete")` when finishing to play the emerald completion animation and close cleanly.
+- Automatic floating Companion Live defaults to `remote_or_background` (remote/cross-device relay onto the macOS operator panel or background/occluded local Windows targets) and streams JPEG live frames over the lock-free control lane. When `computer.show_native_live` is advertised on Windows, you can explicitly start the non-activating rounded Win32 Live overlay (`RWI.LivePanel.v1`, `WDA_EXCLUDEFROMCAPTURE`) on the user's viewing display so the user sees virtual cursor beacons, click ripples, drag trails, and password-redacted keyboard HUD. Call `computer.live(action="hide")` or `"stop"` during long pauses, and `computer.live(action="complete")` when finishing to play the emerald completion animation and close cleanly.
 - Read live `pointer_feedback` from `devices[].state.runtime_status`, not cached capability descriptors; visibility counters do not prove display latency or task completion.
 
 One interactive Windows desktop has one input/focus stream. Separate windows do not allow concurrent input; separate physical devices may run concurrently only after independent identity and input-domain verification.

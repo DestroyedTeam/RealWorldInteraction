@@ -221,11 +221,19 @@ class SyncRwiMacosProdTest(unittest.TestCase):
             else:
                 shutil.rmtree(t3_skills)
         t3_skills.symlink_to(outside)
+        # 3) Legitimate in-home symlink (e.g. Antigravity config/skills -> ~/.gemini/config/skills)
+        # MUST be allowed, resolved inside home, and synced cleanly.
+        gemini_shared = self.home / ".gemini" / "config" / "skills"
+        gemini_shared.mkdir(parents=True, exist_ok=True)
+        ag_cfg = self.home / ".t3" / "userdata" / "providers" / "antigravity" / "inst-symlink" / "config"
+        ag_cfg.mkdir(parents=True, exist_ok=True)
+        (ag_cfg / "skills").symlink_to(gemini_shared)
 
         roots = syncer.discover_harness_skill_roots(self.home)
         root_paths = [Path(r["skills_root"]).resolve(strict=False) for r in roots]
         self.assertNotIn((plugins_dir / "skills").resolve(strict=False), root_paths)
         self.assertNotIn(outside.resolve(strict=False), root_paths)
+        self.assertIn(gemini_shared.resolve(strict=False), root_paths)
 
     def test_verify_lockstep_cert_resolve_error_fails_closed(self) -> None:
         syncer.sync_skills(self.repo, self.home)

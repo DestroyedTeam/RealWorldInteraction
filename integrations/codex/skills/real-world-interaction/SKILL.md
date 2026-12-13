@@ -97,13 +97,7 @@ subagents/delegation:
   it does not guarantee that the current backend avoids capture internally.
   Obtain images/tiles through `computer.image`; view coordinates need
   `computer.resolve_view`, not original-image pixel interpretation.
-- **Accompany GUI tasks with Live View:** When operating a bound window
-  (especially background windows or multi-step flows), start `computer.show_native_live`
-  (or `computer.show_live`) so the user has continuous real-time visual feedback
-  (virtual cursor, click ripples, drag trails, and redacted virtual keyboard HUD).
-  Call `computer.live(action="hide")` or `"stop"` if pausing for extended reasoning
-  without GUI work, and finish completed workflows with `computer.live(action="complete")`
-  so the Live panel plays its completion animation and closes cleanly.
+- **Accompany GUI tasks with Live View (`RemoteOrBackground` default):** Automatic floating native Companion Live defaults to `remote_or_background` (active for remote/cross-device tasks or background/occluded/virtual-display local windows; quiet on local foreground work unless `RWI_COMPANION_LIVE=all` or explicitly started), binds floating panels to the Host Harness app's activation state, and streams JPEG live frames on a lock-free control lane. Prefer inline MCP Apps (`computer.show_live`) when supported, or explicitly start `computer.show_native_live`; call `computer.live(action="hide")`/`"stop"` during long pauses and `computer.live(action="complete")` when finished so the emerald completion animation plays and closes cleanly.
 - In compact-v1 responses, inspect `presentation.elements.next_offset` and
   native coverage separately. Use `computer.result` with the returned result_ref
   and `/scene/elements` array offset to read omitted elements without recapture.

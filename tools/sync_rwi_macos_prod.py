@@ -75,9 +75,9 @@ def discover_harness_skill_roots(home: Path) -> list[dict[str, str]]:
 
     def add(harness: str, path: Path) -> None:
         expanded = path.expanduser()
-        if expanded.is_symlink() or expanded.parent.is_symlink():
-            return
         resolved = expanded.resolve(strict=False)
+        # Allow legitimate in-home symlinks (e.g., Antigravity `config/skills -> ~/.gemini/config/skills`)
+        # while strictly rejecting any symlink or traversal that escapes outside `home_resolved`.
         if not _is_strictly_inside(resolved, home_resolved):
             return
         if resolved not in seen:
