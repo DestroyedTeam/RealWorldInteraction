@@ -238,14 +238,14 @@ impl NativeWindows {
         }
         let keys = input_plan::chord_for_hotkey(key_name, true)?;
         checkpoint("windows_hotkey_guard")?;
-        if desktop::identity()? != self.identity {
-            return Err(fault(
-                "session_mismatch",
-                "Native desktop/logon changed; no SendInput posted.",
-            ));
-        }
         let fg_hwnd = hwnd(&expected.window)?;
         let verify_ready = || -> Result<WindowRecord> {
+            if desktop::identity()? != self.identity {
+                return Err(fault(
+                    "session_mismatch",
+                    "Native desktop/logon changed; no SendInput posted.",
+                ));
+            }
             let live_fg = desktop::activity::current_foreground_state()?;
             if &live_fg != expected {
                 return Err(fault(
