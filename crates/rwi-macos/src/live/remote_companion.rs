@@ -79,10 +79,18 @@ impl Controls {
         let capture = Arc::new(build_remote_capture(identity.clone(), frame));
         let meta = remote_metadata(frame);
         let icon = remote_icon(frame);
-        let next_host_pid = frame
-            .options
-            .host_client_pid
-            .and_then(|pid| host_scope::resolve_host_app_pid(Some(pid)));
+        // Only walk process tree / call AppKit when `host_client_pid` actually changes (B4).
+        let incoming_client_pid = frame.options.host_client_pid;
+        let resolved_scope = {
+            let needs_resolve = incoming_client_pid.is_some()
+                && self
+                    .shared
+                    .state
+                    .lock()
+                    .ok()
+                    .is_some_and(|s| s.host_scope.map(|(p, _)| p) != incoming_client_pid);
+            needs_resolve.then(|| host_scope::init_host_scope(incoming_client_pid))
+        };
         {
             let mut s = self
                 .shared
@@ -106,8 +114,8 @@ impl Controls {
                 ));
             }
             s.deadline = Instant::now() + Duration::from_millis(frame.options.duration_ms);
-            if next_host_pid.is_some() && s.host_app_pid != next_host_pid {
-                s.host_app_pid = next_host_pid;
+            if let Some(next_scope) = resolved_scope {
+                s.host_scope = next_scope;
             }
             s.options.pinned = frame.options.pinned;
             if !s.remote_feed {
@@ -182,11 +190,11 @@ impl Session {
         let meta = remote_metadata(&frame);
         let icon = remote_icon(&frame);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let host_app_pid = host_scope::resolve_host_app_pid(frame.options.host_client_pid);
+        let host_scope = host_scope::init_host_scope(frame.options.host_client_pid);
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 host_view: None,
-                host_app_pid,
+                host_scope,
                 source: None,
                 remote_feed: true,
                 remote_app_icon: icon,

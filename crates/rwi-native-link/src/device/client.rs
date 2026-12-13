@@ -33,56 +33,94 @@ fn remaining_budget(
     }
 }
 
-fn uses_control_lane(call: &Call) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LaneKind {
+    Work,
+    Control,
+    Live,
+}
+
+fn call_lane(call: &Call) -> LaneKind {
     match call {
-        Call::Cancel { .. } | Call::Operation { .. } | Call::Describe | Call::CloseContext => true,
-        Call::Cached { tool, .. } => {
-            tool == "computer.companion_live" || tool == "computer.live_image"
+        Call::Cancel { .. } | Call::Operation { .. } | Call::Describe | Call::CloseContext => {
+            LaneKind::Control
+        }
+        Call::Cached { tool, .. }
+            if tool == "computer.companion_live" || tool == "computer.live_image" =>
+        {
+            LaneKind::Live
         }
         Call::BrowserSession {
             arguments:
                 rwi_core::device::browser::SessionArgs::Query { .. }
                 | rwi_core::device::browser::SessionArgs::Close { .. },
-        } => true,
-        _ => false,
+        } => LaneKind::Control,
+        _ => LaneKind::Work,
     }
 }
 #[cfg(test)]
 #[test]
-fn f14_browser_status_close_have_control_capacity_not_native_work_lane() {
+fn f14_browser_status_close_have_control_capacity_and_live_uses_isolated_lane() {
     use rwi_core::device::browser::SessionArgs;
-    assert!(uses_control_lane(&Call::BrowserSession {
-        arguments: SessionArgs::Query {
-            device_id: "mac".into(),
-            request_id: "one".into()
-        }
-    }));
-    assert!(uses_control_lane(&Call::BrowserSession {
-        arguments: SessionArgs::Close {
-            device_id: "mac".into(),
-            request_id: "two".into(),
-            session_ref: "browser:one".into()
-        }
-    }));
-    assert!(!uses_control_lane(&Call::BrowserSession {
-        arguments: SessionArgs::Create {
-            device_id: "mac".into(),
-            request_id: "three".into(),
-            url: "about:blank".into()
-        }
-    }));
-    assert!(uses_control_lane(&Call::Cached {
-        tool: "computer.companion_live".into(),
-        arguments: serde_json::json!({}),
-    }));
-    assert!(uses_control_lane(&Call::Cached {
-        tool: "computer.live_image".into(),
-        arguments: serde_json::json!({}),
-    }));
-    assert!(!uses_control_lane(&Call::Cached {
-        tool: "computer.snapshot".into(),
-        arguments: serde_json::json!({}),
-    }));
+    assert_eq!(
+        call_lane(&Call::BrowserSession {
+            arguments: SessionArgs::Query {
+                device_id: "mac".into(),
+                request_id: "one".into()
+            }
+        }),
+        LaneKind::Control
+    );
+    assert_eq!(
+        call_lane(&Call::BrowserSession {
+            arguments: SessionArgs::Close {
+                device_id: "mac".into(),
+                request_id: "two".into(),
+                session_ref: "browser:one".into()
+            }
+        }),
+        LaneKind::Control
+    );
+    assert_eq!(
+        call_lane(&Call::BrowserSession {
+            arguments: SessionArgs::Create {
+                device_id: "mac".into(),
+                request_id: "three".into(),
+                url: "about:blank".into()
+            }
+        }),
+        LaneKind::Work
+    );
+    assert_eq!(call_lane(&Call::Describe), LaneKind::Control);
+    assert_eq!(call_lane(&Call::CloseContext), LaneKind::Control);
+    assert_eq!(
+        call_lane(&Call::Cached {
+            tool: "computer.companion_live".into(),
+            arguments: serde_json::json!({}),
+        }),
+        LaneKind::Live
+    );
+    assert_eq!(
+        call_lane(&Call::Cached {
+            tool: "computer.live_image".into(),
+            arguments: serde_json::json!({}),
+        }),
+        LaneKind::Live
+    );
+    assert_eq!(
+        call_lane(&Call::Cached {
+            tool: "computer.snapshot".into(),
+            arguments: serde_json::json!({}),
+        }),
+        LaneKind::Work
+    );
+    // Exhausting all 2 Live permits must leave all 2 Control permits immediately available (B3).
+    let live = Lane::new(2);
+    let control = Lane::new(2);
+    let _p1 = live.permits.try_acquire().unwrap();
+    let _p2 = live.permits.try_acquire().unwrap();
+    assert!(live.permits.try_acquire().is_err());
+    assert_eq!(control.permits.available_permits(), 2);
 }
 
 #[cfg(all(test, unix))]
@@ -110,6 +148,7 @@ impl Lane {
 struct Shared {
     work: Lane,
     control: Lane,
+    live: Lane,
     generation: Mutex<Generation>,
     reconnects: Mutex<ReconnectLog>,
     connected: AtomicU64,
@@ -199,6 +238,7 @@ impl Client {
             shared: Arc::new(Shared {
                 work: Lane::new(4),
                 control: Lane::new(2),
+                live: Lane::new(2),
                 generation: Mutex::new(Generation::default()),
                 reconnects: Mutex::new(ReconnectLog::default()),
                 connected: AtomicU64::new(0),
@@ -282,12 +322,12 @@ impl Client {
         if bytes.len() > REQUEST_CAP {
             return Err(invalid("device_frame_limit"));
         }
-        // Independent capacity: a long Execute never holds the control lane's
-        // permit or stream. No mutex is held while doing network I/O.
-        let lane = if uses_control_lane(&request.call) {
-            &self.shared.control
-        } else {
-            &self.shared.work
+        // Independent capacity: long Execute never starves Control or Live, and high-rate
+        // Live traffic (`companion_live`/`live_image`) never starves Cancel/Describe/CloseContext.
+        let lane = match call_lane(&request.call) {
+            LaneKind::Control => &self.shared.control,
+            LaneKind::Live => &self.shared.live,
+            LaneKind::Work => &self.shared.work,
         };
         let describe_deadline = matches!(request.call, Call::Describe)
             .then(|| tokio::time::Instant::now() + DESCRIBE_CONNECT_TIMEOUT);

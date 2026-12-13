@@ -241,4 +241,47 @@ async fn companion_live_is_internal_authenticated_and_enforces_target_ownership(
         *mock.last_action.lock().unwrap(),
         Some(LiveAction::Complete)
     );
+
+    // B5: closed context must fail closed on both outer lookup (`context_unknown`) and inner
+    // spawn_blocking fast-path check (`context_closed`) without ever reaching live_controls.
+    ctx.closed.store(true, Ordering::Release);
+    assert_eq!(
+        check_context_open(&ctx.closed).unwrap_err().code,
+        "context_closed"
+    );
+    let closed_sync = wire(
+        &runtime,
+        &principal,
+        Some(&token),
+        Call::Cached {
+            tool: METHOD.into(),
+            arguments: json!({"action":"sync","owner_target":target,"source_target":target}),
+        },
+    )
+    .await;
+    assert!(closed_sync.is_error);
+    assert_eq!(closed_sync.data["code"], "context_unknown");
+    assert_eq!(mock.fast_refreshes.load(Ordering::SeqCst), 1);
+    let closed_remote = wire(
+        &runtime,
+        &principal,
+        Some(&token),
+        Call::Cached {
+            tool: METHOD.into(),
+            arguments: json!({
+                "action": "present_remote",
+                "owner_target": target,
+                "remote": {
+                    "source_device": "win",
+                    "title": "W",
+                    "png_base64": jpg_b64,
+                    "image_size": [1, 1]
+                }
+            }),
+        },
+    )
+    .await;
+    assert!(closed_remote.is_error);
+    assert_eq!(closed_remote.data["code"], "context_unknown");
+    assert_eq!(mock.fast_remotes.load(Ordering::SeqCst), 1);
 }

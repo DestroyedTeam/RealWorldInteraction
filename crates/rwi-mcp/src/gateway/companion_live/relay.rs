@@ -19,6 +19,13 @@ pub(super) struct ActiveRelay {
     pub(super) task: tokio::task::JoinHandle<()>,
 }
 
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 impl Gateway {
     /// Resolve the local Operator Host device that presents Companion Live panels.
     /// Remote/VM endpoints never auto-pop local floating panels inside themselves.
@@ -117,24 +124,24 @@ impl Gateway {
             .await;
     }
 
+    fn take_active_relay(&self, pred: impl FnOnce(&ActiveRelay) -> bool) -> Option<ActiveRelay> {
+        let mut inner = self.companion_live.inner.lock().ok()?;
+        if !inner.relay.as_ref().is_some_and(pred) {
+            return None;
+        }
+        let relay = inner.relay.take()?;
+        if let Some(src) = inner.devices.get_mut(&relay.source_device) {
+            src.clear_live();
+        }
+        Some(relay)
+    }
+
     pub(super) async fn stop_active_remote_relay_locked(
         &self,
         stop_source: bool,
         complete_presenter: bool,
     ) {
-        let taken = {
-            let Ok(mut inner) = self.companion_live.inner.lock() else {
-                return;
-            };
-            let relay = inner.relay.take();
-            if let Some(ref r) = relay
-                && let Some(src) = inner.devices.get_mut(&r.source_device)
-            {
-                src.clear_live();
-            }
-            relay
-        };
-        let Some(relay) = taken else {
+        let Some(relay) = self.take_active_relay(|_| true) else {
             return;
         };
         relay.task.abort();
@@ -326,19 +333,28 @@ impl Gateway {
             view_id.clone(),
             view_seq.clone(),
         );
-        let renew_task = tokio::spawn(async move {
+        let _renew_guard = AbortOnDrop(tokio::spawn(async move {
             let mut tick = tokio::time::interval(RELAY_VIEW_RENEW_INTERVAL);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             tick.tick().await;
             while !*renew_gw.shutdown.borrow() {
                 tick.tick().await;
+                let still_active = renew_gw
+                    .companion_live
+                    .inner
+                    .lock()
+                    .ok()
+                    .is_some_and(|i| i.relay.as_ref().is_some_and(|r| r.view_id == r_vid));
+                if !still_active {
+                    break;
+                }
                 let seq = r_seq.fetch_add(1, Ordering::AcqRel) + 1;
                 let args = json!({"action":"view_update","owner_target":r_own,"view":{"view_id":r_vid,"sequence":seq,"visible":true}});
                 let _ = renew_gw
                     .send_companion_live(&r_dev, args, RELAY_RPC_TIMEOUT)
                     .await;
             }
-        });
+        }));
 
         loop {
             interval.tick().await;
@@ -444,7 +460,6 @@ impl Gateway {
                 last_cursor = next_cursor;
             }
         }
-        renew_task.abort();
     }
 
     pub(super) async fn send_cached_rpc(
@@ -521,26 +536,9 @@ impl Gateway {
     }
 
     pub(super) async fn yield_remote_relay_for_manual_locked(&self, device_id: &str) {
-        let taken = {
-            let Ok(mut inner) = self.companion_live.inner.lock() else {
-                return;
-            };
-            let matches = inner
-                .relay
-                .as_ref()
-                .is_some_and(|r| r.source_device == device_id || r.presenter_device == device_id);
-            if !matches {
-                return;
-            }
-            let relay = inner.relay.take();
-            if let Some(ref r) = relay
-                && let Some(src) = inner.devices.get_mut(&r.source_device)
-            {
-                src.clear_live();
-            }
-            relay
-        };
-        let Some(relay) = taken else {
+        let Some(relay) = self
+            .take_active_relay(|r| r.source_device == device_id || r.presenter_device == device_id)
+        else {
             return;
         };
         relay.task.abort();

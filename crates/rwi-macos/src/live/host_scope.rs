@@ -4,6 +4,7 @@
 //! hides automatically when the user switches to an unrelated app, unless explicitly pinned.
 use objc2::{
     msg_send,
+    rc::autoreleasepool,
     runtime::{AnyClass, AnyObject},
 };
 use std::mem;
@@ -14,10 +15,13 @@ const ACTIVATION_POLICY_REGULAR: isize = 0;
 
 /// Pure visibility policy for native Companion Live panels (unit-testable offline).
 /// Manual panels, pinned panels, and sessions without a resolved Host GUI app stay visible.
+/// When operating a local macOS window (`source_pid`), bringing the controlled app itself
+/// to the foreground also keeps the panel and emerald completion animation visible (P2-2).
 pub(super) fn host_scope_visible(
     companion: bool,
     pinned: bool,
     host_app_pid: Option<u32>,
+    source_pid: Option<u32>,
     frontmost_pid: Option<u32>,
     self_pid: u32,
 ) -> bool {
@@ -30,7 +34,12 @@ pub(super) fn host_scope_visible(
     let Some(front) = frontmost_pid else {
         return true;
     };
-    front == host_pid || front == self_pid
+    front == host_pid || front == self_pid || source_pid == Some(front)
+}
+
+/// Resolve and cache `(client_pid, resolved_gui_app_pid)` once per distinct client PID.
+pub(super) fn init_host_scope(client_pid: Option<u32>) -> Option<(u32, Option<u32>)> {
+    client_pid.map(|pid| (pid, resolve_host_app_pid(Some(pid))))
 }
 
 fn parent_pid(pid: u32) -> Option<u32> {
@@ -58,18 +67,20 @@ fn is_regular_gui_app(pid: u32) -> bool {
     if pid == 0 || pid > i32::MAX as u32 {
         return false;
     }
-    let Some(cls) = AnyClass::get(c"NSRunningApplication") else {
-        return false;
-    };
-    unsafe {
-        let app: *mut AnyObject =
-            msg_send![cls, runningApplicationWithProcessIdentifier: pid as i32];
-        if app.is_null() {
+    autoreleasepool(|_| {
+        let Some(cls) = AnyClass::get(c"NSRunningApplication") else {
             return false;
+        };
+        unsafe {
+            let app: *mut AnyObject =
+                msg_send![cls, runningApplicationWithProcessIdentifier: pid as i32];
+            if app.is_null() {
+                return false;
+            }
+            let policy: isize = msg_send![app, activationPolicy];
+            policy == ACTIVATION_POLICY_REGULAR
         }
-        let policy: isize = msg_send![app, activationPolicy];
-        policy == ACTIVATION_POLICY_REGULAR
-    }
+    })
 }
 
 /// Walk ancestors of `client_pid` (up to `MAX_PARENT_HOPS`) to find the owning regular
@@ -88,19 +99,21 @@ pub(super) fn resolve_host_app_pid(client_pid: Option<u32>) -> Option<u32> {
 
 /// Read the currently frontmost macOS GUI application's PID via `NSWorkspace`.
 pub(super) fn frontmost_app_pid() -> Option<u32> {
-    let cls = AnyClass::get(c"NSWorkspace")?;
-    unsafe {
-        let ws: *mut AnyObject = msg_send![cls, sharedWorkspace];
-        if ws.is_null() {
-            return None;
+    autoreleasepool(|_| {
+        let cls = AnyClass::get(c"NSWorkspace")?;
+        unsafe {
+            let ws: *mut AnyObject = msg_send![cls, sharedWorkspace];
+            if ws.is_null() {
+                return None;
+            }
+            let front: *mut AnyObject = msg_send![ws, frontmostApplication];
+            if front.is_null() {
+                return None;
+            }
+            let pid: i32 = msg_send![front, processIdentifier];
+            u32::try_from(pid).ok().filter(|&p| p > 0)
         }
-        let front: *mut AnyObject = msg_send![ws, frontmostApplication];
-        if front.is_null() {
-            return None;
-        }
-        let pid: i32 = msg_send![front, processIdentifier];
-        u32::try_from(pid).ok().filter(|&p| p > 0)
-    }
+    })
 }
 
 #[cfg(test)]
@@ -108,16 +121,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn companion_panel_hides_on_unrelated_app_and_shows_for_host_or_self_or_pinned() {
+    fn companion_panel_hides_on_unrelated_app_and_shows_for_host_source_self_or_pinned() {
         let self_pid = 999;
         let host_pid = 4200;
+        let source_pid = 5500;
         let other_app = 7777;
 
-        // Unpinned companion panel follows Host Harness app activation state.
+        // Unpinned companion panel follows Host Harness app, controlled local app, or self.
         assert!(host_scope_visible(
             true,
             false,
             Some(host_pid),
+            Some(source_pid),
             Some(host_pid),
             self_pid
         ));
@@ -125,6 +140,15 @@ mod tests {
             true,
             false,
             Some(host_pid),
+            Some(source_pid),
+            Some(source_pid),
+            self_pid
+        ));
+        assert!(host_scope_visible(
+            true,
+            false,
+            Some(host_pid),
+            None,
             Some(self_pid),
             self_pid
         ));
@@ -132,6 +156,7 @@ mod tests {
             true,
             false,
             Some(host_pid),
+            Some(source_pid),
             Some(other_app),
             self_pid
         ));
@@ -141,6 +166,7 @@ mod tests {
             true,
             true,
             Some(host_pid),
+            None,
             Some(other_app),
             self_pid
         ));
@@ -148,6 +174,7 @@ mod tests {
             false,
             false,
             Some(host_pid),
+            None,
             Some(other_app),
             self_pid
         ));
@@ -157,6 +184,7 @@ mod tests {
             true,
             false,
             None,
+            None,
             Some(other_app),
             self_pid
         ));
@@ -164,6 +192,7 @@ mod tests {
             true,
             false,
             Some(host_pid),
+            None,
             None,
             self_pid
         ));

@@ -82,7 +82,7 @@ struct State {
     presenter_failure: Option<Value>,
     stop_reason: Option<String>,
     host_view: Option<ViewGate>,
-    host_app_pid: Option<u32>,
+    host_scope: Option<(u32, Option<u32>)>,
 }
 impl State {
     fn reset_source_recovery(&mut self) {
@@ -287,11 +287,11 @@ impl Session {
             ));
         }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let host_app_pid = host_scope::resolve_host_app_pid(options.host_client_pid);
+        let host_scope = host_scope::init_host_scope(options.host_client_pid);
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 host_view: options.host_view_id.clone().map(ViewGate::new),
-                host_app_pid,
+                host_scope,
                 source: Some(Arc::new(source)),
                 remote_feed: false,
                 remote_app_icon: None,

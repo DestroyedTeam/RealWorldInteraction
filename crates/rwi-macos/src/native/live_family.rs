@@ -104,7 +104,7 @@ pub(crate) struct LiveFamilyCapture {
     relay_attempts: u64,
     retained_root_checks: u64,
     chrome_env: Option<(Instant, occlusion::LiveChromeEnv)>,
-    empty_sheets_checked: Option<(Instant, u32, u32, Rect)>,
+    empty_sheets_checked: Option<(Instant, u32, u32, Rect, usize)>,
 }
 struct CachedRoot {
     record: WindowRecord,
@@ -138,10 +138,21 @@ impl LiveFamilyCapture {
         }
         &mut self.chrome_env.as_mut().unwrap().1
     }
-    fn empty_sheets_fresh(&self, pid: u32, window: u32, rect: Rect) -> bool {
-        self.empty_sheets_checked.is_some_and(|(at, p, w, r)| {
-            at.elapsed() < EMPTY_SHEETS_TTL && p == pid && w == window && r.same(rect)
-        })
+    fn empty_sheets_fresh(
+        &self,
+        pid: u32,
+        window: u32,
+        rect: Rect,
+        same_pid_windows: usize,
+    ) -> bool {
+        self.empty_sheets_checked
+            .is_some_and(|(at, p, w, r, count)| {
+                at.elapsed() < EMPTY_SHEETS_TTL
+                    && p == pid
+                    && w == window
+                    && r.same(rect)
+                    && count == same_pid_windows
+            })
     }
     fn root(&mut self, source: &NativeMac, native: &visual::VisualWindow) -> Result<Cf> {
         if let Some(cached) = &self.root {
@@ -355,7 +366,10 @@ impl NativeMac {
         additional: &[std::sync::Arc<NativeMac>],
     ) -> Result<VisualCapture> {
         let before = self.visual_window()?;
-        let cached_empty = memo.empty_sheets_fresh(self.pid, self.window, before.rect);
+        let order_before = windows()?;
+        let same_pid_count = order_before.iter().filter(|w| w.pid == self.pid).count();
+        let cached_empty =
+            memo.empty_sheets_fresh(self.pid, self.window, before.rect, same_pid_count);
         let family = if cached_empty {
             Family {
                 sheets: Vec::new(),
@@ -365,14 +379,18 @@ impl NativeMac {
         } else {
             let f = self.live_sheets(&before, memo);
             if f.complete && f.sheets.is_empty() {
-                memo.empty_sheets_checked =
-                    Some((Instant::now(), self.pid, self.window, before.rect));
+                memo.empty_sheets_checked = Some((
+                    Instant::now(),
+                    self.pid,
+                    self.window,
+                    before.rect,
+                    same_pid_count,
+                ));
             } else {
                 memo.empty_sheets_checked = None;
             }
             f
         };
-        let order_before = windows()?;
         let mut root = self.visual_capture_with_chrome_env(options, memo.chrome_env())?;
         let mut frames = Vec::new();
         let mut explicit_windows = Vec::new();

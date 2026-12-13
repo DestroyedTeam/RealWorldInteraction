@@ -22,6 +22,16 @@ struct CompanionArgs {
     remote: Option<RemoteFrameArgs>,
 }
 
+pub(super) fn check_context_open(closed: &AtomicBool) -> rwi_core::Result<()> {
+    if closed.load(Ordering::Acquire) {
+        return Err(rwi_core::fault(
+            "context_closed",
+            "No companion Live after context closure.",
+        ));
+    }
+    Ok(())
+}
+
 fn parse_control_action(action: &str) -> Option<LiveAction> {
     match action {
         "complete" => Some(LiveAction::Complete),
@@ -118,8 +128,10 @@ impl Runtime {
                 let src = source_target.clone();
                 let dur = options.duration_ms;
                 let host_pid = options.host_client_pid;
+                let ctx_check = context.clone();
                 if let Ok(fast_res) = tokio::task::spawn_blocking(move || {
                     let _permit = live_permit;
+                    check_context_open(&ctx_check.closed)?;
                     ctrl.refresh_companion_deadline(&src, dur, host_pid)
                 })
                 .await
@@ -199,8 +211,10 @@ impl Runtime {
                 && let Ok(live_permit) = context.live_gate.clone().try_acquire_owned()
             {
                 let fast_frame = frame.clone();
+                let ctx_check = context.clone();
                 if let Ok(fast_res) = tokio::task::spawn_blocking(move || {
                     let _permit = live_permit;
+                    check_context_open(&ctx_check.closed)?;
                     ctrl.present_remote_companion(&fast_frame)
                 })
                 .await

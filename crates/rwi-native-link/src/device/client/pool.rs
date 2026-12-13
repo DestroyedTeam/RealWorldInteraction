@@ -65,6 +65,11 @@ impl Shared {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        self.live
+            .idle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.pool_invalidations.fetch_add(1, Ordering::Relaxed);
     }
     pub(super) fn release(&self, lane: &Lane, mut connection: Connection, instance: &str) {
