@@ -113,18 +113,23 @@ pub(crate) fn collect_desktop_system_modals_from_on_screen(
             continue;
         }
         let explicit_owner = is_explicit_os_modal_owner(row.owner_name.as_deref());
-        let elevated_security_title =
-            row.layer >= 8 && title_indicates_security_auth(row.title.as_deref());
-        if !explicit_owner && !elevated_security_title {
+        // Only inspect process identity for explicit allowlisted owners or elevated (`layer >= 8`) windows.
+        if !explicit_owner && row.layer < 8 {
             continue;
         }
-        // P0-1 mandatory process-identity + WeChat 3-way exclusion + same-UID check BEFORE emission.
+        // P0-1 & AUDIT-20261213-026 P1-4: run full 5-field WeChat/WXWork/WeCom exclusion BEFORE
+        // `title_indicates_security_auth` classification so excluded apps are never classified.
         let exec_path = env.executable_path(row.pid);
         let (localized, bundle_id) = env.app_identity(row.pid);
         if exec_path.as_deref().is_some_and(is_excluded_name)
             || localized.as_deref().is_some_and(is_excluded_name)
             || bundle_id.as_deref().is_some_and(is_excluded_name)
         {
+            continue;
+        }
+        let elevated_security_title =
+            !explicit_owner && title_indicates_security_auth(row.title.as_deref());
+        if !explicit_owner && !elevated_security_title {
             continue;
         }
         let same_uid = env.is_same_uid(row.pid);
@@ -148,8 +153,9 @@ pub(crate) fn collect_desktop_system_modals_from_on_screen(
                 }
                 (raw_owner, verified_exec.is_some())
             } else {
-                // Non-console UID: ONLY allow core Apple system security daemons; if exec_path is
-                // readable it must be an Apple system path, and raw title is always redacted (None).
+                // Non-console UID: ONLY allow core Apple system security daemons (proc_pidpath
+                // legitimately returns EPERM for UID 92 SecurityAgent); if exec_path IS readable
+                // it must be an Apple system path, and raw title is always redacted (`None`).
                 if !is_system_daemon_modal_owner(Some(&raw_owner)) {
                     continue;
                 }
@@ -162,8 +168,9 @@ pub(crate) fn collect_desktop_system_modals_from_on_screen(
             }
         } else {
             // `elevated_security_title` (non-allowlisted process): strictly require same UID,
-            // verified executable path passing 3-way WeChat precheck, and readable non-empty owner.
-            // Never fall back to `"unknown"` and never emit raw title for an unverified process.
+            // verified executable path passing 3-way WeChat precheck, AND a non-empty CG
+            // `row.owner_name` (never fall back to `localized` basename or `"unknown"`, and
+            // never emit raw title when CG owner identity is missing; `AUDIT-20261213-026` P1-4).
             if !same_uid {
                 continue;
             }
@@ -179,7 +186,6 @@ pub(crate) fn collect_desktop_system_modals_from_on_screen(
             let Some(raw_owner) = row
                 .owner_name
                 .as_deref()
-                .or(localized.as_deref())
                 .map(|s| bound_str(s, 128))
                 .filter(|s| !s.is_empty() && !is_excluded_name(s))
             else {

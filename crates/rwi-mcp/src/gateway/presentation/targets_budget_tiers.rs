@@ -61,13 +61,17 @@ pub(super) fn collapse_idle_pointer_feedback(
     false
 }
 
+const MODALS_OMITTED_NOTE: &str = "/devices/*/state/live_desktop_facts/values/desktop_system_modals bounded to fit 16 KiB budget (raw in computer.result)";
+
 /// Progressive over-budget compaction for `devices[*].state.live_desktop_facts.values.desktop_system_modals`
-/// (`AUDIT-20261213-024` P1-3): preserves highest-priority modals first while never sacrificing fault
-/// fields or `version_drift_warnings`, keeping 3-device saturated CJK modals strictly `<= 16 KiB`.
+/// (`AUDIT-20261213-024` P1-3, `AUDIT-20261213-026` P1-1): accounts for the `omitted_sections` note
+/// BEFORE deciding whether Stage 1 fits `<= budget`, preserving highest-priority modals first while
+/// never sacrificing fault fields or `version_drift_warnings`.
 pub(super) fn compact_desktop_system_modals_for_budget(
     data: &mut Value,
     known_native_devs: &[String],
     budget: usize,
+    omitted: &mut Vec<&'static str>,
 ) -> bool {
     let mut compacted = false;
     // Stage 1: cap each device to top-2 highest-priority modals without bulky title/rectangle fields.
@@ -131,6 +135,14 @@ pub(super) fn compact_desktop_system_modals_for_budget(
                 )),
             );
             compacted = true;
+        }
+    }
+    if compacted {
+        if !omitted.contains(&MODALS_OMITTED_NOTE) {
+            omitted.push(MODALS_OMITTED_NOTE);
+        }
+        if let Some(pres) = data.get_mut("presentation").and_then(Value::as_object_mut) {
+            pres.insert("omitted_sections".into(), json!(omitted));
         }
     }
     if serde_json::to_vec(data).map_or(usize::MAX, |b| b.len()) <= budget {

@@ -375,28 +375,16 @@ fn window_has_materialized_children(
             })
             .unwrap_or(false)
     };
-    let mut exact = None;
-    let mut any_window_number = false;
     for w in &windows {
         if Instant::now() >= deadline {
             return false;
         }
-        if let Some(num) = ffi::window_number_for_ax_element(w) {
-            any_window_number = true;
-            if num == target_window {
-                exact = Some(w);
-                break;
-            }
+        if ffi::window_number_for_ax_element(w) == Some(target_window) {
+            return check_window(w);
         }
     }
-    if let Some(w) = exact {
-        return check_window(w);
-    }
-    if any_window_number {
-        // Target window has not materialized in AXWindows yet; do not short-circuit on another window.
-        return false;
-    }
-    windows.iter().take(4).any(check_window)
+    // Never short-circuit on an arbitrary unmatched window when target_window is absent or unreadable.
+    false
 }
 
 /// Enable Chromium/Electron/CEF/Flutter lazy accessibility per `(pid, process)`.

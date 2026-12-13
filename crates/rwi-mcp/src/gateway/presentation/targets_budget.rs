@@ -572,11 +572,13 @@ pub(super) fn compact_over_budget(
         sync_omitted(data, omitted);
     }
     if json_bytes(data) > budget
-        && tiers::compact_desktop_system_modals_for_budget(data, &known_native_devs, budget)
+        && tiers::compact_desktop_system_modals_for_budget(
+            data,
+            &known_native_devs,
+            budget,
+            omitted,
+        )
     {
-        omitted.push(
-            "/devices/*/state/live_desktop_facts/values/desktop_system_modals bounded to fit 16 KiB budget (raw in computer.result)",
-        );
         sync_omitted(data, omitted);
     }
     if super::super::version_drift::compact_for_targets_budget(data, budget, omitted) {

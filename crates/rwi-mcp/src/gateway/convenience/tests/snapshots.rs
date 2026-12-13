@@ -239,9 +239,35 @@ fn promote_snapshot_occlusion_promotes_desktop_system_modals_across_macos_and_wi
     );
     assert_eq!(
         win_nested_snap["desktop_system_modals"],
-        json!([win_blocking])
+        json!([win_blocking.clone()])
     );
     assert_eq!(win_nested_snap["system_modal_present"], true);
+
+    // 3b. Cross-layer monotonic escalation (AUDIT-20261213-026 P1-3): earlier advisory
+    //     `dismissible_os_dialog` MUST NOT shadow a later-layer `requires_human_action: true` modal.
+    let shadowed_observed = json!({
+        "frame": "f-cross-1",
+        "scene": {"blocked": false},
+        "adapter_status": {
+            "window_occluded": false,
+            "observation_consistency": {
+                "window_occluded": false,
+                "desktop_system_modals": [mac_advisory.clone()]
+            },
+            "native_details": {
+                "desktop_system_modals": [win_blocking.clone()]
+            }
+        }
+    });
+    let mut cross_snap = json!({});
+    promote_snapshot_occlusion(&mut cross_snap, &shadowed_observed);
+    assert_eq!(cross_snap["system_modal_present"], true);
+    assert_eq!(cross_snap["desktop_system_modals"][0], win_blocking);
+    assert_eq!(cross_snap["desktop_system_modals"][1], mac_advisory);
+    assert!(matches!(
+        super::super::wait_for::eval_unblocked(DeviceResult::value(shadowed_observed), false),
+        super::super::wait_for::PollEval::Pending(_)
+    ));
 
     // 4. Empty or absent desktop_system_modals must stay strictly omitted (0 B).
     let mut clean_snap = json!({});

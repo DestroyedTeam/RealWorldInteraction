@@ -257,6 +257,17 @@ fn excludes_wechat_wxwork_foreign_uid_and_unreadable_owners_before_classificatio
             title: Some("Authenticate".into()),
             owner_name: Some("SecurityAgent".into()),
         },
+        // 8. Missing CG owner_name even when `localized` basename is populated -> fail closed
+        //    (AUDIT-20261213-026 P1-4: never leak raw title via localized fallback).
+        Window {
+            id: 108,
+            pid: 1008,
+            layer: 12,
+            rect,
+            alpha: 1.0,
+            title: Some("Private Account Password".into()),
+            owner_name: None,
+        },
     ];
     let mut env = StubEnv::new(&displays);
     // 1001: WeChat
@@ -298,10 +309,42 @@ fn excludes_wechat_wxwork_foreign_uid_and_unreadable_owners_before_classificatio
     env.same_uid.insert(1007, false);
     env.exec_paths
         .insert(1007, "/tmp/fake-securityagent".into());
+    // 1008: Same UID + readable exec_path + localized basename, but CG owner_name is None
+    env.same_uid.insert(1008, true);
+    env.exec_paths
+        .insert(1008, "/usr/local/bin/helper-agent".into());
+    env.app_ids
+        .insert(1008, (Some("helper-agent".into()), None));
 
     let modals = collect_desktop_system_modals_from_windows(&windows, Some(&displays), 1, &mut env);
     assert!(
         modals.is_empty(),
         "excluded/foreign-UID/unreadable-owner windows must produce 0 modals, got: {modals:?}"
     );
+}
+
+#[test]
+fn allows_security_agent_under_eperm_with_redacted_title() {
+    let displays = test_displays();
+    let windows = vec![Window {
+        id: 201,
+        pid: 9200,
+        layer: 1000,
+        rect: Rect {
+            x: 600.0,
+            y: 300.0,
+            w: 440.0,
+            h: 240.0,
+        },
+        alpha: 1.0,
+        title: Some("Touch ID or Enter Password".into()),
+        owner_name: Some("SecurityAgent".into()),
+    }];
+    // SecurityAgent (UID 92): same_uid=false, proc_pidpath EPERM -> exec_path=None.
+    let mut env = StubEnv::new(&displays);
+    let modals = collect_desktop_system_modals_from_windows(&windows, Some(&displays), 1, &mut env);
+    assert_eq!(modals.len(), 1);
+    assert_eq!(modals[0].owner_name, "SecurityAgent");
+    assert!(modals[0].requires_human_action);
+    assert_eq!(modals[0].title, None);
 }

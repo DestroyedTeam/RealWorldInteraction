@@ -86,3 +86,83 @@ fn three_online_devices_with_saturated_cjk_modals_compact_under_16_kib_preservin
         );
     }
 }
+
+#[test]
+fn modal_compaction_accounts_for_omitted_sections_note_at_16kib_boundary() {
+    let (mut mac_dev, mac_t) = online_device("mac-host", "macos", "rust-macos-native");
+    let modals: Vec<Value> = (0..4)
+        .map(|i| {
+            json!({
+                "window": format!("cgwindow:{i}"),
+                "pid": 5000 + i,
+                "owner_name": format!("CoreServicesUIAgent-{i}"),
+                "title": "X".repeat(120),
+                "interruption_class": if i == 0 { "protected_security_modal" } else { "dismissible_os_dialog" },
+                "requires_human_action": i == 0,
+                "recommended_action": if i == 0 { "escalate_to_human_and_wait" } else { "inspect_or_dismiss_dialog" },
+                "display": {"id": 1, "built_in": true},
+                "rectangle": [100.0, 100.0, 440.0, 240.0]
+            })
+        })
+        .collect();
+    mac_dev["state"]
+        .as_object_mut()
+        .unwrap()
+        .remove("build_info");
+    mac_dev["state"]["live_desktop_facts"]["values"]["desktop_system_modals"] = json!(modals);
+    // Step 1: Compact Tiers 1..4 with empty modals (`budget = 1`) to measure exact base size,
+    // then run `compact_desktop_system_modals_for_budget` with `budget = usize::MAX` so ONLY
+    // Stage 1 + `omitted_sections` (+121 B) runs, yielding the exact Stage-1 byte count.
+    let mut probe_dev = mac_dev.clone();
+    probe_dev["state"]["runtime_status"]["pointer_feedback"]["error"] = json!("E");
+    let mut probe = json!({
+        "devices": [probe_dev],
+        "targets": [mac_t.clone()],
+        "presentation": {"version": "compact_v1", "details_ref": "result-1", "omitted_sections": []}
+    });
+    let mut probe_omitted = Vec::new();
+    // Temporarily stash modals so Tiers 1..4 compact the rest of `probe` cleanly.
+    let saved_modals = probe["devices"][0]["state"]["live_desktop_facts"]["values"]
+        .as_object_mut()
+        .unwrap()
+        .remove("desktop_system_modals")
+        .unwrap();
+    compact_over_budget(&mut probe, &mut probe_omitted, 1);
+    probe["devices"][0]["state"]["live_desktop_facts"]["values"]["desktop_system_modals"] =
+        saved_modals;
+    assert!(tiers::compact_desktop_system_modals_for_budget(
+        &mut probe,
+        &["mac-host".to_owned()],
+        usize::MAX,
+        &mut probe_omitted,
+    ));
+    assert_eq!(
+        probe["devices"][0]["state"]["live_desktop_facts"]["values"]["desktop_system_modals"]
+            .as_array()
+            .map(Vec::len),
+        Some(2),
+        "Stage 1 must slim 4 modals to top 2"
+    );
+    let stage1_with_note = json_bytes(&probe);
+    // Pad the preserved fault string so Stage 1 + omitted_sections lands at 16,440 B
+    // (~16,319 B WITHOUT the 121 B omitted_sections note -> old bug would stop at Stage 1 and overflow!).
+    let target_pad = 1 + (16_440usize.saturating_sub(stage1_with_note));
+    mac_dev["state"]["runtime_status"]["pointer_feedback"]["error"] = json!("E".repeat(target_pad));
+    let mut data = json!({
+        "devices": [mac_dev],
+        "targets": [mac_t],
+        "presentation": {"version": "compact_v1", "details_ref": "result-1", "omitted_sections": []}
+    });
+    let mut omitted = Vec::new();
+    compact_over_budget(&mut data, &mut omitted, COMPACT_BYTES);
+    let final_bytes = json_bytes(&data);
+    assert!(
+        final_bytes <= COMPACT_BYTES,
+        "final targets including omitted_sections ({final_bytes} B) must stay <= {COMPACT_BYTES} B"
+    );
+    assert!(
+        data["devices"][0]["state"]["live_desktop_facts"]["values"]["desktop_system_modals"]
+            .is_object(),
+        "boundary overflow with omitted_sections note (Stage 1 = ~16,440 B > 16,384 B) must advance to Stage 2 summary object"
+    );
+}

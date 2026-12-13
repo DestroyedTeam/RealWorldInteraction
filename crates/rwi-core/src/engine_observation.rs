@@ -75,8 +75,6 @@ impl Engine {
         }
         let scene_budget_serialization_ms = wall_ms(phase);
         let phase = Instant::now();
-        let snapshot_retention_ms = wall_ms(phase);
-        let phase = Instant::now();
         let popups = match &scene.binding {
             Some(binding) => self
                 .backend(target)?
@@ -88,6 +86,7 @@ impl Engine {
         let phase = Instant::now();
         let mut adapter_status = self.backend(target)?.capabilities();
         let capabilities_ms = wall_ms(phase);
+        let phase = Instant::now();
         let sensitive_element_ids: Vec<String> =
             adapter_status["native_details"]["uia"]["walk"]["details"]
                 .as_array()
@@ -111,6 +110,7 @@ impl Engine {
         while self.snapshots.len() > SNAPSHOT_LIMIT {
             self.snapshots.pop_front();
         }
+        let snapshot_retention_ms = wall_ms(phase);
         if let Some(capabilities) = adapter_status.as_object_mut() {
             capabilities.insert(
                 "input_proposal_max_age_ms".into(),

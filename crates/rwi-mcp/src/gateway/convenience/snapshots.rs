@@ -31,27 +31,12 @@ pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value)
         &observed["adapter_status"],
         &observed["adapter_status"]["native_details"],
     ];
-    if let Some(modals) = layers.iter().find_map(|layer| {
-        layer
-            .get("desktop_system_modals")
-            .filter(|v| v.as_array().is_some_and(|rows| !rows.is_empty()))
-    }) {
-        snapshot["desktop_system_modals"] = modals.clone();
-        if modals
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|r| r["requires_human_action"] == true))
-        {
-            snapshot["system_modal_present"] = json!(true);
-        }
-    }
-    let priority = |cls: &str| -> u8 {
-        match cls {
-            "protected_security_modal" => 5,
-            "elevated_uipi_modal" => 4,
-            "dismissible_os_dialog" => 3,
-            "app_popup_overlay" => 2,
-            _ => 1,
-        }
+    let priority = |cls: &str| match cls {
+        "protected_security_modal" => 5,
+        "elevated_uipi_modal" => 4,
+        "dismissible_os_dialog" => 3,
+        "app_popup_overlay" => 2,
+        _ => 1,
     };
     let rank_fields = |v: &Value, cls_key: &str| -> (u8, u8) {
         let cls = v[cls_key].as_str().unwrap_or("ordinary_app_interruption");
@@ -61,6 +46,38 @@ pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value)
         ));
         (u8::from(human), priority(cls))
     };
+    let mut merged_modals: Vec<Value> = Vec::new();
+    for row in layers
+        .iter()
+        .filter_map(|layer| layer.get("desktop_system_modals").and_then(Value::as_array))
+        .flatten()
+    {
+        let rank = rank_fields(row, "interruption_class");
+        if let Some(win) = row.get("window").and_then(Value::as_str)
+            && let Some(existing) = merged_modals
+                .iter_mut()
+                .find(|m| m.get("window").and_then(Value::as_str) == Some(win))
+        {
+            if rank > rank_fields(existing, "interruption_class") {
+                *existing = row.clone();
+            }
+            continue;
+        }
+        merged_modals.push(row.clone());
+    }
+    if !merged_modals.is_empty() {
+        merged_modals.sort_by(|a, b| {
+            rank_fields(b, "interruption_class").cmp(&rank_fields(a, "interruption_class"))
+        });
+        merged_modals.truncate(8);
+        let blocking = merged_modals
+            .iter()
+            .any(|r| rank_fields(r, "interruption_class").0 == 1);
+        snapshot["desktop_system_modals"] = Value::Array(merged_modals);
+        if blocking {
+            snapshot["system_modal_present"] = json!(true);
+        }
+    }
     if layers.iter().any(|layer| {
         layer["system_modal_present"] == true
             || layer["occluding_windows"]
