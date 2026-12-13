@@ -182,6 +182,23 @@ impl PartialEq for AxObject {
     }
 }
 
+/// Pure, injectable selector choosing between direct retained-handle revalidation
+/// (for continuing `Kind::Text` batches; `AUDIT-20261214-008` P1-R4-NEW-1) and
+/// initial geometry-derived public ID lookup (`objects::exact`).
+fn resolve_anchor_original<T, O>(
+    continuing_text_hit: Option<&T>,
+    kind: Kind,
+    id: &str,
+    revalidate_retained: impl FnOnce(&T) -> Result<O>,
+    lookup_exact: impl FnOnce(&str) -> Result<O>,
+) -> Result<O> {
+    if let Some(anchor_hit) = continuing_text_hit.filter(|_| matches!(kind, Kind::Text)) {
+        revalidate_retained(anchor_hit)
+    } else {
+        lookup_exact(id)
+    }
+}
+
 impl NativeMac {
     pub(super) fn input_anchor_facts(
         &self,
@@ -239,15 +256,26 @@ impl NativeMac {
         // `objects::exact`, so in-place resizing editors (`text_resized_in_place`)
         // remain reachable while preserving XPC panel and layered-overlay safety.
         let resolve_original = |id: &str| -> Result<Cf> {
-            if let Some(anchor_hit) = continuing_text_hit.filter(|_| matches!(kind, Kind::Text)) {
-                super::super::objects::revalidate_retained_element(
-                    &window_element,
-                    self.pid,
-                    anchor_hit.native(),
-                )
-            } else {
-                super::super::objects::exact(&window_element, self.pid, id, &self.objects)
-            }
+            resolve_anchor_original(
+                continuing_text_hit,
+                kind,
+                id,
+                |anchor_hit| {
+                    super::super::objects::revalidate_retained_element(
+                        &window_element,
+                        self.pid,
+                        anchor_hit.native(),
+                    )
+                },
+                |element_id| {
+                    super::super::objects::exact(
+                        &window_element,
+                        self.pid,
+                        element_id,
+                        &self.objects,
+                    )
+                },
+            )
         };
         let (mut hit, application_hit) = if target.native_action.is_some() {
             point_hit_evidence.selection = "exact_advertised_native_action";
@@ -441,6 +469,11 @@ impl NativeMac {
             window_rect: rect,
             hit_rect: ax_rect(&hit)?,
             hit_id: hit_description.element.id,
+            hit_identifier: hit
+                .attr("AXIdentifier")
+                .ok()
+                .and_then(|v| v.string().ok())
+                .filter(|s| !s.is_empty()),
             focused,
             point: target.point,
             layout,

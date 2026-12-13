@@ -228,3 +228,69 @@ fn continuing_text_revalidates_retained_anchor_without_initial_id_exact_lookup()
         "revalidate_retained_element must skip initial geometry-hash ID comparison so text_resized_in_place stays reachable"
     );
 }
+
+#[test]
+fn continuing_text_three_batch_resolver_calls_exact_once_and_retained_on_continuations() {
+    let anchor = 42u64;
+    let mut exact_calls = 0usize;
+    let mut retained_calls = 0usize;
+
+    // Batch 1 (first text chunk): continuing_text_hit = None -> exact lookup.
+    let r1 = resolve_anchor_original::<u64, &'static str>(
+        None,
+        Kind::Text,
+        "initial-geom-id",
+        |_| {
+            retained_calls += 1;
+            Ok("retained")
+        },
+        |id| {
+            assert_eq!(id, "initial-geom-id");
+            exact_calls += 1;
+            Ok("exact")
+        },
+    )
+    .unwrap();
+    assert_eq!((r1, exact_calls, retained_calls), ("exact", 1, 0));
+
+    // Batches 2 & 3 (continuing text after in-place resize): retained handle only, 0 exact lookups.
+    for expected_retained in [1usize, 2usize] {
+        let r = resolve_anchor_original(
+            Some(&anchor),
+            Kind::Text,
+            "stale-initial-geom-id",
+            |hit| {
+                assert_eq!(*hit, 42);
+                retained_calls += 1;
+                Ok("retained")
+            },
+            |_| {
+                exact_calls += 1;
+                Ok("exact")
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (r, exact_calls, retained_calls),
+            ("retained", 1, expected_retained)
+        );
+    }
+
+    // Non-Text continuation (e.g. DoubleClick) still uses exact lookup.
+    let r_click = resolve_anchor_original(
+        Some(&anchor),
+        Kind::DoubleClick,
+        "button-id",
+        |_| {
+            retained_calls += 1;
+            Ok("retained")
+        },
+        |id| {
+            assert_eq!(id, "button-id");
+            exact_calls += 1;
+            Ok("exact")
+        },
+    )
+    .unwrap();
+    assert_eq!((r_click, exact_calls, retained_calls), ("exact", 2, 2));
+}

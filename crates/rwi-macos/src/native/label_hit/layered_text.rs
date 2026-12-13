@@ -97,49 +97,25 @@ pub(super) fn layered_text_overlay_allowed<K: Clone + PartialEq>(
     {
         return Ok(false);
     }
-    // Collect bounded same-PID/same-window editor-local container ancestors of `original`
-    // strictly below `window` (stop at any non-container boundary such as `AXWebArea`).
-    let mut original_ancestors: Vec<K> = Vec::with_capacity(MAX_ANCESTOR_HOPS);
-    let mut cur = original.clone();
-    for _ in 0..MAX_ANCESTOR_HOPS {
-        checkpoint()?;
-        let Some(p) = parent(&cur)? else {
-            break;
-        };
-        if is_window(&p) || original_ancestors.contains(&p) {
-            break;
-        }
-        let pf = inspect(&p)?;
-        if !pf.same_provider || !pf.same_window || pf.role == OverlayRole::Dialog {
-            return Ok(false);
-        }
-        if !is_allowed_common_container(pf.role) {
-            break;
-        }
-        // Symmetric passive-container guard (`AUDIT-20261214-003` P1-R1):
-        // reject when `original` sits inside a non-passive interactive container.
-        if !pf.passive_overlay {
-            return Ok(false);
-        }
-        original_ancestors.push(p.clone());
-        cur = p;
-    }
-    if original_ancestors.is_empty() {
-        return Ok(false);
-    }
-    // Walk `hit`'s parent chain up to MAX_ANCESTOR_HOPS looking for a shared editor-local
-    // container ancestor. EVERY intermediate ancestor on `hit`'s chain MUST be an allowed
-    // passive container (`passive_overlay == true`), rejecting nested `AXButton`/`AXLink`,
-    // interactive `AXGroup`, dialogs/sheets, or page-wide `AXWebArea` boundaries.
-    let mut seen_hit: Vec<K> = Vec::with_capacity(MAX_ANCESTOR_HOPS);
+    // Step 1: Walk `hit`'s bounded `AXParent` chain (max 6 hops).
+    // - If `hit` descends directly or through strictly passive allowed containers from
+    //   `original` (`p == *original`), accept immediately (Draft.js / contenteditable
+    //   `AXTextArea` wrapping same-size child `AXGroup`/`AXStaticText`; `RWI-TICKET-20261214-008` C2-F01).
+    // - EVERY intermediate ancestor on `hit`'s chain MUST be an allowed passive container
+    //   (`passive_overlay == true`), rejecting nested `AXButton`/`AXLink`, interactive `AXGroup`,
+    //   dialogs/sheets/popovers/menus, foreign PID/window, or page-wide `AXWebArea` boundaries.
+    let mut hit_ancestors: Vec<K> = Vec::with_capacity(MAX_ANCESTOR_HOPS);
     let mut cur = hit.clone();
     for _ in 0..MAX_ANCESTOR_HOPS {
         checkpoint()?;
         let Some(p) = parent(&cur)? else {
             break;
         };
-        if is_window(&p) || seen_hit.contains(&p) {
+        if is_window(&p) || hit_ancestors.contains(&p) {
             break;
+        }
+        if p == *original {
+            return Ok(true);
         }
         let pf = inspect(&p)?;
         if !pf.same_provider
@@ -149,10 +125,40 @@ pub(super) fn layered_text_overlay_allowed<K: Clone + PartialEq>(
         {
             return Ok(false);
         }
-        if original_ancestors.contains(&p) {
+        hit_ancestors.push(p.clone());
+        cur = p;
+    }
+    if hit_ancestors.is_empty() {
+        return Ok(false);
+    }
+    // Step 2: Symmetric bounded sibling-container walk from `original` (max 6 hops)
+    // strictly below `window` (stop at any non-container boundary such as `AXWebArea`,
+    // and fail closed if `original` sits inside a dialog or non-passive interactive container;
+    // `AUDIT-20261214-003` P1-R1).
+    let mut seen_original: Vec<K> = Vec::with_capacity(MAX_ANCESTOR_HOPS);
+    let mut cur = original.clone();
+    for _ in 0..MAX_ANCESTOR_HOPS {
+        checkpoint()?;
+        let Some(p) = parent(&cur)? else {
+            break;
+        };
+        if is_window(&p) || seen_original.contains(&p) {
+            break;
+        }
+        let pf = inspect(&p)?;
+        if !pf.same_provider || !pf.same_window || pf.role == OverlayRole::Dialog {
+            return Ok(false);
+        }
+        if !is_allowed_common_container(pf.role) {
+            break;
+        }
+        if !pf.passive_overlay {
+            return Ok(false);
+        }
+        if hit_ancestors.contains(&p) {
             return Ok(true);
         }
-        seen_hit.push(p.clone());
+        seen_original.push(p.clone());
         cur = p;
     }
     Ok(false)
@@ -268,252 +274,5 @@ pub(super) fn equivalent_layered_text_overlay(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn base(role: OverlayRole) -> LayeredTextFacts {
-        LayeredTextFacts {
-            role,
-            same_provider: true,
-            same_window: true,
-            contains_point: true,
-            plain_text_class: role == OverlayRole::TextArea,
-            not_disabled: true,
-            value_writable: role == OverlayRole::TextArea,
-            passive_overlay: matches!(
-                role,
-                OverlayRole::StaticText | OverlayRole::Group | OverlayRole::Container
-            ),
-        }
-    }
-
-    fn eval(
-        facts: &[(u8, LayeredTextFacts)],
-        parents: &[(u8, u8)],
-        window_id: u8,
-        original: u8,
-        hit: u8,
-    ) -> bool {
-        layered_text_overlay_allowed(
-            &original,
-            &hit,
-            |id| {
-                Ok(facts
-                    .iter()
-                    .find(|(n, _)| n == id)
-                    .map(|(_, f)| *f)
-                    .unwrap_or_else(|| base(OverlayRole::Other)))
-            },
-            |id| Ok(parents.iter().find(|(n, _)| n == id).map(|(_, p)| *p)),
-            |id| *id == window_id,
-            || Ok(()),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn monaco_hidden_textarea_covered_by_same_window_view_lines_passes() {
-        // Tree: Window(99) -> WebArea(10) -> MonacoGroup(20) -> { TextArea(1), LinesGroup(2) -> StaticText(3) }
-        let parents = [(1, 20), (2, 20), (3, 2), (20, 10), (10, 99)];
-        let facts = [
-            (1, base(OverlayRole::TextArea)),
-            (2, base(OverlayRole::Group)),
-            (3, base(OverlayRole::StaticText)),
-            (20, base(OverlayRole::Group)),
-            (10, base(OverlayRole::Container)),
-        ];
-        assert!(eval(&facts, &parents, 99, 1, 3));
-        assert!(eval(&facts, &parents, 99, 1, 2));
-    }
-
-    #[test]
-    fn layered_text_overlay_rejects_secure_disabled_interactive_foreign_and_dialog_cases() {
-        let parents = [(1, 20), (3, 20), (20, 99)];
-
-        // 1. Secure / non-plain text field MUST fail closed.
-        let mut secure = base(OverlayRole::TextArea);
-        secure.plain_text_class = false;
-        assert!(!eval(
-            &[
-                (1, secure),
-                (3, base(OverlayRole::StaticText)),
-                (20, base(OverlayRole::Group))
-            ],
-            &parents,
-            99,
-            1,
-            3
-        ));
-
-        // 2. Disabled or read-only textarea MUST fail closed.
-        let mut disabled = base(OverlayRole::TextArea);
-        disabled.not_disabled = false;
-        assert!(!eval(
-            &[
-                (1, disabled),
-                (3, base(OverlayRole::StaticText)),
-                (20, base(OverlayRole::Group))
-            ],
-            &parents,
-            99,
-            1,
-            3
-        ));
-        let mut readonly = base(OverlayRole::TextArea);
-        readonly.value_writable = false;
-        assert!(!eval(
-            &[
-                (1, readonly),
-                (3, base(OverlayRole::StaticText)),
-                (20, base(OverlayRole::Group))
-            ],
-            &parents,
-            99,
-            1,
-            3
-        ));
-
-        // 3. Interactive overlay (e.g. AXButton or non-passive AXGroup) MUST fail closed.
-        let mut interactive_group = base(OverlayRole::Group);
-        interactive_group.passive_overlay = false;
-        assert!(!eval(
-            &[
-                (1, base(OverlayRole::TextArea)),
-                (3, interactive_group),
-                (20, base(OverlayRole::Group))
-            ],
-            &parents,
-            99,
-            1,
-            3
-        ));
-        assert!(!eval(
-            &[
-                (1, base(OverlayRole::TextArea)),
-                (3, base(OverlayRole::Other)),
-                (20, base(OverlayRole::Group))
-            ],
-            &parents,
-            99,
-            1,
-            3
-        ));
-
-        // 4. Foreign PID or foreign window overlay MUST fail closed.
-        let mut foreign_pid = base(OverlayRole::StaticText);
-        foreign_pid.same_provider = false;
-        assert!(!eval(
-            &[
-                (1, base(OverlayRole::TextArea)),
-                (3, foreign_pid),
-                (20, base(OverlayRole::Group))
-            ],
-            &parents,
-            99,
-            1,
-            3
-        ));
-        let mut foreign_win = base(OverlayRole::StaticText);
-        foreign_win.same_window = false;
-        assert!(!eval(
-            &[
-                (1, base(OverlayRole::TextArea)),
-                (3, foreign_win),
-                (20, base(OverlayRole::Group))
-            ],
-            &parents,
-            99,
-            1,
-            3
-        ));
-
-        // 5. Overlay inside an AXDialog / AXSheet / AXPopover MUST fail closed.
-        assert!(!eval(
-            &[
-                (1, base(OverlayRole::TextArea)),
-                (3, base(OverlayRole::StaticText)),
-                (20, base(OverlayRole::Group)),
-                (30, base(OverlayRole::Dialog)),
-            ],
-            &[(1, 20), (3, 30), (30, 20), (20, 99)],
-            99,
-            1,
-            3
-        ));
-
-        // 6. Unrelated top-level children sharing ONLY the window (no common container) fail closed.
-        assert!(!eval(
-            &[
-                (1, base(OverlayRole::TextArea)),
-                (3, base(OverlayRole::StaticText))
-            ],
-            &[(1, 99), (3, 99)],
-            99,
-            1,
-            3
-        ));
-
-        // 7. AUDIT-20261214-001 P1-2: Page-wide AXWebArea is NOT an allowed common container.
-        assert_eq!(classify_overlay_role("AXWebArea", None), OverlayRole::Other);
-        assert_eq!(
-            classify_overlay_role("AXScrollArea", None),
-            OverlayRole::Container
-        );
-        assert!(!eval(
-            &[
-                (1, base(OverlayRole::TextArea)),
-                (3, base(OverlayRole::StaticText)),
-                (10, base(OverlayRole::Other)), // AXWebArea
-            ],
-            &[(1, 10), (3, 10), (10, 99)],
-            99,
-            1,
-            3
-        ));
-
-        // 8. AUDIT-20261214-001 P1-2: Passive AXStaticText inside a sibling AXButton/AXLink fails closed.
-        assert!(!eval(
-            &[
-                (1, base(OverlayRole::TextArea)),
-                (3, base(OverlayRole::StaticText)),
-                (40, base(OverlayRole::Other)), // AXButton / AXLink
-                (20, base(OverlayRole::Group)),
-            ],
-            &[(1, 20), (3, 40), (40, 20), (20, 99)],
-            99,
-            1,
-            3
-        ));
-
-        // 9. AUDIT-20261214-001 P1-2: Passive AXStaticText inside an interactive (non-passive) AXGroup fails closed.
-        let mut clickable_group = base(OverlayRole::Group);
-        clickable_group.passive_overlay = false;
-        assert!(!eval(
-            &[
-                (1, base(OverlayRole::TextArea)),
-                (3, base(OverlayRole::StaticText)),
-                (41, clickable_group),
-                (20, base(OverlayRole::Group)),
-            ],
-            &[(1, 20), (3, 41), (41, 20), (20, 99)],
-            99,
-            1,
-            3
-        ));
-
-        // 10. AUDIT-20261214-003 P1-R1: Symmetric mirror — `original` inside a non-passive AXGroup
-        // sharing a higher passive container with `hit` MUST fail closed.
-        assert!(!eval(
-            &[
-                (1, base(OverlayRole::TextArea)),
-                (3, base(OverlayRole::StaticText)),
-                (42, clickable_group),
-                (20, base(OverlayRole::Group)),
-            ],
-            &[(1, 42), (42, 20), (3, 20), (20, 99)],
-            99,
-            1,
-            3
-        ));
-    }
-}
+#[path = "layered_text_tests.rs"]
+mod tests;

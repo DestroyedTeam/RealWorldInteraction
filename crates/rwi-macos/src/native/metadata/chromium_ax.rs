@@ -94,6 +94,26 @@ pub(super) fn precheck_five_field_allowed<'a>(
     Some(exec_path)
 }
 
+/// Live 5-field zero-AX-IPC exclusion guard shared by metadata read-only relays
+/// (`RWI-TICKET-20261214-008` BUG-C3B-02). Fails closed if the process executable
+/// cannot be resolved or any of the 5 fields matches WeChat/WXWork/WeCom.
+pub(super) fn process_not_excluded_five_field(
+    pid: u32,
+    cg_owner_name: Option<&str>,
+    cg_title: Option<&str>,
+) -> bool {
+    let exec_path = process_executable_path(pid);
+    let (localized_name, bundle_id) = crate::native::app_icon::process_identity_for_pid(pid);
+    precheck_five_field_allowed(
+        exec_path.as_deref(),
+        bundle_id.as_deref(),
+        localized_name.as_deref(),
+        cg_owner_name,
+        cg_title,
+    )
+    .is_some()
+}
+
 /// Unified production mode-resolution helper enforcing the 5-field exclusion gate BEFORE
 /// any classification or optional `AXTitle` fallback (`AUDIT-20261214-001` P1-3).
 pub(super) fn resolve_activation_mode(

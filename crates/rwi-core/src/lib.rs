@@ -611,6 +611,11 @@ pub enum WindowRelation {
     OwnedPopup,
     ReturnToOwner,
 }
+#[derive(Debug, Clone)]
+struct VisualFallbackContext {
+    ax_error: serde_json::Value,
+    fixed_binding: Option<bool>,
+}
 struct Snapshot {
     target: String,
     at: Instant,
@@ -618,6 +623,7 @@ struct Snapshot {
     artifact_id: Option<String>,
     source_region: Option<[u32; 4]>,
     sensitive_element_ids: Vec<String>,
+    visual_fallback: Option<VisualFallbackContext>,
 }
 /// One window of the bound process as seen through the accessibility layer.
 /// Advisory inventory: unknown purposes are reported verbatim, never guessed.

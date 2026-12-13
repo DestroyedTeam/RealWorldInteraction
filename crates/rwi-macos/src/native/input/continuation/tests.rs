@@ -10,6 +10,7 @@ struct Fake {
     window: u64,
     hit: u64,
     hit_id: String,
+    hit_identifier: Option<String>,
     focused: Option<u64>,
     window_rect: Rect,
     hit_rect: Rect,
@@ -47,6 +48,7 @@ impl Fake {
             window: 10,
             hit: 20,
             hit_id: "original-element".into(),
+            hit_identifier: Some("composer-input".into()),
             focused: Some(20),
             window_rect: Rect {
                 x: 0.,
@@ -166,6 +168,7 @@ impl Fake {
             hit: self.hit,
             hit_rect: self.hit_rect,
             hit_id: self.hit_id.clone(),
+            hit_identifier: self.hit_identifier.clone(),
             focused: self.focused,
             point: self.point,
             layout: self.layout.clone(),
@@ -505,6 +508,26 @@ fn text_resize_allows_only_same_native_editor_at_original_origin() {
             assert_eq!(*initial_id_lookups.borrow(), 1);
         }
     }
+
+    // PR61-R5-P3-1: Non-geometric `AXIdentifier` change during in-place resize fails closed.
+    let state = Rc::new(RefCell::new(Fake::new()));
+    let proposal = state.borrow().proposal();
+    let counter = AtomicU64::new(0);
+    let mut sequence = Sequence::new(&Intent::Text);
+    pair(&mut sequence, &state, &proposal, &counter, vec![65]).unwrap();
+    {
+        let mut s = state.borrow_mut();
+        s.hit_rect.h += 18.;
+        s.hit_id = "geometry-derived-expanded-id".into();
+        s.hit_identifier = Some("different-editor-id".into());
+    }
+    let err = pair(&mut sequence, &state, &proposal, &counter, vec![66]).unwrap_err();
+    assert_eq!(err.code, "input_anchor_changed");
+    assert_eq!(
+        err.diagnostic.as_deref().unwrap()["hit_identifier_changed"],
+        true
+    );
+    assert_eq!(state.borrow().value, "A");
 }
 
 #[test]

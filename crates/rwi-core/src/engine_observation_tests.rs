@@ -301,3 +301,131 @@ fn resolve_action_distinguishes_element_not_found_sensitive_password_and_platfor
         "/adapter_status/native_details/uia/walk/details"
     );
 }
+
+#[test]
+fn visual_only_fallback_frame_preserves_underlying_ax_error_instead_of_target_binding_unknown() {
+    struct VisualFallbackFixture {
+        fixture: Fixture,
+        capabilities: serde_json::Value,
+    }
+    impl Backend for VisualFallbackFixture {
+        fn identity(&self) -> Identity {
+            self.fixture.identity()
+        }
+        fn capabilities(&self) -> serde_json::Value {
+            self.capabilities.clone()
+        }
+        fn observe(&mut self) -> Result<Scene> {
+            let mut scene = self.fixture.observe()?;
+            scene.binding = None;
+            scene.mutation_ready = false;
+            Ok(scene)
+        }
+        fn act(
+            &mut self,
+            _: &Binding,
+            _: &Resolved,
+            _: &Intent,
+            _: Option<&str>,
+        ) -> Result<Option<bool>> {
+            panic!("visual-only fallback must never dispatch input")
+        }
+        fn inspect(&mut self, s: &Scope, p: &Predicate, e: &str) -> Result<Oracle> {
+            self.fixture.inspect(s, p, e)
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut engine = Engine::new(directory.path().into()).unwrap();
+    let ax_err = serde_json::json!({
+        "code": "ax_attribute_unavailable",
+        "next_step": "AXWindows failed with -25204.",
+        "diagnostic": {
+            "api": "AXUIElementCopyAttributeValue",
+            "attribute": "AXWindows",
+            "ax_error": -25204,
+            "operation_kind": "read",
+            "replay_allowed": false
+        }
+    });
+
+    // 1. macOS `observation_consistency` with `visual_only=true` & `fixed_binding=true`
+    engine
+        .register(
+            "mac-visual".into(),
+            Box::new(VisualFallbackFixture {
+                fixture: Fixture::default(),
+                capabilities: serde_json::json!({
+                    "window_attachment": { "fixed_binding": true },
+                    "window_selected": true,
+                    "observation_consistency": {
+                        "visual_only": true,
+                        "ax_error": ax_err
+                    }
+                }),
+            }),
+        )
+        .unwrap();
+    let frame = engine.observe("mac-visual").unwrap().frame;
+    let err = engine
+        .resolve("mac-visual", &frame, Locator::Window)
+        .unwrap_err();
+    assert_eq!(err.code, "ax_attribute_unavailable");
+    assert!(
+        !err.next_step
+            .contains("Native window/PID binding is required."),
+        "must not mislead caller into thinking no window is bound: {}",
+        err.next_step
+    );
+    assert!(err.next_step.contains("-25204"));
+    let diag = err.diagnostic.unwrap();
+    assert_eq!(diag["reason"], "visual_only_frame_missing_ax_binding");
+    assert_eq!(diag["visual_only"], true);
+    assert_eq!(diag["fixed_binding"], true);
+    assert_eq!(diag["ax_error"]["diagnostic"]["ax_error"], -25204);
+    assert_eq!(diag["input_authority"], false);
+    assert_eq!(diag["replay_allowed"], false);
+
+    // 2. Alternate `consistency` key also preserves underlying ax_error.
+    engine
+        .register(
+            "alt-visual".into(),
+            Box::new(VisualFallbackFixture {
+                fixture: Fixture::default(),
+                capabilities: serde_json::json!({
+                    "window_selected": true,
+                    "consistency": {
+                        "visual_only": true,
+                        "ax_error": {
+                            "code": "window_missing",
+                            "next_step": "Pinned CGWindowID absent from AX."
+                        }
+                    }
+                }),
+            }),
+        )
+        .unwrap();
+    let frame2 = engine.observe("alt-visual").unwrap().frame;
+    let err2 = engine
+        .resolve("alt-visual", &frame2, Locator::Window)
+        .unwrap_err();
+    assert_eq!(err2.code, "window_missing");
+    assert_eq!(err2.diagnostic.unwrap()["visual_only"], true);
+
+    // 3. Ordinary unbound frame (no `visual_only`/`ax_error`) retains `target_binding_unknown`.
+    engine
+        .register(
+            "unbound".into(),
+            Box::new(VisualFallbackFixture {
+                fixture: Fixture::default(),
+                capabilities: serde_json::json!({ "window_selected": false }),
+            }),
+        )
+        .unwrap();
+    let frame3 = engine.observe("unbound").unwrap().frame;
+    let err3 = engine
+        .resolve("unbound", &frame3, Locator::Window)
+        .unwrap_err();
+    assert_eq!(err3.code, "target_binding_unknown");
+    assert_eq!(err3.next_step, "Native window/PID binding is required.");
+}

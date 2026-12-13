@@ -12,6 +12,7 @@ pub(super) struct Facts<K> {
     pub hit: K,
     pub hit_rect: Rect,
     pub hit_id: String,
+    pub hit_identifier: Option<String>,
     pub focused: Option<K>,
     pub point: [f64; 2],
     pub layout: String,
@@ -157,6 +158,7 @@ impl<K: PartialEq> Facts<K> {
     }
     fn text_resized_in_place(&self, now: &Self, kind: Kind) -> bool {
         matches!(kind, Kind::Text)
+            && self.hit_identifier == now.hit_identifier
             && self.hit_rect.x == now.hit_rect.x
             && self.hit_rect.y == now.hit_rect.y
             && now.hit_rect.valid()
@@ -169,6 +171,7 @@ impl<K: PartialEq> Facts<K> {
             || now.scope != self.scope
             || now.window != self.window
             || now.hit != self.hit
+            || now.hit_identifier != self.hit_identifier
             || (now.hit_id != self.hit_id && !grew)
             || now.window_rect != self.window_rect
             || (now.hit_rect != self.hit_rect && !grew)
@@ -186,6 +189,7 @@ impl<K: PartialEq> Facts<K> {
                 "scope_changed":now.scope != self.scope,
                 "window_object_changed":now.window != self.window,
                 "hit_object_changed":now.hit != self.hit,
+                "hit_identifier_changed":now.hit_identifier != self.hit_identifier,
                 "hit_id_changed":now.hit_id != self.hit_id,
                 "window_rect_changed":now.window_rect != self.window_rect,
                 "hit_rect_before":[self.hit_rect.x,self.hit_rect.y,self.hit_rect.w,self.hit_rect.h],

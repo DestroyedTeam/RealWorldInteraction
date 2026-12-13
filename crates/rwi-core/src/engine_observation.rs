@@ -1,6 +1,78 @@
 //! Exact engine observation methods, separated by responsibility.
 use super::*;
 
+pub(super) fn missing_binding_fault(snapshot: &Snapshot) -> Fault {
+    if let Some(ctx) = &snapshot.visual_fallback {
+        let code = ctx
+            .ax_error
+            .get("code")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("ax_binding_unavailable");
+        let ax_code = ctx
+            .ax_error
+            .get("diagnostic")
+            .and_then(|d| d.get("ax_error"))
+            .and_then(serde_json::Value::as_i64);
+        let detail = match ax_code {
+            Some(n) => format!("{code} (AXError {n})"),
+            None => code.to_owned(),
+        };
+        let mut error = fault(
+            code,
+            &format!(
+                "The bound window observation degraded to visual-only because native accessibility failed ({detail}); no AX window binding frame is available. Retry observation or inspect ax_error diagnostic."
+            ),
+        );
+        error.diagnostic = Some(Box::new(serde_json::json!({
+            "reason": "visual_only_frame_missing_ax_binding",
+            "visual_only": true,
+            "fixed_binding": ctx.fixed_binding,
+            "ax_error": ctx.ax_error,
+            "input_authority": false,
+            "replay_allowed": false,
+        })));
+        return error;
+    }
+    fault(
+        "target_binding_unknown",
+        "Native window/PID binding is required.",
+    )
+}
+
+fn extract_visual_fallback_ax_error(
+    adapter_status: &serde_json::Value,
+) -> Option<VisualFallbackContext> {
+    let consistency = [
+        adapter_status.get("observation_consistency"),
+        adapter_status.get("consistency"),
+        adapter_status.get("native_details").and_then(|d| {
+            d.get("observation_consistency")
+                .or_else(|| d.get("consistency"))
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|c| c.get("visual_only").and_then(serde_json::Value::as_bool) == Some(true))?;
+    let ax_error = consistency
+        .get("ax_error")
+        .filter(|v| !v.is_null())?
+        .clone();
+    let fixed_binding = adapter_status
+        .get("window_attachment")
+        .and_then(|w| w.get("fixed_binding"))
+        .and_then(serde_json::Value::as_bool)
+        .or_else(|| {
+            adapter_status
+                .get("window_selected")
+                .and_then(serde_json::Value::as_bool)
+        });
+    Some(VisualFallbackContext {
+        ax_error,
+        fixed_binding,
+    })
+}
+
 impl Engine {
     pub fn observe(&mut self, target: &str) -> Result<Observation> {
         self.observe_with_region(target, None)
@@ -96,6 +168,11 @@ impl Engine {
                 .filter(|r| r["password"] == true)
                 .filter_map(|r| r["element_id"].as_str().map(str::to_owned))
                 .collect();
+        let visual_fallback = if scene.binding.is_none() {
+            extract_visual_fallback_ax_error(&adapter_status)
+        } else {
+            None
+        };
         self.snapshots.push_back((
             frame.clone(),
             Snapshot {
@@ -105,6 +182,7 @@ impl Engine {
                 artifact_id: artifact.clone(),
                 source_region: region,
                 sensitive_element_ids,
+                visual_fallback,
             },
         ));
         while self.snapshots.len() > SNAPSHOT_LIMIT {
@@ -210,12 +288,10 @@ impl Engine {
         let use_local_anchor = self.backend(target)?.local_pixel_anchor();
         let snapshot = self.snapshot(target, frame)?;
         let scene = &snapshot.scene;
-        let binding = scene.binding.as_ref().ok_or_else(|| {
-            fault(
-                "target_binding_unknown",
-                "Native window/PID binding is required.",
-            )
-        })?;
+        let binding = scene
+            .binding
+            .as_ref()
+            .ok_or_else(|| missing_binding_fault(snapshot))?;
         let mut scope = binding.scope.clone();
         let mut element_revision = None;
         let placement_only = matches!(locator, Locator::Window);
