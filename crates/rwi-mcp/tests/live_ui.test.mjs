@@ -837,3 +837,14 @@ test('f340 close error clears old native observation without replay', async () =
   assert.match(h.nodes.get('state').textContent,/关闭未确认/);assert.equal(h.nodes.get('panel').attrs['data-native-session'],undefined);
   const count=h.calls().length;await h.tick();assert.equal(h.calls().length,count);
 });
+test('rwi-ticket-20261213-003 live preview accepts valid image/jpeg frames and rejects invalid bytes', async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
+  const h = await imageHarness({ denyBlob: true });
+  await h.imageAck(image(1, { mime: 'image/jpeg', base64: jpeg.toString('base64'), png_bytes: jpeg.length, png_sha256: createHash('sha256').update(jpeg).digest('hex') }));
+  assert.equal(h.nodes.get('preview').hidden, false);
+  assert.match(h.nodes.get('preview').src, /^data:image\/jpeg;base64,/);
+  const bad = Buffer.from([0x00, 0x01, 0x02, 0x03]);
+  await h.runTimer(500);
+  await h.imageAck(image(2, { mime: 'image/jpeg', base64: bad.toString('base64'), png_bytes: bad.length, png_sha256: createHash('sha256').update(bad).digest('hex') }));
+  assert.equal(h.nodes.get('preview').hidden, true);
+});

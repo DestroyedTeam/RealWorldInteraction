@@ -132,6 +132,7 @@ async fn remote_device_streams_headlessly_to_operator_host_without_remote_popup(
 
     let companion_cfg = CompanionLiveConfig {
         enabled: true,
+        scope: rwi_native_link::device::CompanionLiveScope::All,
         idle_complete_ms: 60_000,
         presenter_device_id: Some("mac-host".into()),
         ..Default::default()
@@ -273,6 +274,25 @@ async fn remote_device_streams_headlessly_to_operator_host_without_remote_popup(
             .unwrap()
             .iter()
             .any(|(t, a)| t == AGENT_METHOD && a["action"] == "complete")
+    );
+    // B1 regression: after outer relay.task is aborted, the inner 1s renew_task MUST also be
+    // aborted via AbortOnDrop and emit ZERO additional `view_update` RPCs across >1s.
+    let view_updates_after_stop = win_calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(t, a)| t == AGENT_METHOD && a["action"] == "view_update")
+        .count();
+    tokio::time::sleep(Duration::from_millis(1250)).await;
+    let view_updates_later = win_calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(t, a)| t == AGENT_METHOD && a["action"] == "view_update")
+        .count();
+    assert_eq!(
+        view_updates_later, view_updates_after_stop,
+        "aborted remote relay must never leak 1Hz renew_task view_update heartbeats"
     );
 
     // Concurrent remote sync + manual yield must serialize cleanly without leaking an orphaned relay.

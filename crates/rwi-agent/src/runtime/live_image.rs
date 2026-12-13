@@ -1,14 +1,16 @@
 //! Authorized cached pixels, independent of native input and execution retention.
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+#[cfg(test)]
+use rwi_core::live_image::MAX_LIVE_IMAGE_BYTES;
 use rwi_core::{
     device::api::LiveImageArgs,
-    live_image::{LiveImageQuery, LiveImageReply, MAX_LIVE_IMAGE_BYTES},
+    live_image::{LiveImageQuery, LiveImageReply, validate_live_image_bytes},
 };
 use std::time::Duration;
 pub(super) const METHOD: &str = "computer.live_image";
 pub(super) const READERS: u32 = 2;
-const INTERVAL: Duration = Duration::from_millis(250);
+const INTERVAL: Duration = Duration::from_millis(120);
 fn image_result(reply: LiveImageReply, query: &LiveImageQuery) -> rwi_core::Result<DeviceResult> {
     let (cursor, image) = match reply {
         LiveImageReply::Ready(v) => (v.cursor, Some(v.image)),
@@ -30,22 +32,12 @@ fn image_result(reply: LiveImageReply, query: &LiveImageQuery) -> rwi_core::Resu
     };
     let [w, h] = image.image_size;
     let png = &image.png;
-    if png.len() < 24
-        || png.len() > MAX_LIVE_IMAGE_BYTES
-        || !png.starts_with(b"\x89PNG\r\n\x1a\n")
-        || &png[12..16] != b"IHDR"
-        || w == 0
-        || h == 0
-        || w > 2048
-        || h > 2048
-        || u32::from_be_bytes(png[16..20].try_into().unwrap()) != w
-        || u32::from_be_bytes(png[20..24].try_into().unwrap()) != h
-    {
+    let Some(mime) = validate_live_image_bytes(png, [w, h]) else {
         return Err(rwi_core::fault(
             "live_image_bounds",
-            "Cached PNG exceeds the image-only transport bounds; no conversion, capture or fallback.",
+            "Cached Live image exceeds the image-only transport bounds; no conversion, capture or fallback.",
         ));
-    }
+    };
     result.data["state"] = json!("ready");
     result.data["image_size"] = json!(image.image_size);
     result.data["captured_unix_ms"] = json!(image.captured_unix_ms);
@@ -58,6 +50,7 @@ fn image_result(reply: LiveImageReply, query: &LiveImageQuery) -> rwi_core::Resu
     }
     result.data["png_sha256"] = json!(rwi_core::digest(png));
     result.data["png_bytes"] = json!(png.len());
+    result.data["image_mime"] = json!(mime);
     if let Some(icon_meta) = image.details.get("app_icon")
         && let Some(icon_id) = icon_meta.get("id").and_then(serde_json::Value::as_str)
         && let Some((label, icon_png)) = cached_app_icon_png(icon_id)
@@ -72,7 +65,7 @@ fn image_result(reply: LiveImageReply, query: &LiveImageQuery) -> rwi_core::Resu
         });
     }
     result.images.push(DeviceImage {
-        mime: "image/png".into(),
+        mime: mime.into(),
         base64: STANDARD.encode(png),
     });
     Ok(result)

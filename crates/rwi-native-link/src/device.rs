@@ -32,11 +32,25 @@ fn default_companion_idle_complete_ms() -> u64 {
     DEFAULT_COMPANION_IDLE_COMPLETE_MS
 }
 
+/// Default auto-activation scope for Companion Live (`RWI-TICKET-20261213-003`).
+/// `RemoteOrBackground` (default) prevents intrusive floating panels over local foreground
+/// windows while keeping remote/cross-device and background/occluded operations visible.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompanionLiveScope {
+    #[default]
+    RemoteOrBackground,
+    RemoteOnly,
+    All,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompanionLiveConfig {
     #[serde(default)]
     pub enabled: bool,
+    #[serde(default)]
+    pub scope: CompanionLiveScope,
     #[serde(default = "default_companion_idle_complete_ms")]
     pub idle_complete_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -54,6 +68,7 @@ impl Default for CompanionLiveConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            scope: CompanionLiveScope::RemoteOrBackground,
             idle_complete_ms: DEFAULT_COMPANION_IDLE_COMPLETE_MS,
             display_id: None,
             max_edge: None,

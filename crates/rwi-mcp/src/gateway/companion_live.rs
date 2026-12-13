@@ -81,16 +81,21 @@ impl Controller {
 
     #[cfg(all(test, unix))]
     pub(super) fn for_test(idle_complete: Duration, keepalive_refresh: Duration) -> Self {
+        Self::for_test_with_scope(
+            idle_complete,
+            keepalive_refresh,
+            rwi_native_link::device::CompanionLiveScope::All,
+        )
+    }
+
+    #[cfg(all(test, unix))]
+    pub(super) fn for_test_with_scope(
+        idle_complete: Duration,
+        keepalive_refresh: Duration,
+        scope: rwi_native_link::device::CompanionLiveScope,
+    ) -> Self {
         Self {
-            config: EffectiveConfig {
-                enabled: true,
-                idle_complete,
-                keepalive_refresh,
-                display_id: None,
-                max_edge: None,
-                interval_ms: None,
-                presenter_device_id: None,
-            },
+            config: EffectiveConfig::for_test(idle_complete, keepalive_refresh, scope),
             inner: Mutex::new(Inner::default()),
             transition_lock: tokio::sync::Mutex::new(()),
         }
@@ -395,36 +400,47 @@ impl Gateway {
         let Some((owner_target, source_target, force_sync)) = sync_request else {
             return;
         };
-        let should_sync = {
+        let is_local = self.companion_presenter_device().as_deref() == Some(device_id.as_str());
+        let (should_sync, stop_stale_relay) = {
             let Ok(mut inner) = self.companion_live.inner.lock() else {
                 return;
             };
             if inner.closed {
                 return;
             }
+            let has_remote_relay = inner.relay.is_some();
             let dev = inner.devices.entry(device_id.clone()).or_default();
             dev.root_target = Some(owner_target.clone());
             push_mru(&mut dev.active_windows, &source_target);
+            let local_blocked = is_local
+                && !self
+                    .companion_live
+                    .config
+                    .allow_local_auto_panel(dev.live_active, &result.data);
             if dev.manual_live
                 || dev.user_dismissed
-                || dev
-                    .suppressed_until
-                    .is_some_and(|until| Instant::now() < until)
+                || local_blocked
+                || dev.suppressed_until.is_some_and(|u| Instant::now() < u)
             {
-                false
+                (false, local_blocked && has_remote_relay)
             } else {
                 let refresh_due = dev
                     .last_sync_at
                     .is_none_or(|t| t.elapsed() >= self.companion_live.config.keepalive_refresh);
-                force_sync
-                    || !dev.live_active
-                    || dev.current_source.as_deref() != Some(source_target.as_str())
-                    || refresh_due
+                (
+                    force_sync
+                        || !dev.live_active
+                        || dev.current_source.as_deref() != Some(source_target.as_str())
+                        || refresh_due,
+                    false,
+                )
             }
         };
         if should_sync {
             self.companion_sync_now(&device_id, &owner_target, &source_target)
                 .await;
+        } else if stop_stale_relay {
+            self.stop_active_remote_relay(true, true).await;
         }
     }
 
@@ -432,42 +448,21 @@ impl Gateway {
         let Ok(mut inner) = self.companion_live.inner.lock() else {
             return;
         };
-        let mut record_root = |dev_id: &str, root: &str| {
-            let dev = inner.devices.entry(dev_id.to_owned()).or_default();
+        for (known_dev, root) in config::extract_device_roots(data) {
+            let routed = match known_dev {
+                Some(id) => id.to_owned(),
+                None => match self.route_id("computer.discover", &json!({"target": root})) {
+                    Ok(id) => id,
+                    Err(_) => continue,
+                },
+            };
+            let dev = inner.devices.entry(routed).or_default();
             if dev.root_target.as_deref() != Some(root) {
                 dev.root_target = Some(root.to_owned());
                 dev.active_windows.clear();
                 dev.live_active = false;
                 dev.current_source = None;
                 dev.last_sync_at = None;
-            }
-        };
-        if let Some(devices) = data.get("devices").and_then(Value::as_array) {
-            for row in devices {
-                let Some(dev_id) = row.get("device_id").and_then(Value::as_str) else {
-                    continue;
-                };
-                if let Some(targets) = row.pointer("/state/targets").and_then(Value::as_array)
-                    && let Some(root) = targets
-                        .iter()
-                        .filter_map(|t| t.get("target").and_then(Value::as_str))
-                        .find(|t| !t.contains(":window:"))
-                {
-                    record_root(dev_id, root);
-                }
-            }
-        }
-        // Projected computer.targets places root targets at top-level `targets`.
-        if let Some(targets) = data.get("targets").and_then(Value::as_array) {
-            for row in targets {
-                if let Some(root) = row
-                    .get("target")
-                    .and_then(Value::as_str)
-                    .filter(|t| !t.is_empty() && !t.contains(":window:"))
-                    && let Ok(dev_id) = self.route_id("computer.discover", &json!({"target": root}))
-                {
-                    record_root(&dev_id, root);
-                }
             }
         }
     }

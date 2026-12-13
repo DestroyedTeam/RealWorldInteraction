@@ -54,6 +54,7 @@ fn state() -> State {
         presenter_failure: None,
         stop_reason: None,
         host_view: None,
+        host_scope: None,
     }
 }
 pub(super) fn session() -> Session {

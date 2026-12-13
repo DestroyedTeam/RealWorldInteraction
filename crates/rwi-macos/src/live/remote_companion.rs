@@ -70,7 +70,7 @@ fn remote_icon(frame: &RemoteCompanionFrame) -> Option<(String, String, Vec<u8>)
     ))
 }
 
-impl Session {
+impl Controls {
     pub(crate) fn present_remote_companion(
         &self,
         identity: &rwi_core::Identity,
@@ -79,6 +79,18 @@ impl Session {
         let capture = Arc::new(build_remote_capture(identity.clone(), frame));
         let meta = remote_metadata(frame);
         let icon = remote_icon(frame);
+        // Only walk process tree / call AppKit when `host_client_pid` actually changes (B4).
+        let incoming_client_pid = frame.options.host_client_pid;
+        let resolved_scope = {
+            let needs_resolve = incoming_client_pid.is_some()
+                && self
+                    .shared
+                    .state
+                    .lock()
+                    .ok()
+                    .is_some_and(|s| s.host_scope.map(|(p, _)| p) != incoming_client_pid);
+            needs_resolve.then(|| host_scope::init_host_scope(incoming_client_pid))
+        };
         {
             let mut s = self
                 .shared
@@ -102,6 +114,10 @@ impl Session {
                 ));
             }
             s.deadline = Instant::now() + Duration::from_millis(frame.options.duration_ms);
+            if let Some(next_scope) = resolved_scope {
+                s.host_scope = next_scope;
+            }
+            s.options.pinned = frame.options.pinned;
             if !s.remote_feed {
                 s.clear();
                 s.remote_feed = true;
@@ -120,6 +136,16 @@ impl Session {
         }
         self.shared.wake.notify_all();
         Ok(Ok(self.status()))
+    }
+}
+
+impl Session {
+    pub(crate) fn present_remote_companion(
+        &self,
+        identity: &rwi_core::Identity,
+        frame: &RemoteCompanionFrame,
+    ) -> Result<std::result::Result<Value, ()>> {
+        self.controls.present_remote_companion(identity, frame)
     }
 
     pub(crate) fn start_remote_companion(
@@ -164,9 +190,11 @@ impl Session {
         let meta = remote_metadata(&frame);
         let icon = remote_icon(&frame);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let host_scope = host_scope::init_host_scope(frame.options.host_client_pid);
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 host_view: None,
+                host_scope,
                 source: None,
                 remote_feed: true,
                 remote_app_icon: icon,

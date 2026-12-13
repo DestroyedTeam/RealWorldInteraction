@@ -75,9 +75,9 @@ def discover_harness_skill_roots(home: Path) -> list[dict[str, str]]:
 
     def add(harness: str, path: Path) -> None:
         expanded = path.expanduser()
-        if expanded.is_symlink() or expanded.parent.is_symlink():
-            return
         resolved = expanded.resolve(strict=False)
+        # Allow legitimate in-home symlinks (e.g., Antigravity `config/skills -> ~/.gemini/config/skills`)
+        # while strictly rejecting any symlink or traversal that escapes outside `home_resolved`.
         if not _is_strictly_inside(resolved, home_resolved):
             return
         if resolved not in seen:
@@ -427,6 +427,25 @@ def deploy_macos_binaries(
     }
 
 
+def _is_preserved_in_home_skill_symlink(
+    dst_skill: Path,
+    skill_name: str,
+    home_resolved: Path,
+    discovered_roots: set[Path],
+) -> bool:
+    """Return True iff `dst_skill` is a symlink strictly inside `home_resolved` pointing to
+    the same skill under another discovered harness root (e.g. Magpie-managed
+    `~/.gemini/config/skills/<skill> -> ~/.config/magpie/library/skills/<skill>`)."""
+    if not dst_skill.is_symlink():
+        return False
+    resolved = dst_skill.resolve(strict=False)
+    return (
+        _is_strictly_inside(resolved, home_resolved)
+        and resolved.name == skill_name
+        and resolved.parent in discovered_roots
+    )
+
+
 def sync_skills(
     repo_root: Path,
     home: Path,
@@ -437,24 +456,47 @@ def sync_skills(
     for name in SKILL_NAMES:
         if not (src_root / name / "SKILL.md").is_file():
             raise FileNotFoundError(f"Canonical skill missing: {src_root / name / 'SKILL.md'}")
+    targets = discover_harness_skill_roots(home)
+    home_resolved = home.expanduser().resolve(strict=False)
+    discovered_roots = {Path(t["skills_root"]).resolve(strict=False) for t in targets}
+    written_resolved_skills: set[Path] = set()
     results: list[dict[str, object]] = []
-    for target in discover_harness_skill_roots(home):
+    for target in targets:
         dst_root = Path(target["skills_root"])
         synced = []
+        preserved_symlinks = []
         for name in SKILL_NAMES:
             src_skill = src_root / name
             dst_skill = dst_root / name
+            if _is_preserved_in_home_skill_symlink(
+                dst_skill, name, home_resolved, discovered_roots
+            ):
+                preserved_symlinks.append(name)
+                synced.append(name)
+                continue
+            if dst_skill.is_symlink():
+                resolved_link = dst_skill.resolve(strict=False)
+                if not _is_strictly_inside(resolved_link, home_resolved):
+                    raise ValueError(
+                        f"Refusing symlinked skill dir escaping home: {dst_skill} -> {resolved_link}"
+                    )
+            resolved_dst = dst_skill.resolve(strict=False)
+            if resolved_dst in written_resolved_skills:
+                synced.append(name)
+                continue
             if not dry_run:
                 atomic_replace_dir(src_skill, dst_skill)
+            written_resolved_skills.add(resolved_dst)
             synced.append(name)
-        results.append(
-            {
-                "harness": target["harness"],
-                "skills_root": str(dst_root),
-                "skills": synced,
-                "written": not dry_run,
-            }
-        )
+        entry: dict[str, object] = {
+            "harness": target["harness"],
+            "skills_root": str(dst_root),
+            "skills": synced,
+            "written": not dry_run,
+        }
+        if preserved_symlinks:
+            entry["preserved_symlinks"] = preserved_symlinks
+        results.append(entry)
     return results
 
 
@@ -483,23 +525,38 @@ def verify_lockstep(
 
     # Verify every harness skill root
     harness_reports = []
-    for target in discover_harness_skill_roots(home):
+    home_resolved = home.expanduser().resolve(strict=False)
+    discovered_targets = discover_harness_skill_roots(home)
+    for target in discovered_targets:
         dst_root = Path(target["skills_root"])
         skill_statuses = {}
         for name in SKILL_NAMES:
             dst_skill = dst_root / name
-            try:
-                actual = collect_skill_tree_hashes(dst_skill)
-            except ValueError as err:
+            if dst_skill.is_symlink() and not _is_strictly_inside(
+                dst_skill.resolve(strict=False), home_resolved
+            ):
                 actual = {}
                 drifts.append(
                     {
                         "kind": "skill_symlink_rejected",
                         "harness": target["harness"],
                         "skill": name,
-                        "error": str(err),
+                        "error": f"Skill dir symlink escapes home: {dst_skill}",
                     }
                 )
+            else:
+                try:
+                    actual = collect_skill_tree_hashes(dst_skill)
+                except ValueError as err:
+                    actual = {}
+                    drifts.append(
+                        {
+                            "kind": "skill_symlink_rejected",
+                            "harness": target["harness"],
+                            "skill": name,
+                            "error": str(err),
+                        }
+                    )
             expected = canonical_hashes[name]
             matched = actual == expected
             if not matched:

@@ -209,6 +209,8 @@ impl Presenter {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
+            let frontmost_pid = host_scope::frontmost_app_pid();
+            let self_pid = std::process::id();
             for (id, shared) in active {
                 let mut state = match shared.state.lock() {
                     Ok(state) => state,
@@ -233,10 +235,21 @@ impl Presenter {
                     state.image_present = false;
                     continue;
                 }
-                if state.mode == Mode::Hidden || !state.presentation_allowed() {
+                let scope_visible = host_scope::host_scope_visible(
+                    state.options.companion,
+                    state.options.pinned,
+                    state.host_scope.and_then(|(_, app)| app),
+                    state.source.as_ref().map(|src| src.pid),
+                    frontmost_pid,
+                    self_pid,
+                );
+                if state.mode == Mode::Hidden || !state.presentation_allowed() || !scope_visible {
+                    let clear_pixels = state.mode == Mode::Hidden || !state.presentation_allowed();
                     if let Some(panel) = self.panels.get_mut(&id) {
                         panel.placement_hidden = true;
-                        panel.clear();
+                        if clear_pixels {
+                            panel.clear();
+                        }
                         if state.visible {
                             unsafe {
                                 let _: () = msg_send![&*panel.window, orderOut:std::ptr::null_mut::<AnyObject>()];
@@ -244,7 +257,9 @@ impl Presenter {
                         }
                     }
                     state.visible = false;
-                    state.image_present = false;
+                    if clear_pixels {
+                        state.image_present = false;
+                    }
                     continue;
                 }
                 let pixels = source_pixels(&state);

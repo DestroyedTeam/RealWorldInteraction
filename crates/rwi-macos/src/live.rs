@@ -1,5 +1,6 @@
 //! Context-owned preview workers. Only the AppKit presenter touches windows.
 mod companion;
+mod host_scope;
 pub(crate) mod hud_render;
 mod image;
 mod presentation_mode;
@@ -30,7 +31,7 @@ use worker::wait_for_next_frame;
 
 const CAPACITY: usize = 4;
 const SOURCE_RECOVERY_ATTEMPTS: u8 = 8;
-const SOURCE_RECOVERY_DELAY: Duration = Duration::from_secs(1);
+const SOURCE_RECOVERY_DELAY: Duration = Duration::from_millis(250);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 static SESSIONS: OnceLock<Mutex<BTreeMap<u64, Weak<Shared>>>> = OnceLock::new();
@@ -81,6 +82,7 @@ struct State {
     presenter_failure: Option<Value>,
     stop_reason: Option<String>,
     host_view: Option<ViewGate>,
+    host_scope: Option<(u32, Option<u32>)>,
 }
 impl State {
     fn reset_source_recovery(&mut self) {
@@ -285,9 +287,11 @@ impl Session {
             ));
         }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let host_scope = host_scope::init_host_scope(options.host_client_pid);
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 host_view: options.host_view_id.clone().map(ViewGate::new),
+                host_scope,
                 source: Some(Arc::new(source)),
                 remote_feed: false,
                 remote_app_icon: None,

@@ -239,9 +239,11 @@
           return null;
         }
         const size = value.image_size;
-        if (value.state !== 'ready' || value.mime !== 'image/png' || !Array.isArray(size) || size.length !== 2 ||
+        const isPng = value.mime === 'image/png';
+        const isJpeg = value.mime === 'image/jpeg';
+        if (value.state !== 'ready' || (!isPng && !isJpeg) || !Array.isArray(size) || size.length !== 2 ||
             !size.every(n => Number.isSafeInteger(n) && n > 0 && n <= 2048) ||
-            !Number.isSafeInteger(value.png_bytes) || value.png_bytes < 24 || value.png_bytes > 4194304 ||
+            !Number.isSafeInteger(value.png_bytes) || value.png_bytes < (isPng ? 24 : 4) || value.png_bytes > 4194304 ||
             typeof value.png_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.png_sha256) ||
             typeof value.base64 !== 'string' || value.base64.length > 5592408 ||
             value.base64.length !== Math.ceil(value.png_bytes / 3) * 4 ||
@@ -249,10 +251,15 @@
             (after && (value.cursor.generation < after.generation ||
               (value.cursor.generation === after.generation && value.cursor.sequence <= after.sequence)))) throw new Error('invalid PNG metadata');
         const bytes = Uint8Array.from(atob(value.base64), c => c.charCodeAt(0));
-        const view = new DataView(bytes.buffer);
-        if (bytes.length !== value.png_bytes || view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a ||
-            view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452 ||
-            view.getUint32(16) !== size[0] || view.getUint32(20) !== size[1]) throw new Error('invalid PNG header');
+        if (bytes.length !== value.png_bytes) throw new Error('invalid image length');
+        if (isPng) {
+          const view = new DataView(bytes.buffer);
+          if (view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a ||
+              view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452 ||
+              view.getUint32(16) !== size[0] || view.getUint32(20) !== size[1]) throw new Error('invalid PNG header');
+        } else if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[bytes.length - 2] !== 0xff || bytes[bytes.length - 1] !== 0xd9) {
+          throw new Error('invalid JPEG header');
+        }
         return bytes;
       }
       async function readImage() {
@@ -291,7 +298,7 @@
           // Keep exactly the verified bounded PNG; no extra CSP origins,
           // object-URL registry, conversion, capture or runtime fallback.
           stage = 'set_png_source';
-          task.source = `data:image/png;base64,${value.base64}`;
+          task.source = `data:${value.mime};base64,${value.base64}`;
           task.decoder = new Image(); task.decoder.src = task.source;
           stage = 'decode_png';
           let deadline;

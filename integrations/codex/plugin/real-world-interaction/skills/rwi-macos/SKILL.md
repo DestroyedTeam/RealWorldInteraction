@@ -39,7 +39,7 @@ Read the sibling `../real-world-interaction/SKILL.md` first and retain its selec
 
 ## 4. macOS Live View Lifecycle
 
-- When `computer.show_native_live` is advertised, start the non-activating native Live panel on the user's viewing display (`options.display`, separate from any virtual source display) for multi-step or background operations, verifying `presenter_readback.on_requested_display=true`. Omit `display` on `computer.show_live` when using inline conversation MCP Apps without a floating panel.
+- Automatic floating Companion Live defaults to `remote_or_background` (remote devices or background/occluded/virtual-display local windows; silent during local foreground work unless `RWI_COMPANION_LIVE=all` or explicitly started). The non-activating macOS `NSPanel` binds to the Host Harness app's activation state (auto-hiding when switching to another app) and streams JPEG q68 live frames on a lock-free control lane. When explicitly starting `computer.show_native_live`, place it on the user's viewing display (`options.display`, separate from any virtual source display) and verify `presenter_readback.on_requested_display=true`. Omit `display` on `computer.show_live` when using inline conversation MCP Apps without a floating panel.
 - Call `computer.live(action="hide")` or `"stop"` during long thinking pauses, and `computer.live(action="complete")` when finishing a GUI task so the emerald completion animation plays and closes cleanly.
 
 Use only current advertised schemas. Historical observations live in [native-workflow.md](../real-world-interaction/references/native-workflow.md).
