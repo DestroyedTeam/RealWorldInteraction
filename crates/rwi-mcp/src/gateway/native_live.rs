@@ -34,6 +34,8 @@ fn request(mut args: Value) -> Result<Value, DeviceResult> {
         || args.pointer("/options/host_view_id").is_some()
         || args.pointer("/options/host_image_only").is_some()
         || args.pointer("/options/companion").is_some()
+        || args.pointer("/options/host_client_pid").is_some()
+        || args.pointer("/options/pinned").is_some()
     {
         return Err(DeviceResult::error(
             "host_view_reserved",
@@ -146,11 +148,29 @@ mod tests {
     }
     #[test]
     fn independent_native_live_rejects_forged_presence_and_unbounded_options() {
-        for key in ["host_view_id", "host_image_only"] {
-            for value in [Value::Null, json!(false), json!("a".repeat(32))] {
+        for key in [
+            "host_view_id",
+            "host_image_only",
+            "companion",
+            "host_client_pid",
+            "pinned",
+        ] {
+            for value in [
+                Value::Null,
+                json!(false),
+                json!(true),
+                json!(1234),
+                json!("a".repeat(32)),
+            ] {
                 let mut a = args();
                 a["options"][key] = value;
-                assert_eq!(request(a).unwrap_err().data["code"], "host_view_reserved");
+                assert_eq!(
+                    request(a.clone()).unwrap_err().data["code"],
+                    "host_view_reserved"
+                );
+                if key != "host_view_id" || !a["options"][key].is_null() {
+                    assert!(presence::reserved_arguments(&a));
+                }
             }
         }
         for options in [

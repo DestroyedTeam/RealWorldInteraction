@@ -550,18 +550,39 @@ async fn f33_live_image_real_mcp_hide_and_resume_progress_while_pixels_wait_and_
 }
 #[tokio::test]
 async fn f33_live_image_real_mcp_changed_agent_instance_cannot_return_old_pixels() {
-    let p = Peer::new().await;
-    let mut h = Host::start(&p.profile, true).await;
-    let cap = h.open().await;
-    p.state.wrong_instance.store(true, Ordering::Release);
-    let r = h.call(5, IMAGE, image(&cap, 1)).await;
-    // Pinned connection rejects the changed instance before Gateway sees pixels.
-    assert_eq!(
-        r["structuredContent"]["code"],
-        "live_image_transport_unavailable"
-    );
-    assert!(r.get("_meta").is_none());
-    assert_eq!(p.image_calls(), 1);
-    h.stop().await;
-    p.stop().await;
+    // 1. Cold dedicated Live lane (fresh TLS stream) catches changed instance at Gateway reply check.
+    {
+        let p = Peer::new().await;
+        let mut h = Host::start(&p.profile, true).await;
+        let cap = h.open().await;
+        p.state.wrong_instance.store(true, Ordering::Release);
+        let r = h.call(5, IMAGE, image(&cap, 1)).await;
+        assert_eq!(
+            r["structuredContent"]["code"],
+            "live_image_response_revoked"
+        );
+        assert!(r.get("_meta").is_none());
+        assert_eq!(p.image_calls(), 1);
+        h.stop().await;
+        p.stop().await;
+    }
+    // 2. Warm dedicated Live lane (reused pinned TLS stream) rejects changed instance before Gateway sees pixels.
+    {
+        let p = Peer::new().await;
+        let mut h = Host::start(&p.profile, true).await;
+        let cap = h.open().await;
+        let ok = h.call(4, IMAGE, image(&cap, 1)).await;
+        assert_eq!(ok["structuredContent"]["state"], "ready");
+        tokio::time::sleep(Duration::from_millis(270)).await;
+        p.state.wrong_instance.store(true, Ordering::Release);
+        let r = h.call(5, IMAGE, image(&cap, 2)).await;
+        assert_eq!(
+            r["structuredContent"]["code"],
+            "live_image_transport_unavailable"
+        );
+        assert!(r.get("_meta").is_none());
+        assert_eq!(p.image_calls(), 2);
+        h.stop().await;
+        p.stop().await;
+    }
 }

@@ -79,10 +79,7 @@ fn native_companion_boundary_0() {
     let c = CompanionLiveConfig {
         enabled: true,
         idle_complete_ms: 5000,
-        display_id: None,
-        max_edge: None,
-        interval_ms: None,
-        presenter_device_id: None,
+        ..Default::default()
     };
     assert!(c.validate().is_ok());
 }
@@ -91,10 +88,7 @@ fn native_companion_boundary_2() {
     let c = CompanionLiveConfig {
         enabled: true,
         idle_complete_ms: 600000,
-        display_id: None,
-        max_edge: None,
-        interval_ms: None,
-        presenter_device_id: None,
+        ..Default::default()
     };
     assert!(c.validate().is_ok());
 }
@@ -104,10 +98,7 @@ fn native_companion_boundary_3() {
     let c = CompanionLiveConfig {
         enabled: true,
         idle_complete_ms: 4999,
-        display_id: None,
-        max_edge: None,
-        interval_ms: None,
-        presenter_device_id: None,
+        ..Default::default()
     };
     assert!(c.validate().is_err());
 }
@@ -117,10 +108,7 @@ fn native_companion_boundary_4() {
     let c = CompanionLiveConfig {
         enabled: true,
         idle_complete_ms: 600001,
-        display_id: None,
-        max_edge: None,
-        interval_ms: None,
-        presenter_device_id: None,
+        ..Default::default()
     };
     assert!(c.validate().is_err());
 }
@@ -130,10 +118,7 @@ fn native_companion_boundary_5() {
     let c = CompanionLiveConfig {
         enabled: true,
         idle_complete_ms: 0,
-        display_id: None,
-        max_edge: None,
-        interval_ms: None,
-        presenter_device_id: None,
+        ..Default::default()
     };
     assert!(c.validate().is_err());
 }
@@ -143,10 +128,8 @@ fn native_companion_boundary_6() {
     let c = CompanionLiveConfig {
         enabled: true,
         idle_complete_ms: 5000,
-        display_id: None,
-        max_edge: None,
         interval_ms: Some(250),
-        presenter_device_id: None,
+        ..Default::default()
     };
     assert!(c.validate().is_ok());
 }
@@ -156,10 +139,8 @@ fn native_companion_boundary_7() {
     let c = CompanionLiveConfig {
         enabled: true,
         idle_complete_ms: 5000,
-        display_id: None,
-        max_edge: None,
         interval_ms: Some(2000),
-        presenter_device_id: None,
+        ..Default::default()
     };
     assert!(c.validate().is_ok());
 }
@@ -169,10 +150,8 @@ fn native_companion_boundary_8() {
     let c = CompanionLiveConfig {
         enabled: true,
         idle_complete_ms: 5000,
-        display_id: None,
-        max_edge: None,
         interval_ms: Some(249),
-        presenter_device_id: None,
+        ..Default::default()
     };
     assert!(c.validate().is_err());
 }
@@ -182,10 +161,8 @@ fn native_companion_boundary_9() {
     let c = CompanionLiveConfig {
         enabled: true,
         idle_complete_ms: 5000,
-        display_id: None,
-        max_edge: None,
         interval_ms: Some(2001),
-        presenter_device_id: None,
+        ..Default::default()
     };
     assert!(c.validate().is_err());
 }

@@ -4,6 +4,8 @@ use super::*;
 pub(in crate::gateway) fn reserved_arguments(args: &Value) -> bool {
     args.pointer("/options/host_image_only").is_some()
         || args.pointer("/options/companion").is_some()
+        || args.pointer("/options/host_client_pid").is_some()
+        || args.pointer("/options/pinned").is_some()
         || args.get("view").is_some_and(|value| !value.is_null())
         || args
             .pointer("/options/host_view_id")

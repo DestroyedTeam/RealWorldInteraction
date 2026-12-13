@@ -78,35 +78,33 @@ fn component_reply_with_icons(
         "unchanged" if result.images.is_empty() => {}
         "ready" if result.images.len() == 1 => {
             let v = &result.images[0];
-            if v.mime != "image/png" || v.base64.len() > MAX_LIVE_IMAGE_BYTES.div_ceil(3) * 4 {
+            if !matches!(v.mime.as_str(), "image/png" | "image/jpeg")
+                || v.base64.len() > MAX_LIVE_IMAGE_BYTES.div_ceil(3) * 4
+            {
                 return failure("live_image_bounds");
             }
-            let png = match STANDARD.decode(&v.base64) {
-                Ok(v) if v.len() >= 24 && v.len() <= MAX_LIVE_IMAGE_BYTES => v,
+            let bytes = match STANDARD.decode(&v.base64) {
+                Ok(v) if !v.is_empty() && v.len() <= MAX_LIVE_IMAGE_BYTES => v,
                 _ => return failure("live_image_bounds"),
             };
             let size: [u32; 2] = match serde_json::from_value(result.data["image_size"].clone()) {
                 Ok(v) => v,
                 Err(_) => return failure("live_image_bounds"),
             };
-            let [w, h] = size;
-            if !png.starts_with(b"\x89PNG\r\n\x1a\n")
-                || &png[12..16] != b"IHDR"
-                || w == 0
-                || h == 0
-                || w > 2048
-                || h > 2048
-                || u32::from_be_bytes(png[16..20].try_into().unwrap()) != w
-                || u32::from_be_bytes(png[20..24].try_into().unwrap()) != h
-                || result.data["png_bytes"].as_u64() != Some(png.len() as u64)
-                || result.data["png_sha256"] != rwi_core::digest(&png)
+            let Some(detected_mime) = rwi_core::live_image::validate_live_image_bytes(&bytes, size)
+            else {
+                return failure("live_image_bounds");
+            };
+            if detected_mime != v.mime
+                || result.data["png_bytes"].as_u64() != Some(bytes.len() as u64)
+                || result.data["png_sha256"] != rwi_core::digest(&bytes)
             {
                 return failure("live_image_bounds");
             }
-            image["mime"] = json!("image/png");
+            image["mime"] = json!(detected_mime);
             image["base64"] = json!(v.base64);
             image["image_size"] = json!(size);
-            image["png_bytes"] = json!(png.len());
+            image["png_bytes"] = json!(bytes.len());
             image["png_sha256"] = result.data["png_sha256"].clone();
             if let Some(ms) = result.data["captured_unix_ms"]
                 .as_u64()

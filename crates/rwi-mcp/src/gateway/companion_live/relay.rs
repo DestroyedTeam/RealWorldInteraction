@@ -3,9 +3,9 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const RELAY_POLL_INTERVAL: Duration = Duration::from_millis(350);
-// Device ViewGate lease is 1500ms; renew every 800ms so headless streams never suspend.
-const RELAY_VIEW_RENEW_INTERVAL: Duration = Duration::from_millis(800);
+const RELAY_POLL_INTERVAL: Duration = Duration::from_millis(200);
+// Device ViewGate lease is 4000ms; renew every 1000ms on an independent task so slow frames never expire it.
+const RELAY_VIEW_RENEW_INTERVAL: Duration = Duration::from_millis(1000);
 const RELAY_RPC_TIMEOUT: Duration = Duration::from_millis(1200);
 const LIVE_IMAGE_METHOD: &str = "computer.live_image";
 
@@ -17,6 +17,13 @@ pub(super) struct ActiveRelay {
     pub(super) view_id: String,
     pub(super) view_seq: Arc<AtomicU64>,
     pub(super) task: tokio::task::JoinHandle<()>,
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 impl Gateway {
@@ -117,24 +124,24 @@ impl Gateway {
             .await;
     }
 
+    fn take_active_relay(&self, pred: impl FnOnce(&ActiveRelay) -> bool) -> Option<ActiveRelay> {
+        let mut inner = self.companion_live.inner.lock().ok()?;
+        if !inner.relay.as_ref().is_some_and(pred) {
+            return None;
+        }
+        let relay = inner.relay.take()?;
+        if let Some(src) = inner.devices.get_mut(&relay.source_device) {
+            src.clear_live();
+        }
+        Some(relay)
+    }
+
     pub(super) async fn stop_active_remote_relay_locked(
         &self,
         stop_source: bool,
         complete_presenter: bool,
     ) {
-        let taken = {
-            let Ok(mut inner) = self.companion_live.inner.lock() else {
-                return;
-            };
-            let relay = inner.relay.take();
-            if let Some(ref r) = relay
-                && let Some(src) = inner.devices.get_mut(&r.source_device)
-            {
-                src.clear_live();
-            }
-            relay
-        };
-        let Some(relay) = taken else {
+        let Some(relay) = self.take_active_relay(|_| true) else {
             return;
         };
         relay.task.abort();
@@ -317,29 +324,42 @@ impl Gateway {
         view_seq: Arc<AtomicU64>,
     ) {
         let mut last_cursor: Option<Value> = None;
-        let mut last_view_renew = Instant::now();
         let mut interval = tokio::time::interval(RELAY_POLL_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let renew_gw = self.clone();
+        let (r_dev, r_own, r_vid, r_seq) = (
+            source_device.clone(),
+            source_owner.clone(),
+            view_id.clone(),
+            view_seq.clone(),
+        );
+        let _renew_guard = AbortOnDrop(tokio::spawn(async move {
+            let mut tick = tokio::time::interval(RELAY_VIEW_RENEW_INTERVAL);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            tick.tick().await;
+            while !*renew_gw.shutdown.borrow() {
+                tick.tick().await;
+                let still_active = renew_gw
+                    .companion_live
+                    .inner
+                    .lock()
+                    .ok()
+                    .is_some_and(|i| i.relay.as_ref().is_some_and(|r| r.view_id == r_vid));
+                if !still_active {
+                    break;
+                }
+                let seq = r_seq.fetch_add(1, Ordering::AcqRel) + 1;
+                let args = json!({"action":"view_update","owner_target":r_own,"view":{"view_id":r_vid,"sequence":seq,"visible":true}});
+                let _ = renew_gw
+                    .send_companion_live(&r_dev, args, RELAY_RPC_TIMEOUT)
+                    .await;
+            }
+        }));
 
         loop {
             interval.tick().await;
             if *self.shutdown.borrow() {
                 break;
-            }
-            if last_view_renew.elapsed() >= RELAY_VIEW_RENEW_INTERVAL {
-                let next_seq = view_seq.fetch_add(1, Ordering::AcqRel) + 1;
-                let _ = self
-                    .send_companion_live(
-                        &source_device,
-                        json!({
-                            "action": "view_update",
-                            "owner_target": source_owner,
-                            "view": {"view_id": view_id, "sequence": next_seq, "visible": true},
-                        }),
-                        RELAY_RPC_TIMEOUT,
-                    )
-                    .await;
-                last_view_renew = Instant::now();
             }
 
             let mut query = json!({"view_id": view_id});
@@ -516,26 +536,9 @@ impl Gateway {
     }
 
     pub(super) async fn yield_remote_relay_for_manual_locked(&self, device_id: &str) {
-        let taken = {
-            let Ok(mut inner) = self.companion_live.inner.lock() else {
-                return;
-            };
-            let matches = inner
-                .relay
-                .as_ref()
-                .is_some_and(|r| r.source_device == device_id || r.presenter_device == device_id);
-            if !matches {
-                return;
-            }
-            let relay = inner.relay.take();
-            if let Some(ref r) = relay
-                && let Some(src) = inner.devices.get_mut(&r.source_device)
-            {
-                src.clear_live();
-            }
-            relay
-        };
-        let Some(relay) = taken else {
+        let Some(relay) = self
+            .take_active_relay(|r| r.source_device == device_id || r.presenter_device == device_id)
+        else {
             return;
         };
         relay.task.abort();

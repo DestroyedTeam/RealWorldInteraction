@@ -98,6 +98,76 @@ impl Session {
 }
 
 impl Controls {
+    pub(crate) fn refresh_companion_deadline_native(
+        &self,
+        source_target: &str,
+        duration_ms: u64,
+        host_client_pid: Option<u32>,
+    ) -> Result<Option<Value>> {
+        // Only walk process tree / call AppKit when `host_client_pid` actually changes (B4).
+        let resolved_scope = {
+            let needs_resolve = host_client_pid.is_some()
+                && self
+                    .shared
+                    .state
+                    .lock()
+                    .ok()
+                    .is_some_and(|s| s.host_scope.map(|(p, _)| p) != host_client_pid);
+            needs_resolve.then(|| host_scope::init_host_scope(host_client_pid))
+        };
+        let mut s = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| fault("live_state_unavailable", "Preview state unavailable."))?;
+        s.expire();
+        if s.mode == Mode::Stopped {
+            if s.options.companion
+                && !s.options.host_image_only
+                && s.stop_reason.as_deref() == Some("requested")
+            {
+                return Err(fault(
+                    "companion_live_user_dismissed",
+                    "User closed the companion Live panel for this session.",
+                ));
+            }
+            return Ok(None);
+        }
+        if !s.options.companion {
+            return Err(fault(
+                "manual_live_active",
+                "A manual Live preview is already active on this target.",
+            ));
+        }
+        if s.remote_feed {
+            return Ok(None);
+        }
+        let Some(src) = s.source.as_ref() else {
+            return Ok(None);
+        };
+        // Exact attached window match ONLY (B2): context root targets (`bind_window` without
+        // `:window:cgwindow:<id>`) MUST fall back to `companion_live_sync` so switching Window A ->
+        // Window B inside the same context never locks Live onto stale Window A.
+        let expected_suffix = format!(":window:cgwindow:{}", src.window);
+        if !source_target.ends_with(&expected_suffix) {
+            return Ok(None);
+        }
+        s.deadline = Instant::now() + Duration::from_millis(duration_ms);
+        if let Some(next_scope) = resolved_scope {
+            s.host_scope = next_scope;
+        }
+        if s.mode == Mode::Completing {
+            s.mode = Mode::Running;
+            s.completing_since = None;
+            s.clear();
+            drop(s);
+            self.shared.wake.notify_all();
+        } else {
+            drop(s);
+        }
+        Ok(Some(self.status()))
+    }
+
     pub(crate) fn control_companion_native(&self, action: LiveAction) -> Value {
         let is_companion = self
             .shared
@@ -278,5 +348,35 @@ mod tests {
                 .is_err(),
             "idle-completed companion panel should allow fresh start on next op"
         );
+    }
+
+    #[test]
+    fn refresh_deadline_requires_exact_attached_window_and_falls_back_on_root_bind_target() {
+        let session = companion_session(1, 100, 10);
+        // Context root target (bind_window without :window:cgwindow:<id>) must NOT hit fast path
+        // so switching Window A -> Window B in one context always runs companion_live_sync (B2).
+        assert!(
+            session
+                .refresh_companion_deadline_native("mac-host:m1:c1", 120_000, None)
+                .unwrap()
+                .is_none()
+        );
+        // Different attached window must also fall back to companion_live_sync.
+        assert!(
+            session
+                .refresh_companion_deadline_native(
+                    "mac-host:m1:c1:window:cgwindow:20",
+                    120_000,
+                    None
+                )
+                .unwrap()
+                .is_none()
+        );
+        // Exact same attached window takes the lock-free fast path.
+        let refreshed = session
+            .refresh_companion_deadline_native("mac-host:m1:c1:window:cgwindow:10", 120_000, None)
+            .unwrap()
+            .expect("exact matching attached window should refresh fast");
+        assert_eq!(refreshed["session_id"], "live:999");
     }
 }

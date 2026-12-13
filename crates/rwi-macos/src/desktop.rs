@@ -110,6 +110,38 @@ impl LiveController for DesktopLiveControl {
             .map(|session| session.control_companion_native(action))
             .unwrap_or_else(|| json!({"status":"stopped","ignored":true,"input_sent":false})))
     }
+    fn present_remote_companion(&self, frame: &RemoteCompanionFrame) -> Result<Option<Value>> {
+        if session::identity_for_uid(self.uid)? != self.identity {
+            return Err(fault(
+                "session_mismatch",
+                "Native session changed; remote companion presentation skipped.",
+            ));
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Ok(None);
+        };
+        match session.present_remote_companion(&self.identity, frame)? {
+            Ok(status) => Ok(Some(status)),
+            Err(()) => Ok(None),
+        }
+    }
+    fn refresh_companion_deadline(
+        &self,
+        source_target: &str,
+        duration_ms: u64,
+        host_client_pid: Option<u32>,
+    ) -> Result<Option<Value>> {
+        if session::identity_for_uid(self.uid)? != self.identity {
+            return Err(fault(
+                "session_mismatch",
+                "Native session changed; companion keepalive skipped.",
+            ));
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Ok(None);
+        };
+        session.refresh_companion_deadline_native(source_target, duration_ms, host_client_pid)
+    }
 }
 fn apply_selected_click_capabilities(
     caps: &mut Value,

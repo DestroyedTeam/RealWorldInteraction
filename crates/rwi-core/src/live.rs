@@ -42,6 +42,29 @@ pub trait LiveController: Send + Sync {
             "Companion Live control is not implemented on this backend.",
         ))
     }
+    /// Non-blocking fast path for pushing a remote Companion Live frame directly
+    /// into an already-running presenter session without acquiring the work executor lock.
+    /// Returns `Ok(None)` when no active session exists and the caller must create one.
+    fn present_remote_companion(
+        &self,
+        _frame: &RemoteCompanionFrame,
+    ) -> Result<Option<serde_json::Value>> {
+        Err(fault(
+            "capability_unavailable",
+            "Non-blocking remote companion presentation is not implemented on this backend.",
+        ))
+    }
+    /// Non-blocking fast path for renewing an already-running Companion Live session's
+    /// deadline and Host-app scope when the source target is unchanged.
+    /// Returns `Ok(None)` when no active matching session exists and full sync is needed.
+    fn refresh_companion_deadline(
+        &self,
+        _source_target: &str,
+        _duration_ms: u64,
+        _host_client_pid: Option<u32>,
+    ) -> Result<Option<serde_json::Value>> {
+        Ok(None)
+    }
 }
 
 /// Opaque read-only visual capture source exported by one backend so a sibling
@@ -99,6 +122,15 @@ pub struct LiveOptions {
     #[serde(default, skip_serializing_if = "is_false")]
     #[schemars(skip)]
     pub companion: bool,
+    /// Adapter-only PID of the MCP client process (resolved natively on macOS to the owning
+    /// Host Harness GUI app so native Companion Live hides automatically when switching away).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub host_client_pid: Option<u32>,
+    /// Adapter-only pin flag: when true, native Companion Live stays visible across app switches.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[schemars(skip)]
+    pub pinned: bool,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -143,6 +175,12 @@ fn duration() -> u64 {
 }
 impl LiveOptions {
     pub fn validate(&self) -> Result<()> {
+        if self.host_client_pid == Some(0) {
+            return Err(fault(
+                "invalid_live_presentation",
+                "Host client PID must be positive when provided.",
+            ));
+        }
         if self.host_image_only {
             if self.host_view_id.is_none() || self.display.is_some() {
                 return Err(fault(
