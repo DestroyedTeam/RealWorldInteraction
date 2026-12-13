@@ -54,6 +54,12 @@ impl Kind {
     pub(super) fn allows_button_label_equivalence(self) -> bool {
         matches!(self, Self::Pointer | Self::DoubleClick)
     }
+    pub(super) fn allows_layered_text_overlay_equivalence(self) -> bool {
+        matches!(
+            self,
+            Self::Pointer | Self::DoubleClick | Self::Text | Self::Keyboard
+        )
+    }
 }
 
 impl<K: PartialEq> Facts<K> {
@@ -316,6 +322,12 @@ mod kind_label_tests {
         assert!(Kind::Pointer.allows_button_label_equivalence());
         assert!(Kind::DoubleClick.allows_button_label_equivalence());
         assert!(!Kind::Drag.allows_button_label_equivalence());
+        assert!(Kind::Pointer.allows_layered_text_overlay_equivalence());
+        assert!(Kind::DoubleClick.allows_layered_text_overlay_equivalence());
+        assert!(Kind::Text.allows_layered_text_overlay_equivalence());
+        assert!(Kind::Keyboard.allows_layered_text_overlay_equivalence());
+        assert!(!Kind::Drag.allows_layered_text_overlay_equivalence());
+        assert!(!Kind::Scroll.allows_layered_text_overlay_equivalence());
         assert!(!Kind::Drag.needs_focus());
         assert_eq!(Kind::of(&Intent::Click), Kind::Pointer);
         assert_eq!(

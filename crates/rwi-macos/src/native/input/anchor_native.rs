@@ -27,13 +27,23 @@ fn foreground_hit_matches(
     owner_matches && same_window && application_hit_geometry(bounds, point)
 }
 
-pub(super) fn require_foreground_pointer_hit(native: &NativeMac, point: [f64; 2]) -> Result<()> {
+pub(super) fn require_foreground_pointer_hit(
+    native: &NativeMac,
+    expected: &rwi_core::ForegroundState,
+    point: [f64; 2],
+) -> Result<()> {
     let application = unsafe { Cf::owned(ffi::AXUIElementCreateApplication(native.pid as i32))? };
     unsafe {
         ffi::AXUIElementSetMessagingTimeout(application.0, 0.05);
     }
     let root = native.resolve_window_element(&application, native.window_record()?.rect)?;
-    let hit = hit_test(&application, point)?;
+    let hit = match hit_test(&application, point) {
+        Ok(hit) => hit,
+        Err(err) if foreground_hit::is_ax_hit_test_not_implemented(&err) => {
+            return foreground_hit::verify_not_implemented_fallback(native, expected, &root, point);
+        }
+        Err(err) => return Err(err),
+    };
     let bounds = ax_rect(&hit)?;
     let same_window = metadata::same_owning_window(&hit, &root, native.pid) == Some(true);
     if !foreground_hit_matches(
@@ -241,35 +251,55 @@ impl NativeMac {
             )?
         };
         // Preserve an already referenced button when its passive text label is
-        // the actual native hit. Never search by attributes or apply this to a
-        // pixel target, text/key receiver, another button or another window.
+        // the actual native hit, OR an already referenced plain AXTextArea when
+        // a same-window passive overlay (e.g. Monaco `.view-lines`) receives the hit.
+        // Never search by attributes or apply this to a pixel target, drag, another
+        // control, or another window.
         if target.native_action.is_none()
-            && kind.allows_button_label_equivalence()
+            && (kind.allows_button_label_equivalence()
+                || kind.allows_layered_text_overlay_equivalence())
             && let Some(id) = target.scope.element.as_deref()
         {
             let original =
                 super::super::objects::exact(&window_element, self.pid, id, &self.objects)?;
-            if unsafe { ffi::CFEqual(original.0, hit.0) == 0 }
-                && label_hit::equivalent(
-                    &original,
-                    &hit,
-                    &window_element,
-                    target.point,
-                    Some("AXButton"),
-                    Duration::from_millis(40),
-                )?
-            {
-                if let Ok(mut rows) = self.hit_diagnostics.lock()
-                    && rows.len() < 8
-                {
-                    rows.push(serde_json::json!({
-                        "stage":"macos_original_button_label_hit","original_element":id,
-                        "hit_pid":hit.pid().ok(),"hit_role":hit.attr("AXRole").ok().and_then(|role|role.string().ok()),
-                        "hit_window":hit.attr("AXWindow").ok().as_ref().and_then(ffi::window_number_for_ax_element),
-                        "label_equivalent":true,"original_retained":true,"native_input_dispatched":false
-                    }));
+            if unsafe { ffi::CFEqual(original.0, hit.0) == 0 } {
+                let button_match = kind.allows_button_label_equivalence()
+                    && label_hit::equivalent(
+                        &original,
+                        &hit,
+                        &window_element,
+                        target.point,
+                        Some("AXButton"),
+                        Duration::from_millis(40),
+                    )?;
+                let layered_text_match = !button_match
+                    && kind.allows_layered_text_overlay_equivalence()
+                    && label_hit::equivalent(
+                        &original,
+                        &hit,
+                        &window_element,
+                        target.point,
+                        Some("AXTextArea"),
+                        Duration::from_millis(40),
+                    )?;
+                if button_match || layered_text_match {
+                    if let Ok(mut rows) = self.hit_diagnostics.lock()
+                        && rows.len() < 8
+                    {
+                        rows.push(serde_json::json!({
+                            "stage": if button_match {
+                                "macos_original_button_label_hit"
+                            } else {
+                                "macos_original_layered_text_overlay_hit"
+                            },
+                            "original_element":id,
+                            "hit_pid":hit.pid().ok(),"hit_role":hit.attr("AXRole").ok().and_then(|role|role.string().ok()),
+                            "hit_window":hit.attr("AXWindow").ok().as_ref().and_then(ffi::window_number_for_ax_element),
+                            "label_equivalent":true,"original_retained":true,"native_input_dispatched":false
+                        }));
+                    }
+                    hit = original;
                 }
-                hit = original;
             }
         }
         let hit_description =
@@ -395,201 +425,9 @@ impl NativeMac {
 }
 
 #[cfg(test)]
-mod canvas_tests {
-    use super::*;
-
-    fn window_proof() -> WindowCanvasProof {
-        WindowCanvasProof {
-            application_hit: true,
-            exact_window_object: true,
-            same_pid: true,
-            exact_window_number: true,
-            children_count: Some(0),
-            system_window_hit: None,
-        }
-    }
-
-    #[test]
-    fn empty_exact_window_canvas_supports_local_pixels_without_scroll_area() {
-        assert!(local_pixel_canvas(Some("AXWindow"), window_proof()));
-        assert!(local_pixel_canvas(
-            Some("AXScrollArea"),
-            WindowCanvasProof::default()
-        ));
-        for role in [None, Some("AXGroup"), Some("AXButton"), Some("AXTextField")] {
-            assert!(!local_pixel_canvas(role, window_proof()));
-        }
-    }
-
-    #[test]
-    fn empty_snapshot_or_geometry_fallback_cannot_prove_a_window_canvas() {
-        for proof in [
-            WindowCanvasProof {
-                application_hit: false,
-                ..window_proof()
-            },
-            WindowCanvasProof {
-                exact_window_object: false,
-                ..window_proof()
-            },
-            WindowCanvasProof {
-                same_pid: false,
-                ..window_proof()
-            },
-            WindowCanvasProof {
-                exact_window_number: false,
-                ..window_proof()
-            },
-            WindowCanvasProof {
-                children_count: None,
-                ..window_proof()
-            },
-            WindowCanvasProof {
-                children_count: Some(1),
-                ..window_proof()
-            },
-        ] {
-            assert!(!local_pixel_canvas(Some("AXWindow"), proof), "{proof:?}");
-        }
-    }
-}
+#[path = "anchor_native/tests.rs"]
+mod canvas_tests;
 
 #[cfg(test)]
 #[path = "anchor_native/canvas_flow_tests.rs"]
 mod canvas_flow_tests;
-
-#[cfg(test)]
-#[test]
-fn offdisplay_application_hit_cannot_bypass_its_own_point_geometry() {
-    let source = include_str!("anchor_native.rs");
-    let production = source.split("#[cfg(test)]").next().unwrap();
-    assert!(
-        production.contains("application_hit_geometry") && production.contains("ax_rect(&hit)"),
-        "same-PID alone must not accept an application hit whose rectangle misses the actual point"
-    );
-}
-
-#[cfg(test)]
-#[test]
-fn application_hit_geometry_keeps_actual_point_and_rejects_invalid_bounds() {
-    let bounds = Rect {
-        x: 3225.,
-        y: 504.,
-        w: 660.,
-        h: 552.,
-    };
-    assert!(application_hit_geometry(bounds, [3745., 844.]));
-    assert!(!application_hit_geometry(bounds, [4000., 844.]));
-    assert!(!application_hit_geometry(bounds, [f64::NAN, 844.]));
-    assert!(!application_hit_geometry(
-        Rect { w: 0., ..bounds },
-        [3745., 844.]
-    ));
-    assert!(!application_hit_geometry(
-        Rect {
-            x: f64::INFINITY,
-            ..bounds
-        },
-        [3745., 844.]
-    ));
-    let source = include_str!("anchor_native.rs");
-    let production = source.split("#[cfg(test)]").next().unwrap();
-    assert!(production.contains(".attr(\"AXWindow\")"));
-    assert!(production.contains("ffi::CFEqual(owner.0, window.0)"));
-    assert!(production.contains("element_at_point(window, point)?"));
-    assert!(production.contains("return Ok((candidate, false))"));
-}
-
-#[cfg(test)]
-#[test]
-fn partial_window_offdisplay_point_is_not_a_system_cursor_coordinate() {
-    let display = Display {
-        id: 4,
-        uuid: None,
-        built_in: false,
-        rect: Rect {
-            x: 1800.,
-            y: 0.,
-            w: 1920.,
-            h: 1080.,
-        },
-        pixels: [1920, 1080],
-        rotation: 0.,
-    };
-    let window = Rect {
-        x: 3225.,
-        y: 504.,
-        w: 660.,
-        h: 552.,
-    };
-    let screens = std::slice::from_ref(&display);
-    assert!(window_local_offdisplay_point(
-        screens,
-        window,
-        [3745., 844.]
-    ));
-    assert!(!window_local_offdisplay_point(
-        screens,
-        window,
-        [3600., 844.]
-    ));
-    assert!(!window_local_offdisplay_point(
-        screens,
-        window,
-        [4000., 844.]
-    ));
-    assert!(!window_local_offdisplay_point(
-        screens,
-        window,
-        [f64::NAN, 844.]
-    ));
-    assert!(!window_local_offdisplay_point(&[], window, [3745., 844.]));
-    assert!(!window_local_offdisplay_point(
-        screens,
-        Rect { x: 4000., ..window },
-        [4100., 844.]
-    ));
-    assert!(!window_local_offdisplay_point(
-        &[Display {
-            rotation: 90.,
-            ..display
-        }],
-        window,
-        [3745., 844.]
-    ));
-}
-
-#[cfg(test)]
-#[test]
-fn addressed_window_metadata_never_substitutes_for_a_foreground_physical_hit() {
-    let bounds = Rect {
-        x: 3400.,
-        y: 750.,
-        w: 300.,
-        h: 200.,
-    };
-    assert!(foreground_hit_matches(true, true, bounds, [3600., 829.]));
-    for (owner, window, point) in [
-        (false, true, [3600., 829.]),
-        (true, false, [3600., 829.]),
-        (true, true, [3701., 829.]),
-        (true, true, [f64::NAN, 829.]),
-    ] {
-        assert!(!foreground_hit_matches(owner, window, bounds, point));
-    }
-    let source = include_str!("anchor_native.rs");
-    let point_element = source
-        .split("fn point_element(")
-        .nth(1)
-        .unwrap()
-        .split("#[derive")
-        .next()
-        .unwrap();
-    assert!(point_element.contains("if same_window && application_hit_geometry(bounds, point)"));
-    assert!(point_element.contains("element_at_point(window, point)?"));
-    assert!(point_element.contains("return Ok((candidate, false))"));
-    assert!(
-        include_str!("foreground_move.rs")
-            .contains("anchor_native::require_foreground_pointer_hit(native, point)?")
-    );
-}

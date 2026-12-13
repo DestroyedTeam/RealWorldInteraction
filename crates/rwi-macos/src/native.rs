@@ -826,7 +826,16 @@ fn observed_element_inner(
             false,
         );
     let matches = if inside && blocked == Some(false) && !skip_hit {
-        let probe = hit_test(application, point);
+        let probe = match delegation::hosted_panel_hit_test(
+            application,
+            window,
+            node,
+            point,
+            Duration::from_millis(40),
+        ) {
+            Some(result) => result.map(|(hit, _)| hit),
+            None => hit_test(application, point),
+        };
         let hit_ax_error = probe.as_ref().err().and_then(|error| {
             error
                 .diagnostic

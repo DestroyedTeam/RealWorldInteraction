@@ -17,6 +17,7 @@ mod move_pointer;
 use anchor_native::AxObject;
 use continuation::{Facts, Kind, Sequence};
 use mouse_gesture::MouseGesture;
+mod foreground_hit;
 mod foreground_move;
 mod key_preparation;
 mod text_effect;

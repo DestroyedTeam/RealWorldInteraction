@@ -185,15 +185,18 @@ impl NativeMac {
         let foreground = read_foreground_custody(self.pid, Some(&sample.foreground))?;
         let element_window = metadata::owning_window(&sample.element, sample.owner)?;
         ax_type(&element_window)?;
-        if guard.identity != sample.meta.identity
-            || guard.binding != sample.meta.binding
-            || guard.blocked != Some(false)
+        if !post_write_binding_compatible(&sample.meta, &guard, &self.process, self.semantic_only)
             || !guard.mapping_ready
             || unsafe { ffi::CFEqual(window.0, sample.window.0) } == 0
             || unsafe { ffi::CFEqual(element_window.0, sample.window.0) } == 0
             || sample.element.pid()? != sample.owner
             || process_epoch(sample.owner)? != sample.provider_epoch
-            || foreground.full_window != sample.foreground.full_window
+            || !post_write_foreground_compatible(
+                sample.foreground.full_window.as_ref(),
+                foreground.full_window.as_ref(),
+                self.pid,
+                &self.window_name(),
+            )
             || unsafe { ffi::AXIsProcessTrusted() } == 0
             || !self.allow_input
         {
@@ -430,19 +433,31 @@ impl NativeMac {
             timeout(&sample.element, 0.05)?;
             let first = value_read(&sample.element, text)?;
             // Existing exact-window/provider/context bracket, no setter/keyboard.
-            let focus =
-                self.semantic_focus_readback(&sample, FocusWritePlan::NoWriteAlreadyFocused, None)?;
+            // Allow title-only epoch rotation triggered by this AXValue write (`BUG-A2-7`).
+            let focus = self.semantic_focus_readback_with_title_policy(
+                &sample,
+                FocusWritePlan::NoWriteAlreadyFocused,
+                None,
+                true,
+            )?;
             let second = value_read(&sample.element, text)?;
             let guard = self.capture_guard_metadata()?;
             let window =
                 self.resolve_window_element(&sample.application, self.window_record()?.rect)?;
             let final_foreground = read_foreground_custody(self.pid, Some(&sample.foreground))?;
-            if guard.identity != sample.meta.identity
-                || guard.binding != sample.meta.binding
-                || guard.blocked != Some(false)
-                || unsafe { ffi::CFEqual(window.0, sample.window.0) } == 0
+            if !post_write_binding_compatible(
+                &sample.meta,
+                &guard,
+                &self.process,
+                self.semantic_only,
+            ) || unsafe { ffi::CFEqual(window.0, sample.window.0) } == 0
                 || process_epoch(sample.owner)? != sample.provider_epoch
-                || final_foreground.full_window != sample.foreground.full_window
+                || !post_write_foreground_compatible(
+                    sample.foreground.full_window.as_ref(),
+                    final_foreground.full_window.as_ref(),
+                    self.pid,
+                    &self.window_name(),
+                )
             {
                 return Err(fault(
                     "set_text_context_changed_after_call",

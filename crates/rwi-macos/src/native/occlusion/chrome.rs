@@ -21,7 +21,7 @@ const NC_AX_MAX_WINDOWS: usize = 16;
 const NC_AX_MAX_CHILDREN: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum ChromeResolution {
+pub(crate) enum ChromeResolution {
     /// Verified transparent click-through chrome shell with zero visible occluding regions.
     Ignore,
     /// Ordinary window or fail-closed probe: retain the full `OnScreenWindow.rect`.
@@ -182,7 +182,7 @@ pub(super) fn matches_active_display_fullscreen(rect: Rect, displays: &[Rect]) -
     })
 }
 
-pub(super) fn resolve_chrome(
+pub(crate) fn resolve_chrome(
     row: &OnScreenWindow,
     self_pid: u32,
     env: &mut impl ChromeEnv,

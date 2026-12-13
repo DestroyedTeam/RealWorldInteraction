@@ -157,7 +157,7 @@ pub(crate) fn post(
         *retained = Some(trace);
     }
     result?;
-    if (123..=126).contains(&key) {
+    if triggers_secondary_fn_latch(key) {
         crate::recovery::note_own_arrow_hid_post();
     }
     Ok(serde_json::json!({
@@ -167,6 +167,14 @@ pub(crate) fn post(
         "coverage":"sampled session/foreground/HID guards; synthetic input, not continuous physical-human attestation",
         "cleanup":"own paired key-up events posted; OS queue and receiver unacknowledged"
     }))
+}
+
+/// macOS navigation keys whose synthetic HID posts latch `CGEventFlagSecondaryFn`
+/// (`0x800000`) in WindowServer HID state (`RWI-TICKET-20261214-001` BUG-3):
+/// `home` (115), `page_up` (116), `delete`/ForwardDelete (117), `end` (119),
+/// `page_down` (121), and arrows `left`/`right`/`down`/`up` (123..=126).
+pub(super) fn triggers_secondary_fn_latch(keycode: u16) -> bool {
+    matches!(keycode, 115 | 116 | 117 | 119 | 121 | 123..=126)
 }
 
 #[cfg(test)]
@@ -237,6 +245,21 @@ mod tests {
         );
         for value in ["", "cmd", "tab+escape", "echo hello", "cmd+\n"] {
             assert!(keyboard::parse_chord(value).is_err());
+        }
+    }
+    #[test]
+    fn navigation_keys_trigger_secondary_fn_latch_accounting() {
+        for key in [115u16, 116, 117, 119, 121, 123, 124, 125, 126] {
+            assert!(
+                triggers_secondary_fn_latch(key),
+                "navigation keycode {key} must trigger SecondaryFn latch accounting"
+            );
+        }
+        for key in [0u16, 36, 48, 49, 51, 53, 114, 118, 120, 122, 127] {
+            assert!(
+                !triggers_secondary_fn_latch(key),
+                "non-navigation keycode {key} must not trigger SecondaryFn latch accounting"
+            );
         }
     }
 }

@@ -1,6 +1,10 @@
-//! A noninteractive text label may receive the hit for its original AXButton.
-//! Exact bounded ancestry, never sibling geometry or a replacement control.
+//! A noninteractive text label may receive the hit for its original AXButton,
+//! and a same-window passive `.view-lines` overlay may cover a plain AXTextArea.
+//! Exact bounded ancestry, never arbitrary geometry or a replacement control.
 use super::*;
+
+#[path = "label_hit/layered_text.rs"]
+mod layered_text;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Role {
@@ -163,6 +167,9 @@ pub(super) fn equivalent(
 ) -> Result<bool> {
     if unsafe { ffi::CFEqual(original.0, hit.0) != 0 } {
         return Ok(true);
+    }
+    if original_role == Some("AXTextArea") {
+        return layered_text::equivalent_layered_text_overlay(original, hit, window, point, budget);
     }
     if original_role != Some("AXButton") {
         return Ok(false);

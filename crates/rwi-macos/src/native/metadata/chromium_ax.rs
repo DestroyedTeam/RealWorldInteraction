@@ -17,8 +17,11 @@ const MAX_TRACKED_PROCESSES: usize = 256;
 const AX_ERROR_NOT_IMPLEMENTED: i32 = -25208;
 const MAX_ACTIVATION_ATTEMPTS: u8 = 2;
 const COLD_SETTLE_POLL_MS: u64 = 50;
-const COLD_SETTLE_CONTENT_WAIT_MS: u64 = 600;
-const COLD_SETTLE_MAX_MS: u64 = 1200;
+/// Cold-launched Chromium/Electron/Gecko windows can expose only 3 AppKit traffic-light
+/// buttons for ~1.5-2.4s before the content AX tree materializes (`RWI-TICKET-20261214-002`
+/// BUG-A2-1). Exits immediately on the first poll once content children materialize.
+const COLD_SETTLE_CONTENT_WAIT_MS: u64 = 2_500;
+const COLD_SETTLE_MAX_MS: u64 = 2_800;
 /// Chromium/Electron exposes readable AX trees within ~150ms of cold `AXManualAccessibility`
 /// activation, but silently drops `AXUIElementPerformAction`/`AXValue` writes for the first
 /// ~2.2s (`RWI-PROP-20261213-001`, hush#506/#508). Applied at most once per cold-activated PID.
@@ -36,6 +39,10 @@ pub(super) enum ChromiumAxMode {
     /// Flutter Desktop macOS apps (`FlutterMacOS.framework` / `AXPlatformNodeCocoa`):
     /// lazily materialize the Dart Semantics AX tree when `AXEnhancedUserInterface` is enabled.
     FlutterApp,
+    /// Gecko / Firefox browsers (Firefox, Firefox Developer Edition/Nightly, LibreWolf,
+    /// Waterfox, Zen Browser, Floorp): lazily materialize the Gecko AX tree when
+    /// `AXEnhancedUserInterface` is enabled (`RWI-TICKET-20261214-002` BUG-A2-6).
+    GeckoBrowser,
 }
 
 pub(in crate::native) fn is_excluded_name(text: &str) -> bool {
@@ -97,6 +104,9 @@ pub(super) fn classify_executable_bundle_path(exec_path: &Path) -> Option<Chromi
     let contents = exec_path
         .ancestors()
         .find(|p| p.file_name().is_some_and(|n| n == "Contents"))?;
+    if contents.join("MacOS/XUL").exists() || contents.join("Frameworks/XUL.framework").exists() {
+        return Some(ChromiumAxMode::GeckoBrowser);
+    }
     let frameworks = contents.join("Frameworks");
     if !frameworks.is_dir() {
         return None;
@@ -176,6 +186,13 @@ pub(super) fn classify_chromium_electron_app(app_title: &str) -> Option<Chromium
         || matches!(lower.as_str(), "code" | "claude" | "chatgpt")
     {
         return Some(ChromiumAxMode::ElectronApp);
+    }
+    if ["firefox", "librewolf", "waterfox", "zen browser", "floorp"]
+        .iter()
+        .any(|kw| lower.contains(kw))
+        || matches!(lower.as_str(), "zen" | "nightly")
+    {
+        return Some(ChromiumAxMode::GeckoBrowser);
     }
     None
 }
@@ -313,8 +330,44 @@ fn readback_active(application: &Cf, mode: ChromiumAxMode) -> bool {
     match mode {
         ChromiumAxMode::ChromiumBrowser => enhanced || manual,
         ChromiumAxMode::ElectronApp => manual || enhanced,
-        ChromiumAxMode::FlutterApp => enhanced,
+        ChromiumAxMode::FlutterApp | ChromiumAxMode::GeckoBrowser => enhanced,
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ColdSettleConfig {
+    max_wait: Duration,
+    content_wait: Duration,
+    poll_step: Duration,
+}
+
+/// Pure bounded cold-activation settle loop (`RWI-TICKET-20261214-002` BUG-A2-1):
+/// exits immediately on the first poll once both `verified` and `materialized` hold,
+/// waits up to `content_wait` while `verified && !materialized`, and honors cancellation.
+fn settle_cold_activation(
+    cfg: ColdSettleConfig,
+    mut elapsed_fn: impl FnMut() -> Duration,
+    mut sleep_fn: impl FnMut(Duration),
+    mut checkpoint_fn: impl FnMut() -> rwi_core::Result<()>,
+    mut read_verified: impl FnMut() -> bool,
+    mut read_materialized: impl FnMut() -> bool,
+) -> (bool, bool) {
+    let mut verified = read_verified();
+    let mut materialized = false;
+    while elapsed_fn() < cfg.max_wait {
+        if checkpoint_fn().is_err() {
+            break;
+        }
+        if verified {
+            materialized = read_materialized();
+            if materialized || elapsed_fn() >= cfg.content_wait {
+                break;
+            }
+        }
+        sleep_fn(cfg.poll_step);
+        verified = read_verified();
+    }
+    (verified, materialized)
 }
 
 /// Return `true` iff the window's direct AX children represent materialized app/DOM
@@ -457,6 +510,7 @@ pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf, tar
             ChromiumAxMode::ChromiumBrowser
                 | ChromiumAxMode::ElectronApp
                 | ChromiumAxMode::FlutterApp
+                | ChromiumAxMode::GeckoBrowser
         ) {
             let status = ffi::AXUIElementSetAttributeValue(
                 application.0,
@@ -475,26 +529,24 @@ pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf, tar
     }
     let start = Instant::now();
     let settle_deadline = start + Duration::from_millis(COLD_SETTLE_MAX_MS);
-    let mut verified = readback_active(application, mode);
-    while Instant::now() < settle_deadline {
-        if rwi_core::operation::checkpoint("macos_chromium_ax_settle").is_err() {
-            break;
-        }
-        if verified
-            && (window_has_materialized_children(application, target_window, settle_deadline)
-                || start.elapsed() >= Duration::from_millis(COLD_SETTLE_CONTENT_WAIT_MS))
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(COLD_SETTLE_POLL_MS));
-        verified = readback_active(application, mode);
-    }
+    let (verified, materialized) = settle_cold_activation(
+        ColdSettleConfig {
+            max_wait: Duration::from_millis(COLD_SETTLE_MAX_MS),
+            content_wait: Duration::from_millis(COLD_SETTLE_CONTENT_WAIT_MS),
+            poll_step: Duration::from_millis(COLD_SETTLE_POLL_MS),
+        },
+        || start.elapsed(),
+        std::thread::sleep,
+        || rwi_core::operation::checkpoint("macos_chromium_ax_settle"),
+        || readback_active(application, mode),
+        || window_has_materialized_children(application, target_window, settle_deadline),
+    );
     let cold_at = matches!(
         mode,
         ChromiumAxMode::ChromiumBrowser | ChromiumAxMode::ElectronApp
     )
     .then_some(start);
-    record_activation_result(pid, process, verified, cold_at);
+    record_activation_result(pid, process, verified && materialized, cold_at);
 }
 
 #[cfg(test)]

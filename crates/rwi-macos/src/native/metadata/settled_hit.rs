@@ -67,7 +67,16 @@ pub(super) fn observed(
                 ));
             }
             let _call = operation::native_call("macos_exact_hit_sample")?;
-            let hit = hit_test(application, same_point)?;
+            let (hit, hosted_panel_window_verified) = match delegation::hosted_panel_hit_test(
+                application,
+                window,
+                node,
+                same_point,
+                budget,
+            ) {
+                Some(result) => result?,
+                None => (hit_test(application, same_point)?, false),
+            };
             let hit_owner = hit.pid().ok();
             let exact = unsafe { ffi::CFEqual(hit.0, node.0) != 0 };
             let equivalent = label_hit::equivalent(
@@ -78,7 +87,11 @@ pub(super) fn observed(
                 element.element.role.as_deref(),
                 hit_settle::BUDGET.saturating_sub(started.elapsed()),
             )?;
-            let same_window = super::same_owning_window(&hit, window, expected_owner);
+            let same_window = if hosted_panel_window_verified && exact {
+                Some(true)
+            } else {
+                super::same_owning_window(&hit, window, expected_owner)
+            };
             let rect = ax_rect(&hit).ok();
             let geometry = rect.is_some_and(|rect| rect.contains(same_point));
             let hit_window = super::owning_window(&hit, expected_owner)
