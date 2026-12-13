@@ -154,6 +154,10 @@ impl TrajectorySink for Sink<'_> {
                     "Foreground drag permissions changed mid-drag; stop and release.",
                 ));
             }
+            let hid_seconds = crate::activity::seconds_since_hid_input();
+            if hid_seconds.is_none_or(|seconds| seconds < 1.2) {
+                return Err(mid_drag_user_active_fault(hid_seconds));
+            }
             foreground_move::require_display_point(&displays()?, point)?;
             if activation::foreground_state()? != *expected_foreground {
                 return Err(fault(
@@ -198,6 +202,30 @@ impl TrajectorySink for Sink<'_> {
         self.deliver(&event, self.gesture.last_point());
         Ok(())
     }
+}
+
+/// Honest post-dispatch fault for mid-drag HID yield (`held == true`):
+/// `LeftMouseDown` (and possibly `LeftMouseDragged`) was already posted to HID,
+/// so unlike pre-dispatch `activity::user_active_fault` this uses a dedicated
+/// post-dispatch code (`drag_interrupted_user_active`) that NEVER triggers
+/// `FaultClass::UserActive` retry injection and NEVER claims
+/// `native_input_dispatched: false` or "without sending" / blind retry.
+fn mid_drag_user_active_fault(hid_seconds_since_input: Option<f64>) -> rwi_core::Fault {
+    let mut error = fault(
+        "drag_interrupted_user_active",
+        "Foreground HID drag stopped and scheduled LeftMouseUp release after recent or unknown HID activity mid-drag. Partial foreground pointer input was ALREADY dispatched; inspect fresh application state via computer.snapshot before deciding any follow-up, and NEVER replay this drag.",
+    );
+    error.diagnostic = Some(Box::new(serde_json::json!({
+        "phase": "mid_drag_held",
+        "hid_seconds_since_input": hid_seconds_since_input,
+        "human_attested": false,
+        "event_source_class": "unknown",
+        "native_input_dispatched": true,
+        "partial_input_dispatched": true,
+        "release_scheduled": true,
+        "replay_allowed": false
+    })));
+    error
 }
 
 impl NativeMac {
@@ -319,5 +347,62 @@ mod tests {
         assert!(drag_src.contains("CGEventTapLocation::HID"));
         assert!(drag_src.contains("PostScope::HidAndCombined"));
         assert!(drag_src.contains("if !self.down_posted"));
+    }
+
+    #[test]
+    fn mid_drag_user_active_fault_reports_partial_dispatch_truthfully_and_forbids_replay() {
+        let mut err = mid_drag_user_active_fault(Some(0.3));
+        assert_eq!(err.code, "drag_interrupted_user_active");
+        assert!(!err.next_step.contains("without sending"));
+        assert!(!err.next_step.contains("retry with a fresh request_id"));
+        assert!(err.next_step.contains("ALREADY dispatched"));
+        assert!(err.next_step.contains("NEVER replay"));
+
+        // Must NOT be reclassified as pre-dispatch FaultClass::UserActive by server/gateway
+        // fault_class annotation hooks (annotate_fault + annotate_error_data).
+        assert_eq!(rwi_core::fault_class::annotate_fault(&mut err), None);
+        let diag = err
+            .diagnostic
+            .as_ref()
+            .expect("mid-drag diagnostic required");
+        assert_eq!(diag["phase"], "mid_drag_held");
+        assert_eq!(diag["native_input_dispatched"], true);
+        assert_eq!(diag["partial_input_dispatched"], true);
+        assert_eq!(diag["release_scheduled"], true);
+        assert_eq!(diag["replay_allowed"], false);
+        assert_eq!(diag["hid_seconds_since_input"], 0.3);
+        assert!(diag.get("retry_after_ms").is_none());
+        assert!(diag.get("classification").is_none());
+
+        // Also simulate real input_trajectory wire-wrapped receipt passing through annotate_error_data.
+        let mut wire = serde_json::json!({
+            "code": err.code,
+            "message": err.next_step,
+            "diagnostic": {
+                "trajectory": {
+                    "interpolation_interval_ms": 64,
+                    "samples_planned": 4,
+                    "moves_inserted": 1,
+                    "elapsed_ms": 80,
+                    "release_inserted": true
+                },
+                "release_error": null,
+                "original_diagnostic": diag
+            }
+        });
+        assert_eq!(rwi_core::fault_class::annotate_error_data(&mut wire), None);
+        let serialized = wire.to_string();
+        assert!(!serialized.contains("retry_after_ms"));
+        assert!(!serialized.contains("retry with a fresh request_id"));
+        assert!(wire.get("classification").is_none());
+        assert!(wire["diagnostic"].get("classification").is_none());
+        assert_eq!(
+            wire["diagnostic"]["original_diagnostic"]["native_input_dispatched"],
+            true
+        );
+        assert_eq!(
+            wire["diagnostic"]["original_diagnostic"]["replay_allowed"],
+            false
+        );
     }
 }

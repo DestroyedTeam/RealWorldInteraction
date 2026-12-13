@@ -266,4 +266,46 @@ fn macos_recovery_long_idle_single_ordinary_hid_latch_unblocks_safely_while_real
             stale_hid_latched_keys: vec![0],
         }
     );
+
+    // Receipt serialization exposes waived_stale_hid_key_count alongside pressed_keys: 0 (P3-3).
+    let identity = rwi_core::Identity {
+        host: "mac-host".into(),
+        guest: None,
+        session: "s1".into(),
+        seat: "seat0".into(),
+        desktop: "default".into(),
+    };
+    let clean_receipt = super::input_resources_receipt(
+        identity.clone(),
+        &[state(0, vec![], vec![], 0), state(1, vec![], vec![], 0)],
+        ReleasedObservation::default(),
+        idle_540s,
+    );
+    assert_eq!(clean_receipt["pressed_keys"], 0);
+    assert_eq!(clean_receipt["waived_stale_hid_key_count"], 0);
+    assert_eq!(
+        clean_receipt["stale_hid_latched_keys"],
+        serde_json::json!([])
+    );
+
+    let latched_receipt = super::input_resources_receipt(
+        identity,
+        &nexus_droid_latch,
+        ReleasedObservation {
+            stale_secondary_fn_states: vec![],
+            stale_hid_latched_keys: vec![0],
+        },
+        idle_540s,
+    );
+    assert_eq!(latched_receipt["pressed_keys"], 0);
+    assert_eq!(latched_receipt["waived_stale_hid_key_count"], 1);
+    assert_eq!(
+        latched_receipt["stale_hid_latched_keys"],
+        serde_json::json!([0])
+    );
+    assert_eq!(
+        latched_receipt["stale_hid_latched_key_names"],
+        serde_json::json!(["a"])
+    );
+    assert_eq!(latched_receipt["automatic_release_events"], false);
 }

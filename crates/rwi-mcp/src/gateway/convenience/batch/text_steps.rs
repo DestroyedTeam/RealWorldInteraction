@@ -17,6 +17,7 @@ pub(super) fn hard_abort_code(code: &str) -> bool {
     matches!(
         code,
         "user_active"
+            | "drag_interrupted_user_active"
             | "operation_cancelled"
             | "input_domain_fenced"
             | "batch_window_geometry_changed"
@@ -319,5 +320,17 @@ fn add_focused_rows(value: &Value, ids: &mut BTreeSet<String>) {
         {
             ids.insert(id.to_owned());
         }
+    }
+}
+
+#[cfg(test)]
+mod hard_abort_tests {
+    use super::hard_abort_code;
+
+    #[test]
+    fn mid_drag_user_active_hard_aborts_batch() {
+        assert!(hard_abort_code("drag_interrupted_user_active"));
+        assert!(hard_abort_code("user_active"));
+        assert!(!hard_abort_code("stale_reference"));
     }
 }

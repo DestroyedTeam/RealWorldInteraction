@@ -231,15 +231,25 @@ pub fn input_resources(uid: u32) -> Result<Value> {
         [key] => PROVEN_STALE_HID_LATCH_KEY.store(*key, Ordering::Release),
         _ => PROVEN_STALE_HID_LATCH_KEY.store(u16::MAX, Ordering::Release),
     }
+    Ok(input_resources_receipt(before, &states, obs, idle))
+}
+
+fn input_resources_receipt(
+    before: rwi_core::Identity,
+    states: &[State],
+    obs: ReleasedObservation,
+    idle: policy::HidIdleSample,
+) -> Value {
     let stale_hid_latched_key_names: Vec<String> = obs
         .stale_hid_latched_keys
         .iter()
         .map(|&k| policy::keycode_name(k))
         .collect();
-    Ok(json!({
+    json!({
         "source":"CoreGraphics.CGEventSourceKeyState/ButtonState/FlagsState",
         "evidence":"native_api_observed","identity":before,"input_sent":false,
         "listen_event_preflight":true,"pressed_keys":0,"pressed_buttons":0,
+        "waived_stale_hid_key_count":obs.stale_hid_latched_keys.len(),
         "stale_session_keys":states.iter().filter(|s|s.source==0).flat_map(|s|s.keys.clone()).collect::<Vec<_>>(),
         "stale_arrow_secondary_fn_states":obs.stale_secondary_fn_states,
         "stale_hid_latched_keys":obs.stale_hid_latched_keys,
@@ -250,7 +260,7 @@ pub fn input_resources(uid: u32) -> Result<Value> {
         "keycode_range":[0,255],"button_range":[0,31],"momentary_modifier_mask":MOMENTARY_FLAGS.to_string(),
         "coverage":"bounded HID and combined-session samples, non-atomic; not proof that every OS event queue is empty or that no human will input next",
         "automatic_release_events":false,"old_operations_replayable":false
-    }))
+    })
 }
 
 #[cfg(test)]

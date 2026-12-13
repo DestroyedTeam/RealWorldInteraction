@@ -6,6 +6,9 @@
 //! and full raw payload in `computer.result`.
 use serde_json::{Map, Value, json};
 
+#[path = "targets_budget_tiers.rs"]
+mod tiers;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AdapterKind {
     Unspecified,
@@ -49,6 +52,24 @@ fn is_fault_key(k: &str) -> bool {
     ) || k
         .split('_')
         .any(|tok| matches!(tok, "error" | "errors" | "fault" | "faults"))
+}
+
+/// Scoped fault check for `executor_features`: ignores only the static metadata
+/// doc string `"unavailable_error"` (e.g. `resolve_view_red_marker_cluster`),
+/// keeping `"unavailable_error"` fail-closed everywhere else in `targets`.
+fn executor_features_has_fault(v: &Value) -> bool {
+    match v {
+        Value::Object(map) => map.iter().any(|(k, val)| {
+            if k == "unavailable_error" && val.is_string() {
+                return false;
+            }
+            (is_fault_key(k) && is_truthy_fault_value(val))
+                || (k == "outcome" && val.as_str() == Some("failed"))
+                || executor_features_has_fault(val)
+        }),
+        Value::Array(arr) => arr.iter().any(executor_features_has_fault),
+        _ => false,
+    }
 }
 
 fn is_truthy_fault_value(val: &Value) -> bool {
@@ -238,20 +259,7 @@ fn compact_section_object(entry: &Value, pointer: String) -> Value {
 }
 
 fn collapse_idle_pointer_feedback(pf: &mut Map<String, Value>, pointer: String) -> bool {
-    if pf.get("visible").and_then(Value::as_bool) == Some(false)
-        && !pf.iter().any(|(k, v)| is_active_fault_entry(k, v))
-    {
-        let mut next = Map::new();
-        for keep in ["implemented", "installed", "created", "visible"] {
-            if let Some(v) = pf.get(keep) {
-                next.insert(keep.into(), v.clone());
-            }
-        }
-        next.insert("details_pointer".into(), Value::String(pointer));
-        *pf = next;
-        return true;
-    }
-    false
+    tiers::collapse_idle_pointer_feedback(pf, pointer, is_active_fault_entry)
 }
 
 pub(super) fn compact_over_budget(
@@ -326,6 +334,15 @@ pub(super) fn compact_over_budget(
                 {
                     pm.remove("note");
                     compacted = true;
+                }
+                if let Some(pf) = rt
+                    .get_mut("pointer_feedback")
+                    .and_then(Value::as_object_mut)
+                {
+                    compacted |= collapse_idle_pointer_feedback(
+                        pf,
+                        format!("/devices/{didx}/state/runtime_status/pointer_feedback"),
+                    );
                 }
             }
             if let Some(facts) = state
@@ -440,7 +457,7 @@ pub(super) fn compact_over_budget(
                 };
                 if state
                     .get("executor_features")
-                    .is_some_and(|ef| ef.is_object() && !has_fault_field(ef))
+                    .is_some_and(|ef| ef.is_object() && !executor_features_has_fault(ef))
                 {
                     state.insert(
                         "executor_features".into(),
@@ -551,7 +568,17 @@ pub(super) fn compact_over_budget(
             sync_omitted(data, omitted);
         }
     }
+    if json_bytes(data) > budget && tiers::compact_ready_tool_lists(data, &known_native_devs) {
+        omitted.push(
+            "/devices/*/state/capabilities ready tool lists summarized to counts (raw in computer.result)",
+        );
+        sync_omitted(data, omitted);
+    }
     if super::super::version_drift::compact_for_targets_budget(data, budget, omitted) {
         sync_omitted(data, omitted);
     }
 }
+
+#[cfg(test)]
+#[path = "targets_budget_tests.rs"]
+mod extra_tests;
