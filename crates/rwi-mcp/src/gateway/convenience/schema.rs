@@ -330,17 +330,39 @@ pub(super) struct DragArgs {
     pub(super) target: String,
     pub(super) request_id: String,
     pub(super) view_id: String,
-    /// Start point in delivered view pixels (use with `to`; omit when using `points`).
+    /// Start view point (pair with `to`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) from: Option<[f64; 2]>,
-    /// End point in delivered view pixels (use with `from`; omit when using `points`).
+    /// End view point (pair with `from`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) to: Option<[f64; 2]>,
-    /// Ordered polyline/curve of 2..=128 points in delivered view pixels (mutually exclusive with `from`/`to`).
+    /// 2..=128 view-pixel polyline (alternative to `from`/`to`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) points: Option<Vec<[f64; 2]>>,
     #[serde(default = "duration")]
     pub(super) duration_ms: u64,
+    /// Omit for default background drag; macOS Chromium/Electron web drags: foreground_system.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "drag_delivery_option"
+    )]
+    #[schemars(with = "DragDeliverySchema")]
+    pub(super) delivery: Option<rwi_core::DragDeliveryOptions>,
+}
+fn drag_delivery_option<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<rwi_core::DragDeliveryOptions>, D::Error> {
+    rwi_core::DragDeliveryOptions::deserialize(deserializer).map(Some)
+}
+#[derive(JsonSchema)]
+#[serde(tag = "delivery", rename_all = "snake_case", deny_unknown_fields)]
+#[allow(dead_code)]
+enum DragDeliverySchema {
+    BackgroundWindow {},
+    ForegroundSystem {
+        expected_foreground: rwi_core::ForegroundState,
+    },
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

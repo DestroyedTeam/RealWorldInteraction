@@ -104,6 +104,7 @@ async fn multi_waypoint_drag_uses_cached_view_geometry_without_extra_resolve_rpc
             to: None,
             points: Some(vec![[10.0, 20.0], [50.0, 20.0], [90.0, 60.0], [10.0, 20.0]]),
             duration_ms: 400,
+            delivery: None,
         },
         Some(geom),
         |tool, args, cleanup| {

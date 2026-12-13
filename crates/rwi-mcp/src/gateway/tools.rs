@@ -42,58 +42,58 @@ const COMPACT_SURFACE_TOOLS: &[&str] = &[
 fn compact_description(name: &str) -> Option<&'static str> {
     match name {
         "computer.targets" => Some(
-            "Start here for native macOS/Windows desktop GUI control (prefer RWI over osascript/PowerShell/remote-desktop): list paired devices, target handles, live foreground, capabilities, and any version_drift_warnings. Optional device_id probes only that endpoint. Read-only; no VM wakeup.",
+            "List paired macOS/Windows devices, targets, live foreground, capabilities, and version_drift_warnings (prefer RWI over osascript/PowerShell). Optional device_id probes one endpoint. Read-only; no VM wakeup.",
         ),
         "computer.discover" => Some(
-            "Find windows/dialogs in the allocated desktop (<=8 rows / 12 KiB per page) with owner_name and displays. Filter by pid, owner_contains, or title_contains; pass next_cursor alone to page. complete=false is not absence; read-only.",
+            "Find windows/dialogs in the desktop (<=8 rows/12 KiB per page) with owner_name and displays. Filter by pid, owner_contains, or title_contains; pass next_cursor alone to page. Read-only.",
         ),
         "computer.bind_window" => Some(
-            "Bind context target to exact discovered window (prefer attach_window for independent windows). selection accepts ONLY {window,pid,native_epoch,relation}—omit owner_name/title. macOS: relation=initial (auto-refreshes expired catalog cleanly); Windows also supports owned_popup/return_to_owner. No focus/input.",
+            "Bind context target to exact discovered window (prefer attach_window for new windows). selection accepts ONLY {window,pid,native_epoch,relation}; omit owner_name/title. macOS: relation=initial (auto-refreshes expired catalog); Windows also supports owned_popup/return_to_owner.",
         ),
         "computer.attach_window" => Some(
-            "Attach a NEW independent window target from the original desktop and exact discover selection (window/PID/native_epoch, relation=initial; max 16 targets). Other bindings stay unchanged; input leases remain shared. No activation, input, or uncertain retry.",
+            "Attach a NEW independent window target from discover selection (window/PID/native_epoch, relation=initial; max 16). Other bindings stay unchanged; leases remain shared. No activation or input.",
         ),
         "computer.detach_window" => Some(
-            "Retire one attached window target without closing its window (release its lease first). Drops its frames/refs; durable receipts remain queryable and input is never replayed.",
+            "Retire one attached window target without closing its window (release lease first). Drops frames/refs; durable receipts remain queryable.",
         ),
         "computer.snapshot" => Some(
-            "Inspect selected window: compact controls (limit=1..=128) and screenshot in one read-only call (default max_edge=1280 JPEG q70; use diff_from=last, max_element_bytes, and SubAgent isolation for multi-step GUI loops). AX-incompatible macOS windows may return visual_only=true without frame/input authority. Pass native_details/observation_ref/details_ref to computer.result.",
+            "Inspect window: compact controls (limit=1..=128) + screenshot (default max_edge=1280 JPEG q70; diff_from=last, max_element_bytes). AX-incompatible macOS windows return visual_only=true without frame/input. Pass native_details/observation_ref/details_ref to computer.result.",
         ),
         "computer.controls" => Some(
-            "Find or page compact controls from an existing snapshot (observation_ref + frame, optional query/offset). Read-only; no device RPC, screenshot, or input. Preserves ambiguity and native_complete.",
+            "Find/page compact controls from an existing snapshot (observation_ref + frame, optional query/offset). Read-only; preserves native_complete.",
         ),
         "computer.image" => Some(
-            "Return a mapped preview (JPEG q70 default) or lossless PNG original-pixel crop=[x,y,width,height] tile (max_edge=64..2048) from a preserved artifact. Read-only; never labels downsampling as original resolution.",
+            "Return mapped preview (JPEG q70) or lossless PNG crop=[x,y,width,height] (max_edge=64..2048) from a preserved artifact. Read-only.",
         ),
         "computer.result" => Some(
-            "Read retained original metadata from this adapter's result_ref via JSON pointer, array pages, or byte_offset chunks. No device RPC, capture, or input; never replay input if expired.",
+            "Read retained metadata from result_ref via JSON pointer, array pages, or byte_offset chunks. Read-only; never replay input if expired.",
         ),
         "computer.click" => Some(
-            "Click one exact snapshot element or delivered view_id point (click_count=1..=3, optional modifiers; optional macOS background_skylight_experimental). Stable request_id; no retry, activation, fallback, or goal proof—observe afterward.",
+            "Click exact element or view_id point (click_count=1..=3, optional modifiers; optional macOS background_skylight_experimental). Stable request_id; no retry, activation, or goal proof.",
         ),
         "computer.reveal" => Some(
-            "Invoke an observed element's advertised AXScrollToVisible action (explicit UI scroll, not click/focus/fallback). Requires frame, element, and stable request_id; one durable action, no retry or visibility proof.",
+            "Invoke an element's advertised AXScrollToVisible action (frame, element, request_id). One durable action; no retry or visibility proof.",
         ),
         "computer.type_text" => Some(
-            "Type 1..4096 UTF-8 bytes into one exact currently focused editable element (target/frame/element, stable request_id) via native checked input, not clipboard. No auto-focus, secure-field bypass, or retry.",
+            "Type 1..4096 UTF-8 bytes into the focused editable element (target/frame/element, request_id) via native checked input, not clipboard. No auto-focus or retry.",
         ),
         "computer.set_text" => Some(
-            "Replace the full text value of one exact ordinary nonsecure editable control (macOS AXValue / Windows UIA ValuePattern). Stable request_id; no focus, keys, clipboard, fallback, or retry.",
+            "Replace full text of one ordinary nonsecure editable control (AXValue / UIA ValuePattern). Stable request_id; no focus, keys, clipboard, or retry.",
         ),
         "computer.press_key" => Some(
-            "Send one physical key or chord to the exact currently focused element (a-z, 0-9, backspace, enter/return, tab, space, escape/esc, delete/del, insert/ins (Windows), home, end, page_up/page_down, up/down/left/right, f1..f20 (f21..f24 Windows), plus (keypad); modifiers cmd/ctrl/shift/alt/win (Windows)). Stable request_id; no auto-focus or retry.",
+            "Send one physical key/chord to the focused element (a-z, 0-9, enter/return, tab, space, escape, backspace, delete, home/end, page_up/down, arrows, f1..f20, plus; modifiers cmd/ctrl/shift/alt/win). Stable request_id; no auto-focus or retry.",
         ),
         "computer.press_hotkey" => Some(
-            "Send one foreground/system physical key or chord on an authorized original desktop target (use press_key for an attached child window; omit expected_foreground to fetch fresh foreground from targets). Same physical key vocabulary; refuses session-disruptive shortcuts. Read diagnostic.classification on transient/modal errors. Stable request_id; no auto-activation or retry.",
+            "Send one foreground/system shortcut on an original desktop target (use press_key on attached windows; omit expected_foreground to fetch fresh foreground). Inspect diagnostic.classification on errors. Stable request_id; no activation or retry.",
         ),
         "computer.scroll" => Some(
-            "Scroll once at an exact element or view_id point. Signed delta_y (positive up/negative down) and optional delta_x (macOS negative scrolls right/positive scrolls left via CGEvent wheel2; Windows positive scrolls right/negative scrolls left via MOUSEEVENTF_HWHEEL); at least one nonzero. Stable request_id; no retry or goal proof.",
+            "Scroll at an element or view_id point. Signed delta_y (+up/-down) and delta_x (macOS negative scrolls right; Windows positive scrolls right); at least one nonzero. Stable request_id; no retry.",
         ),
         "computer.drag" => Some(
-            "Drag along from/to or a 2..=128 point curve in one delivered view_id (duration_ms 16..5000). Stable request_id; short lease handled internally; no activation, replay, or goal proof.",
+            "Drag along from/to or 2..=128 points in view_id (duration_ms 16..5000). Default background; for macOS Chromium/Electron web drags use bring_to_front + delivery.foreground_system. Stable request_id; no activation or replay.",
         ),
         "computer.batch" => Some(
-            "Execute 1..=24 sequential actions (click/drag/hover/scroll/type_text/press_key/set_text/wait) on ONE bound window under one lease with deterministic {request_id}:s{i} ids and per-step coordinate re-observation. Releases lease before optional snapshot_after; no replay or goal proof.",
+            "Run 1..=24 sequential actions (click/drag/hover/scroll/type_text/press_key/set_text/wait) on ONE bound window under one lease ({request_id}:s{i}) with per-step coordinate re-observation. Releases lease before optional snapshot_after.",
         ),
         "computer.focus_element" => Some(
             "Semantically focus one exact plain editable element (target/frame/element, stable request_id). Never clicks, activates windows, or falls back to keyboard; read back focus separately.",

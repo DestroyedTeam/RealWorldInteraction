@@ -195,3 +195,75 @@ fn macos_recovery_owned_secondary_fn_does_not_hide_core_modifier() {
     .unwrap_err();
     assert_eq!(e.code, "native_input_resources_held");
 }
+
+#[test]
+fn macos_recovery_long_idle_single_ordinary_hid_latch_unblocks_safely_while_real_holds_still_block()
+{
+    use super::{ReleasedObservation, policy::HidIdleSample, require_released_with_idle};
+    let nexus_droid_latch = [state(0, vec![], vec![], 0), state(1, vec![0], vec![], 0)];
+    let idle_540s = HidIdleSample {
+        effective_hid_idle_secs: Some(540.0),
+        raw_hid_key_down_secs: Some(540.0),
+        prior_proven_stale_key: None,
+    };
+    assert_eq!(
+        require_released_with_idle(&nexus_droid_latch, false, idle_540s).unwrap(),
+        ReleasedObservation {
+            stale_secondary_fn_states: vec![],
+            stale_hid_latched_keys: vec![0],
+        }
+    );
+
+    // Recent HID activity (< 10s) still blocks and exposes key name + press_key hint.
+    let recent = HidIdleSample {
+        effective_hid_idle_secs: Some(2.0),
+        raw_hid_key_down_secs: Some(2.0),
+        prior_proven_stale_key: None,
+    };
+    let err = require_released_with_idle(&nexus_droid_latch, false, recent).unwrap_err();
+    assert_eq!(err.code, "native_input_resources_held");
+    assert!(err.next_step.contains("computer.press_key"));
+    let diag = err.diagnostic.unwrap();
+    assert_eq!(
+        diag["held_summary"]["hid_key_names"],
+        serde_json::json!(["a"])
+    );
+    assert_eq!(diag["hid_idle_seconds"], serde_json::json!(2.0));
+
+    // Buttons, core modifiers, unattributed Fn, multi-key holds, modifier keycodes, and duplicate
+    // state_id=1 rows ALWAYS fail closed even after 540s idle.
+    for blocked_states in [
+        vec![state(0, vec![], vec![0], 0), state(1, vec![0], vec![], 0)],
+        vec![
+            state(0, vec![], vec![], 1 << 20),
+            state(1, vec![0], vec![], 0),
+        ],
+        vec![
+            state(0, vec![], vec![], SECONDARY_FN_FLAG),
+            state(1, vec![0], vec![], 0),
+        ],
+        vec![state(0, vec![], vec![], 0), state(1, vec![0, 1], vec![], 0)],
+        vec![state(0, vec![], vec![], 0), state(1, vec![63], vec![], 0)],
+        vec![state(1, vec![0], vec![], 0), state(1, vec![0], vec![], 0)],
+    ] {
+        assert_eq!(
+            require_released_with_idle(&blocked_states, false, idle_540s)
+                .unwrap_err()
+                .code,
+            "native_input_resources_held"
+        );
+    }
+
+    // Attributed own arrow SecondaryFn + idle single ordinary HID key passes and reports both.
+    let combined = [
+        state(0, vec![], vec![], SECONDARY_FN_FLAG),
+        state(1, vec![0], vec![], SECONDARY_FN_FLAG),
+    ];
+    assert_eq!(
+        require_released_with_idle(&combined, true, idle_540s).unwrap(),
+        ReleasedObservation {
+            stale_secondary_fn_states: vec![0, 1],
+            stale_hid_latched_keys: vec![0],
+        }
+    );
+}

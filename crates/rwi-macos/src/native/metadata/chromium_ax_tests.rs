@@ -206,16 +206,31 @@ fn cold_action_readiness_enforces_cooperative_dispatch_budget_and_preserves_mark
     )
     .unwrap_err();
     assert_eq!(short_err.code, "lease_expired_during_dispatch");
-    assert!(short_start.elapsed() < Duration::from_millis(400));
+    assert!(short_start.elapsed() < Duration::from_millis(250));
     assert!(cold_activated_at_for(999_202, "999202:1:1").is_some());
 
-    // 3. Outside any cooperative lease, live_dispatch_budget falls back cleanly to checkpoint.
+    // 3. Outside any cooperative lease, live_dispatch_budget falls back cleanly to checkpoint
+    //    with exact stage "macos_chromium_ax_action_ready", and cancelled wait_for_cold_action_readiness
+    //    aborts immediately without clearing cold_activated_at.
     assert_eq!(live_dispatch_budget().unwrap(), None);
     let registry = rwi_core::operation::Registry::default();
     let op = registry.begin(Some("cold-ax-cancel-test".into())).unwrap();
+    assert_eq!(
+        rwi_core::operation::run(&op, live_dispatch_budget).unwrap(),
+        None
+    );
+    assert_eq!(op.status().stage, "macos_chromium_ax_action_ready");
+    record_activation_result(999_203, "999203:1:1", true, Some(Instant::now()));
     let _ = registry.get("cold-ax-cancel-test", true).unwrap();
-    let cancel_err = rwi_core::operation::run(&op, live_dispatch_budget).unwrap_err();
+    let cancel_err = rwi_core::operation::run(&op, || {
+        wait_for_cold_action_readiness(999_203, "999203:1:1")
+    })
+    .unwrap_err();
     assert_eq!(cancel_err.code, "operation_cancelled");
+    assert!(
+        cold_activated_at_for(999_203, "999203:1:1").is_some(),
+        "cancelled wait_for_cold_action_readiness must preserve cold_activated_at"
+    );
 }
 
 #[test]
