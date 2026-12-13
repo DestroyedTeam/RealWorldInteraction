@@ -2,6 +2,7 @@
 //! Every mutation re-proves native root ancestry, UIPI compatibility, non-password
 //! classification and enabled state; zero cursor/keyboard/focus-stealing fallback.
 mod text_focus;
+mod text_settlement;
 mod win32_text;
 mod window_local;
 pub(in crate::uia) use text_focus::classify_editable_and_writable;

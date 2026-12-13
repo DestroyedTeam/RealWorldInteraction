@@ -1,5 +1,19 @@
 //! One fresh pointer ancestry proof, with the existing root/target depth bounds.
+use crate::uia_semantics::{HitMatch, UIA_TREE_RAW_MAX_DEPTH};
 use rwi_core::{Result, fault};
+use std::collections::HashSet;
+use std::hash::Hash;
+
+/// Maximum upward hops from `ElementFromPoint` to prove `hit_root` is `target`
+/// itself or a descendant of `target`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const HIT_DESCENDANT_MAX_STEPS: usize = 16;
+
+/// Maximum upward hops from `target` to prove `hit_root` is a non-desktop
+/// ancestor container of `target` (e.g. Chromium/Edge outer `UIADocument`,
+/// Shadow DOM wrapper, unfocused `<iframe>` container, or JavaFX/Avalonia host).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const HIT_ANCESTOR_MAX_STEPS: usize = UIA_TREE_RAW_MAX_DEPTH;
 
 pub(crate) struct PointerAncestry {
     visited: usize,
@@ -77,6 +91,265 @@ pub(crate) fn walk_under_root_until<N>(
         &format!("Could not attest element ancestry within {max_depth} levels; no input."),
     ))
 }
+
+fn parent_step_abort_or_unknown<N>(res: Result<Option<N>>) -> Result<Option<Option<N>>> {
+    match res {
+        Ok(next) => Ok(Some(next)),
+        Err(err)
+            if crate::uia_walk::is_abort_fault(&err)
+                || err.code == "lease_expired_during_dispatch" =>
+        {
+            Err(err)
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+/// Walk upward from `start` until reaching a root (`parent_of == Ok(None)`),
+/// proving the remaining tail is acyclic within `max_steps` hops in O(N) time
+/// via `visited` (and optional `forbidden` set from the companion pass).
+#[allow(clippy::too_many_arguments)]
+fn prove_acyclic_to_root<N, K: Eq + Hash>(
+    mut cur: N,
+    max_steps: usize,
+    visited: &mut HashSet<K>,
+    forbidden: Option<&HashSet<K>>,
+    deadline_exceeded: &mut impl FnMut() -> bool,
+    checkpoint_step: &mut impl FnMut() -> Result<()>,
+    node_key: &mut impl FnMut(&N) -> Result<Option<K>>,
+    parent_of: &mut impl FnMut(&N) -> Result<Option<N>>,
+) -> Result<bool> {
+    for _ in 0..=max_steps {
+        checkpoint_step()?;
+        if deadline_exceeded() {
+            return Ok(false);
+        }
+        let Some(next) = parent_step_abort_or_unknown(parent_of(&cur))? else {
+            return Ok(false);
+        };
+        match next {
+            None => return Ok(true),
+            Some(p) => {
+                checkpoint_step()?;
+                if deadline_exceeded() {
+                    return Ok(false);
+                }
+                let Some(key) = node_key(&p)? else {
+                    return Ok(false);
+                };
+                if forbidden.is_some_and(|f| f.contains(&key)) || !visited.insert(key) {
+                    return Ok(false);
+                }
+                cur = p;
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Classify the relationship between an observed element `target` and
+/// `ElementFromPoint(center)` (`hit_root`) within the same top-level window.
+///
+/// 1. Pass 1 walks up from `hit_root` (`0..=max_descendant_steps` inclusive
+///    parent hops) to check whether `hit_root` is `target` itself or a
+///    descendant (`HitMatch::Matched`). Any non-zero descendant match proves
+///    the remaining tail reaches root acyclicly before returning `Matched`.
+/// 2. Pass 2 checks whether a non-desktop `hit_root` (`hit_has_parent == true`)
+///    is a strict ancestor container of `target` (up to `max_ancestor_steps`),
+///    even when `hit_root` itself is deeper than `max_descendant_steps` below
+///    the Desktop root (common for Chromium/Edge outer `UIADocument` / Shadow
+///    DOM wrappers above an unfocused `<iframe>` control). Before returning
+///    `AncestorContainer`, if Pass 1 did not already reach root, the remaining
+///    `hit_root` tail is proven acyclic to root so no ring of any length can be
+///    accepted as an ancestor.
+/// 3. Both passes use O(1) `HashSet<K>` identity tracking (`node_key`) so cycle
+///    detection adds zero `same_element` COM comparisons, and immediately fail
+///    closed (`HitMatch::Unknown`) on any cycle, unreadable key, depth cap, or
+///    deadline/COM failure. Desktop root (`!hit_has_parent`) is never accepted
+///    as `AncestorContainer`.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn classify_hit_match<N: Clone, K: Eq + Hash>(
+    target: &N,
+    hit_root: N,
+    max_descendant_steps: usize,
+    max_ancestor_steps: usize,
+    mut deadline_exceeded: impl FnMut() -> bool,
+    mut checkpoint_step: impl FnMut() -> Result<()>,
+    mut node_key: impl FnMut(&N) -> Result<Option<K>>,
+    mut same_element: impl FnMut(&N, &N) -> Result<Option<bool>>,
+    mut parent_of: impl FnMut(&N) -> Result<Option<N>>,
+) -> Result<HitMatch> {
+    checkpoint_step()?;
+    if deadline_exceeded() {
+        return Ok(HitMatch::Unknown);
+    }
+    let Some(hit_key) = node_key(&hit_root)? else {
+        return Ok(HitMatch::Unknown);
+    };
+    let mut visited_hit = HashSet::from([hit_key]);
+    let mut cur = hit_root.clone();
+    let mut hit_has_parent = false;
+    let mut hit_reached_root = false;
+    for step in 0..=max_descendant_steps {
+        checkpoint_step()?;
+        if deadline_exceeded() {
+            return Ok(HitMatch::Unknown);
+        }
+        match same_element(target, &cur)? {
+            Some(true) => {
+                if step > 0
+                    && !prove_acyclic_to_root(
+                        cur,
+                        max_ancestor_steps,
+                        &mut visited_hit,
+                        None,
+                        &mut deadline_exceeded,
+                        &mut checkpoint_step,
+                        &mut node_key,
+                        &mut parent_of,
+                    )?
+                {
+                    return Ok(HitMatch::Unknown);
+                }
+                checkpoint_step()?;
+                if deadline_exceeded() {
+                    return Ok(HitMatch::Unknown);
+                }
+                return Ok(HitMatch::Matched);
+            }
+            Some(false) => {}
+            None => return Ok(HitMatch::Unknown),
+        }
+        let Some(next) = parent_step_abort_or_unknown(parent_of(&cur))? else {
+            return Ok(HitMatch::Unknown);
+        };
+        match next {
+            Some(p) => {
+                checkpoint_step()?;
+                if deadline_exceeded() {
+                    return Ok(HitMatch::Unknown);
+                }
+                let Some(key) = node_key(&p)? else {
+                    return Ok(HitMatch::Unknown);
+                };
+                if !visited_hit.insert(key) {
+                    return Ok(HitMatch::Unknown);
+                }
+                if step == 0 {
+                    hit_has_parent = true;
+                }
+                cur = p;
+            }
+            None => {
+                hit_reached_root = true;
+                break;
+            }
+        }
+    }
+    if hit_has_parent {
+        checkpoint_step()?;
+        if deadline_exceeded() {
+            return Ok(HitMatch::Unknown);
+        }
+        let Some(target_key) = node_key(target)? else {
+            return Ok(HitMatch::Unknown);
+        };
+        let mut visited_anc = HashSet::from([target_key]);
+        let Some(first_parent) = parent_step_abort_or_unknown(parent_of(target))? else {
+            return Ok(HitMatch::Unknown);
+        };
+        let mut anc = match first_parent {
+            Some(p) => {
+                checkpoint_step()?;
+                if deadline_exceeded() {
+                    return Ok(HitMatch::Unknown);
+                }
+                let Some(key) = node_key(&p)? else {
+                    return Ok(HitMatch::Unknown);
+                };
+                if !visited_anc.insert(key) {
+                    return Ok(HitMatch::Unknown);
+                }
+                p
+            }
+            None => {
+                return Ok(if hit_reached_root {
+                    HitMatch::OtherElement
+                } else {
+                    HitMatch::Unknown
+                });
+            }
+        };
+        let mut anc_reached_root = false;
+        for _ in 0..max_ancestor_steps {
+            checkpoint_step()?;
+            if deadline_exceeded() {
+                return Ok(HitMatch::Unknown);
+            }
+            match same_element(&anc, &hit_root)? {
+                Some(true) => {
+                    if !hit_reached_root
+                        && !prove_acyclic_to_root(
+                            cur,
+                            max_ancestor_steps,
+                            &mut visited_hit,
+                            Some(&visited_anc),
+                            &mut deadline_exceeded,
+                            &mut checkpoint_step,
+                            &mut node_key,
+                            &mut parent_of,
+                        )?
+                    {
+                        return Ok(HitMatch::Unknown);
+                    }
+                    checkpoint_step()?;
+                    if deadline_exceeded() {
+                        return Ok(HitMatch::Unknown);
+                    }
+                    return Ok(HitMatch::AncestorContainer);
+                }
+                Some(false) => {}
+                None => return Ok(HitMatch::Unknown),
+            }
+            let Some(next) = parent_step_abort_or_unknown(parent_of(&anc))? else {
+                return Ok(HitMatch::Unknown);
+            };
+            match next {
+                Some(p) => {
+                    checkpoint_step()?;
+                    if deadline_exceeded() {
+                        return Ok(HitMatch::Unknown);
+                    }
+                    let Some(key) = node_key(&p)? else {
+                        return Ok(HitMatch::Unknown);
+                    };
+                    if !visited_anc.insert(key) {
+                        return Ok(HitMatch::Unknown);
+                    }
+                    anc = p;
+                }
+                None => {
+                    anc_reached_root = true;
+                    break;
+                }
+            }
+        }
+        return Ok(if hit_reached_root && anc_reached_root {
+            HitMatch::OtherElement
+        } else {
+            HitMatch::Unknown
+        });
+    }
+    Ok(if hit_reached_root {
+        HitMatch::OtherElement
+    } else {
+        HitMatch::Unknown
+    })
+}
+
+#[cfg(test)]
+mod hit_match_tests;
 
 #[cfg(test)]
 mod tests {
