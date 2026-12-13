@@ -77,6 +77,7 @@ impl TrajectorySink for NativeSink<'_> {
                 "All samples must stay in the same observed fixed-geometry native window; no input.",
             ));
         }
+        self.validated_samples = self.validated_samples.saturating_add(1);
         Ok(())
     }
     fn guard_point(&mut self, point: [f64; 2], owned_left: bool) -> Result<()> {
@@ -90,6 +91,7 @@ impl TrajectorySink for NativeSink<'_> {
             &[move_to(point)?, mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)],
             true,
         )?;
+        self.dispatched_samples = self.dispatched_samples.saturating_add(1);
         self.feedback.show(self.window, point, true);
         Ok(())
     }
@@ -99,6 +101,7 @@ impl TrajectorySink for NativeSink<'_> {
             event.Anonymous.mi.dwFlags |= MOUSEEVENTF_MOVE_NOCOALESCE;
         }
         self.send_drag_events(&[event], false)?;
+        self.dispatched_samples = self.dispatched_samples.saturating_add(1);
         self.feedback.show(self.window, point, true);
         Ok(())
     }
@@ -111,18 +114,12 @@ impl TrajectorySink for NativeSink<'_> {
         }
         self.left_press_dispatched = false;
         self.counters.release_cleanup_calls += 1;
-        unsafe { SetLastError(WIN32_ERROR(0)) };
-        let inserted = unsafe {
-            SendInput(
-                &[mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)],
-                size_of::<INPUT>() as i32,
-            )
-        };
-        let win32_error = if inserted != 1 {
-            unsafe { GetLastError().0 }
-        } else {
-            0
-        };
+        let completed_trajectory =
+            self.dispatched_samples > 0 && self.dispatched_samples == self.validated_samples;
+        let (inserted, win32_error) = desktop::activity::send_input_recorded(
+            &[mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)],
+            completed_trajectory,
+        );
         self.counters.release_events_inserted += u64::from(inserted);
         self.owned_left = false;
         if inserted == 1 {
@@ -139,13 +136,7 @@ impl NativeSink<'_> {
         checkpoint("before_drag_sendinput")?;
         let call = native_call("sendinput_trajectory_sample")?;
         self.counters.sendinput_calls += 1;
-        unsafe { SetLastError(WIN32_ERROR(0)) };
-        let inserted = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
-        let win32_error = if inserted != events.len() as u32 {
-            unsafe { GetLastError().0 }
-        } else {
-            0
-        };
+        let (inserted, win32_error) = desktop::activity::send_input_recorded(events, true);
         self.counters.events_inserted += u64::from(inserted);
         if marks_left_press && inserted > 0 {
             self.left_press_dispatched = true;

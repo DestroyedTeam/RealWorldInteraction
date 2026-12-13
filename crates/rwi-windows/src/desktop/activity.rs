@@ -1,13 +1,28 @@
 //! Live desktop activity, foreground tuple, window hierarchy and popup discovery.
 use super::*;
 use crate::integrity_policy::win32_popup_kind;
+use crate::recovery_policy::{
+    HeldKeysDecision, StaleLatchState, WindowsIdleSample, idle_seconds_from_ticks,
+};
 use rwi_core::{ForegroundState, Popup, Scope};
 use serde_json::{Value, json};
-use std::time::Instant;
-use windows::Win32::{
-    System::SystemInformation::GetTickCount64,
-    UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
+use std::{
+    mem::size_of,
+    sync::{Mutex, OnceLock},
+    time::Instant,
 };
+use windows::Win32::{
+    Foundation::{GetLastError, SetLastError, WIN32_ERROR},
+    System::SystemInformation::GetTickCount64,
+    UI::Input::KeyboardAndMouse::{
+        GetLastInputInfo, INPUT, INPUT_KEYBOARD, KEYEVENTF_UNICODE, LASTINPUTINFO, SendInput,
+    },
+};
+
+fn stale_latch_state() -> &'static Mutex<StaleLatchState> {
+    static STATE: OnceLock<Mutex<StaleLatchState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(StaleLatchState::default()))
+}
 
 /// Bounded pre-dispatch window responsiveness probe (`RWI-PROP-20261213-002`,
 /// `RWI-TICKET-20261213-012` B2, `RWI-TICKET-20261213-013` P2-1):
@@ -103,8 +118,8 @@ pub fn hit_window(point: [f64; 2]) -> Option<String> {
     Some(window_id(unsafe { GetAncestor(w, GA_ROOT) }))
 }
 
-/// Elapsed seconds since the last physical HID event in this interactive session.
-pub(crate) fn seconds_since_user_input() -> Option<f64> {
+/// Sample `(LASTINPUTINFO.dwTime, elapsed_seconds)` from the interactive session.
+fn last_input_sample() -> Option<(u32, f64)> {
     let mut info = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
         ..Default::default()
@@ -113,8 +128,112 @@ pub(crate) fn seconds_since_user_input() -> Option<f64> {
         return None;
     }
     let now_tick = unsafe { GetTickCount64() } as u32;
-    let delta_ms = now_tick.wrapping_sub(info.dwTime);
-    Some(f64::from(delta_ms) / 1000.0)
+    let secs = idle_seconds_from_ticks(now_tick, info.dwTime)?;
+    Some((info.dwTime, secs))
+}
+
+/// Elapsed seconds since the last physical HID event in this interactive session.
+pub(crate) fn seconds_since_user_input() -> Option<f64> {
+    last_input_sample().map(|(_, secs)| secs)
+}
+
+/// Execute `SendInput` while preserving `GetLastError()` on partial insertion,
+/// verifying pre-`SendInput` continuity before kernel `dwTime` is overwritten,
+/// and recording clean own-input timestamps for stale-latch carry-over.
+pub(crate) fn send_input_recorded(events: &[INPUT], allow_carry_over: bool) -> (u32, u32) {
+    let need_continuity_check = stale_latch_state()
+        .lock()
+        .map(|s| s.has_proven_stale_vk())
+        .unwrap_or(false);
+    let carry_pre_dw_time = if need_continuity_check {
+        let session_key = if allow_carry_over {
+            identity().ok().map(|id| id.key())
+        } else {
+            None
+        };
+        let pre_last_input = if allow_carry_over {
+            last_input_sample()
+        } else {
+            None
+        };
+        let touched_vks: Vec<i32> = events
+            .iter()
+            .filter_map(|ev| {
+                if ev.r#type != INPUT_KEYBOARD {
+                    return None;
+                }
+                let ki = unsafe { ev.Anonymous.ki };
+                if ki.dwFlags.contains(KEYEVENTF_UNICODE) || ki.wVk.0 == 0 {
+                    return None;
+                }
+                Some(i32::from(ki.wVk.0))
+            })
+            .collect();
+        stale_latch_state().lock().ok().and_then(|mut state| {
+            state.prepare_own_send_input(
+                session_key.as_deref(),
+                pre_last_input,
+                &touched_vks,
+                allow_carry_over,
+                Instant::now(),
+            )
+        })
+    } else {
+        None
+    };
+
+    let start_tick = unsafe { GetTickCount64() } as u32;
+    unsafe { SetLastError(WIN32_ERROR(0)) };
+    let inserted = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
+    let win32_error = if inserted != events.len() as u32 {
+        unsafe { GetLastError().0 }
+    } else {
+        0
+    };
+    let complete = inserted > 0 && inserted as usize == events.len();
+    if carry_pre_dw_time.is_some() || !complete {
+        let end_tick = unsafe { GetTickCount64() } as u32;
+        let post_last_input_tick = if complete && carry_pre_dw_time.is_some() {
+            last_input_sample().map(|(dw_time, _)| dw_time)
+        } else {
+            None
+        };
+        if let Ok(mut state) = stale_latch_state().lock() {
+            state.finish_own_send_input(
+                carry_pre_dw_time,
+                complete,
+                start_tick,
+                end_tick,
+                post_last_input_tick,
+                Instant::now(),
+            );
+        }
+    }
+    (inserted, win32_error)
+}
+
+/// Evaluate held `GetAsyncKeyState(1..=254)` keys against the fail-closed,
+/// session-bound Windows stale-latch policy without injecting any synthetic `KEYUP`.
+pub(crate) fn evaluate_held_virtual_keys(held: &[i32]) -> (HeldKeysDecision, WindowsIdleSample) {
+    let last_input = last_input_sample();
+    let session_key = if held.is_empty() {
+        None
+    } else {
+        identity().ok().map(|id| id.key())
+    };
+    if let Ok(mut state) = stale_latch_state().lock() {
+        return state.evaluate(session_key.as_deref(), held, last_input, Instant::now());
+    }
+    (
+        HeldKeysDecision::Blocked {
+            clear_prior_stale: true,
+        },
+        WindowsIdleSample {
+            raw_idle_secs: last_input.map(|(_, secs)| secs),
+            last_input_matches_own_send_input: false,
+            prior_proven_stale_vk: None,
+        },
+    )
 }
 
 /// Fresh OS foreground tuple in the cross-platform `ForegroundState` schema.
