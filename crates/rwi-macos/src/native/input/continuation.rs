@@ -51,6 +51,9 @@ impl Kind {
     pub(super) fn needs_focus(self) -> bool {
         matches!(self, Self::DoubleClick | Self::Text | Self::Keyboard)
     }
+    pub(super) fn allows_button_label_equivalence(self) -> bool {
+        matches!(self, Self::Pointer | Self::DoubleClick)
+    }
 }
 
 impl<K: PartialEq> Facts<K> {
@@ -270,3 +273,35 @@ impl<K: PartialEq> Sequence<K> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod kind_label_tests {
+    use super::*;
+
+    #[test]
+    fn pointer_anchor_keeps_button_label_equivalence_for_axsheet_dialogs_while_drag_does_not() {
+        // AUDIT-20261213-020 P1-2: `dispatch_native_action` uses `pointer_anchor_facts`
+        // (`Kind::Pointer`), preserving `label_hit::equivalent` on AXSheet/AXDialog button
+        // labels, whereas `drag_anchor_facts` uses `Kind::Drag`.
+        assert!(Kind::Pointer.allows_button_label_equivalence());
+        assert!(Kind::DoubleClick.allows_button_label_equivalence());
+        assert!(!Kind::Drag.allows_button_label_equivalence());
+        assert!(!Kind::Drag.needs_focus());
+        assert_eq!(Kind::of(&Intent::Click), Kind::Pointer);
+        assert_eq!(
+            Kind::of(&Intent::Drag(rwi_core::trajectory::DragPath {
+                waypoints: vec![
+                    rwi_core::trajectory::Waypoint {
+                        at_ms: 0,
+                        offset: [0.0, 0.0],
+                    },
+                    rwi_core::trajectory::Waypoint {
+                        at_ms: 64,
+                        offset: [10.0, 0.0],
+                    },
+                ],
+            })),
+            Kind::Drag
+        );
+    }
+}

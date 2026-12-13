@@ -275,7 +275,8 @@ impl Backend for NativeMacDesktop {
                 "An attachment cannot be rebound; attach a fresh window through the original desktop target.",
             ));
         }
-        let (selected, current, mut display) = self.validate_selection(selection)?;
+        let (selected, current, mut display, mut bound_display_id) =
+            self.validate_selection(selection)?;
         let mut placed = None;
         // Selection itself never moves a window: with implicit placement off,
         // binding a window that sits on another display succeeds without a
@@ -328,9 +329,14 @@ impl Backend for NativeMacDesktop {
                         "The window disappeared during native placement.",
                     )
                 })?;
-            display = crate::native::displays()
-                .ok()
-                .and_then(|list| crate::native::containing_display(&list, moved_rect).cloned());
+            let post_displays = crate::native::displays().ok();
+            display = post_displays
+                .as_deref()
+                .and_then(|list| crate::native::containing_display(list, moved_rect).cloned());
+            bound_display_id = post_displays
+                .as_deref()
+                .and_then(|list| crate::native::display_for_window(list, moved_rect))
+                .map(|d| d.id);
             if !policy.allows(
                 display
                     .as_ref()
@@ -344,7 +350,7 @@ impl Backend for NativeMacDesktop {
             }
             placed = Some(moved_rect);
         }
-        let backend = self.selected_backend(&selected, &current, display.as_ref().map(|d| d.id))?;
+        let backend = self.selected_backend(&selected, &current, bound_display_id)?;
         let subrole = backend.window_subrole().ok().flatten();
         if let Some(live) = &self.live
             && live.active()
@@ -370,8 +376,8 @@ impl Backend for NativeMacDesktop {
                 "Use the original desktop discovery target.",
             ));
         }
-        let (selected, current, display) = self.validate_selection(selection)?;
-        let backend = self.selected_backend(&selected, &current, display.as_ref().map(|d| d.id))?;
+        let (selected, current, _display, bound_display_id) = self.validate_selection(selection)?;
+        let backend = self.selected_backend(&selected, &current, bound_display_id)?;
         // Each attachment has its own selected AX registry and Live session,
         // but capture resources, event counter and physical lease identity are shared.
         let mut attached = Self::from_identity(

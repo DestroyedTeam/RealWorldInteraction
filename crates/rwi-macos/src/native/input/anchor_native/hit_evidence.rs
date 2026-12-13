@@ -52,15 +52,20 @@ pub(super) fn require_canvas(
     point_hit_evidence: PointHitEvidence,
     system_hit_evidence: Option<system_window_hit::Evidence>,
     allow_drag_application_hit: bool,
+    exact_window_number: bool,
 ) -> Result<()> {
     // Drags have no Locator::Element path and legitimately originate on real
-    // DOM/UI controls (e.g. Chromium/Electron AXSlider, AXGroup, AXWebArea once
-    // AXManualAccessibility is active). Accept when point_element positively
-    // proved an exact-window application_hit containing `point` (same PID,
-    // same window, valid geometry); keep fallback hits and pixel clicks strict.
-    if local_pixel_canvas(role, proof)
-        || (allow_drag_application_hit && point_hit_evidence.selection == "application_hit")
-    {
+    // in-window DOM/UI controls (e.g. Chromium/Electron AXSlider, AXGroup,
+    // AXWebArea once AXManualAccessibility is active). Accept ONLY when
+    // point_element positively proved an exact-window application_hit on a
+    // known non-AXWindow control with verified exact_window_number; AXWindow
+    // ALWAYS goes through full local_pixel_canvas + system_window_hit checks,
+    // and fallback hits / pixel clicks remain strictly fail-closed.
+    let drag_control_proven = allow_drag_application_hit
+        && point_hit_evidence.selection == "application_hit"
+        && role.is_some_and(|r| r != "AXWindow")
+        && exact_window_number;
+    if local_pixel_canvas(role, proof) || drag_control_proven {
         return Ok(());
     }
     let mut error = fault(
@@ -121,6 +126,7 @@ mod tests {
             PointHitEvidence::default(),
             None,
             false,
+            false,
         )
         .unwrap_err();
         assert_eq!(error.code, "local_pixel_surface_changed");
@@ -145,13 +151,14 @@ mod tests {
                 PointHitEvidence::default(),
                 None,
                 false,
+                true,
             )
             .is_ok()
         );
     }
 
     #[test]
-    fn drag_accepts_exact_application_hit_on_chromium_dom_roles_while_keeping_clicks_and_fallbacks_strict()
+    fn drag_accepts_exact_application_hit_on_chromium_dom_roles_while_keeping_clicks_windows_and_fallbacks_strict()
      {
         let mut exact_hit = PointHitEvidence::default();
         exact_hit.exact_application_hit();
@@ -165,11 +172,25 @@ mod tests {
                     [120., 240.],
                     PointHitEvidence { ..exact_hit },
                     None,
-                    true
+                    true,
+                    true,
                 )
                 .is_ok(),
-                "drag with exact application_hit must allow role {role:?}"
+                "drag with exact application_hit + exact_window_number must allow role {role:?}"
             );
+            // Unverified window number MUST fail closed even for drags (AUDIT-20261213-020 P1-1).
+            let wrong_win = require_canvas(
+                role,
+                proof,
+                [120., 240.],
+                PointHitEvidence { ..exact_hit },
+                None,
+                true,
+                false,
+            )
+            .unwrap_err();
+            assert_eq!(wrong_win.code, "local_pixel_surface_changed");
+
             let click_err = require_canvas(
                 role,
                 proof,
@@ -177,9 +198,35 @@ mod tests {
                 PointHitEvidence { ..exact_hit },
                 None,
                 false,
+                true,
             )
             .unwrap_err();
             assert_eq!(click_err.code, "local_pixel_surface_changed");
+        }
+        // AXWindow & None MUST NEVER bypass WindowCanvasProof / system_window_hit even on drag (P1-1).
+        let unverified_window_proof = WindowCanvasProof {
+            application_hit: true,
+            exact_window_object: true,
+            same_pid: true,
+            exact_window_number: true,
+            children_count: Some(3),
+            system_window_hit: Some(false),
+        };
+        for blocked_role in [Some("AXWindow"), None] {
+            let err = require_canvas(
+                blocked_role,
+                unverified_window_proof,
+                [120., 240.],
+                PointHitEvidence { ..exact_hit },
+                None,
+                true,
+                true,
+            )
+            .unwrap_err();
+            assert_eq!(
+                err.code, "local_pixel_surface_changed",
+                "drag must not bypass WindowCanvasProof for {blocked_role:?}"
+            );
         }
         // Fallback/unproven hit selections MUST still fail closed even for drags.
         for selection in [
@@ -191,8 +238,16 @@ mod tests {
                 selection,
                 ..PointHitEvidence::default()
             };
-            let err = require_canvas(Some("AXSlider"), proof, [120., 240.], fallback, None, true)
-                .unwrap_err();
+            let err = require_canvas(
+                Some("AXSlider"),
+                proof,
+                [120., 240.],
+                fallback,
+                None,
+                true,
+                true,
+            )
+            .unwrap_err();
             assert_eq!(err.code, "local_pixel_surface_changed");
             assert_eq!(
                 err.diagnostic.unwrap()["reason"],

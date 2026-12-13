@@ -191,7 +191,7 @@ fn window_state_machine_matches_windows_parity_and_convergence() {
 }
 
 #[test]
-fn display_for_window_falls_back_to_largest_unrotated_intersection() {
+fn display_for_window_accepts_single_display_edge_clip_and_rejects_multi_display_span() {
     let primary = Display {
         id: 1,
         uuid: None,
@@ -205,6 +205,19 @@ fn display_for_window_falls_back_to_largest_unrotated_intersection() {
         pixels: [3024, 1964],
         rotation: 0.0,
     };
+    let secondary = Display {
+        id: 2,
+        uuid: None,
+        built_in: false,
+        rect: Rect {
+            x: 1512.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1080.0,
+        },
+        pixels: [1920, 1080],
+        rotation: 0.0,
+    };
     let edge_clipped = Rect {
         x: 180.0,
         y: 577.0,
@@ -214,7 +227,21 @@ fn display_for_window_falls_back_to_largest_unrotated_intersection() {
     assert!(
         crate::native::containing_display(std::slice::from_ref(&primary), edge_clipped).is_none()
     );
-    assert_eq!(display_for_window(&[primary], edge_clipped).unwrap().id, 1);
+    assert_eq!(
+        display_for_window(&[primary.clone(), secondary.clone()], edge_clipped)
+            .unwrap()
+            .id,
+        1
+    );
+
+    // AUDIT-20261213-020 P2-1: 51%/49% cross-display spanning MUST fail closed (`None`).
+    let spanning = Rect {
+        x: 1200.0,
+        y: 100.0,
+        w: 640.0,
+        h: 420.0,
+    };
+    assert!(display_for_window(&[primary, secondary], spanning).is_none());
 }
 
 #[test]

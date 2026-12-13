@@ -244,6 +244,9 @@ impl NativeMac {
             &self.objects,
         )?;
         ax_type(&element)?;
+        if description.element.enabled.is_none() {
+            classify_enabled_attr_read(element.attr("AXEnabled").map(|v| v.boolean()))?;
+        }
         let owner = element.pid()?;
         let provider_epoch = delegation::validate_hosted_descendant(self.pid, owner)?;
         let foreground = read_foreground_custody(self.pid, expected_custody)?;

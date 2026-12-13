@@ -244,7 +244,7 @@ impl NativeMac {
         // the actual native hit. Never search by attributes or apply this to a
         // pixel target, text/key receiver, another button or another window.
         if target.native_action.is_none()
-            && matches!(kind, Kind::Pointer | Kind::DoubleClick)
+            && kind.allows_button_label_equivalence()
             && let Some(id) = target.scope.element.as_deref()
         {
             let original =
@@ -276,6 +276,8 @@ impl NativeMac {
             super::super::objects::describe(&hit, &window_element, &self.objects)?;
         if target.pixel_anchor_used {
             let role = hit_description.element.role.as_deref();
+            let exact_window_number = ffi::window_number_for_ax_element(&hit) == Some(self.window)
+                && ffi::window_number_for_ax_element(&window_element) == Some(self.window);
             let mut system_hit_evidence = None;
             let proof = if role == Some("AXWindow") {
                 let children_count = window_element
@@ -303,9 +305,7 @@ impl NativeMac {
                     exact_window_object: unsafe { ffi::CFEqual(hit.0, window_element.0) } != 0,
                     same_pid: hit.pid().ok() == Some(self.pid)
                         && window_element.pid().ok() == Some(self.pid),
-                    exact_window_number: ffi::window_number_for_ax_element(&hit)
-                        == Some(self.window)
-                        && ffi::window_number_for_ax_element(&window_element) == Some(self.window),
+                    exact_window_number,
                     // Unsupported/malformed/timeout is unknown, never an empty tree.
                     children_count,
                 }
@@ -319,6 +319,7 @@ impl NativeMac {
                 point_hit_evidence,
                 system_hit_evidence,
                 matches!(kind, Kind::Drag),
+                exact_window_number,
             )?;
         }
         require_nonsecure_input(&hit_description)?;
@@ -384,6 +385,9 @@ impl NativeMac {
             ));
         }
         Ok(facts)
+    }
+    pub(super) fn pointer_anchor_facts(&self, target: &Resolved) -> Result<Facts<AxObject>> {
+        self.input_anchor_facts(target, Kind::Pointer)
     }
     pub(super) fn drag_anchor_facts(&self, target: &Resolved) -> Result<Facts<AxObject>> {
         self.input_anchor_facts(target, Kind::Drag)

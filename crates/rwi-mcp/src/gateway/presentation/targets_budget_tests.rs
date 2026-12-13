@@ -525,4 +525,35 @@ fn three_online_devices_with_mac_window_selected_pointer_click_stays_within_16ki
         data2["targets"][0]["capabilities"]["pointer_click"]["background_skylight_experimental"]["last_error"],
         "skylight_symbol_missing"
     );
+
+    // AUDIT-20261213-020 P1-3: Real macOS `pointer_click` producers report SPI/factory/input
+    // degradation ONLY via `available: false` + `reason` (never `last_error`). Both Tier-1
+    // and Tier-3 MUST preserve degraded `available: false` branches and their exact `reason`.
+    let (mac_dev3, mut mac_target3) = online_device("mac-host", "macos", "rust-macos-native");
+    mac_target3["capabilities"]["window_selected"] = json!(true);
+    let mut degraded_pc = realistic_mac_pointer_click();
+    degraded_pc["background_skylight_experimental"]["available"] = json!(false);
+    degraded_pc["background_skylight_experimental"]["reason"] =
+        json!("SLEventPostToPid or window-local addressing SPI is unavailable");
+    mac_target3["capabilities"]["pointer_click"] = degraded_pc;
+    let mut data3 = json!({
+        "devices": [mac_dev3],
+        "targets": [mac_target3],
+        "presentation": {"version": "compact_v1", "omitted_sections": []}
+    });
+    let mut omitted3 = Vec::new();
+    compact_over_budget(&mut data3, &mut omitted3, 512);
+    let degraded_branch =
+        &data3["targets"][0]["capabilities"]["pointer_click"]["background_skylight_experimental"];
+    assert_eq!(degraded_branch["available"], false);
+    assert_eq!(
+        degraded_branch["reason"],
+        "SLEventPostToPid or window-local addressing SPI is unavailable"
+    );
+    // Healthy sibling branch still stripped its informational `reason` in Tier-1.
+    assert!(
+        data3["targets"][0]["capabilities"]["pointer_click"]["background_public_appkit_experimental"]
+            .get("reason")
+            .is_none()
+    );
 }

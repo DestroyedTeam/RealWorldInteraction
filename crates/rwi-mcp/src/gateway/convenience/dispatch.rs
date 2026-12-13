@@ -436,7 +436,22 @@ impl Gateway {
                 } else {
                     None
                 };
-                click(a, device_id, call).await
+                let auto_semantic_action = if a.delivery.is_none()
+                    && a.click_count == 1
+                    && a.modifiers.is_empty()
+                    && let ClickTarget::Element {
+                        frame,
+                        element,
+                        action: None,
+                    } = &a.at
+                    && self.presentation.lock().ok().is_some_and(|mut cache| {
+                        cache.semantic_only_press_available(&a.target, frame, element)
+                    }) {
+                    Some("AXPress")
+                } else {
+                    None
+                };
+                click_with_semantic_action(a, device_id, auto_semantic_action, call).await
             }
             "computer.reveal" => {
                 let a = match serde_json::from_value::<RevealArgs>(args) {

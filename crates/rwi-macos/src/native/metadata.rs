@@ -14,6 +14,7 @@ pub(in crate::native) use chromium_ax::wait_for_cold_action_readiness;
 pub(crate) use menubar_extras::menubar_extras_probe;
 use placement::panel_placement_position;
 pub(in crate::native) use window_geometry::WindowGeometryState;
+pub(crate) use window_geometry_policy::display_for_window;
 
 impl NativeMac {
     pub fn new(pid: u32, window: u32, allow_input: bool) -> Result<Self> {

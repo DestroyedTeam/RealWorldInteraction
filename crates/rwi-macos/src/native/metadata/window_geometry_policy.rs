@@ -48,26 +48,26 @@ pub(super) fn check_process_allowed_for_geometry(
     Ok(())
 }
 
-/// Select the unrotated active display owning `rect`: prefers exact full
-/// containment, falling back to the unrotated display with largest positive
-/// intersection area (supporting windows clipped near Dock/display edges).
-pub(super) fn display_for_window(displays: &[Display], rect: Rect) -> Option<&Display> {
+/// Select the unrotated active display uniquely owning `rect` (`AUDIT-20261213-020` P2-1):
+/// prefers exact full containment; otherwise accepts an edge-clipped window ONLY when
+/// it intersects exactly ONE active display (unrotated). Windows spanning two or more
+/// displays fail closed (`None`) so cross-display drift can never bypass `authorized_display`.
+pub(crate) fn display_for_window(displays: &[Display], rect: Rect) -> Option<&Display> {
     if let Some(exact) = crate::native::containing_display(displays, rect) {
         return Some(exact);
     }
-    displays
-        .iter()
-        .filter(|d| d.rotation.abs() < 0.01 && d.rect.w > 0.0 && d.rect.h > 0.0)
-        .filter_map(|d| {
-            let ix0 = rect.x.max(d.rect.x);
-            let iy0 = rect.y.max(d.rect.y);
-            let ix1 = (rect.x + rect.w).min(d.rect.x + d.rect.w);
-            let iy1 = (rect.y + rect.h).min(d.rect.y + d.rect.h);
-            let area = (ix1 - ix0).max(0.0) * (iy1 - iy0).max(0.0);
-            (area > 0.0).then_some((area, d))
-        })
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, d)| d)
+    let mut intersecting = displays.iter().filter(|d| {
+        let ix0 = rect.x.max(d.rect.x);
+        let iy0 = rect.y.max(d.rect.y);
+        let ix1 = (rect.x + rect.w).min(d.rect.x + d.rect.w);
+        let iy1 = (rect.y + rect.h).min(d.rect.y + d.rect.h);
+        (ix1 - ix0) > 0.0 && (iy1 - iy0) > 0.0
+    });
+    let only = intersecting.next()?;
+    if intersecting.next().is_some() {
+        return None;
+    }
+    (only.rotation.abs() < 0.01 && only.rect.w > 0.0 && only.rect.h > 0.0).then_some(only)
 }
 
 /// Convert AppKit `NSScreen.visibleFrame` (bottom-left origin relative to

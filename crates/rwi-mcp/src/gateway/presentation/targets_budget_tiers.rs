@@ -91,27 +91,30 @@ const POINTER_CLICK_BRANCHES: &[&str] = &[
     "background_public_appkit_zero_number_experimental",
 ];
 
-/// Scoped fault check for `pointer_click` (`RWI-TICKET-20261213-021`):
-/// Experimental macOS `pointer_click` routes unconditionally emit informational
-/// `"reason"` strings even when healthy (`available: true`), which previously
-/// caused `is_active_fault_entry` to retain all ~4.6 KiB across every compaction
-/// tier. Ignore informational `"reason"` strings inside `pointer_click` only while
-/// keeping real fault keys (`error`, `last_error`, `ax_error`, `code`, `outcome=="failed"`)
-/// fail-closed.
+/// Scoped fault check for `pointer_click` (`RWI-TICKET-20261213-021`,
+/// `AUDIT-20261213-020` P1-3): experimental macOS `pointer_click` routes emit
+/// informational `"reason"` strings when healthy (`available: true`), whereas
+/// real SPI/factory/input degradation is expressed ONLY via `available: false`
+/// plus `"reason"`. Ignore `"reason"` ONLY when `available == Some(true)` on
+/// the same object; preserve every degraded branch (`available != Some(true)`)
+/// and real fault key fail-closed.
 pub(super) fn pointer_click_has_fault(
     v: &Value,
     is_fault_key: &impl Fn(&str) -> bool,
     is_truthy: &impl Fn(&Value) -> bool,
 ) -> bool {
     match v {
-        Value::Object(map) => map.iter().any(|(k, val)| {
-            if k == "reason" && val.is_string() {
-                return false;
-            }
-            (is_fault_key(k) && is_truthy(val))
-                || (k == "outcome" && val.as_str() == Some("failed"))
-                || pointer_click_has_fault(val, is_fault_key, is_truthy)
-        }),
+        Value::Object(map) => {
+            let branch_healthy = map.get("available").and_then(Value::as_bool) == Some(true);
+            map.iter().any(|(k, val)| {
+                if k == "reason" && val.is_string() && branch_healthy {
+                    return false;
+                }
+                (is_fault_key(k) && is_truthy(val))
+                    || (k == "outcome" && val.as_str() == Some("failed"))
+                    || pointer_click_has_fault(val, is_fault_key, is_truthy)
+            })
+        }
         Value::Array(arr) => arr
             .iter()
             .any(|item| pointer_click_has_fault(item, is_fault_key, is_truthy)),
@@ -119,10 +122,11 @@ pub(super) fn pointer_click_has_fault(
     }
 }
 
-/// Tier-1 compaction for `targets[*].capabilities.pointer_click` (`RWI-TICKET-20261213-021`):
-/// preserves capability flags (`implemented`, `available`, `mouse_subtypes`, `event_sources`)
-/// and any real fault fields while dropping verbose experimental prose and informational
-/// `"reason"` strings with a `details_pointer`.
+/// Tier-1 compaction for `targets[*].capabilities.pointer_click` (`RWI-TICKET-20261213-021`,
+/// `AUDIT-20261213-020` P1-3): preserves capability flags (`implemented`, `available`,
+/// `mouse_subtypes`, `event_sources`) and any real fault fields; strips `"reason"`
+/// ONLY when `available == Some(true)` so degraded branches retain their exact
+/// `"reason"` diagnostic verbatim.
 pub(super) fn compact_pointer_click(
     caps: &mut Map<String, Value>,
     target_idx: usize,
@@ -140,15 +144,18 @@ pub(super) fn compact_pointer_click(
         let Some(obj) = entry.as_object() else {
             continue;
         };
+        let branch_healthy = obj.get("available").and_then(Value::as_bool) == Some(true);
         let mut next = Map::new();
         for (k, v) in obj {
+            let keep_reason = k == "reason" && !branch_healthy && is_truthy(v);
             if matches!(
                 k.as_str(),
                 "implemented" | "available" | "mouse_subtypes" | "event_sources"
-            ) || (k != "reason"
-                && ((is_fault_key(k) && is_truthy(v))
-                    || (k == "outcome" && v.as_str() == Some("failed"))
-                    || pointer_click_has_fault(v, is_fault_key, is_truthy)))
+            ) || keep_reason
+                || (k != "reason"
+                    && ((is_fault_key(k) && is_truthy(v))
+                        || (k == "outcome" && v.as_str() == Some("failed"))
+                        || pointer_click_has_fault(v, is_fault_key, is_truthy)))
             {
                 next.insert(k.clone(), v.clone());
             }

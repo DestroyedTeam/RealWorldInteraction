@@ -191,7 +191,12 @@ impl NativeMacDesktop {
     fn validate_selection(
         &self,
         selection: &WindowSelection,
-    ) -> Result<(WindowRecord, crate::native::Window, Option<Display>)> {
+    ) -> Result<(
+        WindowRecord,
+        crate::native::Window,
+        Option<Display>,
+        Option<u32>,
+    )> {
         self.check_identity()?;
         let selected = self.catalog.select(selection)?;
         let all = if selected.semantic_only {
@@ -212,9 +217,17 @@ impl NativeMacDesktop {
             ));
         }
         let current = candidates[0].clone();
-        let display = crate::native::displays()
-            .ok()
-            .and_then(|list| crate::native::containing_display(&list, current.rect).cloned());
+        let all_displays = crate::native::displays().ok();
+        let display = all_displays
+            .as_deref()
+            .and_then(|list| crate::native::containing_display(list, current.rect).cloned());
+        // Align bind-time `bound_display_id` with geometry ops (`display_for_window`),
+        // supporting 1pt edge-clipped single-display windows while failing closed on
+        // multi-display spans (`AUDIT-20261213-020` P2-1).
+        let bound_display_id = all_displays
+            .as_deref()
+            .and_then(|list| crate::native::display_for_window(list, current.rect))
+            .map(|d| d.id);
         let current_record = WindowRecord::from_native(
             &self.identity,
             &current,
@@ -226,7 +239,7 @@ impl NativeMacDesktop {
         } else {
             current_record
         })?;
-        Ok((selected, current, display))
+        Ok((selected, current, display, bound_display_id))
     }
     fn selected_backend(
         &self,
