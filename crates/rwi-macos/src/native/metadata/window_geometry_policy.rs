@@ -48,26 +48,26 @@ pub(super) fn check_process_allowed_for_geometry(
     Ok(())
 }
 
-/// Select the unrotated active display owning `rect`: prefers exact full
-/// containment, falling back to the unrotated display with largest positive
-/// intersection area (supporting windows clipped near Dock/display edges).
-pub(super) fn display_for_window(displays: &[Display], rect: Rect) -> Option<&Display> {
+/// Select the unrotated active display uniquely owning `rect` (`AUDIT-20261213-020` P2-1):
+/// prefers exact full containment; otherwise accepts an edge-clipped window ONLY when
+/// it intersects exactly ONE active display (unrotated). Windows spanning two or more
+/// displays fail closed (`None`) so cross-display drift can never bypass `authorized_display`.
+pub(crate) fn display_for_window(displays: &[Display], rect: Rect) -> Option<&Display> {
     if let Some(exact) = crate::native::containing_display(displays, rect) {
         return Some(exact);
     }
-    displays
-        .iter()
-        .filter(|d| d.rotation.abs() < 0.01 && d.rect.w > 0.0 && d.rect.h > 0.0)
-        .filter_map(|d| {
-            let ix0 = rect.x.max(d.rect.x);
-            let iy0 = rect.y.max(d.rect.y);
-            let ix1 = (rect.x + rect.w).min(d.rect.x + d.rect.w);
-            let iy1 = (rect.y + rect.h).min(d.rect.y + d.rect.h);
-            let area = (ix1 - ix0).max(0.0) * (iy1 - iy0).max(0.0);
-            (area > 0.0).then_some((area, d))
-        })
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, d)| d)
+    let mut intersecting = displays.iter().filter(|d| {
+        let ix0 = rect.x.max(d.rect.x);
+        let iy0 = rect.y.max(d.rect.y);
+        let ix1 = (rect.x + rect.w).min(d.rect.x + d.rect.w);
+        let iy1 = (rect.y + rect.h).min(d.rect.y + d.rect.h);
+        (ix1 - ix0) > 0.0 && (iy1 - iy0) > 0.0
+    });
+    let only = intersecting.next()?;
+    if intersecting.next().is_some() {
+        return None;
+    }
+    (only.rotation.abs() < 0.01 && only.rect.w > 0.0 && only.rect.h > 0.0).then_some(only)
 }
 
 /// Convert AppKit `NSScreen.visibleFrame` (bottom-left origin relative to
@@ -214,24 +214,44 @@ pub(super) fn plan_window_state(
     }
 }
 
-/// Fail-closed display authorization policy (`RWI-TICKET-20261208-009`):
-/// whenever `authorized` is configured, an unverified/absent/rotated display
-/// (`None`) or mismatched display MUST fail closed with `unauthorized_display`.
-pub(super) fn check_authorized_display_policy(
+/// Fail-closed display authorization policy (`RWI-TICKET-20261208-009`,
+/// `RWI-TICKET-20261213-022`): whenever `authorized` is configured, an
+/// unverified/absent/rotated display (`None`) MUST fail closed with
+/// `unauthorized_display`. When `place_on_bind == false` and the window was
+/// already explicitly bound/attached (or explicitly moved) onto `bound_display_id`,
+/// geometry ops stay allowed on that exact bound display (consistent with
+/// `discover`/`bind`/`attach`/`click`/`move_window`) while still rejecting drift
+/// onto any other display or offscreen state.
+pub(super) fn check_authorized_display_policy_for_bound(
     authorized: Option<crate::catalog::AuthorizedDisplay>,
     display: Option<&Display>,
+    bound_display_id: Option<u32>,
 ) -> Result<()> {
     let Some(auth) = authorized else {
         return Ok(());
     };
-    let record = display.map(crate::catalog::DisplayRecord::from_native);
-    if !auth.allows(record.as_ref()) {
+    let Some(display) = display else {
         return Err(fault(
             "unauthorized_display",
             "Pinned window display could not be verified within the authorized display; nothing was modified.",
         ));
+    };
+    let record = crate::catalog::DisplayRecord::from_native(display);
+    if auth.allows(Some(&record)) || (!auth.place_on_bind && bound_display_id == Some(display.id)) {
+        return Ok(());
     }
-    Ok(())
+    Err(fault(
+        "unauthorized_display",
+        "Pinned window display could not be verified within the authorized display; nothing was modified.",
+    ))
+}
+
+#[cfg(test)]
+pub(super) fn check_authorized_display_policy(
+    authorized: Option<crate::catalog::AuthorizedDisplay>,
+    display: Option<&Display>,
+) -> Result<()> {
+    check_authorized_display_policy_for_bound(authorized, display, None)
 }
 
 /// Fail-closed AX attribute classifier for `AXRole`/`AXSubrole` sheet checks
@@ -292,309 +312,5 @@ pub(super) fn classify_sheet_probe_error(err: &rwi_core::Fault) -> Result<bool> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zero_pre_ipc_exclusion_blocks_wechat_variants_and_missing_path() {
-        let missing = check_process_allowed_for_geometry(None, None, None, Some("TextEdit"))
-            .expect_err("missing path must fail closed");
-        assert_eq!(missing.code, "target_identity_unavailable");
-
-        for bad in [
-            "/Applications/WeChat.app/Contents/MacOS/WeChat",
-            "/Applications/Weixin.app/Contents/MacOS/Weixin",
-            "/Applications/WXWork.app/Contents/MacOS/WXWork",
-            "/Applications/WeWork.app/Contents/MacOS/WeWork",
-            "/Applications/WeCom.app/Contents/MacOS/WeCom",
-            "/Applications/微信.app/Contents/MacOS/微信",
-            "/Applications/企业微信.app/Contents/MacOS/企业微信",
-            "/Applications/企業微信.app/Contents/MacOS/企業微信",
-        ] {
-            let err = check_process_allowed_for_geometry(Some(Path::new(bad)), None, None, None)
-                .expect_err("excluded executable must fail closed");
-            assert_eq!(err.code, "target_excluded", "failed for {bad}");
-        }
-
-        let owner_err = check_process_allowed_for_geometry(
-            Some(Path::new("/usr/bin/helper")),
-            None,
-            None,
-            Some("WeChat"),
-        )
-        .expect_err("excluded owner must fail closed");
-        assert_eq!(owner_err.code, "target_excluded");
-
-        assert!(
-            check_process_allowed_for_geometry(
-                Some(Path::new(
-                    "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit"
-                )),
-                Some("com.apple.TextEdit"),
-                Some("TextEdit"),
-                Some("TextEdit"),
-            )
-            .is_ok()
-        );
-    }
-
-    #[test]
-    fn visible_frame_conversion_handles_notch_dock_and_secondary_display() {
-        let primary = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: 1800.0,
-            h: 1169.0,
-        };
-        // 38pt notch menu bar + 70pt bottom Dock => visibleFrame (0, 70, 1800, 1061)
-        let cg = visible_frame_to_cg_top_left(1169.0, 0.0, 70.0, 1800.0, 1061.0, primary)
-            .expect("valid primary visibleFrame");
-        assert_eq!(cg.x, 0.0);
-        assert_eq!(cg.y, 38.0);
-        assert_eq!(cg.w, 1800.0);
-        assert_eq!(cg.h, 1061.0);
-
-        // Secondary display to the right of primary, 25pt menu bar.
-        let secondary = Rect {
-            x: 1800.0,
-            y: 0.0,
-            w: 2560.0,
-            h: 1440.0,
-        };
-        let sec_cg =
-            visible_frame_to_cg_top_left(1169.0, 1800.0, -271.0, 2560.0, 1415.0, secondary)
-                .expect("valid secondary visibleFrame");
-        assert_eq!(sec_cg.x, 1800.0);
-        assert_eq!(sec_cg.y, 25.0);
-        assert_eq!(sec_cg.w, 2560.0);
-        assert_eq!(sec_cg.h, 1415.0);
-
-        // Out-of-display frame fails closed (returns None).
-        assert!(visible_frame_to_cg_top_left(1169.0, 9999.0, 0.0, 500.0, 500.0, primary).is_none());
-    }
-
-    #[test]
-    fn window_state_machine_matches_windows_parity_and_convergence() {
-        assert_eq!(
-            validate_resize_window_state(true, false).unwrap_err().code,
-            "window_not_visible"
-        );
-        assert_eq!(
-            validate_resize_window_state(false, true).unwrap_err().code,
-            "window_maximized"
-        );
-        assert!(validate_resize_window_state(false, false).is_ok());
-
-        assert_eq!(
-            plan_window_state(WindowStateAction::Minimize, true, false, false).unwrap(),
-            StatePlan::AlreadySatisfied("already_minimized")
-        );
-        assert_eq!(
-            plan_window_state(WindowStateAction::Maximize, true, false, false)
-                .unwrap_err()
-                .code,
-            "window_minimized"
-        );
-        assert_eq!(
-            plan_window_state(WindowStateAction::Maximize, false, true, true).unwrap(),
-            StatePlan::AlreadySatisfied("already_maximized")
-        );
-        assert_eq!(
-            plan_window_state(WindowStateAction::Restore, false, false, false).unwrap(),
-            StatePlan::AlreadySatisfied("already_normal")
-        );
-        assert_eq!(
-            plan_window_state(WindowStateAction::Restore, false, true, false)
-                .unwrap_err()
-                .code,
-            "restore_bounds_unavailable"
-        );
-        assert_eq!(
-            plan_window_state(WindowStateAction::Restore, false, true, true).unwrap(),
-            StatePlan::DispatchRestoreMaximized
-        );
-
-        let before = Rect {
-            x: 100.0,
-            y: 100.0,
-            w: 640.0,
-            h: 420.0,
-        };
-        let work = Rect {
-            x: 0.0,
-            y: 38.0,
-            w: 1800.0,
-            h: 1061.0,
-        };
-        assert!(!state_transition_settled(
-            StatePlan::DispatchMinimize,
-            Some(false),
-            None,
-            None
-        ));
-        assert!(state_transition_settled(
-            StatePlan::DispatchMinimize,
-            Some(true),
-            None,
-            None
-        ));
-        // 1px drift from `before` (during maximize) or from `work` (during restore),
-        // or unreadable `minimized_after: None`, must NOT settle.
-        let before_nudged = Rect {
-            x: before.x + 1.0,
-            ..before
-        };
-        let work_nudged = Rect {
-            x: work.x + 1.0,
-            ..work
-        };
-        assert!(!state_transition_settled(
-            StatePlan::DispatchMaximize,
-            Some(false),
-            Some(before_nudged),
-            Some(work)
-        ));
-        assert!(!state_transition_settled(
-            StatePlan::DispatchMaximize,
-            None,
-            Some(work),
-            Some(work)
-        ));
-        assert!(state_transition_settled(
-            StatePlan::DispatchMaximize,
-            Some(false),
-            Some(work),
-            Some(work)
-        ));
-        assert!(!state_transition_settled(
-            StatePlan::DispatchRestoreMaximized,
-            None,
-            Some(before),
-            Some(before)
-        ));
-        assert!(!state_transition_settled(
-            StatePlan::DispatchRestoreMaximized,
-            Some(false),
-            Some(work_nudged),
-            Some(before)
-        ));
-        assert!(state_transition_settled(
-            StatePlan::DispatchRestoreMaximized,
-            Some(false),
-            Some(before),
-            Some(before)
-        ));
-    }
-
-    #[test]
-    fn display_for_window_falls_back_to_largest_unrotated_intersection() {
-        let primary = Display {
-            id: 1,
-            uuid: None,
-            built_in: true,
-            rect: Rect {
-                x: 0.0,
-                y: 0.0,
-                w: 1512.0,
-                h: 982.0,
-            },
-            pixels: [3024, 1964],
-            rotation: 0.0,
-        };
-        let edge_clipped = Rect {
-            x: 180.0,
-            y: 577.0,
-            w: 640.0,
-            h: 420.0,
-        };
-        assert!(
-            crate::native::containing_display(std::slice::from_ref(&primary), edge_clipped)
-                .is_none()
-        );
-        assert_eq!(display_for_window(&[primary], edge_clipped).unwrap().id, 1);
-    }
-
-    #[test]
-    fn sheet_probe_error_fails_closed_on_timeout_truncation_or_ambiguity() {
-        let timeout = crate::ffi::attribute_read_fault("AXWindows", -25204);
-        assert_eq!(
-            classify_sheet_probe_error(&timeout).unwrap_err().code,
-            "sheet_classification_unavailable"
-        );
-        let mut truncated = fault("window_missing", "truncated");
-        truncated.diagnostic = Some(Box::new(serde_json::json!({"ax_search_truncated": true})));
-        assert_eq!(
-            classify_sheet_probe_error(&truncated).unwrap_err().code,
-            "sheet_classification_unavailable"
-        );
-        assert_eq!(
-            classify_sheet_probe_error(&fault("window_binding_ambiguous", "ambig"))
-                .unwrap_err()
-                .code,
-            "sheet_classification_unavailable"
-        );
-
-        let absent = crate::ffi::attribute_read_fault("AXWindows", -25205);
-        assert!(!classify_sheet_probe_error(&absent).unwrap());
-        let mut clean_missing = fault("window_missing", "complete search");
-        clean_missing.diagnostic =
-            Some(Box::new(serde_json::json!({"ax_search_truncated": false})));
-        assert!(!classify_sheet_probe_error(&clean_missing).unwrap());
-    }
-
-    #[test]
-    fn authorized_display_policy_fails_closed_when_display_missing_or_mismatched() {
-        let auth = crate::catalog::AuthorizedDisplay {
-            built_in: true,
-            id: Some(1),
-            place_on_bind: false,
-        };
-        let matching = Display {
-            id: 1,
-            uuid: None,
-            built_in: true,
-            rect: Rect {
-                x: 0.0,
-                y: 0.0,
-                w: 1800.0,
-                h: 1169.0,
-            },
-            pixels: [3600, 2338],
-            rotation: 0.0,
-        };
-        let other = Display {
-            id: 2,
-            built_in: false,
-            ..matching.clone()
-        };
-        assert_eq!(
-            check_authorized_display_policy(Some(auth), None)
-                .unwrap_err()
-                .code,
-            "unauthorized_display"
-        );
-        assert_eq!(
-            check_authorized_display_policy(Some(auth), Some(&other))
-                .unwrap_err()
-                .code,
-            "unauthorized_display"
-        );
-        assert!(check_authorized_display_policy(Some(auth), Some(&matching)).is_ok());
-        assert!(check_authorized_display_policy(None, None).is_ok());
-    }
-
-    #[test]
-    fn sheet_attr_read_never_turns_ax_timeout_into_false() {
-        let timeout = crate::ffi::attribute_read_fault("AXSubrole", -25204);
-        assert!(classify_sheet_attr_read("AXSubrole", Err(timeout)).is_err());
-        let absent = crate::ffi::attribute_read_fault("AXSubrole", -25212);
-        assert_eq!(
-            classify_sheet_attr_read("AXSubrole", Err(absent)).unwrap(),
-            None
-        );
-        assert_eq!(
-            classify_sheet_attr_read("AXSubrole", Ok(Some("AXSheet".into()))).unwrap(),
-            Some("AXSheet".into())
-        );
-    }
-}
+#[path = "window_geometry_policy_tests.rs"]
+mod tests;

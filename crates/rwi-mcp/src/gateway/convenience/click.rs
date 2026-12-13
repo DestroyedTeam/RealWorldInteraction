@@ -83,9 +83,19 @@ fn click_capability(
         .map_err(|error| DeviceResult::error(&error.code, &error.next_step))
 }
 
-pub(super) async fn click<F, Fut>(
+#[cfg(test)]
+pub(super) async fn click<F, Fut>(a: ClickArgs, device_id: Option<String>, call: F) -> DeviceResult
+where
+    F: FnMut(&'static str, Value, bool) -> Fut,
+    Fut: Future<Output = DeviceResult>,
+{
+    click_with_semantic_action(a, device_id, None, call).await
+}
+
+pub(super) async fn click_with_semantic_action<F, Fut>(
     a: ClickArgs,
     device_id: Option<String>,
+    auto_semantic_action: Option<&'static str>,
     mut call: F,
 ) -> DeviceResult
 where
@@ -148,12 +158,22 @@ where
     } else {
         None
     };
+    let used_auto_semantic = a.delivery.is_none()
+        && a.click_count == 1
+        && a.modifiers.is_empty()
+        && matches!(&a.at, ClickTarget::Element { action: None, .. })
+        && auto_semantic_action.is_some();
     let action = match a.at {
         ClickTarget::Element {
             frame,
             element,
             action,
-        } => json!({"frame":frame,"element":element,"intent":intent,"value":value.or(action)}),
+        } => {
+            let resolved_value = value
+                .or(action)
+                .or_else(|| used_auto_semantic.then(|| auto_semantic_action.unwrap().to_owned()));
+            json!({"frame":frame,"element":element,"intent":intent,"value":resolved_value})
+        }
         ClickTarget::View {
             view_id,
             x,
@@ -179,7 +199,12 @@ where
             action
         }
     };
+    // Single lease, single `act_checked`, caller's exact `request_id` (no multi-phase
+    // retry or derived request IDs; preserves durable no-replay guarantees).
     let mut result = leased(&a.target, &a.request_id, tool, action, &mut call).await;
+    if let Some(semantic_action) = auto_semantic_action.filter(|_| used_auto_semantic) {
+        result.data["auto_semantic_action"] = json!(semantic_action);
+    }
     if let Some(probe) = focus_probe.filter(|probe| probe.needs_post(&result)) {
         // The action has already returned and released its lease. Observation
         // failure must never turn into input replay, restoration or fallback.
@@ -202,4 +227,107 @@ where
         }
     }
     result
+}
+
+#[cfg(test)]
+mod semantic_action_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn single_lease_single_act_checked_uses_original_request_id_for_semantic_only_axpress() {
+        let mut seen = Vec::new();
+        let res = click_with_semantic_action(
+            ClickArgs {
+                target: "mac-host:gatekeeper".into(),
+                request_id: "gk-1".into(),
+                at: ClickTarget::Element {
+                    frame: "frame-1".into(),
+                    element: "ax-open-btn".into(),
+                    action: None,
+                },
+                click_count: 1,
+                modifiers: vec![],
+                delivery: None,
+            },
+            Some("mac-host".into()),
+            Some("AXPress"),
+            |tool, args, _write| {
+                seen.push((tool, args.clone()));
+                async move {
+                    match tool {
+                        "computer.claim" => DeviceResult::value(json!({"lease": "L1"})),
+                        "computer.release" => DeviceResult::value(json!({"released": true})),
+                        "computer.act_checked" => {
+                            assert_eq!(args["value"], "AXPress");
+                            assert_eq!(args["request_id"], "gk-1");
+                            DeviceResult::value(json!({
+                                "dispatch": "returned",
+                                "goal_verified": false
+                            }))
+                        }
+                        other => panic!("unexpected tool {other}"),
+                    }
+                }
+            },
+        )
+        .await;
+        assert!(!res.is_error, "{res:?}");
+        assert_eq!(res.data["dispatch"], "returned");
+        assert_eq!(res.data["auto_semantic_action"], "AXPress");
+        assert_eq!(
+            seen.iter().filter(|(t, _)| *t == "computer.claim").count(),
+            1
+        );
+        assert_eq!(
+            seen.iter()
+                .filter(|(t, _)| *t == "computer.act_checked")
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn normal_window_click_without_auto_semantic_action_never_retries_on_error() {
+        let mut seen = Vec::new();
+        let res = click_with_semantic_action(
+            ClickArgs {
+                target: "mac-host:normal".into(),
+                request_id: "norm-1".into(),
+                at: ClickTarget::Element {
+                    frame: "frame-1".into(),
+                    element: "ax-btn".into(),
+                    action: None,
+                },
+                click_count: 1,
+                modifiers: vec![],
+                delivery: None,
+            },
+            Some("mac-host".into()),
+            None,
+            |tool, args, _write| {
+                seen.push((tool, args.clone()));
+                async move {
+                    match tool {
+                        "computer.claim" => DeviceResult::value(json!({"lease": "L1"})),
+                        "computer.release" => DeviceResult::value(json!({"released": true})),
+                        "computer.act_checked" => {
+                            assert!(args["value"].is_null());
+                            DeviceResult::error("semantic_action_required", "explicit action")
+                        }
+                        other => panic!("unexpected tool {other}"),
+                    }
+                }
+            },
+        )
+        .await;
+        assert!(res.is_error);
+        assert_eq!(res.data["code"], "semantic_action_required");
+        assert!(res.data.get("auto_semantic_action").is_none());
+        assert_eq!(
+            seen.iter()
+                .filter(|(t, _)| *t == "computer.act_checked")
+                .count(),
+            1
+        );
+    }
 }

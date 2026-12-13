@@ -112,7 +112,7 @@ impl TrajectorySink for Sink<'_> {
             }
             // First input of this invocation: full grounding like any first pair.
             let facts = self.native.drag_anchor_facts(self.target)?;
-            facts.validate(self.expected, self.target, Kind::Pointer)?;
+            facts.validate(self.expected, self.target, Kind::Drag)?;
             return Ok(());
         }
         // Held guards stay cheap and bounded: identity, process, exact window,

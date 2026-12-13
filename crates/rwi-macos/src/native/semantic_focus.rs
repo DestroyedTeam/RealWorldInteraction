@@ -145,6 +145,18 @@ pub(super) fn read_foreground_custody(
 mod probes;
 use probes::*;
 
+/// AppKit `NSTextView` (`AXTextArea` in TextEdit) inherits `NSView`, not `NSControl`,
+/// so `AXEnabled` is absent (`None`) while `AXValue`/`AXFocused` remain writable.
+/// Match `continuation.rs:84` (`computer.type_text`): reject explicit `Some(false)`,
+/// allow `None`, and keep visible/occluded/point/revision strictly exact.
+pub(super) fn semantic_focus_element_facts_match(element: &Element, target: &Resolved) -> bool {
+    element.enabled != Some(false)
+        && element.visible == Some(true)
+        && element.occluded == Some(false)
+        && element.point == target.point
+        && target.element_revision.as_ref() == Some(&element.revision())
+}
+
 impl NativeMac {
     fn semantic_focus_sample(
         &self,
@@ -198,12 +210,7 @@ impl NativeMac {
                     "Exact returned Native element is absent; no search substitute.",
                 )
             })?;
-        if description.element.enabled != Some(true)
-            || description.element.visible != Some(true)
-            || description.element.occluded != Some(false)
-            || description.element.point != target.point
-            || target.element_revision.as_ref() != Some(&description.element.revision())
-        {
+        if !semantic_focus_element_facts_match(&description.element, target) {
             return Err(fault(
                 "focus_element_changed",
                 "Exact enabled/visible/revision facts changed or unknown; no setter.",
@@ -237,6 +244,9 @@ impl NativeMac {
             &self.objects,
         )?;
         ax_type(&element)?;
+        if description.element.enabled.is_none() {
+            classify_enabled_attr_read(element.attr("AXEnabled").map(|v| v.boolean()))?;
+        }
         let owner = element.pid()?;
         let provider_epoch = delegation::validate_hosted_descendant(self.pid, owner)?;
         let foreground = read_foreground_custody(self.pid, expected_custody)?;

@@ -384,10 +384,10 @@ impl NativeMac {
                 ));
             }
             if let Ok(mut saved) = self.last_observation.lock() {
-                *saved = serde_json::json!({"scope":"last_observe","window_context_stable":true,
-                    "pixel_semantic_atomic":false,"controls_source":"post_native_metadata",
-                    "input_revalidation_required":true,"ax_coverage_before":before.coverage,
-                    "ax_coverage_after":after.coverage});
+                *saved = serde_json::json!({"scope":"last_observe","semantic_only":true,
+                    "window_context_stable":true,"pixel_semantic_atomic":false,
+                    "controls_source":"post_native_metadata","input_revalidation_required":true,
+                    "ax_coverage_before":before.coverage,"ax_coverage_after":after.coverage});
             }
             let mut scene = self.metadata_scene(after, [0, 0], Vec::new(), None);
             scene.pixel_to_desktop = None;

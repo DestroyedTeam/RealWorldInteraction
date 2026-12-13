@@ -42,6 +42,24 @@ pub(super) fn ax_type(element: &Cf) -> Result<()> {
     Ok(())
 }
 
+/// Fail-closed classifier for `AXEnabled` when `description.element.enabled` was
+/// `None` (`AUDIT-20261213-020` P1-5): only explicit `Ok(Some(true))` or explicit
+/// attribute absence (`-25205`/`-25212`, e.g. AppKit `NSTextView` `AXTextArea`)
+/// passes; explicit `Some(false)`, non-`CFBoolean` (`Ok(None)`), and real AX IPC
+/// timeouts/errors (e.g. `-25204`) fail closed with `focus_element_changed`.
+pub(super) fn classify_enabled_attr_read(
+    read: std::result::Result<Option<bool>, rwi_core::Fault>,
+) -> Result<()> {
+    match read {
+        Ok(Some(true)) => Ok(()),
+        Err(err) if ffi::attribute_is_absent(&err, "AXEnabled") => Ok(()),
+        Ok(Some(false)) | Ok(None) | Err(_) => Err(fault(
+            "focus_element_changed",
+            "Exact enabled/visible/revision facts changed or unknown; no setter.",
+        )),
+    }
+}
+
 pub(super) fn timeout(element: &Cf, seconds: f32) -> Result<()> {
     let status = unsafe { ffi::AXUIElementSetMessagingTimeout(element.0, seconds) };
     if status != 0 {

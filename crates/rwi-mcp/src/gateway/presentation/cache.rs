@@ -264,4 +264,94 @@ impl Presentation {
             preview_failed: entry.preview_failed,
         })
     }
+
+    /// Single-phase read-only check for `computer.click` (`RWI-TICKET-20261213-023(a)`,
+    /// `AUDIT-20261213-020` P0-1 & P2-2): returns `true` iff the retained observation
+    /// for `(target, frame)` is a `semantic_only` logical AX dialog AND its elements
+    /// contain a unique element matching `element` that advertises `"AXPress"`.
+    pub(in crate::gateway) fn semantic_only_press_available(
+        &mut self,
+        target: &str,
+        frame: &str,
+        element: &str,
+    ) -> bool {
+        self.prune();
+        let Some(entry) = self.entries.iter().rev().find(|e| {
+            e.tool == "computer.observe"
+                && e.target.as_deref() == Some(target)
+                && e.data["frame"].as_str() == Some(frame)
+        }) else {
+            return false;
+        };
+        let semantic_only = entry.data["adapter_status"]["observation_consistency"]["semantic_only"]
+            == true
+            || (entry.data["artifact_id"].is_null()
+                && entry.data["scene"]["image_size"] == json!([0, 0])
+                && entry.data["scene"]["pixel_to_desktop"].is_null());
+        if !semantic_only {
+            return false;
+        }
+        let Some(elements) = entry.data["scene"]["elements"].as_array() else {
+            return false;
+        };
+        let mut matches = elements
+            .iter()
+            .filter(|e| e.get("id").and_then(Value::as_str) == Some(element));
+        let (Some(matched), None) = (matches.next(), matches.next()) else {
+            return false;
+        };
+        matched
+            .get("actions")
+            .and_then(Value::as_array)
+            .is_some_and(|actions| actions.iter().any(|a| a.as_str() == Some("AXPress")))
+    }
+}
+
+#[cfg(test)]
+mod semantic_only_click_tests {
+    use super::*;
+
+    fn semantic_obs(frame: &str, actions: Value) -> Value {
+        json!({
+            "frame": frame,
+            "artifact_id": null,
+            "adapter_status": {
+                "observation_consistency": {
+                    "semantic_only": true,
+                    "window_context_stable": true
+                }
+            },
+            "scene": {
+                "image_size": [0, 0],
+                "pixel_to_desktop": null,
+                "elements": [
+                    {"id": "ax-open", "name": "Open", "actions": actions},
+                    {"id": "ax-label", "name": "Verify", "actions": []}
+                ]
+            }
+        })
+    }
+
+    #[test]
+    fn detects_axpress_only_for_matching_semantic_only_target_frame_and_element() {
+        let mut p = Presentation::default();
+        p.retain_observation(
+            semantic_obs("f-gk", json!(["AXPress"])),
+            "mac-host:gatekeeper",
+            None,
+            64,
+        );
+        assert!(p.semantic_only_press_available("mac-host:gatekeeper", "f-gk", "ax-open"));
+        assert!(!p.semantic_only_press_available("mac-host:gatekeeper", "f-gk", "ax-label"));
+        assert!(!p.semantic_only_press_available("mac-host:other", "f-gk", "ax-open"));
+        assert!(!p.semantic_only_press_available("mac-host:gatekeeper", "f-other", "ax-open"));
+
+        // Visual window (non-semantic-only) MUST return false.
+        let mut visual = semantic_obs("f-vis", json!(["AXPress"]));
+        visual["artifact_id"] = json!("art-1");
+        visual["adapter_status"]["observation_consistency"]["semantic_only"] = json!(false);
+        visual["scene"]["image_size"] = json!([800, 600]);
+        p.retain_observation(visual, "mac-host:desktop", None, 64);
+        assert!(!p.semantic_only_press_available("mac-host:desktop", "f-vis", "ax-open"));
+    }
 }

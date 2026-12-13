@@ -10,7 +10,7 @@
 mod state_ops;
 
 use super::window_geometry_policy::{
-    StatePlan, check_authorized_display_policy, check_process_allowed_for_geometry,
+    StatePlan, check_authorized_display_policy_for_bound, check_process_allowed_for_geometry,
     classify_sheet_attr_read, classify_sheet_probe_error, display_for_window, fallback_work_area,
     plan_window_state, rect_matches_work_area, state_transition_settled,
     validate_resize_window_state, validate_resize_within_bounds, visible_frame_to_cg_top_left,
@@ -37,6 +37,7 @@ pub(in crate::native) struct WindowGeometryState {
     pub(super) pre_maximize_rect: Option<Rect>,
     pub(super) sheet_surface: Option<bool>,
     pub(super) authorized_display: Option<crate::catalog::AuthorizedDisplay>,
+    pub(super) bound_display_id: Option<u32>,
 }
 
 pub(super) fn ax_element_is_sheet_strict(element: &Cf) -> Result<bool> {
@@ -181,6 +182,12 @@ impl NativeMac {
         }
     }
 
+    pub(crate) fn set_bound_display_id(&self, display_id: Option<u32>) {
+        if let Ok(mut state) = self.window_geometry.lock() {
+            state.bound_display_id = display_id;
+        }
+    }
+
     pub(in crate::native) fn record_sheet_surface(&self, is_sheet: bool) {
         if let Ok(mut state) = self.window_geometry.lock() {
             state.sheet_surface = Some(is_sheet);
@@ -244,12 +251,13 @@ impl NativeMac {
     }
 
     fn check_authorized_display(&self, display: Option<&Display>) -> Result<()> {
-        let auth = self
+        let (auth, bound_display_id) = self
             .window_geometry
             .lock()
             .ok()
-            .and_then(|s| s.authorized_display);
-        check_authorized_display_policy(auth, display)
+            .map(|s| (s.authorized_display, s.bound_display_id))
+            .unwrap_or((None, None));
+        check_authorized_display_policy_for_bound(auth, display, bound_display_id)
     }
 
     /// Strict exact-window AX lookup via `_AXUIElementGetWindow == Some(self.window)`.
