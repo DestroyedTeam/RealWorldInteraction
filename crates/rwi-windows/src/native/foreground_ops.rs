@@ -41,14 +41,25 @@ impl ThreadInputAttach {
         let my_tid = unsafe { GetCurrentThreadId() };
         Self::acquire_pair(my_tid, other_tid)
     }
+
+    fn detach_into(mut self, detach_failed: &mut bool) {
+        if self.attached {
+            self.attached = false;
+            if !unsafe { AttachThreadInput(self.from_tid, self.to_tid, false) }.as_bool() {
+                *detach_failed = true;
+                rwi_core::operation::resource_release_uncertain();
+            }
+        }
+    }
 }
 
 impl Drop for ThreadInputAttach {
     fn drop(&mut self) {
-        if self.attached
-            && !unsafe { AttachThreadInput(self.from_tid, self.to_tid, false) }.as_bool()
-        {
-            rwi_core::operation::resource_release_uncertain();
+        if self.attached {
+            self.attached = false;
+            if !unsafe { AttachThreadInput(self.from_tid, self.to_tid, false) }.as_bool() {
+                rwi_core::operation::resource_release_uncertain();
+            }
         }
     }
 }
@@ -111,112 +122,122 @@ impl NativeWindows {
         let target_hwnd = hwnd(&selected.window)?;
         let before_hwnd = hwnd(&before.window)?;
         checkpoint("windows_focus_window_dispatch")?;
-        let _call = native_call("windows_explicit_foreground")?;
-        // Try plain public SetForegroundWindow first. If Windows's background
-        // foreground lock rejects it, perform one strictly RAII-scoped
-        // AttachThreadInput + SetForegroundWindow + BringWindowToTop without
-        // synthetic keystrokes or window style mutations.
-        self.input_counters.focus_requests += 1;
-        let mut set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
-        let mut used_attach = false;
-        if !set_ok && unsafe { GetForegroundWindow() } != target_hwnd {
-            let fg_tid = unsafe { GetWindowThreadProcessId(before_hwnd, None) };
-            let target_tid = unsafe { GetWindowThreadProcessId(target_hwnd, None) };
-            let mut active_tid = fg_tid;
-            let mut gti = GUITHREADINFO {
-                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
-                ..Default::default()
-            };
-            if unsafe { GetGUIThreadInfo(0, &mut gti) }.is_ok() {
-                let focus_hwnd = if !gti.hwndFocus.0.is_null() {
-                    gti.hwndFocus
-                } else {
-                    gti.hwndActive
+        // Scope `native_call` strictly to the Win32 foreground request and RAII
+        // thread-input attach/detach so post-request read-only observation never
+        // leaves `native_call_pending == true`, while `CleanupAudit` + explicit
+        // `detach_failed` fail closed with accurate attribution if cleanup fails.
+        let can_escalate = || {
+            checkpoint("windows_focus_window_attach").is_ok()
+                && rwi_core::operation::dispatch_budget().is_ok_and(|d| !d.is_zero())
+        };
+        let cleanup_audit = rwi_core::operation::CleanupAudit::begin();
+        let mut detach_failed = false;
+        let (set_ok, used_attach) = {
+            let _call = native_call("windows_explicit_foreground")?;
+            // Try plain public SetForegroundWindow first. If Windows's background
+            // foreground lock rejects it, perform one strictly RAII-scoped
+            // AttachThreadInput + SetForegroundWindow + BringWindowToTop without
+            // synthetic keystrokes or window style mutations—only while the
+            // operation and lease budget remain active.
+            self.input_counters.focus_requests =
+                self.input_counters.focus_requests.saturating_add(1);
+            let mut set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
+            let mut used_attach = false;
+            if !set_ok && unsafe { GetForegroundWindow() } != target_hwnd && can_escalate() {
+                let fg_tid = unsafe { GetWindowThreadProcessId(before_hwnd, None) };
+                let target_tid = unsafe { GetWindowThreadProcessId(target_hwnd, None) };
+                let mut active_tid = fg_tid;
+                let mut gti = GUITHREADINFO {
+                    cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                    ..Default::default()
                 };
-                if !focus_hwnd.0.is_null() {
-                    let mut focus_pid = 0u32;
-                    let ftid =
-                        unsafe { GetWindowThreadProcessId(focus_hwnd, Some(&mut focus_pid)) };
-                    if ftid != 0
-                        && focus_pid != 0
-                        && desktop::integrity::require_uipi_compatible(focus_pid).is_ok()
-                    {
-                        active_tid = ftid;
+                if unsafe { GetGUIThreadInfo(0, &mut gti) }.is_ok() {
+                    let focus_hwnd = if !gti.hwndFocus.0.is_null() {
+                        gti.hwndFocus
+                    } else {
+                        gti.hwndActive
+                    };
+                    if !focus_hwnd.0.is_null() {
+                        let mut focus_pid = 0u32;
+                        let ftid =
+                            unsafe { GetWindowThreadProcessId(focus_hwnd, Some(&mut focus_pid)) };
+                        if ftid != 0
+                            && focus_pid != 0
+                            && desktop::integrity::require_uipi_compatible(focus_pid).is_ok()
+                        {
+                            active_tid = ftid;
+                        }
                     }
                 }
+                if can_escalate() {
+                    let g1 = ThreadInputAttach::acquire(active_tid);
+                    let g2 = ThreadInputAttach::acquire_pair(target_tid, active_tid);
+                    let g3 = if active_tid != fg_tid {
+                        Some(ThreadInputAttach::acquire(fg_tid))
+                    } else {
+                        None
+                    };
+                    used_attach =
+                        g1.attached || g2.attached || g3.as_ref().is_some_and(|g| g.attached);
+                    if used_attach && can_escalate() {
+                        let _ = unsafe { BringWindowToTop(target_hwnd) };
+                        set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
+                    }
+                    if let Some(g3) = g3 {
+                        g3.detach_into(&mut detach_failed);
+                    }
+                    g2.detach_into(&mut detach_failed);
+                    g1.detach_into(&mut detach_failed);
+                }
             }
-            let g1 = ThreadInputAttach::acquire(active_tid);
-            let g2 = ThreadInputAttach::acquire_pair(target_tid, active_tid);
-            let g3 = if active_tid != fg_tid {
-                Some(ThreadInputAttach::acquire(fg_tid))
-            } else {
-                None
-            };
-            used_attach = g1.attached || g2.attached || g3.as_ref().is_some_and(|g| g.attached);
-            if used_attach {
-                let _ = unsafe { BringWindowToTop(target_hwnd) };
-                set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
-            }
-            drop(g3);
-            drop(g2);
-            drop(g1);
-        }
+            (set_ok, used_attach)
+        };
+        crate::window_ready_policy::require_focus_cleanup_released(
+            detach_failed,
+            cleanup_audit.uncertain(),
+            set_ok,
+            used_attach,
+        )?;
+        drop(cleanup_audit);
         let route = if used_attach {
             "win32_AttachThreadInput_SetForegroundWindow_once; no synthetic keystroke or style hack"
         } else {
             "win32_SetForegroundWindow_once; no synthetic keystroke or style hack"
         };
-        let deadline = Instant::now() + Duration::from_millis(1200);
-        loop {
-            checkpoint("windows_focus_window_poll")?;
-            if desktop::identity()? != self.identity {
-                return Err(fault(
-                    "session_mismatch",
-                    "Native desktop/logon changed after SetForegroundWindow; never replay.",
-                ));
-            }
-            input::physical_input_clear(false)?;
-            let now = desktop::activity::current_foreground_state()?;
-            if is_target(&now) {
-                return Ok(json!({
-                    "state": "foreground_observed",
-                    "foreground": now,
-                    "before_foreground": before,
-                    "after_foreground": now,
-                    "native_requests": 1,
-                    "set_foreground_returned": set_ok,
-                    "foreground_lock_attached": used_attach,
-                    "goal_verified": false,
-                    "input_authority_granted": false,
-                    "coverage": "sampled_native_identity; not continuous human-input attestation",
-                    "route": route,
-                }));
-            }
-            if now != before {
-                return Err(fault(
-                    "foreground_changed",
-                    "Another foreground window appeared after SetForegroundWindow; yield without restoration or replay.",
-                ));
-            }
-            if Instant::now() >= deadline {
-                let mut err = fault(
-                    if set_ok {
-                        "foreground_observation_timeout"
-                    } else {
-                        "foreground_lock_rejected"
-                    },
-                    "SetForegroundWindow did not make the target foreground within 500ms (Windows foreground lock or target refusal); effect may arrive later, never replay.",
-                );
-                err.diagnostic = Some(Box::new(json!({
-                    "set_foreground_returned": set_ok,
-                    "foreground_lock_attached": used_attach,
-                    "native_requests": 1,
-                    "before_foreground": before,
-                })));
-                return Err(err);
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let max_wait = Duration::from_millis(if set_ok {
+            crate::window_ready_policy::FOCUS_SETTLE_ACCEPTED_MS
+        } else {
+            crate::window_ready_policy::FOCUS_SETTLE_REJECTED_MS
+        });
+        let poll_started = Instant::now();
+        let outcome = crate::window_ready_policy::poll_focus_window_settle(
+            &before,
+            max_wait,
+            Duration::from_millis(crate::window_ready_policy::FOCUS_SETTLE_POLL_MS),
+            || poll_started.elapsed(),
+            || {
+                if desktop::identity()? != self.identity {
+                    return Err(fault(
+                        "session_mismatch",
+                        "Native desktop/logon changed after SetForegroundWindow; never replay.",
+                    ));
+                }
+                Ok(())
+            },
+            checkpoint,
+            rwi_core::operation::dispatch_budget,
+            || input::physical_input_clear(false),
+            desktop::activity::current_foreground_state,
+            is_target,
+            std::thread::sleep,
+        )?;
+        Ok(crate::window_ready_policy::build_focus_window_activation(
+            &before,
+            outcome,
+            set_ok,
+            used_attach,
+            route,
+        ))
     }
 
     pub(super) fn hotkey_impl(
