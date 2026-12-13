@@ -17,8 +17,11 @@ const MAX_TRACKED_PROCESSES: usize = 256;
 const AX_ERROR_NOT_IMPLEMENTED: i32 = -25208;
 const MAX_ACTIVATION_ATTEMPTS: u8 = 2;
 const COLD_SETTLE_POLL_MS: u64 = 50;
-const COLD_SETTLE_CONTENT_WAIT_MS: u64 = 600;
-const COLD_SETTLE_MAX_MS: u64 = 1200;
+/// Cold-launched Chromium/Electron/Gecko windows can expose only 3 AppKit traffic-light
+/// buttons for ~1.5-2.4s before the content AX tree materializes (`RWI-TICKET-20261214-002`
+/// BUG-A2-1). Exits immediately on the first poll once content children materialize.
+const COLD_SETTLE_CONTENT_WAIT_MS: u64 = 2_500;
+const COLD_SETTLE_MAX_MS: u64 = 2_800;
 /// Chromium/Electron exposes readable AX trees within ~150ms of cold `AXManualAccessibility`
 /// activation, but silently drops `AXUIElementPerformAction`/`AXValue` writes for the first
 /// ~2.2s (`RWI-PROP-20261213-001`, hush#506/#508). Applied at most once per cold-activated PID.
@@ -36,6 +39,10 @@ pub(super) enum ChromiumAxMode {
     /// Flutter Desktop macOS apps (`FlutterMacOS.framework` / `AXPlatformNodeCocoa`):
     /// lazily materialize the Dart Semantics AX tree when `AXEnhancedUserInterface` is enabled.
     FlutterApp,
+    /// Gecko / Firefox browsers (Firefox, Firefox Developer Edition/Nightly, LibreWolf,
+    /// Waterfox, Zen Browser, Floorp): lazily materialize the Gecko AX tree when
+    /// `AXEnhancedUserInterface` is enabled (`RWI-TICKET-20261214-002` BUG-A2-6).
+    GeckoBrowser,
 }
 
 pub(in crate::native) fn is_excluded_name(text: &str) -> bool {
@@ -69,6 +76,51 @@ pub(in crate::native) fn precheck_process_allowed<'a>(
     Some(exec_path)
 }
 
+/// Zero-AX-IPC 5-field pre-exclusion gate (`AUDIT-20261214-001` P1-3): requires a verified
+/// executable path and rejects ANY WeChat/WXWork/WeCom match across executable path, bundle
+/// identifier, localized process name, CG window `owner_name`, OR CG window `title` BEFORE
+/// any mode classification or AX IPC (including `readback_active`/`AXTitle`/`AXSetAttributeValue`).
+pub(super) fn precheck_five_field_allowed<'a>(
+    exec_path: Option<&'a Path>,
+    bundle_id: Option<&str>,
+    localized_name: Option<&str>,
+    cg_owner_name: Option<&str>,
+    cg_title: Option<&str>,
+) -> Option<&'a Path> {
+    let exec_path = precheck_process_allowed(exec_path, bundle_id, localized_name)?;
+    if cg_owner_name.is_some_and(is_excluded_name) || cg_title.is_some_and(is_excluded_name) {
+        return None;
+    }
+    Some(exec_path)
+}
+
+/// Unified production mode-resolution helper enforcing the 5-field exclusion gate BEFORE
+/// any classification or optional `AXTitle` fallback (`AUDIT-20261214-001` P1-3).
+pub(super) fn resolve_activation_mode(
+    exec_path: Option<&Path>,
+    bundle_id: Option<&str>,
+    localized_name: Option<&str>,
+    cg_owner_name: Option<&str>,
+    cg_title: Option<&str>,
+    ax_title: impl FnOnce() -> Option<String>,
+) -> Option<ChromiumAxMode> {
+    let verified_exec = precheck_five_field_allowed(
+        exec_path,
+        bundle_id,
+        localized_name,
+        cg_owner_name,
+        cg_title,
+    )?;
+    localized_name
+        .and_then(classify_chromium_electron_app)
+        .or_else(|| cg_owner_name.and_then(classify_chromium_electron_app))
+        .or_else(|| classify_executable_bundle_path(verified_exec))
+        .or_else(|| {
+            let title = ax_title().unwrap_or_default();
+            classify_process_for_ax(Some(verified_exec), bundle_id, localized_name, &title)
+        })
+}
+
 /// Fail-closed classification requiring a verified executable path and checking
 /// executable path, bundle identifier, localized name, and title against the
 /// WeChat/WeWork/WeCom exclusion list before returning a Chromium/Electron/Flutter mode.
@@ -97,6 +149,9 @@ pub(super) fn classify_executable_bundle_path(exec_path: &Path) -> Option<Chromi
     let contents = exec_path
         .ancestors()
         .find(|p| p.file_name().is_some_and(|n| n == "Contents"))?;
+    if contents.join("MacOS/XUL").exists() || contents.join("Frameworks/XUL.framework").exists() {
+        return Some(ChromiumAxMode::GeckoBrowser);
+    }
     let frameworks = contents.join("Frameworks");
     if !frameworks.is_dir() {
         return None;
@@ -176,6 +231,13 @@ pub(super) fn classify_chromium_electron_app(app_title: &str) -> Option<Chromium
         || matches!(lower.as_str(), "code" | "claude" | "chatgpt")
     {
         return Some(ChromiumAxMode::ElectronApp);
+    }
+    if ["firefox", "librewolf", "waterfox", "zen browser", "floorp"]
+        .iter()
+        .any(|kw| lower.contains(kw))
+        || matches!(lower.as_str(), "zen" | "nightly")
+    {
+        return Some(ChromiumAxMode::GeckoBrowser);
     }
     None
 }
@@ -313,188 +375,136 @@ fn readback_active(application: &Cf, mode: ChromiumAxMode) -> bool {
     match mode {
         ChromiumAxMode::ChromiumBrowser => enhanced || manual,
         ChromiumAxMode::ElectronApp => manual || enhanced,
-        ChromiumAxMode::FlutterApp => enhanced,
+        ChromiumAxMode::FlutterApp | ChromiumAxMode::GeckoBrowser => enhanced,
     }
 }
 
-/// Return `true` iff the window's direct AX children represent materialized app/DOM
-/// content rather than ONLY the 3 AppKit window chrome traffic-light buttons
-/// (`AXCloseButton`, `AXMinimizeButton`, `AXFullScreenButton`/`AXZoomButton`).
-/// (`RWI-TICKET-20261213-025`: prevents cold-launched Chromium/Vivaldi/Electron
-/// from breaking out of `ensure_enabled_once` on iteration 0 with 3 controls.)
-fn window_children_materialized(child_roles: &[Option<&str>]) -> bool {
-    child_roles.len() > 3
-        || child_roles.iter().any(|role| {
-            matches!(
-                role.as_deref(),
-                Some(
-                    "AXWebArea"
-                        | "AXScrollArea"
-                        | "AXGroup"
-                        | "AXSplitGroup"
-                        | "AXTabGroup"
-                        | "AXToolbar"
-                        | "AXOutline"
-                        | "AXTable"
-                        | "AXList"
-                )
-            )
-        })
-}
+#[path = "chromium_ax/settle.rs"]
+mod settle;
+#[cfg(test)]
+use settle::window_children_materialized;
+use settle::{
+    ColdSettleConfig, commit_activation_if_live, fast_path_is_fully_ready, settle_cold_activation,
+    window_has_materialized_children,
+};
 
-fn window_has_materialized_children(
+/// Enable Chromium/Electron/CEF/Flutter/Gecko lazy accessibility per `(pid, process)`.
+/// Enforces the 5-field WeChat/WXWork/WeCom exclusion gate BEFORE any AX IPC (`P1-3`),
+/// requires BOTH `readback_active` and materialized content children before caching
+/// full readiness (`P2-2`), and never consumes attempts on cancellation/lease expiry.
+pub(super) fn ensure_enabled_once(
+    pid: u32,
+    process: &str,
     application: &Cf,
-    target_window: u32,
-    deadline: Instant,
-) -> bool {
-    if Instant::now() >= deadline {
-        return false;
-    }
-    let Some(windows) = application
-        .attr("AXWindows")
-        .ok()
-        .and_then(|v| unsafe { ffi::array(v.0, 16) }.ok())
-    else {
-        return false;
-    };
-    let check_window = |w: &Cf| -> bool {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        w.children()
-            .map(|children| {
-                let mut roles = Vec::new();
-                for child in children.iter().take(6) {
-                    if Instant::now() >= deadline {
-                        return false;
-                    }
-                    roles.push(child.attr("AXRole").ok().and_then(|r| r.string().ok()));
-                }
-                let role_refs: Vec<Option<&str>> = roles.iter().map(|r| r.as_deref()).collect();
-                window_children_materialized(&role_refs)
-            })
-            .unwrap_or(false)
-    };
-    for w in &windows {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        if ffi::window_number_for_ax_element(w) == Some(target_window) {
-            return check_window(w);
-        }
-    }
-    // Never short-circuit on an arbitrary unmatched window when target_window is absent or unreadable.
-    false
-}
-
-/// Enable Chromium/Electron/CEF/Flutter lazy accessibility per `(pid, process)`.
-/// Already-verified processes return immediately with 0ms wait; cold activations accept both
-/// `kAXErrorSuccess (0)` and Chromium's `kAXErrorNotImplemented (-25208)`, verify via readback,
-/// and poll boundedly before marking verified.
-pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf, target_window: u32) {
+    window: &super::super::Window,
+) {
     // Gate 1 (zero IPC): skip already-verified or attempt-capped processes immediately.
     if !should_attempt_activation(pid, process) {
         return;
     }
-    // Gate 2 (zero AX IPC): verify executable path + NSRunningApplication/NSBundle
-    // identity FIRST and fail closed on unreadable PIDs or any WeChat/WeWork/WeCom match
-    // BEFORE sending even a single `AXTitle` IPC to the target process.
+    // Gate 2 (zero AX IPC): unified 5-field exclusion check BEFORE any AX IPC.
     let exec_path = process_executable_path(pid);
     let (localized_name, bundle_id) = crate::native::app_icon::process_identity_for_pid(pid);
-    let Some(verified_exec) = precheck_process_allowed(
+    let Some(mode) = resolve_activation_mode(
         exec_path.as_deref(),
         bundle_id.as_deref(),
         localized_name.as_deref(),
-    ) else {
-        return;
-    };
-    let mode = localized_name
-        .as_deref()
-        .and_then(classify_chromium_electron_app)
-        .or_else(|| classify_executable_bundle_path(verified_exec))
-        .or_else(|| {
-            let title = application
+        window.owner_name.as_deref(),
+        window.title.as_deref(),
+        || {
+            application
                 .attr("AXTitle")
                 .ok()
                 .and_then(|v| v.string().ok())
-                .unwrap_or_default();
-            classify_process_for_ax(
-                Some(verified_exec),
-                bundle_id.as_deref(),
-                localized_name.as_deref(),
-                &title,
-            )
-        });
-    let Some(mode) = mode else {
+        },
+    ) else {
         return;
     };
-    // Fast path: if accessibility is already active on this process, record verified with 0ms wait.
-    if readback_active(application, mode) {
-        record_activation_result(pid, process, true, None);
-        return;
-    }
-    let yes = CFBoolean::true_value();
-    let manual = CFString::new("AXManualAccessibility");
-    let enhanced = CFString::new("AXEnhancedUserInterface");
-    let mut accepted_any = false;
-    unsafe {
-        ffi::AXUIElementSetMessagingTimeout(application.0, 0.25);
-        if matches!(
-            mode,
-            ChromiumAxMode::ChromiumBrowser | ChromiumAxMode::ElectronApp
-        ) {
-            let status = ffi::AXUIElementSetAttributeValue(
-                application.0,
-                manual.as_concrete_TypeRef().cast(),
-                yes.as_concrete_TypeRef().cast(),
-            );
-            if ax_set_accepted(status) {
-                accepted_any = true;
-            }
+    let target_window = window.id;
+    let already_active = readback_active(application, mode);
+    if already_active {
+        let materialized = window_has_materialized_children(
+            application,
+            target_window,
+            Instant::now() + Duration::from_millis(200),
+        );
+        if fast_path_is_fully_ready(already_active, materialized) {
+            commit_activation_if_live(pid, process, true, None, live_dispatch_budget);
+            return;
         }
-        if matches!(
-            mode,
-            ChromiumAxMode::ChromiumBrowser
-                | ChromiumAxMode::ElectronApp
-                | ChromiumAxMode::FlutterApp
-        ) {
-            let status = ffi::AXUIElementSetAttributeValue(
-                application.0,
-                enhanced.as_concrete_TypeRef().cast(),
-                yes.as_concrete_TypeRef().cast(),
-            );
-            if ax_set_accepted(status) {
-                accepted_any = true;
+    } else {
+        let yes = CFBoolean::true_value();
+        let manual = CFString::new("AXManualAccessibility");
+        let enhanced = CFString::new("AXEnhancedUserInterface");
+        let mut accepted_any = false;
+        unsafe {
+            ffi::AXUIElementSetMessagingTimeout(application.0, 0.25);
+            if matches!(
+                mode,
+                ChromiumAxMode::ChromiumBrowser | ChromiumAxMode::ElectronApp
+            ) {
+                let status = ffi::AXUIElementSetAttributeValue(
+                    application.0,
+                    manual.as_concrete_TypeRef().cast(),
+                    yes.as_concrete_TypeRef().cast(),
+                );
+                if ax_set_accepted(status) {
+                    accepted_any = true;
+                }
             }
+            if matches!(
+                mode,
+                ChromiumAxMode::ChromiumBrowser
+                    | ChromiumAxMode::ElectronApp
+                    | ChromiumAxMode::FlutterApp
+                    | ChromiumAxMode::GeckoBrowser
+            ) {
+                let status = ffi::AXUIElementSetAttributeValue(
+                    application.0,
+                    enhanced.as_concrete_TypeRef().cast(),
+                    yes.as_concrete_TypeRef().cast(),
+                );
+                if ax_set_accepted(status) {
+                    accepted_any = true;
+                }
+            }
+            ffi::AXUIElementSetMessagingTimeout(application.0, 0.05);
         }
-        ffi::AXUIElementSetMessagingTimeout(application.0, 0.05);
-    }
-    if !accepted_any {
-        record_activation_result(pid, process, false, None);
-        return;
+        if !accepted_any {
+            commit_activation_if_live(pid, process, false, None, live_dispatch_budget);
+            return;
+        }
     }
     let start = Instant::now();
     let settle_deadline = start + Duration::from_millis(COLD_SETTLE_MAX_MS);
-    let mut verified = readback_active(application, mode);
-    while Instant::now() < settle_deadline {
-        if rwi_core::operation::checkpoint("macos_chromium_ax_settle").is_err() {
-            break;
-        }
-        if verified
-            && (window_has_materialized_children(application, target_window, settle_deadline)
-                || start.elapsed() >= Duration::from_millis(COLD_SETTLE_CONTENT_WAIT_MS))
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(COLD_SETTLE_POLL_MS));
-        verified = readback_active(application, mode);
-    }
-    let cold_at = matches!(
-        mode,
-        ChromiumAxMode::ChromiumBrowser | ChromiumAxMode::ElectronApp
-    )
+    let Ok((verified, materialized)) = settle_cold_activation(
+        ColdSettleConfig {
+            max_wait: Duration::from_millis(COLD_SETTLE_MAX_MS),
+            content_wait: Duration::from_millis(COLD_SETTLE_CONTENT_WAIT_MS),
+            poll_step: Duration::from_millis(COLD_SETTLE_POLL_MS),
+        },
+        || start.elapsed(),
+        std::thread::sleep,
+        live_dispatch_budget,
+        || readback_active(application, mode),
+        || window_has_materialized_children(application, target_window, settle_deadline),
+    ) else {
+        // Cancelled or cooperative lease expired: do NOT consume attempts or arm cold_at.
+        return;
+    };
+    let cold_at = (!already_active
+        && matches!(
+            mode,
+            ChromiumAxMode::ChromiumBrowser | ChromiumAxMode::ElectronApp
+        ))
     .then_some(start);
-    record_activation_result(pid, process, verified, cold_at);
+    commit_activation_if_live(
+        pid,
+        process,
+        verified && materialized,
+        cold_at,
+        live_dispatch_budget,
+    );
 }
 
 #[cfg(test)]

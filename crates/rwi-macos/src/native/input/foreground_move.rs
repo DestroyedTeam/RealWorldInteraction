@@ -30,7 +30,7 @@ pub(super) fn guard(
             None,
         ));
     }
-    anchor_native::require_foreground_pointer_hit(native, point)?;
+    anchor_native::require_foreground_pointer_hit(native, expected, point)?;
     if activation::foreground_state()? != *expected {
         return Err(fault(
             "foreground_changed",

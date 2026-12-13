@@ -16,131 +16,24 @@ struct Sample {
     element: Cf,
     owner: u32,
     provider_epoch: String,
+    before_document: DocumentIdentity,
     facts: FocusNativeFacts,
     foreground: ForegroundCustodySample,
 }
 
-// Private Native witnesses, never caller/deserialized facts or global-key tickets.
-struct PublicApplicationIdentity {
-    pid: u32,
-    process_start: String,
-}
-pub(super) struct ForegroundCustodySample {
-    application: activation::PublicForegroundApplication,
-    identity: PublicApplicationIdentity,
-    full_window: Option<rwi_core::ForegroundState>,
-}
-impl ForegroundCustodySample {
-    pub(super) fn pid(&self) -> u32 {
-        self.identity.pid
-    }
-    pub(super) fn full_window(&self) -> Option<&rwi_core::ForegroundState> {
-        self.full_window.as_ref()
-    }
-    /// Response only; never a window identity or a global input ticket.
-    pub(super) fn public_application_readback(
-        &self,
-        after: &Self,
-    ) -> Option<FocusPublicApplicationReadback> {
-        self.full_window
-            .is_none()
-            .then(|| FocusPublicApplicationReadback {
-                scope: "public_frontmost_application_identity_only",
-                before_pid: self.identity.pid,
-                before_process_start: self.identity.process_start.clone(),
-                after_pid: after.identity.pid,
-                after_process_start: after.identity.process_start.clone(),
-                retained_application_equal: after.application.same_previous(),
-                process_lifetime_equal: Some(
-                    self.identity.process_start == after.identity.process_start,
-                ),
-                full_foreground_window_known: false,
-            })
-    }
-}
-fn require_public_application_pair(
-    before: &PublicApplicationIdentity,
-    after: &PublicApplicationIdentity,
-    same_application: Option<bool>,
-) -> Result<()> {
-    if before.pid == 0
-        || after.pid != before.pid
-        || before.process_start.is_empty()
-        || after.process_start != before.process_start
-        || same_application != Some(true)
-    {
-        return Err(fault(
-            "focus_public_application_changed",
-            "Retained public frontmost application/PID/birth changed or is unknown; no setter or replay.",
-        ));
-    }
-    Ok(())
-}
-fn read_full_foreground_if_same_application(
-    bound_pid: u32,
-    public_pid: u32,
-    read: impl FnOnce() -> Result<rwi_core::ForegroundState>,
-) -> Result<Option<rwi_core::ForegroundState>> {
-    if bound_pid == 0 || public_pid == 0 {
-        return Err(fault(
-            "focus_public_application_unknown",
-            "No positive native application identity.",
-        ));
-    }
-    if bound_pid != public_pid {
-        // A different frontmost app cannot be a sibling of this selected app.
-        // Do not ask that unrelated app for its AX window or invent a tuple.
-        return Ok(None);
-    }
-    let full = read()?;
-    full.validate()?;
-    if full.pid != public_pid {
-        return Err(fault(
-            "focus_public_application_changed",
-            "Full foreground and public application disagree.",
-        ));
-    }
-    Ok(Some(full))
-}
-pub(super) fn read_foreground_custody(
-    bound_pid: u32,
-    previous: Option<&ForegroundCustodySample>,
-) -> Result<ForegroundCustodySample> {
-    let application = activation::public_foreground_application(
-        previous.map(|sample| sample.application.clone()),
-    )?;
-    let identity = PublicApplicationIdentity {
-        pid: application.pid(),
-        process_start: process_epoch(application.pid())?,
-    };
-    if let Some(previous) = previous {
-        require_public_application_pair(
-            &previous.identity,
-            &identity,
-            application.same_previous(),
-        )?;
-    }
-    let full_window = read_full_foreground_if_same_application(
-        bound_pid,
-        identity.pid,
-        activation::foreground_state,
-    )?;
-    if full_window
-        .as_ref()
-        .is_some_and(|full| full.process_start != identity.process_start)
-        || process_epoch(identity.pid)? != identity.process_start
-    {
-        return Err(fault(
-            "focus_public_application_changed",
-            "Native application lifetime changed during custody read.",
-        ));
-    }
-    Ok(ForegroundCustodySample {
-        application,
-        identity,
-        full_window,
-    })
-}
+mod custody;
+pub(super) use custody::{ForegroundCustodySample, read_foreground_custody};
+#[cfg(test)]
+use custody::{
+    PublicApplicationIdentity, read_full_foreground_if_same_application,
+    require_public_application_pair,
+};
+
+mod post_write;
+use post_write::{
+    DocumentIdentity, ForegroundPostWriteContext, post_write_binding_compatible,
+    post_write_foreground_compatible, read_ax_document,
+};
 
 mod probes;
 use probes::*;
@@ -314,6 +207,7 @@ impl NativeMac {
                 "Active sibling/unknown application-focus resource refuses semantic focus; no automatic foreground switch.",
             ));
         }
+        let before_document = read_ax_document(&window);
         Ok(Sample {
             meta,
             application,
@@ -321,6 +215,7 @@ impl NativeMac {
             element,
             owner,
             provider_epoch,
+            before_document,
             facts,
             foreground: foreground_after,
         })
@@ -336,6 +231,33 @@ impl NativeMac {
         plan: FocusWritePlan,
         status: Option<i32>,
     ) -> Result<FocusReadback> {
+        self.semantic_focus_readback_with_title_policy(sample, plan, status, false)
+    }
+
+    fn semantic_focus_readback_with_title_policy(
+        &self,
+        sample: &Sample,
+        plan: FocusWritePlan,
+        status: Option<i32>,
+        allow_post_write_title_change: bool,
+    ) -> Result<FocusReadback> {
+        let binding_ok = |candidate: &Metadata, candidate_window: &Cf| {
+            if allow_post_write_title_change {
+                let after_document = read_ax_document(candidate_window);
+                post_write_binding_compatible(
+                    &sample.meta,
+                    candidate,
+                    &self.process,
+                    self.semantic_only,
+                    &sample.before_document,
+                    &after_document,
+                )
+            } else {
+                candidate.identity == sample.meta.identity
+                    && candidate.binding == sample.meta.binding
+                    && candidate.blocked == sample.meta.blocked
+            }
+        };
         timeout(&sample.element, 0.05)?;
         let element_focused = boolean_readback_probe(&sample.element, "AXFocused");
         let focused_ui_element_cf_match = cf_focus_readback_probe(
@@ -353,9 +275,7 @@ impl NativeMac {
         let after = self.capture_guard_metadata()?;
         let after_window =
             self.resolve_window_element(&sample.application, self.window_record()?.rect)?;
-        if after.identity != sample.meta.identity
-            || after.binding != sample.meta.binding
-            || after.blocked != sample.meta.blocked
+        if !binding_ok(&after, &after_window)
             || unsafe { ffi::CFEqual(sample.window.0, after_window.0) } == 0
             || process_epoch(sample.owner)? != sample.provider_epoch
         {
@@ -392,9 +312,7 @@ impl NativeMac {
         let final_guard = self.capture_guard_metadata()?;
         let final_window =
             self.resolve_window_element(&sample.application, self.window_record()?.rect)?;
-        if final_guard.identity != sample.meta.identity
-            || final_guard.binding != sample.meta.binding
-            || final_guard.blocked != sample.meta.blocked
+        if !binding_ok(&final_guard, &final_window)
             || unsafe { ffi::CFEqual(sample.window.0, final_window.0) } == 0
             || process_epoch(sample.owner)? != sample.provider_epoch
         {

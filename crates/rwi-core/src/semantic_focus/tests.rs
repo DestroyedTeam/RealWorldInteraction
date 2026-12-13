@@ -472,3 +472,103 @@ fn f102_focus_goal_scope_never_claims_application_input_effect() {
         assert_eq!(output["application_input_effect"], "not_observed");
     }
 }
+
+#[test]
+fn macos_absent_enabled_on_text_area_is_allowed_while_disabled_transitions_and_windows_none_fail_closed()
+ {
+    let (mut old, mut fresh, mut reference) = scenes();
+    let req = request();
+    let mac = native();
+    old.elements[0].role = Some("AXTextArea".into());
+    old.elements[0].enabled = None;
+    fresh.elements[0].role = Some("AXTextArea".into());
+    fresh.elements[0].enabled = None;
+    reference.element_revision = Some(old.elements[0].revision());
+
+    // macOS AppKit NSTextView (enabled: None on both original & fresh) passes focus & set_text.
+    assert_eq!(
+        assess_focus_element(
+            FocusPolicyContext {
+                request: &req,
+                reference: &reference,
+                original: &old,
+                fresh: &fresh,
+                proposal_age_ms: 1,
+            },
+            &mac,
+            custody(),
+        )
+        .unwrap(),
+        FocusWritePlan::SetAXFocusedTrueOnce
+    );
+    let set_text_facts = crate::set_text::SetTextNativeFacts {
+        exact: mac.clone(),
+        ordinary_string_value: true,
+    };
+    assert!(
+        crate::set_text::assess_set_text(
+            FocusPolicyContext {
+                request: &req,
+                reference: &reference,
+                original: &old,
+                fresh: &fresh,
+                proposal_age_ms: 1,
+            },
+            &set_text_facts,
+            custody(),
+        )
+        .is_ok()
+    );
+
+    // Windows UIA requires explicit enabled == Some(true); None must still fail closed.
+    let mut win = mac.clone();
+    win.platform = FocusPlatform::Windows;
+    assert_eq!(
+        assess_focus_element(
+            FocusPolicyContext {
+                request: &req,
+                reference: &reference,
+                original: &old,
+                fresh: &fresh,
+                proposal_age_ms: 1,
+            },
+            &win,
+            custody(),
+        )
+        .unwrap_err()
+        .code,
+        "element_changed"
+    );
+
+    // Explicit disabled or enabled-state transition must fail closed even on macOS.
+    for (orig_en, fresh_en) in [
+        (Some(false), Some(false)),
+        (None, Some(false)),
+        (Some(true), None),
+        (None, Some(true)),
+    ] {
+        let mut o = old.clone();
+        let mut f = fresh.clone();
+        o.elements[0].enabled = orig_en;
+        f.elements[0].enabled = fresh_en;
+        let mut r = reference.clone();
+        r.element_revision = Some(o.elements[0].revision());
+        assert_eq!(
+            assess_focus_element(
+                FocusPolicyContext {
+                    request: &req,
+                    reference: &r,
+                    original: &o,
+                    fresh: &f,
+                    proposal_age_ms: 1,
+                },
+                &mac,
+                custody(),
+            )
+            .unwrap_err()
+            .code,
+            "element_changed",
+            "expected element_changed for ({orig_en:?}, {fresh_en:?})"
+        );
+    }
+}

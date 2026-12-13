@@ -826,7 +826,18 @@ fn observed_element_inner(
             false,
         );
     let matches = if inside && blocked == Some(false) && !skip_hit {
-        let probe = hit_test(application, point);
+        let probe_deadline = Instant::now() + Duration::from_millis(40);
+        let (probe, verified_label_window) = match delegation::hosted_panel_hit_test(
+            application,
+            window,
+            node,
+            point,
+            probe_deadline,
+        ) {
+            Some(Ok(hosted)) => (Ok(hosted.hit), hosted.verified_label_window),
+            Some(Err(err)) => (Err(err), None),
+            None => (hit_test(application, point), None),
+        };
         let hit_ax_error = probe.as_ref().err().and_then(|error| {
             error
                 .diagnostic
@@ -838,14 +849,15 @@ fn observed_element_inner(
         let exact = hit
             .as_ref()
             .map(|h| unsafe { ffi::CFEqual(h.0, node.0) } != 0);
+        let label_window = delegation::label_window_for_hit(window, verified_label_window.as_ref());
         let matches = hit.as_ref().and_then(|h| {
             label_hit::equivalent(
                 node,
                 h,
-                window,
+                label_window,
                 point,
                 e.element.role.as_deref(),
-                Duration::from_millis(40),
+                probe_deadline.saturating_duration_since(Instant::now()),
             )
             .ok()
         });

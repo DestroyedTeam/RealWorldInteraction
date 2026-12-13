@@ -27,13 +27,23 @@ fn foreground_hit_matches(
     owner_matches && same_window && application_hit_geometry(bounds, point)
 }
 
-pub(super) fn require_foreground_pointer_hit(native: &NativeMac, point: [f64; 2]) -> Result<()> {
+pub(super) fn require_foreground_pointer_hit(
+    native: &NativeMac,
+    expected: &rwi_core::ForegroundState,
+    point: [f64; 2],
+) -> Result<()> {
     let application = unsafe { Cf::owned(ffi::AXUIElementCreateApplication(native.pid as i32))? };
     unsafe {
         ffi::AXUIElementSetMessagingTimeout(application.0, 0.05);
     }
     let root = native.resolve_window_element(&application, native.window_record()?.rect)?;
-    let hit = hit_test(&application, point)?;
+    let hit = match hit_test(&application, point) {
+        Ok(hit) => hit,
+        Err(err) if foreground_hit::is_ax_hit_test_not_implemented(&err) => {
+            return foreground_hit::verify_not_implemented_fallback(native, expected, &root, point);
+        }
+        Err(err) => return Err(err),
+    };
     let bounds = ax_rect(&hit)?;
     let same_window = metadata::same_owning_window(&hit, &root, native.pid) == Some(true);
     if !foreground_hit_matches(
@@ -178,13 +188,13 @@ impl NativeMac {
         target: &Resolved,
         kind: Kind,
     ) -> Result<Facts<AxObject>> {
-        self.input_anchor_facts_in_sequence(target, kind, false)
+        self.input_anchor_facts_in_sequence(target, kind, None)
     }
     pub(super) fn input_anchor_facts_in_sequence(
         &self,
         target: &Resolved,
         kind: Kind,
-        continuing_text: bool,
+        continuing_text_hit: Option<&AxObject>,
     ) -> Result<Facts<AxObject>> {
         let _call = operation::native_call("macos_input_anchor_read")?;
         let permitted =
@@ -219,6 +229,26 @@ impl NativeMac {
             ));
         }
         let mut point_hit_evidence = hit_evidence::PointHitEvidence::default();
+        let mut exact_target_node: Option<Cf> = None;
+        let mut hosted_label_window: Option<Cf> = None;
+        let continuing_text = continuing_text_hit.is_some() && matches!(kind, Kind::Text);
+        // For continuing `Kind::Text` batches (`AUDIT-20261214-008` P1-R4-NEW-1),
+        // revalidate the retained `Sequence` anchor handle directly (full timeout,
+        // Apple-signed hosted descendant, non-hidden, window/ancestry, and epoch
+        // checks) instead of re-checking the initial geometry-derived public ID via
+        // `objects::exact`, so in-place resizing editors (`text_resized_in_place`)
+        // remain reachable while preserving XPC panel and layered-overlay safety.
+        let resolve_original = |id: &str| -> Result<Cf> {
+            if let Some(anchor_hit) = continuing_text_hit.filter(|_| matches!(kind, Kind::Text)) {
+                super::super::objects::revalidate_retained_element(
+                    &window_element,
+                    self.pid,
+                    anchor_hit.native(),
+                )
+            } else {
+                super::super::objects::exact(&window_element, self.pid, id, &self.objects)
+            }
+        };
         let (mut hit, application_hit) = if target.native_action.is_some() {
             point_hit_evidence.selection = "exact_advertised_native_action";
             (
@@ -233,43 +263,95 @@ impl NativeMac {
                 false,
             )
         } else {
-            point_element(
-                &window_element,
-                self.pid,
-                target.point,
-                &mut point_hit_evidence,
-            )?
+            // For an exact element hosted inside an Apple-signed `openAndSavePanelService`
+            // XPC panel (`node.pid() != self.pid`), probe via `delegation::hosted_panel_hit_test`
+            // so default `click` / `type_text` do not stall on the outer `NSRemoteView`
+            // (`AUDIT-20261214-004` P1-R3-NEW-2).
+            let mut hosted_hit: Option<(Cf, bool)> = None;
+            if let Some(id) = target.scope.element.as_deref() {
+                let original = resolve_original(id)?;
+                if original.pid().ok().is_some_and(|p| p != self.pid)
+                    && let Some(result) = delegation::hosted_panel_hit_test(
+                        &application,
+                        &window_element,
+                        &original,
+                        target.point,
+                        Instant::now() + Duration::from_millis(40),
+                    )
+                {
+                    let hosted = result?;
+                    if hosted.hosted_panel_verified {
+                        point_hit_evidence.exact_application_hit();
+                        hosted_label_window = hosted.verified_label_window;
+                        hosted_hit = Some((hosted.hit, true));
+                    }
+                }
+                exact_target_node = Some(original);
+            }
+            match hosted_hit {
+                Some(found) => found,
+                None => point_element(
+                    &window_element,
+                    self.pid,
+                    target.point,
+                    &mut point_hit_evidence,
+                )?,
+            }
         };
         // Preserve an already referenced button when its passive text label is
-        // the actual native hit. Never search by attributes or apply this to a
-        // pixel target, text/key receiver, another button or another window.
+        // the actual native hit, OR an already referenced plain AXTextArea when
+        // a same-window passive overlay (e.g. Monaco `.view-lines`) receives the hit.
+        // Never search by attributes or apply this to a pixel target, drag, another
+        // control, or another window.
         if target.native_action.is_none()
-            && kind.allows_button_label_equivalence()
+            && (kind.allows_button_label_equivalence()
+                || kind.allows_layered_text_overlay_equivalence())
             && let Some(id) = target.scope.element.as_deref()
         {
-            let original =
-                super::super::objects::exact(&window_element, self.pid, id, &self.objects)?;
-            if unsafe { ffi::CFEqual(original.0, hit.0) == 0 }
-                && label_hit::equivalent(
-                    &original,
-                    &hit,
-                    &window_element,
-                    target.point,
-                    Some("AXButton"),
-                    Duration::from_millis(40),
-                )?
-            {
-                if let Ok(mut rows) = self.hit_diagnostics.lock()
-                    && rows.len() < 8
-                {
-                    rows.push(serde_json::json!({
-                        "stage":"macos_original_button_label_hit","original_element":id,
-                        "hit_pid":hit.pid().ok(),"hit_role":hit.attr("AXRole").ok().and_then(|role|role.string().ok()),
-                        "hit_window":hit.attr("AXWindow").ok().as_ref().and_then(ffi::window_number_for_ax_element),
-                        "label_equivalent":true,"original_retained":true,"native_input_dispatched":false
-                    }));
+            let original = match exact_target_node {
+                Some(node) => node,
+                None => resolve_original(id)?,
+            };
+            if unsafe { ffi::CFEqual(original.0, hit.0) == 0 } {
+                let label_window =
+                    delegation::label_window_for_hit(&window_element, hosted_label_window.as_ref());
+                let button_match = kind.allows_button_label_equivalence()
+                    && label_hit::equivalent(
+                        &original,
+                        &hit,
+                        label_window,
+                        target.point,
+                        Some("AXButton"),
+                        Duration::from_millis(40),
+                    )?;
+                let layered_text_match = !button_match
+                    && kind.allows_layered_text_overlay_equivalence()
+                    && label_hit::equivalent(
+                        &original,
+                        &hit,
+                        label_window,
+                        target.point,
+                        Some("AXTextArea"),
+                        Duration::from_millis(40),
+                    )?;
+                if button_match || layered_text_match {
+                    if let Ok(mut rows) = self.hit_diagnostics.lock()
+                        && rows.len() < 8
+                    {
+                        rows.push(serde_json::json!({
+                            "stage": if button_match {
+                                "macos_original_button_label_hit"
+                            } else {
+                                "macos_original_layered_text_overlay_hit"
+                            },
+                            "original_element":id,
+                            "hit_pid":hit.pid().ok(),"hit_role":hit.attr("AXRole").ok().and_then(|role|role.string().ok()),
+                            "hit_window":hit.attr("AXWindow").ok().as_ref().and_then(ffi::window_number_for_ax_element),
+                            "label_equivalent":true,"original_retained":true,"native_input_dispatched":false
+                        }));
+                    }
+                    hit = original;
                 }
-                hit = original;
             }
         }
         let hit_description =
@@ -338,7 +420,10 @@ impl NativeMac {
         }
         let focused = if kind.needs_focus() {
             let element = application.attr("AXFocusedUIElement")?;
-            if element.pid()? != self.pid {
+            let focused_pid = element.pid()?;
+            if focused_pid != self.pid
+                && delegation::validate_hosted_descendant(self.pid, focused_pid).is_err()
+            {
                 return Err(fault(
                     "focus_changed",
                     "The focused native element belongs to another process.",
@@ -395,201 +480,9 @@ impl NativeMac {
 }
 
 #[cfg(test)]
-mod canvas_tests {
-    use super::*;
-
-    fn window_proof() -> WindowCanvasProof {
-        WindowCanvasProof {
-            application_hit: true,
-            exact_window_object: true,
-            same_pid: true,
-            exact_window_number: true,
-            children_count: Some(0),
-            system_window_hit: None,
-        }
-    }
-
-    #[test]
-    fn empty_exact_window_canvas_supports_local_pixels_without_scroll_area() {
-        assert!(local_pixel_canvas(Some("AXWindow"), window_proof()));
-        assert!(local_pixel_canvas(
-            Some("AXScrollArea"),
-            WindowCanvasProof::default()
-        ));
-        for role in [None, Some("AXGroup"), Some("AXButton"), Some("AXTextField")] {
-            assert!(!local_pixel_canvas(role, window_proof()));
-        }
-    }
-
-    #[test]
-    fn empty_snapshot_or_geometry_fallback_cannot_prove_a_window_canvas() {
-        for proof in [
-            WindowCanvasProof {
-                application_hit: false,
-                ..window_proof()
-            },
-            WindowCanvasProof {
-                exact_window_object: false,
-                ..window_proof()
-            },
-            WindowCanvasProof {
-                same_pid: false,
-                ..window_proof()
-            },
-            WindowCanvasProof {
-                exact_window_number: false,
-                ..window_proof()
-            },
-            WindowCanvasProof {
-                children_count: None,
-                ..window_proof()
-            },
-            WindowCanvasProof {
-                children_count: Some(1),
-                ..window_proof()
-            },
-        ] {
-            assert!(!local_pixel_canvas(Some("AXWindow"), proof), "{proof:?}");
-        }
-    }
-}
+#[path = "anchor_native/tests.rs"]
+mod canvas_tests;
 
 #[cfg(test)]
 #[path = "anchor_native/canvas_flow_tests.rs"]
 mod canvas_flow_tests;
-
-#[cfg(test)]
-#[test]
-fn offdisplay_application_hit_cannot_bypass_its_own_point_geometry() {
-    let source = include_str!("anchor_native.rs");
-    let production = source.split("#[cfg(test)]").next().unwrap();
-    assert!(
-        production.contains("application_hit_geometry") && production.contains("ax_rect(&hit)"),
-        "same-PID alone must not accept an application hit whose rectangle misses the actual point"
-    );
-}
-
-#[cfg(test)]
-#[test]
-fn application_hit_geometry_keeps_actual_point_and_rejects_invalid_bounds() {
-    let bounds = Rect {
-        x: 3225.,
-        y: 504.,
-        w: 660.,
-        h: 552.,
-    };
-    assert!(application_hit_geometry(bounds, [3745., 844.]));
-    assert!(!application_hit_geometry(bounds, [4000., 844.]));
-    assert!(!application_hit_geometry(bounds, [f64::NAN, 844.]));
-    assert!(!application_hit_geometry(
-        Rect { w: 0., ..bounds },
-        [3745., 844.]
-    ));
-    assert!(!application_hit_geometry(
-        Rect {
-            x: f64::INFINITY,
-            ..bounds
-        },
-        [3745., 844.]
-    ));
-    let source = include_str!("anchor_native.rs");
-    let production = source.split("#[cfg(test)]").next().unwrap();
-    assert!(production.contains(".attr(\"AXWindow\")"));
-    assert!(production.contains("ffi::CFEqual(owner.0, window.0)"));
-    assert!(production.contains("element_at_point(window, point)?"));
-    assert!(production.contains("return Ok((candidate, false))"));
-}
-
-#[cfg(test)]
-#[test]
-fn partial_window_offdisplay_point_is_not_a_system_cursor_coordinate() {
-    let display = Display {
-        id: 4,
-        uuid: None,
-        built_in: false,
-        rect: Rect {
-            x: 1800.,
-            y: 0.,
-            w: 1920.,
-            h: 1080.,
-        },
-        pixels: [1920, 1080],
-        rotation: 0.,
-    };
-    let window = Rect {
-        x: 3225.,
-        y: 504.,
-        w: 660.,
-        h: 552.,
-    };
-    let screens = std::slice::from_ref(&display);
-    assert!(window_local_offdisplay_point(
-        screens,
-        window,
-        [3745., 844.]
-    ));
-    assert!(!window_local_offdisplay_point(
-        screens,
-        window,
-        [3600., 844.]
-    ));
-    assert!(!window_local_offdisplay_point(
-        screens,
-        window,
-        [4000., 844.]
-    ));
-    assert!(!window_local_offdisplay_point(
-        screens,
-        window,
-        [f64::NAN, 844.]
-    ));
-    assert!(!window_local_offdisplay_point(&[], window, [3745., 844.]));
-    assert!(!window_local_offdisplay_point(
-        screens,
-        Rect { x: 4000., ..window },
-        [4100., 844.]
-    ));
-    assert!(!window_local_offdisplay_point(
-        &[Display {
-            rotation: 90.,
-            ..display
-        }],
-        window,
-        [3745., 844.]
-    ));
-}
-
-#[cfg(test)]
-#[test]
-fn addressed_window_metadata_never_substitutes_for_a_foreground_physical_hit() {
-    let bounds = Rect {
-        x: 3400.,
-        y: 750.,
-        w: 300.,
-        h: 200.,
-    };
-    assert!(foreground_hit_matches(true, true, bounds, [3600., 829.]));
-    for (owner, window, point) in [
-        (false, true, [3600., 829.]),
-        (true, false, [3600., 829.]),
-        (true, true, [3701., 829.]),
-        (true, true, [f64::NAN, 829.]),
-    ] {
-        assert!(!foreground_hit_matches(owner, window, bounds, point));
-    }
-    let source = include_str!("anchor_native.rs");
-    let point_element = source
-        .split("fn point_element(")
-        .nth(1)
-        .unwrap()
-        .split("#[derive")
-        .next()
-        .unwrap();
-    assert!(point_element.contains("if same_window && application_hit_geometry(bounds, point)"));
-    assert!(point_element.contains("element_at_point(window, point)?"));
-    assert!(point_element.contains("return Ok((candidate, false))"));
-    assert!(
-        include_str!("foreground_move.rs")
-            .contains("anchor_native::require_foreground_pointer_hit(native, point)?")
-    );
-}

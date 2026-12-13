@@ -239,8 +239,19 @@ pub fn assess_focus_element(
                 "Fresh exact element is absent; no same-name search.",
             )
         })?;
-    if fresh.enabled != Some(true)
-        || original.enabled != Some(true)
+    // On macOS, AppKit NSTextView (AXTextArea, e.g. TextEdit) omits AXEnabled
+    // (kAXErrorAttributeUnsupported / -25205); rwi-macos already fails closed via
+    // classify_enabled_attr_read on Some(false), non-boolean, or AX timeout (-25204).
+    // On Windows UIA, IsEnabled is always boolean so None remains fail-closed.
+    let enabled_ok = match native.platform {
+        FocusPlatform::Macos => {
+            fresh.enabled != Some(false)
+                && original.enabled != Some(false)
+                && fresh.enabled == original.enabled
+        }
+        _ => fresh.enabled == Some(true) && original.enabled == Some(true),
+    };
+    if !enabled_ok
         || fresh.visible != Some(true)
         || original.visible != Some(true)
         || fresh.occluded != Some(false)

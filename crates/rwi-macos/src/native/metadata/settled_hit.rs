@@ -3,6 +3,25 @@
 use super::*;
 use crate::native::hit_settle::{self, Sample, Verdict};
 
+/// Determine `same_window` for an exact-target hit sample (`AUDIT-20261214-001` P1-5):
+/// when `hosted_panel_window_verified` attested host-window enclosure for an Apple-signed
+/// `openAndSavePanelService` XPC hit, BOTH exact XPC controls (`exact == true`) AND their
+/// passive `AXStaticText` button labels (`equivalent && !exact`) with `hit_owner == Some(expected_owner)`
+/// resolve to `Some(true)` instead of falling through to host-window `CFEqual` (`ForeignWindow`).
+fn resolve_settled_same_window(
+    hosted_panel_window_verified: bool,
+    equivalent: bool,
+    hit_owner: Option<u32>,
+    expected_owner: u32,
+    fallback: impl FnOnce() -> Option<bool>,
+) -> Option<bool> {
+    if hosted_panel_window_verified && equivalent && hit_owner == Some(expected_owner) {
+        Some(true)
+    } else {
+        fallback()
+    }
+}
+
 pub(super) fn observed(
     native: &NativeMac,
     node: &Cf,
@@ -67,18 +86,44 @@ pub(super) fn observed(
                 ));
             }
             let _call = operation::native_call("macos_exact_hit_sample")?;
-            let hit = hit_test(application, same_point)?;
+            let probe_deadline = (Instant::now() + budget).min(started + hit_settle::BUDGET);
+            let (hit, hosted_panel_verified, verified_label_window) =
+                match delegation::hosted_panel_hit_test(
+                    application,
+                    window,
+                    node,
+                    same_point,
+                    probe_deadline,
+                ) {
+                    Some(result) => {
+                        let hosted = result?;
+                        (
+                            hosted.hit,
+                            hosted.hosted_panel_verified,
+                            hosted.verified_label_window,
+                        )
+                    }
+                    None => (hit_test(application, same_point)?, false, None),
+                };
             let hit_owner = hit.pid().ok();
             let exact = unsafe { ffi::CFEqual(hit.0, node.0) != 0 };
+            let label_window =
+                delegation::label_window_for_hit(window, verified_label_window.as_ref());
             let equivalent = label_hit::equivalent(
                 node,
                 &hit,
-                window,
+                label_window,
                 same_point,
                 element.element.role.as_deref(),
                 hit_settle::BUDGET.saturating_sub(started.elapsed()),
             )?;
-            let same_window = super::same_owning_window(&hit, window, expected_owner);
+            let same_window = resolve_settled_same_window(
+                hosted_panel_verified,
+                equivalent,
+                hit_owner,
+                expected_owner,
+                || super::same_owning_window(&hit, window, expected_owner),
+            );
             let rect = ax_rect(&hit).ok();
             let geometry = rect.is_some_and(|rect| rect.contains(same_point));
             let hit_window = super::owning_window(&hit, expected_owner)
@@ -160,5 +205,104 @@ pub(super) fn observed(
             })));
             Err(error)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosted_panel_accepts_both_exact_and_label_equivalent_xpc_hits_for_same_owner() {
+        // Exact or passive-label-equivalent XPC hit on verified host window -> Some(true).
+        assert_eq!(
+            resolve_settled_same_window(true, true, Some(500), 500, || Some(false)),
+            Some(true)
+        );
+        // Foreign PID hit MUST NOT be promoted to Some(true).
+        assert_eq!(
+            resolve_settled_same_window(true, true, Some(600), 500, || Some(false)),
+            Some(false)
+        );
+        // Non-equivalent hit falls back to owning-window check.
+        assert_eq!(
+            resolve_settled_same_window(true, false, Some(500), 500, || Some(false)),
+            Some(false)
+        );
+        // Non-hosted ordinary hit always uses owning-window check.
+        assert_eq!(
+            resolve_settled_same_window(false, true, Some(500), 500, || Some(false)),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn hosted_panel_threads_verified_xpc_window_into_label_equivalence_chain() {
+        // End-to-end production chain check (`AUDIT-20261214-003` P1-R3):
+        // XPC AXButton (id=1, window=200) + passive AXStaticText label (id=2, window=200)
+        // hosted inside host window=100.
+        let host_window = 100u32;
+        let xpc_window = 200u32;
+        let foreign_xpc_window = 300u32;
+
+        // 1. Without threading verified_xpc_window (comparing against host_window=100),
+        //    label equivalence rejects because node/hit belong to xpc_window=200 != 100.
+        let unthreaded_win = *delegation::label_window_for_hit(&host_window, None);
+        let unthreaded_eq = label_hit::eval_button_label_for_window(
+            &1u8,
+            2u8,
+            unthreaded_win,
+            &[(1, xpc_window), (2, xpc_window)],
+            &[(2, 1)],
+        );
+        assert!(!unthreaded_eq);
+
+        // 2. Threading verified_xpc_window=200 through label_window_for_hit -> label_ancestor
+        //    -> resolve_settled_same_window succeeds end-to-end for XPC button passive label.
+        let threaded_win = *delegation::label_window_for_hit(&host_window, Some(&xpc_window));
+        let threaded_eq = label_hit::eval_button_label_for_window(
+            &1u8,
+            2u8,
+            threaded_win,
+            &[(1, xpc_window), (2, xpc_window)],
+            &[(2, 1)],
+        );
+        assert!(threaded_eq);
+        assert_eq!(
+            resolve_settled_same_window(true, threaded_eq, Some(500), 500, || Some(false)),
+            Some(true)
+        );
+
+        // 3. A hit belonging to a different XPC window (300 != 200) MUST still fail closed!
+        let foreign_eq = label_hit::eval_button_label_for_window(
+            &1u8,
+            2u8,
+            threaded_win,
+            &[(1, xpc_window), (2, foreign_xpc_window)],
+            &[(2, 1)],
+        );
+        assert!(!foreign_eq);
+        assert_eq!(
+            resolve_settled_same_window(true, foreign_eq, Some(500), 500, || Some(false)),
+            Some(false)
+        );
+
+        // 4. Verify BOTH settled_hit.rs and native.rs::observed_element_inner thread
+        //    label_window_for_hit into label_hit::equivalent.
+        let settled_prod = include_str!("settled_hit.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(settled_prod.contains("delegation::label_window_for_hit("));
+        assert!(settled_prod.contains("label_hit::equivalent("));
+        let native_obs = include_str!("../../native.rs")
+            .split("fn observed_element_inner(")
+            .nth(1)
+            .unwrap()
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(native_obs.contains("delegation::label_window_for_hit("));
+        assert!(native_obs.contains("label_hit::equivalent("));
     }
 }

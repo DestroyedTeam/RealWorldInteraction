@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 mod chrome;
 pub(crate) mod desktop_modals;
 pub(crate) use chrome::LiveChromeEnv;
-use chrome::{ChromeEnv, ChromeResolution, resolve_chrome};
+pub(crate) use chrome::{ChromeEnv, ChromeResolution, resolve_chrome};
 pub(crate) use desktop_modals::{
     DesktopSystemModal, attach_desktop_system_modals_to_caps, collect_desktop_system_modals_live,
     foreground_failure_diagnostics, with_foreground_modal_diagnostic,

@@ -237,6 +237,10 @@ fn save_path_rejects_trailing_separators_unc_reserved_device_names_and_sensitive
         format_saved_path(Path::new(r"\\?\unc\server\share\shot.jpg")),
         r"\\server\share\shot.jpg"
     );
+    assert_eq!(
+        format_saved_path(Path::new("/private/tmp/shot.jpg")),
+        "/private/tmp/shot.jpg"
+    );
     for unc in [
         r"\\?\UNC\server\share\dir",
         r"\\?\unc\server\share\dir",

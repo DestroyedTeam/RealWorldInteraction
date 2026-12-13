@@ -136,15 +136,21 @@ impl NativeMac {
                 counter,
                 (press, release),
                 self,
-                |native, first| {
-                    if first {
+                |native, continuing_hit| {
+                    if continuing_hit.is_none() {
                         crate::activity::require_settled(
                             crate::activity::ActivitySource::Hid,
                             "macos_foreground_click_user_active_debounce",
                             "Foreground HID click yields to sustained or unknown HID activity.",
                         )?;
                     }
-                    native.read_input_batch_for_kind(first, expected, target, intent, input_kind)
+                    native.read_input_batch_for_kind(
+                        continuing_hit,
+                        expected,
+                        target,
+                        intent,
+                        input_kind,
+                    )
                 },
                 |native, completed_pairs| {
                     foreground_move::guard(native, expected_foreground, target.point)

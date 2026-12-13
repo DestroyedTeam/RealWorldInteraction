@@ -17,6 +17,7 @@ mod move_pointer;
 use anchor_native::AxObject;
 use continuation::{Facts, Kind, Sequence};
 use mouse_gesture::MouseGesture;
+mod foreground_hit;
 mod foreground_move;
 mod key_preparation;
 mod text_effect;
@@ -247,7 +248,7 @@ impl NativeMac {
                         client.execute(*phase,base,|| {
                             // AFTER final socket connection/peer/request construction,
                             // immediately BEFORE its first mutation byte is written.
-                            self.read_input_batch(true,expected,target,intent)?
+                            self.read_input_batch(None,expected,target,intent)?
                                 .validate(expected,target,Kind::Pointer)?;
                             let call=operation::native_call("macos_cooperative_tracking_owner_once")?;
                             dispatch::count(&counter);
@@ -278,7 +279,7 @@ impl NativeMac {
                                     "System pointer yields to sustained or unknown HID activity.",
                                 )?;
                             }
-                            self.read_input_batch(true, expected, target, intent)?
+                            self.read_input_batch(None, expected, target, intent)?
                                 .validate(expected, target, Kind::Pointer)?;
                             if let rwi_core::MovePointerOptions::ForegroundSystem {
                                 expected_foreground: foreground,
@@ -348,9 +349,9 @@ impl NativeMac {
                                     target,
                                     &counter,
                                     pair,
-                                    |first| {
+                                    |hit| {
                                         self.read_input_batch_for_kind(
-                                            first, expected, target, intent, input_kind,
+                                            hit, expected, target, intent, input_kind,
                                         )
                                     },
                                     |prepared| prepared.post(),
@@ -364,9 +365,9 @@ impl NativeMac {
                                     target,
                                     &counter,
                                     (press, release),
-                                    |first| {
+                                    |hit| {
                                         self.read_input_batch_for_kind(
-                                            first, expected, target, intent, input_kind,
+                                            hit, expected, target, intent, input_kind,
                                         )
                                     },
                                     |e| {
@@ -407,7 +408,7 @@ impl NativeMac {
                             target,
                             &counter,
                             (down, up),
-                            |first| self.read_input_batch(first, expected, target, intent),
+                            |hit| self.read_input_batch(hit, expected, target, intent),
                             |e| {
                                 crate::background::prepare_key(e, &delivery);
                                 post_evidence::key(&mut key_posts, e, click_started, || {
@@ -452,7 +453,7 @@ impl NativeMac {
                             CGPoint::new(target.point[0], target.point[1]),
                         );
                     }
-                    let facts = self.read_input_batch(true, expected, target, intent)?;
+                    let facts = self.read_input_batch(None, expected, target, intent)?;
                     facts.validate(expected, target, Kind::Scroll)?;
                     dispatch::single(&counter, || {
                         crate::background::deliver_pointer(&event, &delivery, target.point)
@@ -558,16 +559,16 @@ impl NativeMac {
     }
     fn read_input_batch(
         &mut self,
-        first: bool,
+        continuing_hit: Option<&AxObject>,
         expected: &Binding,
         target: &Resolved,
         intent: &Intent,
     ) -> Result<Facts<AxObject>> {
-        self.read_input_batch_for_kind(first, expected, target, intent, Kind::of(intent))
+        self.read_input_batch_for_kind(continuing_hit, expected, target, intent, Kind::of(intent))
     }
     fn read_input_batch_for_kind(
         &mut self,
-        first: bool,
+        continuing_hit: Option<&AxObject>,
         expected: &Binding,
         target: &Resolved,
         intent: &Intent,
@@ -575,14 +576,18 @@ impl NativeMac {
     ) -> Result<Facts<AxObject>> {
         operation::checkpoint("macos_before_input_batch")?;
         let mut scoped = target.clone();
-        if first {
+        if continuing_hit.is_none() {
             let now = self.revalidate(target)?;
             validate_batch_scene(&self.identity, expected, target, &now)?;
             scoped.pixel_anchor_used |= (scoped.pixel_anchor.is_some()
                 || scoped.red_marker_anchor.is_some())
                 && now.binding.as_ref().map(|binding| &binding.content) != Some(&expected.content);
         }
-        self.input_anchor_facts_in_sequence(&scoped, kind, !first && matches!(intent, Intent::Text))
+        self.input_anchor_facts_in_sequence(
+            &scoped,
+            kind,
+            continuing_hit.filter(|_| matches!(intent, Intent::Text)),
+        )
     }
 }
 mod batch_guard;

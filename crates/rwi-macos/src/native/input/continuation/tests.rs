@@ -242,10 +242,13 @@ fn pair(
         &proposal.2,
         counter,
         events(units),
-        |first| {
-            state
-                .borrow_mut()
-                .read(first, &proposal.0, &proposal.1, &proposal.2)
+        |continuing_hit| {
+            state.borrow_mut().read(
+                continuing_hit.is_none(),
+                &proposal.0,
+                &proposal.1,
+                &proposal.2,
+            )
         },
         |event| state.borrow_mut().post(event),
     )
@@ -385,10 +388,13 @@ fn cancellation_after_down_preserves_up_and_prevents_any_remaining_pair() {
                 &proposal.2,
                 &counter,
                 events(vec![65]),
-                |first| {
-                    state
-                        .borrow_mut()
-                        .read(first, &proposal.0, &proposal.1, &proposal.2)
+                |continuing_hit| {
+                    state.borrow_mut().read(
+                        continuing_hit.is_none(),
+                        &proposal.0,
+                        &proposal.1,
+                        &proposal.2,
+                    )
                 },
                 |event| {
                     state.borrow_mut().post(event);
@@ -433,20 +439,71 @@ fn text_resize_allows_only_same_native_editor_at_original_origin() {
         let proposal = state.borrow().proposal();
         let counter = AtomicU64::new(0);
         let mut sequence = Sequence::new(&Intent::Text);
-        pair(&mut sequence, &state, &proposal, &counter, vec![65]).unwrap();
+        let initial_id = proposal.2.scope.element.clone().unwrap();
+        let observed_continuing_hits = Rc::new(RefCell::new(Vec::<Option<u64>>::new()));
+        let initial_id_lookups = Rc::new(RefCell::new(0usize));
+
+        let run_chunk = |seq: &mut Sequence<u64>, units: Vec<u16>| {
+            let hits = observed_continuing_hits.clone();
+            let lookups = initial_id_lookups.clone();
+            let expected_initial_id = initial_id.clone();
+            seq.pair(
+                &proposal.1,
+                &proposal.2,
+                &counter,
+                events(units),
+                |continuing_hit| {
+                    hits.borrow_mut().push(continuing_hit.copied());
+                    if continuing_hit.is_none() {
+                        *lookups.borrow_mut() += 1;
+                        assert_eq!(state.borrow().hit_id, expected_initial_id);
+                    } else {
+                        // Continuing text batches revalidate the retained anchor hit
+                        // directly and must NOT fail when geometry-derived `hit_id` changed.
+                        assert_eq!(continuing_hit, Some(&20));
+                    }
+                    state.borrow_mut().read(
+                        continuing_hit.is_none(),
+                        &proposal.0,
+                        &proposal.1,
+                        &proposal.2,
+                    )
+                },
+                |event| state.borrow_mut().post(event),
+            )
+        };
+
+        run_chunk(&mut sequence, vec![65]).unwrap();
         {
             let mut s = state.borrow_mut();
             s.hit_rect.w += 10.;
-            s.hit_rect.h -= 0.75;
-            s.hit_id = "geometry-derived-expanded-id".into();
+            s.hit_rect.h += 18.;
+            s.hit_id = "geometry-derived-expanded-id-1".into();
             if replacement {
                 s.hit = 999;
                 s.focused = Some(999);
             }
         }
-        let result = pair(&mut sequence, &state, &proposal, &counter, vec![66]);
+        let result = run_chunk(&mut sequence, vec![66]);
         assert_eq!(result.is_ok(), !replacement);
-        assert_eq!(state.borrow().value, if replacement { "A" } else { "AB" });
+        if !replacement {
+            {
+                let mut s = state.borrow_mut();
+                s.hit_rect.h += 18.;
+                s.hit_id = "geometry-derived-expanded-id-2".into();
+            }
+            run_chunk(&mut sequence, vec![67]).unwrap();
+            assert_eq!(state.borrow().value, "ABC");
+            assert_eq!(
+                *observed_continuing_hits.borrow(),
+                vec![None, Some(20), Some(20)]
+            );
+            assert_eq!(*initial_id_lookups.borrow(), 1);
+        } else {
+            assert_eq!(state.borrow().value, "A");
+            assert_eq!(*observed_continuing_hits.borrow(), vec![None, Some(20)]);
+            assert_eq!(*initial_id_lookups.borrow(), 1);
+        }
     }
 }
 
@@ -464,10 +521,10 @@ fn pair_with_final_guard_runs_final_guard_after_read_and_aborts_before_posting()
             &counter,
             ("down", "up"),
             &mut fake,
-            |fake, first| {
-                assert!(first);
+            |fake, continuing_hit| {
+                assert!(continuing_hit.is_none());
                 trace.borrow_mut().push("read");
-                fake.read(first, &identity, &binding, &target)
+                fake.read(continuing_hit.is_none(), &identity, &binding, &target)
             },
             |_, completed| {
                 assert_eq!(completed, 0);
@@ -489,10 +546,10 @@ fn pair_with_final_guard_runs_final_guard_after_read_and_aborts_before_posting()
             &counter,
             ("down2", "up2"),
             &mut fake,
-            |fake, first| {
-                assert!(!first);
+            |fake, continuing_hit| {
+                assert_eq!(continuing_hit, Some(&20));
                 second_trace.borrow_mut().push("read2");
-                fake.read(first, &identity, &binding, &target)
+                fake.read(continuing_hit.is_none(), &identity, &binding, &target)
             },
             |_, completed| {
                 assert_eq!(completed, 1);

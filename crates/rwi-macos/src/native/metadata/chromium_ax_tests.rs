@@ -378,3 +378,221 @@ fn window_children_materialized_rejects_three_traffic_lights_only_and_accepts_co
         Some("AXScrollArea"),
     ]));
 }
+
+#[test]
+fn classifies_gecko_firefox_browsers_and_still_excludes_spoofed_wechat() {
+    for app in [
+        "Firefox",
+        "Firefox Developer Edition",
+        "Firefox Nightly",
+        "LibreWolf",
+        "Waterfox",
+        "Zen Browser",
+        "Zen",
+        "Floorp",
+    ] {
+        assert_eq!(
+            classify_chromium_electron_app(app),
+            Some(ChromiumAxMode::GeckoBrowser),
+            "expected GeckoBrowser for {app}"
+        );
+    }
+    assert_eq!(
+        classify_process_for_ax(
+            Some(Path::new(
+                "/Applications/Firefox.app/Contents/MacOS/firefox"
+            )),
+            Some("org.mozilla.firefox"),
+            Some("Firefox"),
+            "Mozilla Firefox"
+        ),
+        Some(ChromiumAxMode::GeckoBrowser)
+    );
+    // Spoofed Firefox title on WeChat/WeCom MUST still be excluded before any AX IPC.
+    assert_eq!(
+        classify_process_for_ax(
+            Some(Path::new("/Applications/WeChat.app/Contents/MacOS/WeChat")),
+            Some("com.tencent.xinWeChat"),
+            Some("WeChat"),
+            "Firefox"
+        ),
+        None
+    );
+
+    // XUL binary detection under <Bundle>.app/Contents/MacOS/XUL.
+    let base = std::env::temp_dir().join(format!("rwi-gecko-bundle-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let xul_exec = base.join("CustomGecko.app/Contents/MacOS/custom-browser");
+    std::fs::create_dir_all(base.join("CustomGecko.app/Contents/MacOS")).unwrap();
+    std::fs::write(base.join("CustomGecko.app/Contents/MacOS/XUL"), b"").unwrap();
+    assert_eq!(
+        classify_executable_bundle_path(&xul_exec),
+        Some(ChromiumAxMode::GeckoBrowser)
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn cold_settle_waits_past_600ms_until_content_materializes_and_fast_exits_when_ready() {
+    let cfg = ColdSettleConfig {
+        max_wait: Duration::from_millis(COLD_SETTLE_MAX_MS),
+        content_wait: Duration::from_millis(COLD_SETTLE_CONTENT_WAIT_MS),
+        poll_step: Duration::from_millis(50),
+    };
+    // 1. Immediate materialization exits with 0 sleeps.
+    let sleeps = Cell::new(0usize);
+    let (v, m) = settle_cold_activation(
+        cfg,
+        || Duration::from_millis(0),
+        |_| sleeps.set(sleeps.get() + 1),
+        || Ok(None),
+        || true,
+        || true,
+    )
+    .unwrap();
+    assert_eq!((v, m), (true, true));
+    assert_eq!(sleeps.get(), 0);
+
+    // 2. Slow Chromium/Electron hydration at 1250ms (> old 600ms cutoff) settles cleanly.
+    let elapsed_ms = Cell::new(0u64);
+    let (v, m) = settle_cold_activation(
+        cfg,
+        || Duration::from_millis(elapsed_ms.get()),
+        |d| elapsed_ms.set(elapsed_ms.get() + d.as_millis() as u64),
+        || Ok(None),
+        || elapsed_ms.get() >= 50,
+        || elapsed_ms.get() >= 1_250,
+    )
+    .unwrap();
+    assert_eq!((v, m), (true, true));
+    assert_eq!(elapsed_ms.get(), 1_250);
+
+    // 3. AUDIT-20261214-001 P2-2: Cancellation before first probe returns Err with 0 probes/sleeps.
+    let probes = Cell::new(0usize);
+    let cancel_sleeps = Cell::new(0usize);
+    let err = settle_cold_activation(
+        cfg,
+        || Duration::from_millis(0),
+        |_| cancel_sleeps.set(cancel_sleeps.get() + 1),
+        || Err(rwi_core::fault("operation_cancelled", "cancelled")),
+        || {
+            probes.set(probes.get() + 1);
+            true
+        },
+        || false,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "operation_cancelled");
+    assert_eq!(probes.get(), 0);
+    assert_eq!(cancel_sleeps.get(), 0);
+
+    // 4. P2-2: Sleep duration is clamped to cooperative dispatch_budget and checks after sleep.
+    let clamp_elapsed = Cell::new(0u64);
+    let lease_ms = 70u64;
+    let slices = std::cell::RefCell::new(Vec::<u64>::new());
+    let lease_err = settle_cold_activation(
+        cfg,
+        || Duration::from_millis(clamp_elapsed.get()),
+        |d| {
+            let ms = d.as_millis() as u64;
+            slices.borrow_mut().push(ms);
+            clamp_elapsed.set(clamp_elapsed.get() + ms);
+        },
+        || match lease_ms.checked_sub(clamp_elapsed.get()).filter(|&r| r > 0) {
+            Some(rem) => Ok(Some(Duration::from_millis(rem))),
+            None => Err(rwi_core::fault("lease_expired_during_dispatch", "expired")),
+        },
+        || true,
+        || false,
+    )
+    .unwrap_err();
+    assert_eq!(lease_err.code, "lease_expired_during_dispatch");
+    assert_eq!(*slices.borrow(), vec![50, 20]);
+
+    // 5. P2-2: Fast-path cache requires BOTH readback_active AND materialized children.
+    assert!(fast_path_is_fully_ready(true, true));
+    assert!(!fast_path_is_fully_ready(true, false));
+    assert!(!fast_path_is_fully_ready(false, true));
+}
+
+#[test]
+fn production_activation_decision_enforces_all_five_exclusion_fields_before_any_ax_ipc() {
+    let chrome_exec = Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+    // Baseline legitimate Chrome resolves cleanly without calling ax_title.
+    let ax_called = Cell::new(false);
+    assert_eq!(
+        resolve_activation_mode(
+            Some(chrome_exec),
+            Some("com.google.Chrome"),
+            Some("Google Chrome"),
+            Some("Google Chrome"),
+            Some("Docs - Google Chrome"),
+            || {
+                ax_called.set(true);
+                Some("Docs".into())
+            }
+        ),
+        Some(ChromiumAxMode::ChromiumBrowser)
+    );
+    assert!(!ax_called.get());
+
+    // Even when localized_name matches Chrome, ANY of the 5 fields containing WeChat/WeCom/WXWork
+    // MUST block with ZERO AX IPC (ax_title closure never called).
+    let cases = [
+        (
+            "exec_path",
+            Path::new("/Applications/WeChat.app/Contents/MacOS/WeChat"),
+            Some("com.google.Chrome"),
+            Some("Google Chrome"),
+            Some("Google Chrome"),
+            Some("Main"),
+        ),
+        (
+            "bundle_id",
+            chrome_exec,
+            Some("com.tencent.WeWorkMac"),
+            Some("Google Chrome"),
+            Some("Google Chrome"),
+            Some("Main"),
+        ),
+        (
+            "localized_name",
+            chrome_exec,
+            Some("com.google.Chrome"),
+            Some("企业微信"),
+            Some("Google Chrome"),
+            Some("Main"),
+        ),
+        (
+            "cg_owner_name",
+            chrome_exec,
+            Some("com.google.Chrome"),
+            Some("Google Chrome"),
+            Some("WeChat"),
+            Some("Main"),
+        ),
+        (
+            "cg_title",
+            chrome_exec,
+            Some("com.google.Chrome"),
+            Some("Google Chrome"),
+            Some("Google Chrome"),
+            Some("WXWork - Chat"),
+        ),
+    ];
+    for (label, exec, bundle, loc, owner, title) in cases {
+        let called = Cell::new(false);
+        assert_eq!(
+            resolve_activation_mode(Some(exec), bundle, loc, owner, title, || {
+                called.set(true);
+                Some("Google Chrome".into())
+            }),
+            None,
+            "field {label} must exclude before mode match"
+        );
+        assert!(
+            !called.get(),
+            "field {label} must block BEFORE any AXTitle IPC"
+        );
+    }
+}

@@ -94,25 +94,28 @@ impl TrajectorySink for Sink<'_> {
             "macos_drag_guard_idle"
         })?;
         if !held {
+            if let DragRoute::ForegroundHid { .. } = &self.route
+                && !self.primer_posted
+            {
+                // Debounce HID activity only before the primer move; post-primer
+                // pre-down verification stays immediate and strict.
+                crate::activity::require_settled(
+                    crate::activity::ActivitySource::Hid,
+                    "macos_foreground_drag_user_active_debounce",
+                    "Foreground HID drag yields to sustained or unknown HID activity.",
+                )?;
+            }
+            // First input of this invocation: run slow AX grounding BEFORE the final
+            // foreground/CG z-order guard (`AUDIT-20261214-003` P2-N1, matching foreground_click.rs).
+            let facts = self.native.drag_anchor_facts(self.target)?;
+            facts.validate(self.expected, self.target, Kind::Drag)?;
             if let DragRoute::ForegroundHid {
                 expected_foreground,
                 ..
             } = &self.route
             {
-                if !self.primer_posted {
-                    // Debounce HID activity only before the primer move; post-primer
-                    // pre-down verification stays immediate and strict.
-                    crate::activity::require_settled(
-                        crate::activity::ActivitySource::Hid,
-                        "macos_foreground_drag_user_active_debounce",
-                        "Foreground HID drag yields to sustained or unknown HID activity.",
-                    )?;
-                }
                 foreground_move::guard(self.native, expected_foreground, point)?;
             }
-            // First input of this invocation: full grounding like any first pair.
-            let facts = self.native.drag_anchor_facts(self.target)?;
-            facts.validate(self.expected, self.target, Kind::Drag)?;
             return Ok(());
         }
         // Held guards stay cheap and bounded: identity, process, exact window,
@@ -403,6 +406,32 @@ mod tests {
         assert_eq!(
             wire["diagnostic"]["original_diagnostic"]["replay_allowed"],
             false
+        );
+    }
+
+    #[test]
+    fn unheld_foreground_drag_runs_slow_anchor_grounding_before_final_foreground_guard() {
+        let src = include_str!("drag.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap();
+        let guard_point = prod
+            .split("fn guard_point(")
+            .nth(1)
+            .unwrap()
+            .split("return Ok(());")
+            .next()
+            .unwrap();
+        let anchor_pos = guard_point
+            .find("self.native.drag_anchor_facts(self.target)?")
+            .expect("drag_anchor_facts missing");
+        let validate_pos = guard_point
+            .find("facts.validate(self.expected, self.target, Kind::Drag)?")
+            .expect("facts.validate missing");
+        let fg_guard_pos = guard_point
+            .find("foreground_move::guard(self.native, expected_foreground, point)?")
+            .expect("foreground_move::guard missing");
+        assert!(
+            anchor_pos < validate_pos && validate_pos < fg_guard_pos,
+            "unheld drag guard_point must execute drag_anchor_facts + facts.validate BEFORE foreground_move::guard"
         );
     }
 }
