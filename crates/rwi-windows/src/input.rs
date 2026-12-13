@@ -9,14 +9,8 @@ use rwi_core::{
     Identity, MutationContext, Resolved, Result, fault,
     operation::{checkpoint, native_call},
 };
-use std::{
-    mem::size_of,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
-use windows::Win32::{
-    Foundation::{GetLastError, SetLastError, WIN32_ERROR},
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use windows::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
 
 pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
@@ -103,6 +97,8 @@ pub(crate) fn dispatch(
         current_point: target.point,
         owned_left: false,
         left_press_dispatched: false,
+        validated_samples: 0,
+        dispatched_samples: 0,
         trajectory_clock: Instant::now(),
         scope,
         last_clock: now_ms(),
@@ -156,6 +152,8 @@ struct NativeSink<'a> {
     current_point: [f64; 2],
     owned_left: bool,
     left_press_dispatched: bool,
+    validated_samples: usize,
+    dispatched_samples: usize,
     trajectory_clock: Instant,
     scope: InputScope,
     last_clock: u64,
@@ -314,13 +312,7 @@ impl Sink for NativeSink<'_> {
         checkpoint("before_sendinput")?;
         let call = native_call("sendinput_balanced_gesture")?;
         self.counters.sendinput_calls += 1;
-        unsafe { SetLastError(WIN32_ERROR(0)) };
-        let inserted = unsafe { SendInput(&events, size_of::<INPUT>() as i32) };
-        let win32_error = if inserted != events.len() as u32 {
-            unsafe { GetLastError().0 }
-        } else {
-            0
-        };
+        let (inserted, win32_error) = desktop::activity::send_input_recorded(&events, true);
         self.counters.events_inserted += u64::from(inserted);
         drop(call);
         if inserted != events.len() as u32 {
@@ -331,14 +323,8 @@ impl Sink for NativeSink<'_> {
                 if crate::window_ready_policy::should_post_release_cleanup(inserted, releases.len())
                 {
                     self.counters.release_cleanup_calls += 1;
-                    unsafe { SetLastError(WIN32_ERROR(0)) };
-                    let r = unsafe { SendInput(&releases, size_of::<INPUT>() as i32) };
-                    let err = if r != releases.len() as u32 {
-                        Some(unsafe { GetLastError().0 })
-                    } else {
-                        None
-                    };
-                    (r, err)
+                    let (r, err) = desktop::activity::send_input_recorded(&releases, false);
+                    (r, (r != releases.len() as u32).then_some(err))
                 } else {
                     (0, None)
                 };
@@ -385,7 +371,15 @@ pub(crate) fn physical_input_clear(owned_left: bool) -> Result<()> {
             held.push(key);
         }
     }
-    if !held.is_empty() {
+    let (decision, idle) = desktop::activity::evaluate_held_virtual_keys(&held);
+    if matches!(
+        decision,
+        crate::recovery_policy::HeldKeysDecision::Blocked { .. }
+    ) {
+        let held_names: Vec<String> = held
+            .iter()
+            .map(|&k| crate::recovery_policy::virtual_key_name(k))
+            .collect();
         let mut error = fault(
             "user_input_active",
             "Transient input occupancy: a key or mouse button is currently held; stopped without altering user input state. This is not an RWI policy denial; wait about 1000ms, re-observe and retry with a fresh request_id.",
@@ -393,6 +387,9 @@ pub(crate) fn physical_input_clear(owned_left: bool) -> Result<()> {
         error.diagnostic = Some(Box::new(serde_json::json!({
             "source": "GetAsyncKeyState",
             "held_virtual_keys": held,
+            "held_virtual_key_names": held_names,
+            "idle_seconds": idle.raw_idle_secs,
+            "stale_vk_latch_threshold_seconds": crate::recovery_policy::STALE_VK_LATCH_IDLE_SECS,
             "input_sent": false,
             "replay_allowed": false,
         })));
@@ -552,27 +549,15 @@ pub(crate) fn send_balanced_chord(keys: &[u16], counters: &mut Counters) -> Resu
     checkpoint("windows_before_hotkey_sendinput")?;
     let call = native_call("windows_foreground_keyboard_chord")?;
     counters.sendinput_calls += 1;
-    unsafe { SetLastError(WIN32_ERROR(0)) };
-    let inserted = unsafe { SendInput(&events, size_of::<INPUT>() as i32) };
-    let win32_error = if inserted != events.len() as u32 {
-        unsafe { GetLastError().0 }
-    } else {
-        0
-    };
+    let (inserted, win32_error) = desktop::activity::send_input_recorded(&events, true);
     counters.events_inserted += u64::from(inserted);
     drop(call);
     if inserted != events.len() as u32 {
         let (released, release_win32_error) =
             if crate::window_ready_policy::should_post_release_cleanup(inserted, releases.len()) {
                 counters.release_cleanup_calls += 1;
-                unsafe { SetLastError(WIN32_ERROR(0)) };
-                let r = unsafe { SendInput(&releases, size_of::<INPUT>() as i32) };
-                let err = if r != releases.len() as u32 {
-                    Some(unsafe { GetLastError().0 })
-                } else {
-                    None
-                };
-                (r, err)
+                let (r, err) = desktop::activity::send_input_recorded(&releases, false);
+                (r, (r != releases.len() as u32).then_some(err))
             } else {
                 (0, None)
             };

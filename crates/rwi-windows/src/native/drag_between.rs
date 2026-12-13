@@ -7,9 +7,8 @@ use rwi_core::{
     input_trajectory::TrajectorySink,
     operation::native_call,
 };
-use std::mem::size_of;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE_NOCOALESCE, SendInput,
+    INPUT, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE_NOCOALESCE,
 };
 
 impl NativeWindows {
@@ -185,6 +184,8 @@ impl NativeWindows {
             clock: Instant::now(),
             current_point: pair.source.resolved.point,
             left_press_dispatched: false,
+            validated_samples: 0,
+            dispatched_samples: 0,
             feedback: crate::pointer_feedback::Gesture::new(),
         };
         let stats =
@@ -205,6 +206,8 @@ struct PairedDragSink<'a> {
     clock: Instant,
     current_point: [f64; 2],
     left_press_dispatched: bool,
+    validated_samples: usize,
+    dispatched_samples: usize,
     feedback: crate::pointer_feedback::Gesture,
 }
 
@@ -213,15 +216,7 @@ impl PairedDragSink<'_> {
         checkpoint("before_paired_drag_sendinput")?;
         let call = native_call("sendinput_paired_drag_sample")?;
         self.source_backend.input_counters.sendinput_calls += 1;
-        unsafe {
-            windows::Win32::Foundation::SetLastError(windows::Win32::Foundation::WIN32_ERROR(0));
-        }
-        let inserted = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
-        let win32_error = if inserted != events.len() as u32 {
-            unsafe { windows::Win32::Foundation::GetLastError().0 }
-        } else {
-            0
-        };
+        let (inserted, win32_error) = desktop::activity::send_input_recorded(events, true);
         self.source_backend.input_counters.events_inserted += u64::from(inserted);
         if marks_left_press && inserted > 0 {
             self.left_press_dispatched = true;
@@ -255,12 +250,12 @@ impl TrajectorySink for PairedDragSink<'_> {
     }
     fn validate_point(&mut self, point: [f64; 2]) -> Result<()> {
         input::move_to(point)?;
+        self.validated_samples = self.validated_samples.saturating_add(1);
         Ok(())
     }
     fn guard_point(&mut self, point: [f64; 2], owned_left: bool) -> Result<()> {
         checkpoint("paired_drag_guard")?;
         self.current_point = point;
-        input::physical_input_clear(owned_left)?;
         let cur_displays = desktop::displays()?;
         if serde_json::to_value(&cur_displays).ok() != serde_json::to_value(&self.displays).ok() {
             return Err(fault(
@@ -295,6 +290,7 @@ impl TrajectorySink for PairedDragSink<'_> {
                 "Source start point became occluded before button press.",
             ));
         }
+        input::physical_input_clear(owned_left)?;
         Ok(())
     }
     fn press_left(&mut self, point: [f64; 2]) -> Result<()> {
@@ -305,6 +301,7 @@ impl TrajectorySink for PairedDragSink<'_> {
             ],
             true,
         )?;
+        self.dispatched_samples = self.dispatched_samples.saturating_add(1);
         self.feedback.show(&self.source_win, point, true);
         Ok(())
     }
@@ -314,6 +311,7 @@ impl TrajectorySink for PairedDragSink<'_> {
             ev.Anonymous.mi.dwFlags |= MOUSEEVENTF_MOVE_NOCOALESCE;
         }
         self.send_events(&[ev], false)?;
+        self.dispatched_samples = self.dispatched_samples.saturating_add(1);
         self.feedback.show(&self.source_win, point, true);
         Ok(())
     }
@@ -323,20 +321,12 @@ impl TrajectorySink for PairedDragSink<'_> {
         }
         self.left_press_dispatched = false;
         self.source_backend.input_counters.release_cleanup_calls += 1;
-        unsafe {
-            windows::Win32::Foundation::SetLastError(windows::Win32::Foundation::WIN32_ERROR(0));
-        }
-        let inserted = unsafe {
-            SendInput(
-                &[input::mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)],
-                size_of::<INPUT>() as i32,
-            )
-        };
-        let win32_error = if inserted != 1 {
-            unsafe { windows::Win32::Foundation::GetLastError().0 }
-        } else {
-            0
-        };
+        let completed_trajectory =
+            self.dispatched_samples > 0 && self.dispatched_samples == self.validated_samples;
+        let (inserted, win32_error) = desktop::activity::send_input_recorded(
+            &[input::mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)],
+            completed_trajectory,
+        );
         self.source_backend.input_counters.release_events_inserted += u64::from(inserted);
         if inserted == 1 {
             self.feedback
