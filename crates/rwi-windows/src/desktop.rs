@@ -503,8 +503,7 @@ pub fn displays() -> Result<Vec<Display>> {
             }
             .as_bool();
             let primary = info.monitorInfo.dwFlags & 1 != 0;
-            let id = (l.items.len() + 1) as u32;
-            l.items.push(Display{id,device:wide(&info.szDevice),physical_rect:r,primary,built_in:primary,mode_size:ok.then_some([mode.dmPelsWidth,mode.dmPelsHeight]),rotation_quarter_turns:ok.then_some(unsafe{mode.Anonymous1.Anonymous2.dmDisplayOrientation.0}),effective_dpi:None,dpi_note:"No monitor-wide effective DPI inferred from GetDpiForMonitor; window DPI is separately reported with target awareness. Geometry is physical pixels under PMv2.".into()});
+            l.items.push(Display{id:0,device:wide(&info.szDevice),physical_rect:r,primary,built_in:primary,mode_size:ok.then_some([mode.dmPelsWidth,mode.dmPelsHeight]),rotation_quarter_turns:ok.then_some(unsafe{mode.Anonymous1.Anonymous2.dmDisplayOrientation.0}),effective_dpi:None,dpi_note:"No monitor-wide effective DPI inferred from GetDpiForMonitor; window DPI is separately reported with target awareness. Geometry is physical pixels under PMv2.".into()});
             BOOL(1)
         }));
         res.unwrap_or(BOOL(0))
@@ -531,6 +530,7 @@ pub fn displays() -> Result<Vec<Display>> {
             "Monitor enumeration failed or exceeded 16 displays.",
         ));
     }
+    activity::sort_and_assign_display_ids(&mut list.items);
     Ok(list.items)
 }
 

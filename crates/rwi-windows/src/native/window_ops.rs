@@ -39,8 +39,8 @@ use windows::Win32::{
     },
 };
 
-const WINDOW_GEOMETRY_SETTLE_TIMEOUT_MS: u64 = 600;
-const WINDOW_GEOMETRY_SETTLE_POLL_MS: u64 = 20;
+pub(super) const WINDOW_GEOMETRY_SETTLE_TIMEOUT_MS: u64 = 600;
+pub(super) const WINDOW_GEOMETRY_SETTLE_POLL_MS: u64 = 20;
 
 struct PinnedWindowProcesses {
     _host: desktop::integrity::PinnedProcessHandle,

@@ -6,6 +6,7 @@ fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_inp
 
     const {
         assert!(WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS == 150);
+        assert!(WIN32_ERROR_ACCESS_DENIED == 5);
         assert!(WIN32_ERROR_TIMEOUT == 1460);
     }
     assert_eq!(
@@ -33,8 +34,8 @@ fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_inp
         ResponsiveProbe::WmNullError
     );
     assert_eq!(
-        classify_window_responsiveness(false, Some(false), Some(5)),
-        ResponsiveProbe::WmNullError
+        classify_window_responsiveness(false, Some(false), Some(WIN32_ERROR_ACCESS_DENIED)),
+        ResponsiveProbe::UipiAccessDenied
     );
     assert_eq!(
         classify_window_responsiveness(false, Some(true), None),
@@ -128,7 +129,8 @@ fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_inp
     assert_eq!(post_lease.code, "lease_expired_during_dispatch");
 
     // Unleased hotkey path (dispatch_budget_unavailable): falls back to 150ms,
-    // does not fail post-probe on dispatch_budget_unavailable, and surfaces WmNullError.
+    // does not fail post-probe on dispatch_budget_unavailable, and classifies
+    // ERROR_ACCESS_DENIED (5) as `uipi_blocked` (not `window_unresponsive`).
     let mut hotkey_cap = 0;
     let hotkey_err = run_window_responsive_probe(
         "hwnd:9",
@@ -138,15 +140,18 @@ fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_inp
         || false,
         |cap| {
             hotkey_cap = cap;
-            Ok((false, Some(5)))
+            Ok((false, Some(WIN32_ERROR_ACCESS_DENIED)))
         },
     )
     .unwrap_err();
     assert_eq!(hotkey_cap, 150);
-    assert_eq!(hotkey_err.code, "window_unresponsive");
+    assert_eq!(hotkey_err.code, "uipi_blocked");
     let hkd = hotkey_err.diagnostic.as_deref().unwrap();
-    assert_eq!(hkd["probe"], ResponsiveProbe::WmNullError.as_str());
-    assert_eq!(hkd["win32_error"], 5);
+    assert_eq!(hkd["uipi_blocked"], true);
+    assert_eq!(hkd["probe"], ResponsiveProbe::UipiAccessDenied.as_str());
+    assert_eq!(hkd["win32_error"], WIN32_ERROR_ACCESS_DENIED);
+    assert_eq!(hkd["input_sent"], false);
+    assert_eq!(hkd["replay_allowed"], false);
 
     // AUDIT-20261213-012 P3 #1: post-probe `windows_after_responsive_probe` checkpoint failure
     // must propagate directly rather than being masked as `window_unresponsive`.

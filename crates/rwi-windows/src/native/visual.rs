@@ -53,7 +53,7 @@ impl NativeWindows {
         let target_affinity = capture::window_display_affinity(target_hwnd);
         let target_capture_protected = crate::popup_policy::is_capture_protected(target_affinity);
         let target_display_affinity = crate::popup_policy::display_affinity_label(target_affinity);
-        let occluding_windows = capture::occluding_windows(target_hwnd, rectangle);
+        let occluding_windows = capture::occluding_windows(target_hwnd, rectangle)?;
         let window_occluded = !occluding_windows.is_empty();
         let raw = capture::capture_window_rgb(
             target_hwnd,

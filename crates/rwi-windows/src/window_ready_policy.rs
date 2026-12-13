@@ -8,6 +8,10 @@ use serde_json::json;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS: u32 = 150;
 
+/// Win32 `ERROR_ACCESS_DENIED` (`5`) returned by `GetLastError()` when UIPI
+/// blocks a Medium-IL `SendMessageTimeoutW(WM_NULL)` probe to a High-IL window.
+pub(crate) const WIN32_ERROR_ACCESS_DENIED: u32 = 5;
+
 /// Win32 `ERROR_TIMEOUT` (`1460`) returned by `GetLastError()` when
 /// `SendMessageTimeoutW` times out (`P2-1` / `RWI-TICKET-20261213-013`).
 pub(crate) const WIN32_ERROR_TIMEOUT: u32 = 1460;
@@ -18,6 +22,7 @@ pub(crate) const WIN32_ERROR_TIMEOUT: u32 = 1460;
 pub(crate) enum ResponsiveProbe {
     Responsive,
     IsHungAppWindow,
+    UipiAccessDenied,
     WmNullTimeout,
     WmNullError,
 }
@@ -27,16 +32,18 @@ impl ResponsiveProbe {
         match self {
             Self::Responsive => "responsive",
             Self::IsHungAppWindow => "IsHungAppWindow",
+            Self::UipiAccessDenied => "SendMessageTimeoutW(WM_NULL)_uipi_access_denied",
             Self::WmNullTimeout => "SendMessageTimeoutW(WM_NULL)",
             Self::WmNullError => "SendMessageTimeoutW(WM_NULL)_error",
         }
     }
 }
 
-/// Pure-Rust responsiveness combiner (`RWI-PROP-20261213-002`, `RWI-TICKET-20261213-013`):
-/// short-circuits on `is_hung == true`; when `SendMessageTimeoutW` returns 0,
-/// distinguishes timeout (`ERROR_TIMEOUT = 1460` or `0`/`None`) from concrete
-/// Win32 errors such as `ERROR_INVALID_WINDOW_HANDLE (1400)` or `ERROR_ACCESS_DENIED (5)`.
+/// Pure-Rust responsiveness combiner (`RWI-PROP-20261213-002`, `RWI-TICKET-20261213-013`,
+/// `AUDIT-20261213-021` P1-1): short-circuits on `is_hung == true`; when
+/// `SendMessageTimeoutW` returns 0, distinguishes UIPI `ERROR_ACCESS_DENIED (5)`
+/// and timeout (`ERROR_TIMEOUT = 1460` or `0`/`None`) from concrete Win32 errors
+/// such as `ERROR_INVALID_WINDOW_HANDLE (1400)`.
 pub(crate) fn classify_window_responsiveness(
     is_hung: bool,
     wm_null_acked: Option<bool>,
@@ -46,6 +53,8 @@ pub(crate) fn classify_window_responsiveness(
         ResponsiveProbe::IsHungAppWindow
     } else if wm_null_acked == Some(true) {
         ResponsiveProbe::Responsive
+    } else if win32_error == Some(WIN32_ERROR_ACCESS_DENIED) {
+        ResponsiveProbe::UipiAccessDenied
     } else if matches!(win32_error, None | Some(0) | Some(WIN32_ERROR_TIMEOUT)) {
         ResponsiveProbe::WmNullTimeout
     } else {
@@ -53,7 +62,8 @@ pub(crate) fn classify_window_responsiveness(
     }
 }
 
-/// Reject input/hotkey dispatch with `window_unresponsive` (zero events queued)
+/// Reject input/hotkey dispatch with `uipi_blocked` when UIPI refuses `WM_NULL`
+/// (`ERROR_ACCESS_DENIED = 5`) or `window_unresponsive` (zero events queued)
 /// when the target window is hung or fails a bounded `WM_NULL` probe.
 /// `timeout_ms` records the actual effective `SendMessageTimeoutW` timeout used
 /// (`None` when fast-failed by `IsHungAppWindow` without sending `WM_NULL`).
@@ -65,6 +75,24 @@ pub(crate) fn check_window_responsive(
     win32_error: Option<u32>,
 ) -> Result<()> {
     if !responsive {
+        if win32_error == Some(WIN32_ERROR_ACCESS_DENIED)
+            || probe == ResponsiveProbe::UipiAccessDenied.as_str()
+        {
+            let mut err = fault(
+                "uipi_blocked",
+                "Windows UIPI denied cross-integrity probe to an elevated target window; zero input events were queued. Run at matching privilege or escalate to the user.",
+            );
+            err.diagnostic = Some(Box::new(json!({
+                "window": window,
+                "uipi_blocked": true,
+                "probe": probe,
+                "timeout_ms": timeout_ms,
+                "win32_error": win32_error,
+                "input_sent": false,
+                "replay_allowed": false,
+            })));
+            return Err(err);
+        }
         let mut err = fault(
             "window_unresponsive",
             "Target window is hung or did not respond to a bounded responsiveness probe; zero input events were queued. Wait for the window to recover, then reobserve before retrying with a fresh request_id.",

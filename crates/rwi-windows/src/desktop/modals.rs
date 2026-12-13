@@ -16,33 +16,36 @@ use crate::{
     },
     system_modal_policy::{
         DesktopModalCandidate, DesktopSystemModal, classify_desktop_system_modal,
-        finalize_desktop_system_modals, fit_modals_to_byte_budget, resolve_modal_display,
+        finalize_desktop_system_modals, resolve_modal_display,
     },
+    window_geometry_policy::is_application_frame_host_path,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-/// Attach byte-budgeted `desktop_system_modals` to Page 0 of a `discover`
-/// header (omitted when empty), reserving headroom for at least one window row
-/// inside `catalog_page`'s 12 KiB metadata budget.
-pub(crate) fn attach_discover_modals(header: &mut Value, modals: &[DesktopSystemModal]) {
-    if modals.is_empty() {
-        return;
-    }
-    const CATALOG_BUDGET_BYTES: usize = 12_288;
-    const WINDOW_ROW_RESERVE_BYTES: usize = 3_584;
-    const KEY_OVERHEAD_BYTES: usize = 32;
-    let base_bytes = serde_json::to_vec(header).map_or(CATALOG_BUDGET_BYTES, |b| b.len());
-    let available = CATALOG_BUDGET_BYTES
-        .saturating_sub(base_bytes)
-        .saturating_sub(WINDOW_ROW_RESERVE_BYTES)
-        .saturating_sub(KEY_OVERHEAD_BYTES);
-    let fitted = fit_modals_to_byte_budget(modals, available);
-    if !fitted.is_empty()
-        && let Some(map) = header.as_object_mut()
-    {
-        map.insert("desktop_system_modals".into(), json!(fitted));
-    }
+fn is_abort_fault(err: &rwi_core::Fault) -> bool {
+    matches!(
+        err.code.as_str(),
+        "operation_cancelled"
+            | "operation_deadline"
+            | "operation_finishing"
+            | "lease_expired_during_dispatch"
+    )
+}
+
+/// Resolve process display name without resurrecting `ApplicationFrameHost.exe`
+/// after `desktop::record` intentionally cleared an unresolved UWP host to `None`.
+fn resolved_owner_name<'a>(rec: &'a WindowRecord, sec: &'a TargetSecurityFacts) -> Option<&'a str> {
+    rec.owner_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !is_application_frame_host_path(s))
+        .or_else(|| {
+            sec.process_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !is_application_frame_host_path(s))
+        })
 }
 
 fn display_tuples(displays: &[Display]) -> Vec<(u32, bool, Rect)> {
@@ -62,7 +65,7 @@ fn build_occlusion_entry(
     bounds: Option<([i32; 4], [i64; 4], f64)>,
 ) -> Value {
     let affinity = window_display_affinity(cur);
-    let process_name = rec.owner_name.as_deref().or(sec.process_name.as_deref());
+    let process_name = resolved_owner_name(rec, sec);
     let classif = classify_interruption(&PopupStyleFacts {
         class: &rec.class,
         title: &rec.title,
@@ -112,12 +115,13 @@ fn build_occlusion_entry(
 pub(crate) fn collect_from_records(
     windows: &[WindowRecord],
     displays: &[Display],
-) -> Vec<DesktopSystemModal> {
+) -> Result<Vec<DesktopSystemModal>> {
     let display_rects = display_tuples(displays);
     let mut sec_cache: HashMap<u32, TargetSecurityFacts> = HashMap::new();
     let mut found = Vec::new();
 
     for rec in windows {
+        checkpoint("windows_modal_scan")?;
         if !rec.visible || rec.minimized || rec.cloaked != Some(false) {
             continue;
         }
@@ -138,7 +142,7 @@ pub(crate) fn collect_from_records(
         let sec = sec_cache
             .entry(rec.pid)
             .or_insert_with(|| inspect_target_process(rec.pid));
-        let owner_name = rec.owner_name.as_deref().or(sec.process_name.as_deref());
+        let owner_name = resolved_owner_name(rec, sec);
         let affinity = window_display_affinity(cur);
         let display = resolve_modal_display(crect, &display_rects);
         if let Some(modal) = classify_desktop_system_modal(&DesktopModalCandidate {
@@ -158,7 +162,7 @@ pub(crate) fn collect_from_records(
             found.push((rec.z_index, modal));
         }
     }
-    finalize_desktop_system_modals(found)
+    Ok(finalize_desktop_system_modals(found))
 }
 
 /// Single front-to-back Win32 Z-order pass (`FindWindowExW` across all ZBID
@@ -170,11 +174,15 @@ pub(crate) fn collect_occlusion_and_modals(
     w: HWND,
     rect: Rect,
     displays: &[Display],
-) -> (Vec<Value>, Vec<DesktopSystemModal>) {
+) -> Result<(Vec<Value>, Vec<DesktopSystemModal>)> {
     let collect_modals = !displays.is_empty();
     let display_rects = display_tuples(displays);
     let target = window_id(w);
-    let target_disabled = record(w, 0).is_ok_and(|r| !r.enabled);
+    let target_disabled = match record(w, 0) {
+        Ok(r) => !r.enabled,
+        Err(err) if is_abort_fault(&err) => return Err(err),
+        Err(_) => false,
+    };
     let target_area = (f64::from(rect.width) * f64::from(rect.height)).max(1.0);
     let rx0 = i64::from(rect.x);
     let ry0 = i64::from(rect.y);
@@ -190,6 +198,7 @@ pub(crate) fn collect_occlusion_and_modals(
     let mut cur =
         unsafe { FindWindowExW(None, None, PCWSTR::null(), PCWSTR::null()) }.unwrap_or_default();
     for z in 0..1024 {
+        checkpoint("windows_modal_scan")?;
         if cur.0.is_null() {
             break;
         }
@@ -205,7 +214,12 @@ pub(crate) fn collect_occlusion_and_modals(
         // Fast Win32 pre-filter skips invisible/minimized handles before DWM/OpenProcess work.
         if unsafe { IsWindowVisible(cur) }.as_bool() && !unsafe { IsIconic(cur) }.as_bool() {
             let id = window_id(cur);
-            if let Ok(rec) = record(cur, z)
+            let rec = match record(cur, z) {
+                Ok(rec) => Some(rec),
+                Err(err) if is_abort_fault(&err) => return Err(err),
+                Err(_) => None,
+            };
+            if let Some(rec) = rec
                 && rec.visible
                 && !rec.minimized
                 && rec.cloaked == Some(false)
@@ -220,7 +234,7 @@ pub(crate) fn collect_occlusion_and_modals(
                         let sec = sec_cache
                             .entry(rec.pid)
                             .or_insert_with(|| inspect_target_process(rec.pid));
-                        let owner_name = rec.owner_name.as_deref().or(sec.process_name.as_deref());
+                        let owner_name = resolved_owner_name(&rec, sec);
                         let affinity = window_display_affinity(cur);
                         let display = resolve_modal_display(crect, &display_rects);
                         if let Some(modal) = classify_desktop_system_modal(&DesktopModalCandidate {
@@ -301,6 +315,7 @@ pub(crate) fn collect_occlusion_and_modals(
     }
 
     for [x, y] in occlusion_probe_points(rect) {
+        checkpoint("windows_modal_scan")?;
         if occluding.len() >= 5 {
             break;
         }
@@ -325,7 +340,12 @@ pub(crate) fn collect_occlusion_and_modals(
         if owner == w && !target_disabled {
             continue;
         }
-        if let Ok(rec) = record(root, 0) {
+        let rec = match record(root, 0) {
+            Ok(rec) => Some(rec),
+            Err(err) if is_abort_fault(&err) => return Err(err),
+            Err(_) => None,
+        };
+        if let Some(rec) = rec {
             let style = unsafe { GetWindowLongPtrW(root, GWL_STYLE) } as u32;
             let ex_style = unsafe { GetWindowLongPtrW(root, GWL_EXSTYLE) } as u32;
             if is_non_blocking_overlay(&rec.class, ex_style) {
@@ -356,5 +376,5 @@ pub(crate) fn collect_occlusion_and_modals(
         }
     }
 
-    (occluding, finalize_desktop_system_modals(modals))
+    Ok((occluding, finalize_desktop_system_modals(modals)))
 }

@@ -338,6 +338,25 @@ pub(crate) fn resize_transition_settled(
         && (after.width != before.width || after.height != before.height)
 }
 
+/// Returns true once read-only observed geometry reflects an async
+/// `SWP_ASYNCWINDOWPOS` move (either matching `target_origin` exactly, or
+/// moving to a different origin when an app clamps via `WM_WINDOWPOSCHANGING`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn move_transition_settled(
+    before: Rect,
+    after: Option<Rect>,
+    target_origin: [i32; 2],
+) -> bool {
+    let Some(after) = after else {
+        return false;
+    };
+    if after.x == target_origin[0] && after.y == target_origin[1] {
+        return true;
+    }
+    (before.x != target_origin[0] || before.y != target_origin[1])
+        && (after.x != before.x || after.y != before.y)
+}
+
 /// Decide whether a `computer.window_state` request should fail closed,
 /// short-circuit as already satisfied, or dispatch a single `ShowWindowAsync`.
 #[cfg_attr(not(windows), allow(dead_code))]

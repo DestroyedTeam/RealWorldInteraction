@@ -1,15 +1,12 @@
 //! Windows.Graphics.Capture (WGC) D3D11 window-surface fallback for occluded
 //! DirectComposition / WinUI / UWP / swapchain windows where PrintWindow fails
 //! or returns an unrendered black surface. Read-only; never activates or moves.
-use crate::{
-    capture::{RawCapture, Timing},
-    capture_policy::crop_bgra_window_to_rgb,
-};
+use crate::capture::{RawCapture, Timing};
 use rwi_core::{
     VisualFeedback, VisualFeedbackMode,
     operation::{checkpoint, native_call},
 };
-use rwi_imaging::{Raster, Rect, bgra_to_rgb};
+use rwi_imaging::{Raster, Rect};
 use std::time::{Duration, Instant};
 use windows::{
     Graphics::{
@@ -81,6 +78,7 @@ pub(crate) fn capture_hwnd_rgb(
     win_rect: Rect,
     dwm_rect: Option<Rect>,
     crop_rect: Rect,
+    dpi_virtualized: bool,
     mode: VisualFeedbackMode,
     prior_reason: &str,
 ) -> std::result::Result<RawCapture, String> {
@@ -98,6 +96,7 @@ pub(crate) fn capture_hwnd_rgb(
         win_rect,
         dwm_rect,
         crop_rect,
+        dpi_virtualized,
         mode,
         D3D_DRIVER_TYPE_HARDWARE,
         "windows_graphics_capture_d3d11",
@@ -113,6 +112,7 @@ pub(crate) fn capture_hwnd_rgb(
                 win_rect,
                 dwm_rect,
                 crop_rect,
+                dpi_virtualized,
                 mode,
                 D3D_DRIVER_TYPE_WARP,
                 "windows_graphics_capture_warp",
@@ -130,6 +130,7 @@ fn capture_with_driver(
     win_rect: Rect,
     dwm_rect: Option<Rect>,
     crop_rect: Rect,
+    dpi_virtualized: bool,
     mode: VisualFeedbackMode,
     driver_type: D3D_DRIVER_TYPE,
     backend_name: &'static str,
@@ -151,7 +152,15 @@ fn capture_with_driver(
     }
 
     let convert = Instant::now();
-    let rgb = convert_or_crop_wgc_bgra(win_rect, dwm_rect, crop_rect, tex_w, tex_h, &bgra)?;
+    let rgb = crate::capture_policy::convert_or_crop_wgc_bgra_with_policy(
+        win_rect,
+        dwm_rect,
+        crop_rect,
+        tex_w,
+        tex_h,
+        dpi_virtualized,
+        &bgra,
+    )?;
     let conversion_ms = convert.elapsed().as_secs_f64() * 1000.;
     let after_copy = crate::pointer_feedback::capture_status();
 
@@ -306,60 +315,4 @@ unsafe fn read_wgc_bgra(
     }
     unsafe { d3d_context.Unmap(&staging, 0) };
     Ok((bgra, desc.Width, desc.Height))
-}
-
-fn convert_or_crop_wgc_bgra(
-    win_rect: Rect,
-    dwm_rect: Option<Rect>,
-    crop_rect: Rect,
-    tex_w: u32,
-    tex_h: u32,
-    bgra: &[u8],
-) -> std::result::Result<Vec<u8>, String> {
-    if tex_w == crop_rect.width && tex_h == crop_rect.height {
-        return bgra_to_rgb([tex_w, tex_h], (tex_w as usize).saturating_mul(4), bgra)
-            .map_err(|e| e.code);
-    }
-    if let Some(dwm) = dwm_rect
-        && tex_w == dwm.width
-        && tex_h == dwm.height
-        && dwm.contains(crop_rect)
-    {
-        return crop_bgra_window_to_rgb(dwm, crop_rect, bgra).map_err(|e| e.code);
-    }
-    if tex_w == win_rect.width && tex_h == win_rect.height && win_rect.contains(crop_rect) {
-        return crop_bgra_window_to_rgb(win_rect, crop_rect, bgra).map_err(|e| e.code);
-    }
-    let origin = dwm_rect
-        .filter(|d| d.contains(crop_rect))
-        .unwrap_or(win_rect);
-    if tex_w >= crop_rect.width && tex_h >= crop_rect.height {
-        let max_dx = (tex_w - crop_rect.width) as i32;
-        let max_dy = (tex_h - crop_rect.height) as i32;
-        let dx = (crop_rect.x - origin.x).clamp(0, max_dx);
-        let dy = (crop_rect.y - origin.y).clamp(0, max_dy);
-        let synth_win = Rect {
-            x: 0,
-            y: 0,
-            width: tex_w,
-            height: tex_h,
-        };
-        let synth_crop = Rect {
-            x: dx,
-            y: dy,
-            width: crop_rect.width,
-            height: crop_rect.height,
-        };
-        return crop_bgra_window_to_rgb(synth_win, synth_crop, bgra).map_err(|e| e.code);
-    }
-    if tex_w > 0 && tex_h > 0 {
-        return crate::capture_policy::scale_and_crop_bgra_to_rgb(
-            [tex_w, tex_h],
-            origin,
-            crop_rect,
-            bgra,
-        )
-        .map_err(|e| e.code);
-    }
-    Err("wgc_dimension_smaller_than_crop".into())
 }

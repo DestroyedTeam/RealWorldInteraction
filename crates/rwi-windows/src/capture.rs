@@ -12,7 +12,7 @@ use rwi_imaging::{Raster, Rect, bgra_to_rgb, encode_rgb};
 use serde::Serialize;
 use std::{ffi::c_void, mem::size_of, time::Instant};
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
+    Foundation::{GetLastError, HWND, LPARAM, SetLastError, WIN32_ERROR, WPARAM},
     Graphics::Gdi::*,
     Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
     UI::{
@@ -88,8 +88,8 @@ pub(crate) fn window_display_affinity(w: HWND) -> u32 {
 /// Win32 Z-order (`FindWindowExW` across all ZBID bands + `WindowFromPoint`
 /// fallback). Delegates to `desktop::modals` so `observe` can collect both
 /// occlusion and cross-monitor `desktop_system_modals` in one walk.
-pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Vec<serde_json::Value> {
-    crate::desktop::modals::collect_occlusion_and_modals(w, rect, &[]).0
+pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Result<Vec<serde_json::Value>> {
+    Ok(crate::desktop::modals::collect_occlusion_and_modals(w, rect, &[])?.0)
 }
 
 pub(crate) fn capture_window(
@@ -133,23 +133,64 @@ fn dpi_virtualized_window(w: HWND) -> bool {
     is_dpi_virtualized_window(awareness.0, win_dpi, mon_dpi)
 }
 
-fn is_window_unresponsive_for_print_window(w: HWND) -> bool {
+fn print_window_skip_reason(w: HWND) -> Result<Option<&'static str>> {
+    use crate::window_ready_policy::{
+        WIN32_ERROR_ACCESS_DENIED, WIN32_ERROR_TIMEOUT, WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS,
+    };
+    const WIN32_ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+
+    checkpoint("print_window_responsive_probe")?;
+    let cap_ms = match rwi_core::operation::dispatch_budget() {
+        Ok(rem) => {
+            let ms = rem
+                .as_millis()
+                .min(u128::from(WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS)) as u32;
+            if ms == 0 {
+                return Err(fault(
+                    "lease_expired_during_dispatch",
+                    "Dispatch budget expired before PrintWindow responsiveness probe.",
+                ));
+            }
+            ms
+        }
+        Err(err) if err.code == "dispatch_budget_unavailable" => WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS,
+        Err(err) => return Err(err),
+    };
     if unsafe { IsHungAppWindow(w) }.as_bool() {
-        return true;
+        return Ok(Some("print_window_skipped_window_unresponsive"));
     }
     let mut result = 0usize;
-    let ack = unsafe {
-        SendMessageTimeoutW(
-            w,
-            WM_NULL,
-            WPARAM(0),
-            LPARAM(0),
-            SMTO_ABORTIFHUNG | SMTO_BLOCK,
-            crate::window_ready_policy::WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS,
-            Some(&mut result),
-        )
+    let (acked, win32_error) = {
+        let _call = native_call("print_window_wm_null_probe")?;
+        unsafe {
+            SetLastError(WIN32_ERROR(0));
+        }
+        let ack = unsafe {
+            SendMessageTimeoutW(
+                w,
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                cap_ms,
+                Some(&mut result),
+            )
+        };
+        let ok = ack.0 != 0;
+        let err = (!ok).then(|| unsafe { GetLastError().0 });
+        (ok, err)
     };
-    ack.0 == 0
+    checkpoint("print_window_responsive_probe_done")?;
+    if acked {
+        return Ok(None);
+    }
+    let reason = match win32_error {
+        Some(WIN32_ERROR_ACCESS_DENIED) => "print_window_skipped_uipi_access_denied",
+        Some(WIN32_ERROR_INVALID_WINDOW_HANDLE) => "print_window_skipped_invalid_window",
+        None | Some(0) | Some(WIN32_ERROR_TIMEOUT) => "print_window_skipped_window_unresponsive",
+        Some(_) => "print_window_skipped_probe_failed",
+    };
+    Ok(Some(reason))
 }
 
 pub(crate) fn capture_window_rgb(
@@ -161,10 +202,11 @@ pub(crate) fn capture_window_rgb(
     mode: VisualFeedbackMode,
 ) -> Result<RawCapture> {
     if occluded && let Some(win_rect) = window_rect {
-        let pw_attempt = if dpi_virtualized_window(w) {
+        let dpi_virtualized = dpi_virtualized_window(w);
+        let pw_attempt = if dpi_virtualized {
             Err("print_window_skipped_dpi_virtualized".to_owned())
-        } else if is_window_unresponsive_for_print_window(w) {
-            Err("print_window_skipped_window_unresponsive".to_owned())
+        } else if let Some(skip_reason) = print_window_skip_reason(w)? {
+            Err(skip_reason.to_owned())
         } else {
             print_window_rgb(w, win_rect, crop_rect, mode)
         };
@@ -172,7 +214,13 @@ pub(crate) fn capture_window_rgb(
             Ok(raw) => return Ok(raw),
             Err(pw_reason) => {
                 match crate::capture_wgc::capture_hwnd_rgb(
-                    w, win_rect, dwm_rect, crop_rect, mode, &pw_reason,
+                    w,
+                    win_rect,
+                    dwm_rect,
+                    crop_rect,
+                    dpi_virtualized,
+                    mode,
+                    &pw_reason,
                 ) {
                     Ok(wgc_raw) => return Ok(wgc_raw),
                     Err(combined_reason) => {

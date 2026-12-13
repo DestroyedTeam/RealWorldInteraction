@@ -70,6 +70,23 @@ pub(crate) fn ensure_window_responsive(w: HWND, window: &str) -> Result<()> {
     ensure_window_responsive_within(w, window, None)
 }
 
+/// Deterministically order enumerated monitors (`primary` first, then Win32
+/// device name, then physical top-left origin) before assigning 1-based IDs so
+/// `display.id` stays stable across `EnumDisplayMonitors` callback ordering.
+pub(super) fn sort_and_assign_display_ids(items: &mut [Display]) {
+    items.sort_by(|a, b| {
+        (!a.primary, &a.device, a.physical_rect.x, a.physical_rect.y).cmp(&(
+            !b.primary,
+            &b.device,
+            b.physical_rect.x,
+            b.physical_rect.y,
+        ))
+    });
+    for (idx, item) in items.iter_mut().enumerate() {
+        item.id = (idx + 1) as u32;
+    }
+}
+
 pub fn hit_window(point: [f64; 2]) -> Option<String> {
     if !point.iter().all(|x| x.is_finite()) {
         return None;

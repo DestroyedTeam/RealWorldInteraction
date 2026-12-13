@@ -391,7 +391,7 @@ impl Backend for NativeWindows {
         let displays = desktop::displays()?;
         self.check_discovery_identity()?;
         let desktop_system_modals = if self.desktop_policy.is_some() {
-            desktop::modals::collect_from_records(&windows, &displays)
+            desktop::modals::collect_from_records(&windows, &displays)?
         } else {
             Vec::new()
         };
@@ -434,9 +434,13 @@ impl Backend for NativeWindows {
             .as_bytes(),
         );
         self.catalog_header = json!({"identity":self.identity,"foreground":foreground,"captured_unix_ms":input::now_ms(),"activated":false,"input_sent":false,"enumeration_complete":complete,"native_windows_enumerated":native_count,"catalog_ttl_ms":crate::CATALOG_TTL_MS,"displays":displays,"selected":self.selected,"filter":query,"input_grant_scoped":self.desktop_policy.is_none() && self.input_grant.is_some(),"native_api":"EnumWindows, GetWindow(GW_OWNER), QueryFullProcessImageNameW, process creation FILETIME, DWM, PMv2","coverage_note":"complete is true only if this response includes every matching native window and enumeration completed; pagination/partial is not absence. Prefer pid/owner/title filtering."});
-        let mut page0_header = self.catalog_header.clone();
-        desktop::modals::attach_discover_modals(&mut page0_header, &desktop_system_modals);
-        crate::catalog_page(page0_header, &self.catalog, &self.catalog_id, 0, complete)
+        crate::system_modal_policy::catalog_page_with_optional_modals(
+            self.catalog_header.clone(),
+            &desktop_system_modals,
+            &self.catalog,
+            &self.catalog_id,
+            complete,
+        )
     }
     fn bind_window(&mut self, selection: &WindowSelection) -> Result<Value> {
         self.bind_selected(selection)
@@ -495,27 +499,12 @@ impl Backend for NativeWindows {
             r.scope.element.is_some(),
         );
         let started = Instant::now();
-        let result = (|| {
-            self.check_identity()?;
-            let current = self.current()?;
-            if !current.visible || current.minimized || current.cloaked != Some(false) {
-                return Err(fault(
-                    "window_not_visible",
-                    "Window hidden, minimized, or cloak state unknown. No restore/focus side effect.",
-                ));
-            }
-            desktop::activity::ensure_window_responsive_within(
-                hwnd(&current.window)?,
-                &current.window,
-                self.input_grant.as_ref().and(self.grant_deadline),
-            )?;
-            self.scene(
-                !r.placement_only && r.scope.element.is_none(),
-                r.source_region,
-                scope.clone(),
-                Some(r),
-            )
-        })();
+        let result = self.scene(
+            !r.placement_only && r.scope.element.is_none(),
+            r.source_region,
+            scope.clone(),
+            Some(r),
+        );
         self.revalidation_timings
             .record(scope, started.elapsed(), result.is_ok());
         result
@@ -617,9 +606,6 @@ impl Backend for NativeWindows {
         if let Some(action) = target.native_action.as_deref() {
             return self.dispatch_bound_native_action(expected, target, intent, action, value);
         }
-        if self.agent_input.is_some() {
-            self.fresh_agent_selected_proof(expected, target)?;
-        }
         let grant = self.input_grant.clone().ok_or_else(|| fault("input_not_enabled", "Use a fresh allocated --windows-input-grant with --allow-input; default is read-only."))?;
         grant.validate(&self.identity, input::now_ms())?;
         let deadline = self.grant_deadline.ok_or_else(|| {
@@ -634,8 +620,24 @@ impl Backend for NativeWindows {
                 "Allocated monotonic deadline passed; obtain a fresh input grant.",
             ));
         }
+        if self.agent_input.is_some() {
+            self.fresh_agent_selected_proof(expected, target)?;
+        }
         let plan = input_plan::plan_with_policy(intent, value, self.desktop_policy.is_some())?;
         let _dpi = DpiScope::enter()?;
+        let pre_window = self.current()?;
+        if !grant.allows(&pre_window) {
+            return Err(fault(
+                "input_window_not_allocated",
+                "Only the granted root and native-owned dialogs may receive input.",
+            ));
+        }
+        desktop::integrity::require_uipi_compatible(pre_window.pid)?;
+        desktop::activity::ensure_window_responsive_within(
+            hwnd(&pre_window.window)?,
+            &pre_window.window,
+            Some(deadline),
+        )?;
         let now = self.revalidate(target)?;
         if !grounding_matches(expected, &now, target)
             || !now.mutation_ready

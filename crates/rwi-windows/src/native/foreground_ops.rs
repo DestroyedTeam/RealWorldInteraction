@@ -300,18 +300,48 @@ impl NativeWindows {
         reference: &Resolved,
         display: &DisplayTarget,
     ) -> Result<Value> {
+        use super::window_ops::{
+            WINDOW_GEOMETRY_SETTLE_POLL_MS, WINDOW_GEOMETRY_SETTLE_TIMEOUT_MS,
+        };
+
         display.validate()?;
-        let authorized =
-            self.desktop_policy.as_ref().is_some_and(|p| p.input) || self.input_grant.is_some();
-        if !authorized {
-            return Err(fault(
-                "input_not_enabled",
-                "Moving a window requires an input-authorized desktop policy or fresh input grant.",
-            ));
-        }
         self.check_identity()?;
+        let desktop_authorized = self.desktop_policy.as_ref().is_some_and(|p| p.input);
+        let move_deadline = if desktop_authorized {
+            None
+        } else {
+            let grant = self.input_grant.as_ref().ok_or_else(|| {
+                fault(
+                    "input_not_enabled",
+                    "Moving a window requires an input-authorized desktop policy or fresh input grant.",
+                )
+            })?;
+            grant.validate(&self.identity, input::now_ms())?;
+            let deadline = self.grant_deadline.ok_or_else(|| {
+                fault(
+                    "input_grant_expired",
+                    "Monotonic input grant deadline is missing; obtain a fresh input grant.",
+                )
+            })?;
+            if Instant::now() >= deadline {
+                return Err(fault(
+                    "input_grant_expired",
+                    "Allocated monotonic deadline passed; obtain a fresh input grant.",
+                ));
+            }
+            Some(deadline)
+        };
         let _dpi = DpiScope::enter()?;
         let selected = self.current()?;
+        if !desktop_authorized
+            && let Some(grant) = self.input_grant.as_ref()
+            && !grant.allows(&selected)
+        {
+            return Err(fault(
+                "input_window_not_allocated",
+                "Only the granted root and native-owned dialogs may move windows.",
+            ));
+        }
         if reference.scope.pid != selected.pid || reference.scope.window != selected.window {
             return Err(fault(
                 "target_mismatch",
@@ -330,6 +360,7 @@ impl NativeWindows {
                 "Outer Win32 window bounds are unavailable.",
             )
         })?;
+        let foreground_before = selected.foreground;
         desktop::integrity::require_uipi_compatible(selected.pid)?;
         let displays = desktop::displays()?;
         let target = displays
@@ -348,23 +379,97 @@ impl NativeWindows {
         desktop::activity::ensure_window_responsive_within(
             target_hwnd,
             &selected.window,
-            self.input_grant.as_ref().and(self.grant_deadline),
+            move_deadline,
         )?;
         checkpoint("windows_move_window_dispatch")?;
-        let _call = native_call("windows_set_window_pos_move")?;
-        self.input_counters.window_moves += 1;
-        desktop::api("move_window_failed", unsafe {
-            SetWindowPos(
-                target_hwnd,
-                None,
-                target_x,
-                target_y,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        {
+            let _call = native_call("windows_set_window_pos_move")?;
+            self.input_counters.window_moves += 1;
+            desktop::api("move_window_failed", unsafe {
+                SetWindowPos(
+                    target_hwnd,
+                    None,
+                    target_x,
+                    target_y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                )
+            })?;
+        }
+        let (has_dispatch_budget, settle_cap) = match rwi_core::operation::dispatch_budget() {
+            Ok(rem) => (
+                true,
+                rem.min(Duration::from_millis(WINDOW_GEOMETRY_SETTLE_TIMEOUT_MS)),
+            ),
+            Err(err) if err.code == "dispatch_budget_unavailable" => (
+                false,
+                Duration::from_millis(WINDOW_GEOMETRY_SETTLE_TIMEOUT_MS),
+            ),
+            Err(err) => return Err(err),
+        };
+        let is_cooperative_abort = |err: &rwi_core::Fault| {
+            matches!(
+                err.code.as_str(),
+                "operation_cancelled"
+                    | "operation_deadline"
+                    | "operation_finishing"
+                    | "lease_expired_during_dispatch"
             )
-        })?;
-        let after = desktop::record(target_hwnd, 0).ok();
+        };
+        let settle_start = Instant::now();
+        let mut settled = false;
+        while settle_start.elapsed() < settle_cap {
+            checkpoint("windows_move_window_settle")?;
+            if has_dispatch_budget {
+                let _ = rwi_core::operation::dispatch_budget()?;
+            }
+            let live = match self.current() {
+                Ok(live) => live,
+                Err(err) if is_cooperative_abort(&err) => return Err(err),
+                Err(_) => break,
+            };
+            if selected.key() != live.key() || selected.native_epoch != live.native_epoch {
+                break;
+            }
+            if crate::window_geometry_policy::move_transition_settled(
+                win_rect,
+                live.rectangle,
+                [target_x, target_y],
+            ) {
+                settled = true;
+                break;
+            }
+            let remaining = settle_cap.saturating_sub(settle_start.elapsed());
+            if remaining.is_zero() {
+                break;
+            }
+            std::thread::sleep(
+                Duration::from_millis(WINDOW_GEOMETRY_SETTLE_POLL_MS).min(remaining),
+            );
+        }
+        checkpoint("windows_move_window_after_settle")?;
+        if has_dispatch_budget {
+            let _ = rwi_core::operation::dispatch_budget()?;
+        }
+        let after = match self.current() {
+            Ok(r) if selected.key() == r.key() && selected.native_epoch == r.native_epoch => {
+                Some(r)
+            }
+            Ok(_) => None,
+            Err(err) if is_cooperative_abort(&err) => return Err(err),
+            Err(_) => None,
+        };
+        let after_rect = after.as_ref().and_then(|r| r.rectangle);
+        let after_visible = after.as_ref().and_then(|r| r.dwm_visible_frame);
+        let foreground_after = after.as_ref().map(|r| r.foreground);
+        if !settled {
+            settled = crate::window_geometry_policy::move_transition_settled(
+                win_rect,
+                after_rect,
+                [target_x, target_y],
+            );
+        }
         Ok(json!({
             "window": selected.window,
             "display": {
@@ -375,9 +480,16 @@ impl NativeWindows {
                 "uuid": Value::Null,
             },
             "requested_origin": [target_x, target_y],
-            "observed_rectangle": after.and_then(|r| r.rectangle),
+            "settled": settled,
+            "before": win_rect,
+            "after": after_rect,
+            "observed_rectangle": after_rect,
+            "observed_visible_frame": after_visible,
             "input_sent": false,
             "activated": false,
+            "foreground_before": foreground_before,
+            "foreground_after": foreground_after,
+            "goal_verified": false,
             "route": "win32_SetWindowPos_SWP_NOSIZE_SWP_NOZORDER_SWP_NOACTIVATE_SWP_ASYNCWINDOWPOS",
         }))
     }

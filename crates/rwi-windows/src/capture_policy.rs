@@ -164,6 +164,71 @@ pub fn scale_and_crop_bgra_to_rgb(
     Ok(rgb)
 }
 
+/// Convert/crop a WGC BGRA texture into packed 24-bpp RGB for `crop_rect`.
+/// When `dpi_virtualized` is true, always routes through
+/// `scale_and_crop_bgra_to_rgb` against the DWM/window origin so cross-DPI
+/// secondary monitors (where `tex_w > crop_rect.width`) and partial `region`
+/// ROIs map accurately without unscaled top-left crop drift.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn convert_or_crop_wgc_bgra_with_policy(
+    win_rect: Rect,
+    dwm_rect: Option<Rect>,
+    crop_rect: Rect,
+    tex_w: u32,
+    tex_h: u32,
+    dpi_virtualized: bool,
+    bgra: &[u8],
+) -> std::result::Result<Vec<u8>, String> {
+    let origin = dwm_rect
+        .filter(|d| d.contains(crop_rect))
+        .unwrap_or(win_rect);
+    if dpi_virtualized {
+        if tex_w > 0 && tex_h > 0 {
+            return scale_and_crop_bgra_to_rgb([tex_w, tex_h], origin, crop_rect, bgra)
+                .map_err(|e| e.code);
+        }
+        return Err("wgc_texture_zero_size".into());
+    }
+    if tex_w == crop_rect.width && tex_h == crop_rect.height {
+        return bgra_to_rgb([tex_w, tex_h], (tex_w as usize).saturating_mul(4), bgra)
+            .map_err(|e| e.code);
+    }
+    if let Some(dwm) = dwm_rect
+        && tex_w == dwm.width
+        && tex_h == dwm.height
+        && dwm.contains(crop_rect)
+    {
+        return crop_bgra_window_to_rgb(dwm, crop_rect, bgra).map_err(|e| e.code);
+    }
+    if tex_w == win_rect.width && tex_h == win_rect.height && win_rect.contains(crop_rect) {
+        return crop_bgra_window_to_rgb(win_rect, crop_rect, bgra).map_err(|e| e.code);
+    }
+    if tex_w >= crop_rect.width && tex_h >= crop_rect.height {
+        let max_dx = (tex_w - crop_rect.width) as i32;
+        let max_dy = (tex_h - crop_rect.height) as i32;
+        let dx = (crop_rect.x - origin.x).clamp(0, max_dx);
+        let dy = (crop_rect.y - origin.y).clamp(0, max_dy);
+        let synth_win = Rect {
+            x: 0,
+            y: 0,
+            width: tex_w,
+            height: tex_h,
+        };
+        let synth_crop = Rect {
+            x: dx,
+            y: dy,
+            width: crop_rect.width,
+            height: crop_rect.height,
+        };
+        return crop_bgra_window_to_rgb(synth_win, synth_crop, bgra).map_err(|e| e.code);
+    }
+    if tex_w > 0 && tex_h > 0 {
+        return scale_and_crop_bgra_to_rgb([tex_w, tex_h], origin, crop_rect, bgra)
+            .map_err(|e| e.code);
+    }
+    Err("wgc_dimension_smaller_than_crop".into())
+}
+
 /// Maximum per-edge invisible border overhang (in physical pixels) tolerated
 /// when a Win32 window is maximized (`IsZoomed == true`). Windows 10/11
 /// `SM_CXSIZEFRAME + SM_CXPADDEDBORDER` overhangs by ~8px at 100% DPI, ~9-10px
@@ -235,6 +300,14 @@ pub(crate) fn resolve_single_monitor_capture_rect(
     }
     .checked()
     .ok()?;
+    // Guard against small windows carrying WS_MAXIMIZE straddling a monitor
+    // boundary: genuine maximized windows span at least half the owning
+    // monitor on both axes.
+    if i64::from(clamped.width) * 2 < i64::from(owning.width)
+        || i64::from(clamped.height) * 2 < i64::from(owning.height)
+    {
+        return None;
+    }
     (owning.contains(clamped) && rect.contains(clamped)).then_some((idx, clamped))
 }
 
@@ -266,206 +339,4 @@ pub(crate) fn centered_origin_in_display(display: Rect, window: Rect) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn black_frame_guard_flags_all_black_and_accepts_ui_content() {
-        let black = vec![0u8; 64 * 64 * 3];
-        assert!(is_mostly_black_rgb([64, 64], &black));
-        let mut mostly_black_with_ui = vec![0u8; 64 * 64 * 3];
-        for px in 0..200 {
-            mostly_black_with_ui[px * 3] = 240;
-            mostly_black_with_ui[px * 3 + 1] = 240;
-            mostly_black_with_ui[px * 3 + 2] = 240;
-        }
-        assert!(!is_mostly_black_rgb([64, 64], &mostly_black_with_ui));
-        // Tiny 4x4 images are never falsely flagged.
-        assert!(!is_mostly_black_rgb([4, 4], &[0u8; 4 * 4 * 3]));
-    }
-
-    #[test]
-    fn crop_bgra_aligns_dwm_frame_inside_window_rect() {
-        let win = Rect {
-            x: 100,
-            y: 50,
-            width: 4,
-            height: 4,
-        };
-        let dwm = Rect {
-            x: 101,
-            y: 51,
-            width: 2,
-            height: 2,
-        };
-        let mut bgra = vec![0u8; 4 * 4 * 4];
-        // Pixel (1,1) in 4x4 window = index 5 -> BGRA (10, 20, 30, 255) -> RGB (30, 20, 10)
-        let idx = 5 * 4;
-        bgra[idx..idx + 4].copy_from_slice(&[10, 20, 30, 255]);
-        let rgb = crop_bgra_window_to_rgb(win, dwm, &bgra).unwrap();
-        assert_eq!(&rgb[..3], &[30, 20, 10]);
-        assert_eq!(rgb.len(), 2 * 2 * 3);
-    }
-
-    #[test]
-    fn occlusion_probe_points_lie_strictly_inside_rect() {
-        let r = Rect {
-            x: -500,
-            y: 100,
-            width: 400,
-            height: 300,
-        };
-        let pts = occlusion_probe_points(r);
-        assert_eq!(pts.len(), 5);
-        for [x, y] in pts {
-            assert!(x >= f64::from(r.x) && x < f64::from(r.x) + f64::from(r.width));
-            assert!(y >= f64::from(r.y) && y < f64::from(r.y) + f64::from(r.height));
-        }
-    }
-
-    #[test]
-    fn centered_origin_places_window_inside_display_and_rejects_oversize() {
-        let display = Rect {
-            x: -1920,
-            y: 0,
-            width: 1920,
-            height: 1080,
-        };
-        let win = Rect {
-            x: 100,
-            y: 100,
-            width: 800,
-            height: 600,
-        };
-        assert_eq!(
-            centered_origin_in_display(display, win).unwrap(),
-            [-1360, 240]
-        );
-        let oversize = Rect {
-            x: 0,
-            y: 0,
-            width: 2560,
-            height: 600,
-        };
-        assert_eq!(
-            centered_origin_in_display(display, oversize)
-                .unwrap_err()
-                .code,
-            "window_exceeds_display"
-        );
-    }
-
-    #[test]
-    fn dpi_virtualized_detection_and_scale_crop_cover_hidpi_legacy_windows() {
-        // DPI-unaware (0) at 96 DPI on a 192 DPI (200%) monitor is virtualized.
-        assert!(is_dpi_virtualized_window(0, 96, 192));
-        // System-aware (1) on mismatched monitor DPI is virtualized.
-        assert!(is_dpi_virtualized_window(1, 96, 144));
-        // Same DPI (100% display) or Per-Monitor-Aware (2) is not virtualized.
-        assert!(!is_dpi_virtualized_window(0, 96, 96));
-        assert!(!is_dpi_virtualized_window(2, 192, 192));
-        assert!(!is_dpi_virtualized_window(2, 96, 192));
-        assert!(!is_dpi_virtualized_window(0, 0, 192));
-
-        // 2x2 logical BGRA upscaled into 4x4 physical window and cropped to bottom-right 2x2.
-        let mut bgra = vec![0u8; 2 * 2 * 4];
-        // Logical pixel (1,1) = index 3 -> BGRA (11, 22, 33, 255) -> RGB (33, 22, 11)
-        bgra[12..16].copy_from_slice(&[11, 22, 33, 255]);
-        let win = Rect {
-            x: 10,
-            y: 20,
-            width: 4,
-            height: 4,
-        };
-        let crop = Rect {
-            x: 12,
-            y: 22,
-            width: 2,
-            height: 2,
-        };
-        let rgb = scale_and_crop_bgra_to_rgb([2, 2], win, crop, &bgra).unwrap();
-        assert_eq!(rgb.len(), 2 * 2 * 3);
-        assert_eq!(&rgb[..3], &[33, 22, 11]);
-        assert_eq!(&rgb[9..12], &[33, 22, 11]);
-    }
-
-    #[test]
-    fn maximized_dwm_border_overhang_clamps_to_owning_monitor_while_non_maximized_and_spanning_fail()
-     {
-        let primary = Rect {
-            x: 0,
-            y: 0,
-            width: 1920,
-            height: 1080,
-        };
-        let secondary = Rect {
-            x: 1920,
-            y: 0,
-            width: 2560,
-            height: 1440,
-        };
-        // Exact BUG-WINPHYS-01 repro: 125% DPI maximized 360ChromeX.exe on 1920x1080.
-        let winphys_repro = Rect {
-            x: -9,
-            y: -9,
-            width: 1938,
-            height: 1038,
-        };
-        let (idx, clamped) =
-            resolve_single_monitor_capture_rect(winphys_repro, true, &[primary]).unwrap();
-        assert_eq!(idx, 0);
-        assert_eq!(
-            clamped,
-            Rect {
-                x: 0,
-                y: 0,
-                width: 1920,
-                height: 1029,
-            }
-        );
-        assert!(primary.contains(clamped));
-        assert!(winphys_repro.contains(clamped));
-
-        // Same overhang on a non-maximized window MUST still fail closed.
-        assert!(resolve_single_monitor_capture_rect(winphys_repro, false, &[primary]).is_none());
-
-        // Multi-monitor maximized window on secondary monitor with 9px border bleeding onto primary.
-        let sec_max = Rect {
-            x: 1911,
-            y: -9,
-            width: 2578,
-            height: 1408,
-        };
-        let (sec_idx, sec_clamped) =
-            resolve_single_monitor_capture_rect(sec_max, true, &[primary, secondary]).unwrap();
-        assert_eq!(sec_idx, 1);
-        assert_eq!(
-            sec_clamped,
-            Rect {
-                x: 1920,
-                y: 0,
-                width: 2560,
-                height: 1399,
-            }
-        );
-
-        // Overhang > MAX_MAXIMIZED_BORDER_OVERHANG_PX (33px) or genuine spanning MUST fail closed.
-        let too_wide = Rect {
-            x: -33,
-            y: 0,
-            width: 1986,
-            height: 1040,
-        };
-        assert!(resolve_single_monitor_capture_rect(too_wide, true, &[primary]).is_none());
-        let spanning = Rect {
-            x: 0,
-            y: 0,
-            width: 3000,
-            height: 1040,
-        };
-        assert!(
-            resolve_single_monitor_capture_rect(spanning, true, &[primary, secondary]).is_none()
-        );
-        assert!(resolve_single_monitor_capture_rect(winphys_repro, true, &[]).is_none());
-    }
-}
+mod tests;

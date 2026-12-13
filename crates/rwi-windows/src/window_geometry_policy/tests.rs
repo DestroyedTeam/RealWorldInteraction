@@ -191,6 +191,29 @@ fn resize_transition_settled_handles_async_pending_exact_clamped_and_noop() {
 }
 
 #[test]
+fn move_transition_settled_handles_async_pending_exact_clamped_and_noop() {
+    let before = rect(20, 20, 800, 600);
+    let target = [-1360, 240];
+    // Missing after or unchanged before async SWP_ASYNCWINDOWPOS runs -> not settled yet.
+    assert!(!move_transition_settled(before, None, target));
+    assert!(!move_transition_settled(before, Some(before), target));
+    // Exact target origin reached -> settled.
+    assert!(move_transition_settled(
+        before,
+        Some(rect(-1360, 240, 800, 600)),
+        target
+    ));
+    // App clamped origin to a different coordinate -> settled without stalling full timeout.
+    assert!(move_transition_settled(
+        before,
+        Some(rect(-1352, 240, 800, 600)),
+        target
+    ));
+    // No-op move requesting exact current origin settles immediately.
+    assert!(move_transition_settled(before, Some(before), [20, 20]));
+}
+
+#[test]
 fn plan_window_state_and_settle_cover_all_transitions() {
     for action in [
         WindowStateAction::Minimize,

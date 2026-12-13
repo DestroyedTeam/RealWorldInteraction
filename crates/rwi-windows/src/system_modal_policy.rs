@@ -5,12 +5,15 @@
 //! shared with macOS (omitted when empty, bounded to `MAX_DESKTOP_SYSTEM_MODALS`,
 //! sorted by `requires_human_action` -> `interruption_class` priority -> Z-order).
 use crate::{
+    WindowRecord, catalog_page,
     popup_policy::{
-        PopupStyleFacts, WS_EX_TOOLWINDOW_MASK, WS_EX_TOPMOST_MASK, WS_POPUP_MASK,
-        classify_interruption, interruption_priority, is_non_blocking_overlay, is_os_dialog_class,
+        PopupStyleFacts, WS_EX_TOOLWINDOW_MASK, WS_POPUP_MASK, classify_interruption,
+        interruption_priority, is_non_blocking_overlay, is_os_dialog_class,
     },
     uia_semantics::is_excluded_wechat_process,
+    window_geometry_policy::is_application_frame_host_path,
 };
+use rwi_core::Result;
 use rwi_imaging::Rect;
 use serde::Serialize;
 use std::cmp::Reverse;
@@ -18,6 +21,8 @@ use std::cmp::Reverse;
 pub const MAX_DESKTOP_SYSTEM_MODALS: usize = 8;
 pub const MAX_MODAL_OWNER_NAME_CHARS: usize = 128;
 pub const MAX_MODAL_TITLE_CHARS: usize = 120;
+pub const MIN_DESKTOP_MODAL_EDGE_PX: u32 = 32;
+pub const CATALOG_METADATA_BUDGET_BYTES: usize = 12 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModalDisplayRef {
@@ -92,9 +97,36 @@ pub fn resolve_modal_display(
         .map(|(_, id, built_in)| ModalDisplayRef { id, built_in })
 }
 
+fn is_exact_native_security_class(class: &str) -> bool {
+    matches!(
+        class,
+        "ConsentUI" | "SecureDesktop" | "Credential Dialog Xaml Host" | "Shell_SystemDialog"
+    )
+}
+
+fn is_known_os_security_process(proc_lower: &str) -> bool {
+    matches!(
+        proc_lower,
+        "consent.exe"
+            | "credentialuibroker.exe"
+            | "smartscreen.exe"
+            | "pickerhost.exe"
+            | "csrss.exe"
+            | "winlogon.exe"
+            | "lsass.exe"
+            | "securityhealthsystray.exe"
+            | "useroobebroker.exe"
+            | "sechealthui.exe"
+            | "msascuil.exe"
+            | "lockapp.exe"
+            | "logonui.exe"
+    )
+}
+
 /// Classify a visible, non-minimized, non-cloaked top-level window as a
 /// high-priority desktop-wide system modal (`None` for ordinary user windows,
-/// app popups, non-blocking overlays, idle shell flyouts, or excluded apps).
+/// app popups, non-blocking overlays, off-screen/tiny proxies, unresolved UWP
+/// hosts, idle shell flyouts, or excluded apps).
 pub fn classify_desktop_system_modal(
     candidate: &DesktopModalCandidate<'_>,
 ) -> Option<DesktopSystemModal> {
@@ -107,10 +139,29 @@ pub fn classify_desktop_system_modal(
     {
         return None;
     }
-    let proc_lower = candidate
+    let rect = candidate.rectangle?;
+    if rect.width < MIN_DESKTOP_MODAL_EDGE_PX || rect.height < MIN_DESKTOP_MODAL_EDGE_PX {
+        return None;
+    }
+    let display = candidate.display.clone()?;
+    // Unresolved UWP ApplicationFrameHost or unreadable process identity fails
+    // closed unless the window carries an exact native OS security class.
+    let resolved_owner = candidate
         .owner_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !is_application_frame_host_path(s));
+    let exact_native_security_class = is_exact_native_security_class(candidate.class);
+    if resolved_owner.is_none() && !exact_native_security_class {
+        return None;
+    }
+    let proc_lower = resolved_owner
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
+    let effective_title = if resolved_owner.is_some() {
+        candidate.title
+    } else {
+        ""
+    };
     let uipi_blocked = candidate.uipi_blocked == Some(true);
     let os_dialog = is_os_dialog_class(candidate.class);
     let uipi_dialog = uipi_blocked
@@ -119,8 +170,8 @@ pub fn classify_desktop_system_modal(
             || (candidate.ex_style & WS_EX_TOOLWINDOW_MASK) != 0);
     let classif = classify_interruption(&PopupStyleFacts {
         class: candidate.class,
-        title: candidate.title,
-        process_name: candidate.owner_name,
+        title: effective_title,
+        process_name: resolved_owner,
         style: candidate.style,
         ex_style: candidate.ex_style,
         display_affinity: candidate.display_affinity,
@@ -160,9 +211,9 @@ pub fn classify_desktop_system_modal(
             }
             "system_security_modal" => true,
             "capture_protected_modal" => {
-                (candidate.ex_style & WS_EX_TOPMOST_MASK) != 0
+                exact_native_security_class
                     || os_dialog
-                    || (candidate.style & WS_POPUP_MASK) != 0
+                    || is_known_os_security_process(&proc_lower)
             }
             _ => false,
         },
@@ -184,26 +235,17 @@ pub fn classify_desktop_system_modal(
     if !include {
         return None;
     }
-    let owner_raw = candidate
-        .owner_name
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            let cls = candidate.class.trim();
-            (!cls.is_empty()).then_some(cls)
-        })
-        .unwrap_or("unknown");
-    let title_trimmed = candidate.title.trim();
-    let title =
-        (!title_trimmed.is_empty()).then(|| truncate_chars(title_trimmed, MAX_MODAL_TITLE_CHARS));
-    let rectangle = candidate.rectangle.and_then(|r| {
-        Some([
-            r.x,
-            r.y,
-            i32::try_from(r.width).ok()?,
-            i32::try_from(r.height).ok()?,
-        ])
+    let owner_raw = resolved_owner.unwrap_or_else(|| candidate.class.trim());
+    let title = resolved_owner.and_then(|_| {
+        let title_trimmed = candidate.title.trim();
+        (!title_trimmed.is_empty()).then(|| truncate_chars(title_trimmed, MAX_MODAL_TITLE_CHARS))
     });
+    let rectangle = Some([
+        rect.x,
+        rect.y,
+        i32::try_from(rect.width).ok()?,
+        i32::try_from(rect.height).ok()?,
+    ]);
     Some(DesktopSystemModal {
         window: candidate.window.to_owned(),
         pid: candidate.pid,
@@ -212,7 +254,7 @@ pub fn classify_desktop_system_modal(
         requires_human_action: classif.requires_human_action,
         recommended_action: classif.recommended_action,
         title,
-        display: candidate.display.clone(),
+        display: Some(display),
         rectangle,
         semantic_only: None,
     })
@@ -266,6 +308,55 @@ pub fn fit_modals_to_byte_budget(
         }
     }
     kept
+}
+
+/// Build Page 0 of a discovery catalog while dynamically fitting advisory
+/// `desktop_system_modals` into the exact remaining byte headroom after
+/// accounting for the actual serialized header + first window row (`rows[..1]`).
+/// Guarantees that advisory modals can never push a valid `discover` response
+/// over `catalog_page`'s 12 KiB `discovery_metadata_budget`.
+pub fn catalog_page_with_optional_modals(
+    base_header: serde_json::Value,
+    modals: &[DesktopSystemModal],
+    rows: &[WindowRecord],
+    catalog_id: &str,
+    native_complete: bool,
+) -> Result<serde_json::Value> {
+    if modals.is_empty() {
+        return catalog_page(base_header, rows, catalog_id, 0, native_complete);
+    }
+    let probe_rows = &rows[..rows.len().min(1)];
+    let probe_page = catalog_page(
+        base_header.clone(),
+        probe_rows,
+        catalog_id,
+        0,
+        native_complete,
+    )?;
+    let cursor_reserve = if rows.len() > 1 {
+        catalog_id.len() + 24
+    } else {
+        0
+    };
+    let base_len =
+        serde_json::to_vec(&probe_page).map_or(CATALOG_METADATA_BUDGET_BYTES, |b| b.len());
+    let available = CATALOG_METADATA_BUDGET_BYTES
+        .saturating_sub(base_len)
+        .saturating_sub(cursor_reserve)
+        .saturating_sub(48);
+    let fitted = fit_modals_to_byte_budget(modals, available);
+    if !fitted.is_empty() {
+        let mut header_with_modals = base_header.clone();
+        if let Some(map) = header_with_modals.as_object_mut() {
+            map.insert("desktop_system_modals".into(), serde_json::json!(fitted));
+        }
+        match catalog_page(header_with_modals, rows, catalog_id, 0, native_complete) {
+            Ok(page) => return Ok(page),
+            Err(err) if err.code == "discovery_metadata_budget" => {}
+            Err(err) => return Err(err),
+        }
+    }
+    catalog_page(base_header, rows, catalog_id, 0, native_complete)
 }
 
 #[cfg(test)]

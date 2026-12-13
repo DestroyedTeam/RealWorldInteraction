@@ -11,6 +11,35 @@ impl NativeWindows {
             && self.grant_deadline.is_some_and(|d| Instant::now() < d)
     }
 
+    fn require_semantic_grant(&self, window: &WindowRecord) -> Result<Instant> {
+        let grant = self.input_grant.as_ref().ok_or_else(|| {
+            fault(
+                "input_not_enabled",
+                "Use a fresh allocated --windows-input-grant with --allow-input; default is read-only.",
+            )
+        })?;
+        grant.validate(&self.identity, input::now_ms())?;
+        let deadline = self.grant_deadline.ok_or_else(|| {
+            fault(
+                "input_grant_expired",
+                "Monotonic input grant deadline is missing; obtain a fresh input grant.",
+            )
+        })?;
+        if Instant::now() >= deadline {
+            return Err(fault(
+                "input_grant_expired",
+                "Allocated monotonic deadline passed; obtain a fresh input grant.",
+            ));
+        }
+        if !grant.allows(window) {
+            return Err(fault(
+                "input_window_not_allocated",
+                "Only the granted root and native-owned dialogs may receive semantic mutations.",
+            ));
+        }
+        Ok(deadline)
+    }
+
     pub(super) fn dispatch_bound_native_action(
         &mut self,
         expected: &Binding,
@@ -68,9 +97,6 @@ impl NativeWindows {
         action: &str,
         value: Option<&str>,
     ) -> Result<Option<bool>> {
-        if self.agent_input.is_some() {
-            self.fresh_agent_selected_proof(expected, target)?;
-        }
         let grant = self.input_grant.clone().ok_or_else(|| {
             fault(
                 "input_not_enabled",
@@ -78,15 +104,35 @@ impl NativeWindows {
             )
         })?;
         grant.validate(&self.identity, input::now_ms())?;
-        if self.grant_deadline.is_none_or(|d| Instant::now() >= d) {
+        let deadline = self.grant_deadline.ok_or_else(|| {
+            fault(
+                "input_grant_expired",
+                "Monotonic input grant deadline is missing; obtain a fresh input grant.",
+            )
+        })?;
+        if Instant::now() >= deadline {
             return Err(fault(
                 "input_grant_expired",
                 "Allocated monotonic deadline passed; obtain a fresh input grant.",
             ));
         }
+        if self.agent_input.is_some() {
+            self.fresh_agent_selected_proof(expected, target)?;
+        }
         let _dpi = DpiScope::enter()?;
         let pre_window = self.current()?;
+        if !grant.allows(&pre_window) {
+            return Err(fault(
+                "input_window_not_allocated",
+                "Only the granted root and native-owned dialogs may receive actions.",
+            ));
+        }
         desktop::integrity::require_uipi_compatible(pre_window.pid)?;
+        desktop::activity::ensure_window_responsive_within(
+            hwnd(&pre_window.window)?,
+            &pre_window.window,
+            Some(deadline),
+        )?;
         let now = self.revalidate(target)?;
         if !grounding_matches(expected, &now, target)
             || !now.mutation_ready
@@ -165,7 +211,13 @@ impl NativeWindows {
         self.check_identity()?;
         let _dpi = DpiScope::enter()?;
         let pre_window = self.current()?;
+        let deadline = self.require_semantic_grant(&pre_window)?;
         desktop::integrity::require_uipi_compatible(pre_window.pid)?;
+        desktop::activity::ensure_window_responsive_within(
+            hwnd(&pre_window.window)?,
+            &pre_window.window,
+            Some(deadline),
+        )?;
         let now = self.revalidate(reference)?;
         if !grounding_matches(expected, &now, reference)
             || !now.mutation_ready
@@ -231,7 +283,13 @@ impl NativeWindows {
         self.check_identity()?;
         let _dpi = DpiScope::enter()?;
         let pre_window = self.current()?;
+        let deadline = self.require_semantic_grant(&pre_window)?;
         desktop::integrity::require_uipi_compatible(pre_window.pid)?;
+        desktop::activity::ensure_window_responsive_within(
+            hwnd(&pre_window.window)?,
+            &pre_window.window,
+            Some(deadline),
+        )?;
         let now = self.revalidate(reference)?;
         if !grounding_matches(expected, &now, reference)
             || !now.mutation_ready
@@ -269,22 +327,7 @@ impl NativeWindows {
         }
         let started = Instant::now();
         let scope = crate::revalidation::Scope::RootIdentity;
-        let result = (|| {
-            self.check_identity()?;
-            let current = self.current()?;
-            if !current.visible || current.minimized || current.cloaked != Some(false) {
-                return Err(fault(
-                    "window_not_visible",
-                    "Window hidden, minimized, or cloak state unknown. No restore/focus side effect.",
-                ));
-            }
-            desktop::activity::ensure_window_responsive_within(
-                hwnd(&current.window)?,
-                &current.window,
-                self.input_grant.as_ref().and(self.grant_deadline),
-            )?;
-            self.scene(false, None, scope.clone(), Some(reference))
-        })();
+        let result = self.scene(false, None, scope.clone(), Some(reference));
         self.revalidation_timings
             .record(scope, started.elapsed(), result.is_ok());
         result
@@ -324,7 +367,13 @@ impl NativeWindows {
         self.check_identity()?;
         let _dpi = DpiScope::enter()?;
         let pre_window = self.current()?;
+        let deadline = self.require_semantic_grant(&pre_window)?;
         desktop::integrity::require_uipi_compatible(pre_window.pid)?;
+        desktop::activity::ensure_window_responsive_within(
+            hwnd(&pre_window.window)?,
+            &pre_window.window,
+            Some(deadline),
+        )?;
         let now = self.window_local_revalidate_impl(reference)?;
         let same_window_context = now.binding.as_ref().is_some_and(|b| {
             b.scope == expected.scope

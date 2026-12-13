@@ -160,7 +160,7 @@ impl SourceCapture for WindowsLiveSource {
                 "The selected visible rectangle must fit one physical monitor.",
             )
         })?;
-        let occluding = capture::occluding_windows(target_hwnd, rect);
+        let occluding = capture::occluding_windows(target_hwnd, rect)?;
         let occluded = !occluding.is_empty();
         let raw = capture::capture_window_rgb(
             target_hwnd,

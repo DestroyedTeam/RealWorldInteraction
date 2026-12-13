@@ -108,7 +108,7 @@ impl NativeWindows {
             &[]
         };
         let (occluding_windows, desktop_system_modals) =
-            desktop::modals::collect_occlusion_and_modals(target_hwnd, rectangle, modal_displays);
+            desktop::modals::collect_occlusion_and_modals(target_hwnd, rectangle, modal_displays)?;
         let window_occluded = !occluding_windows.is_empty();
         let (png, timing, capture_backend, print_window_fallback) = if with_capture {
             let (p, t, backend, fallback) = capture::capture_window(

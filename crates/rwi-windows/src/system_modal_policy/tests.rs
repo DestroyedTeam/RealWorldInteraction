@@ -345,3 +345,199 @@ fn resolve_modal_display_handles_secondary_and_straddling_modals_and_truncates_u
             .is_none()
     );
 }
+
+#[test]
+fn unresolved_owner_tiny_offscreen_and_conference_toolbars_fail_closed() {
+    use crate::popup_policy::WS_EX_TOPMOST_MASK;
+
+    // 1) Unresolved ApplicationFrameHost.exe or None owner fails closed for non-exact classes.
+    for owner in [None, Some("ApplicationFrameHost.exe"), Some("  ")] {
+        let mut c = cand(
+            "hwnd:uwp",
+            700,
+            owner,
+            "ApplicationFrameWindow",
+            "Windows Security",
+        );
+        c.uipi_blocked = Some(true);
+        c.style = WS_POPUP_MASK;
+        assert!(classify_desktop_system_modal(&c).is_none());
+
+        let mut dlg = cand("hwnd:dlg", 701, owner, "#32770", "Windows Security Alert");
+        dlg.uipi_blocked = Some(true);
+        assert!(classify_desktop_system_modal(&dlg).is_none());
+    }
+
+    // 2) Exact native OS security classes with missing owner are admitted,
+    //    but unverified title MUST be omitted (None).
+    for exact_cls in [
+        "ConsentUI",
+        "SecureDesktop",
+        "Credential Dialog Xaml Host",
+        "Shell_SystemDialog",
+    ] {
+        let mut c = cand("hwnd:exact", 702, None, exact_cls, "Sensitive Title");
+        c.uipi_blocked = Some(true);
+        let modal = classify_desktop_system_modal(&c).expect("exact native security class");
+        assert_eq!(modal.owner_name, exact_cls);
+        assert!(modal.title.is_none());
+    }
+
+    // 3) Off-screen (display=None) or tiny proxy (<32x32) windows are rejected.
+    let mut offscreen = cand("hwnd:off", 703, Some("consent.exe"), "ConsentUI", "UAC");
+    offscreen.display = None;
+    assert!(classify_desktop_system_modal(&offscreen).is_none());
+
+    let mut tiny = cand("hwnd:tiny", 704, Some("consent.exe"), "ConsentUI", "UAC");
+    tiny.rectangle = Some(Rect {
+        x: 100,
+        y: 100,
+        width: 31,
+        height: 40,
+    });
+    assert!(classify_desktop_system_modal(&tiny).is_none());
+
+    // 4) Conference floating toolbars (Zoom/Teams/Feishu) with WDA_EXCLUDEFROMCAPTURE +
+    //    WS_EX_TOPMOST | WS_POPUP must NOT false-positive as desktop system modals,
+    //    while genuine OS security process / OS dialog class with WDA stays included.
+    for (owner, class) in [
+        ("Zoom.exe", "ZPFloatVideoWndClass"),
+        ("ms-teams.exe", "Chrome_WidgetWin_1"),
+        ("Feishu.exe", "Chrome_WidgetWin_1"),
+    ] {
+        let mut bar = cand(
+            "hwnd:bar",
+            705,
+            Some(owner),
+            class,
+            "You are screen sharing",
+        );
+        bar.display_affinity = WDA_EXCLUDEFROMCAPTURE_VALUE;
+        bar.style = WS_POPUP_MASK;
+        bar.ex_style = WS_EX_TOPMOST_MASK;
+        assert!(
+            classify_desktop_system_modal(&bar).is_none(),
+            "conference floating bar must not false-positive: {owner}"
+        );
+    }
+    let mut os_wda = cand(
+        "hwnd:os_wda",
+        706,
+        Some("LockApp.exe"),
+        "Windows.UI.Core.CoreWindow",
+        "Lock",
+    );
+    os_wda.display_affinity = WDA_EXCLUDEFROMCAPTURE_VALUE;
+    assert_eq!(
+        classify_desktop_system_modal(&os_wda)
+            .unwrap()
+            .interruption_class,
+        "protected_security_modal"
+    );
+}
+
+#[test]
+fn catalog_page_with_optional_modals_handles_heavy_cjk_rows_and_displays_within_12kib() {
+    use crate::{NativeWindowKey, WindowRecord};
+
+    // Full-load stress test: 16 displays in header + ~4.8 KiB CJK WindowRecord
+    // with 16-entry owner_chain + 8 long CJK desktop system modals.
+    let displays: Vec<_> = (1..=16u32)
+        .map(|id| {
+            serde_json::json!({
+                "id": id,
+                "device": format!("\\\\.\\DISPLAY{id}"),
+                "physical_rect": {"x": (id as i32 - 1) * 1920, "y": 0, "width": 1920, "height": 1080},
+                "primary": id == 1,
+                "built_in": id == 1,
+                "dpi_note": "No monitor-wide effective DPI inferred; geometry is physical pixels under PMv2."
+            })
+        })
+        .collect();
+    let base_header = serde_json::json!({
+        "enumeration_complete": true,
+        "displays": displays,
+    });
+    let owner_chain: Vec<_> = (0..16u32)
+        .map(|i| NativeWindowKey {
+            window: format!("hwnd:{:x}", 0x1000 + i),
+            pid: 5000 + i,
+            process_created: 133_500_000_000_000_000 + u64::from(i),
+        })
+        .collect();
+    let heavy_row = WindowRecord {
+        window: "hwnd:beef".into(),
+        pid: 4242,
+        process_created: Some(133_500_000_000_000_000),
+        native_epoch: Some("a".repeat(64)),
+        title: "窗口标题测试".repeat(220),
+        title_truncated: true,
+        owner_name: Some("HeavyApp.exe".into()),
+        class: "Chrome_WidgetWin_1".into(),
+        rectangle: Some(Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }),
+        dwm_visible_frame: Some(Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }),
+        visible: true,
+        enabled: true,
+        minimized: false,
+        cloaked: Some(false),
+        foreground: true,
+        window_dpi: Some(120),
+        window_dpi_awareness: 2,
+        owner_chain,
+        owner_chain_complete: true,
+        parent: None,
+        z_index: 0,
+    };
+    let rows = vec![heavy_row.clone(), heavy_row];
+    let long_title = "安全确认提示详情".repeat(15);
+    let modals: Vec<_> = (0..8usize)
+        .map(|i| {
+            let win_id = format!("hwnd:m{i}");
+            let mut c = cand(
+                &win_id,
+                800 + i as u32,
+                Some("WerFault.exe"),
+                "#32770",
+                &long_title,
+            );
+            c.uipi_blocked = Some(i == 0);
+            classify_desktop_system_modal(&c).unwrap()
+        })
+        .collect();
+
+    let page = catalog_page_with_optional_modals(
+        base_header.clone(),
+        &modals,
+        &rows,
+        "cat-heavy-001",
+        true,
+    )
+    .expect("heavy Page 0 must never fail discovery_metadata_budget due to advisory modals");
+    let encoded = serde_json::to_vec(&page).unwrap();
+    assert!(encoded.len() <= CATALOG_METADATA_BUDGET_BYTES);
+    assert!(!page["windows"].as_array().unwrap().is_empty());
+
+    // Ultra-tight boundary: base header + first row leaves < 200 bytes -> modals omitted cleanly.
+    let mut huge_row = rows[0].clone();
+    huge_row.title = "汉".repeat(2_750);
+    let tight_page = catalog_page_with_optional_modals(
+        serde_json::json!({"enumeration_complete": true}),
+        &modals,
+        &[huge_row],
+        "cat-tight-001",
+        true,
+    )
+    .expect("tight Page 0 must gracefully omit modals instead of failing");
+    assert!(serde_json::to_vec(&tight_page).unwrap().len() <= CATALOG_METADATA_BUDGET_BYTES);
+    assert_eq!(tight_page["windows"].as_array().unwrap().len(), 1);
+}

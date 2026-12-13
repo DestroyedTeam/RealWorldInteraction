@@ -109,6 +109,11 @@ impl NativeWindows {
             ));
         }
         if initial {
+            desktop::activity::ensure_window_responsive_within(
+                target_hwnd,
+                &current.window,
+                Some(deadline),
+            )?;
             let scene = self.revalidate(&endpoint.resolved)?;
             if !grounding_matches(&endpoint.binding, &scene, &endpoint.resolved)
                 || !scene.mutation_ready
