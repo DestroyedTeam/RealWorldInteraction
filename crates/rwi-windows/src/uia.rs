@@ -457,6 +457,7 @@ pub fn value_matches(w: HWND, pid: u32, epoch: &str, wanted: &str, expected: &st
                     e.CurrentIsPassword()
                 })?
                 .as_bool()
+                || actions::is_win32_password_edit_hwnd(&client, &e, pid)
             {
                 return Err(fault(
                     "sensitive_or_wrong_scope",

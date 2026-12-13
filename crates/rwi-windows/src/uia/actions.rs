@@ -8,6 +8,7 @@ pub(in crate::uia) use text_focus::classify_editable_and_writable;
 pub(crate) use text_focus::{
     focus_element_execute, focus_element_preflight, set_text_execute, set_text_preflight,
 };
+pub(in crate::uia) use win32_text::is_win32_password_edit_hwnd;
 pub(crate) use window_local::{select_window_local_execute, select_window_local_preflight};
 
 use super::*;
@@ -136,7 +137,9 @@ fn verify_actionable_element(
             "Target element provider PID is invalid; no action dispatched.",
         ));
     }
-    if api("uia_password_unknown", unsafe { e.CurrentIsPassword() })?.as_bool() {
+    if api("uia_password_unknown", unsafe { e.CurrentIsPassword() })?.as_bool()
+        || is_win32_password_edit_hwnd(client, e, pid)
+    {
         return Err(fault(
             "sensitive_target_refused",
             "Native UIA actions never operate on password fields.",

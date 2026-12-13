@@ -1,8 +1,12 @@
 //! Bounded native text/value reads shared by observation and preconditions.
 use super::*;
-pub(super) fn bounded_document_value(e: &IUIAutomationElement) -> Result<String> {
+pub(super) fn bounded_document_value(
+    client: &Client,
+    e: &IUIAutomationElement,
+    pid: u32,
+) -> Result<String> {
     let _call = native_call("uia_document_precondition")?;
-    crate::value_guard::read(|| classify(e), || read_native_value(e))
+    crate::value_guard::read(|| classify(client, e, pid), || read_native_value(e))
 }
 
 fn read_native_value(e: &IUIAutomationElement) -> Result<String> {
@@ -35,7 +39,11 @@ fn read_native_value(e: &IUIAutomationElement) -> Result<String> {
     })
 }
 
-fn classify(e: &IUIAutomationElement) -> Result<crate::value_guard::Class> {
+fn classify(
+    client: &Client,
+    e: &IUIAutomationElement,
+    pid: u32,
+) -> Result<crate::value_guard::Class> {
     checkpoint("uia_value_current_classification")?;
     Ok(crate::value_guard::Class {
         control: api("uia_control_type_unknown", unsafe {
@@ -44,7 +52,8 @@ fn classify(e: &IUIAutomationElement) -> Result<crate::value_guard::Class> {
         .0,
         provider: api("uia_provider_unknown", unsafe { e.CurrentProcessId() })?,
         runtime: runtime_id(e)?,
-        password: api("uia_password_unknown", unsafe { e.CurrentIsPassword() })?.as_bool(),
+        password: api("uia_password_unknown", unsafe { e.CurrentIsPassword() })?.as_bool()
+            || actions::is_win32_password_edit_hwnd(client, e, pid),
         offscreen: api("uia_visibility_unknown", unsafe { e.CurrentIsOffscreen() })?.as_bool(),
     })
 }

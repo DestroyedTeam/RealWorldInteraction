@@ -194,7 +194,7 @@ impl<'a> Reader<'a> {
                         self.documents
                             .reject("document visibility/password/runtime identity unknown");
                     } else {
-                        match bounded_document_value(e) {
+                        match bounded_document_value(client, e, pid) {
                             Ok(value) => {
                                 value_revision = Some(digest(value.as_bytes()));
                                 if let Some(elem_id) = id.as_deref() {
