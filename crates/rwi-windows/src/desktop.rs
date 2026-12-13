@@ -1,7 +1,9 @@
 //! Native execution identity and physical-pixel geometry. Never switches desktops.
 pub(crate) mod activity;
 pub(crate) mod integrity;
+pub(crate) mod modals;
 use crate::{NativeWindowKey, WindowRecord};
+pub use activity::hit_window;
 use rwi_core::{
     Identity, Result, digest, fault,
     operation::{checkpoint, native_call},
@@ -453,9 +455,11 @@ pub fn windows() -> Result<(Vec<WindowRecord>, bool)> {
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Display {
+    pub id: u32,
     pub device: String,
     pub physical_rect: Rect,
     pub primary: bool,
+    pub built_in: bool,
     pub mode_size: Option<[u32; 2]>,
     pub rotation_quarter_turns: Option<u32>,
     pub effective_dpi: Option<[u32; 2]>,
@@ -498,7 +502,8 @@ pub fn displays() -> Result<Vec<Display>> {
                 )
             }
             .as_bool();
-            l.items.push(Display{device:wide(&info.szDevice),physical_rect:r,primary:info.monitorInfo.dwFlags&1!=0,mode_size:ok.then_some([mode.dmPelsWidth,mode.dmPelsHeight]),rotation_quarter_turns:ok.then_some(unsafe{mode.Anonymous1.Anonymous2.dmDisplayOrientation.0}),effective_dpi:None,dpi_note:"No monitor-wide effective DPI inferred from GetDpiForMonitor; window DPI is separately reported with target awareness. Geometry is physical pixels under PMv2.".into()});
+            let primary = info.monitorInfo.dwFlags & 1 != 0;
+            l.items.push(Display{id:0,device:wide(&info.szDevice),physical_rect:r,primary,built_in:primary,mode_size:ok.then_some([mode.dmPelsWidth,mode.dmPelsHeight]),rotation_quarter_turns:ok.then_some(unsafe{mode.Anonymous1.Anonymous2.dmDisplayOrientation.0}),effective_dpi:None,dpi_note:"No monitor-wide effective DPI inferred from GetDpiForMonitor; window DPI is separately reported with target awareness. Geometry is physical pixels under PMv2.".into()});
             BOOL(1)
         }));
         res.unwrap_or(BOOL(0))
@@ -525,22 +530,12 @@ pub fn displays() -> Result<Vec<Display>> {
             "Monitor enumeration failed or exceeded 16 displays.",
         ));
     }
+    activity::sort_and_assign_display_ids(&mut list.items);
     Ok(list.items)
 }
-pub fn hit_window(point: [f64; 2]) -> Option<String> {
-    if !point.iter().all(|x| x.is_finite()) {
-        return None;
-    }
-    let w = unsafe {
-        WindowFromPoint(POINT {
-            x: point[0].round() as i32,
-            y: point[1].round() as i32,
-        })
-    };
-    if w.0.is_null() {
-        return None;
-    }
-    Some(window_id(unsafe { GetAncestor(w, GA_ROOT) }))
+
+pub(crate) fn is_window_maximized(w: HWND) -> bool {
+    unsafe { IsZoomed(w) }.as_bool()
 }
 
 /// Read-only foreground identity. Owned popups can share their owner's active

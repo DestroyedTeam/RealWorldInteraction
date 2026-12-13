@@ -236,7 +236,7 @@ fn protected_security_subtype(
     None
 }
 
-fn is_os_dialog_class(cls: &str) -> bool {
+pub(crate) fn is_os_dialog_class(cls: &str) -> bool {
     matches!(
         cls,
         "#32770"

@@ -48,6 +48,8 @@ mod revalidation;
 #[cfg(any(windows, test))]
 mod set_text_settlement;
 #[cfg(any(windows, test))]
+mod system_modal_policy;
+#[cfg(any(windows, test))]
 mod text_effect_policy;
 #[cfg(windows)]
 mod uia;

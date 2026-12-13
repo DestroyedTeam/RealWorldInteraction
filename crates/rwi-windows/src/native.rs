@@ -390,6 +390,11 @@ impl Backend for NativeWindows {
         let native_count = windows.len();
         let displays = desktop::displays()?;
         self.check_discovery_identity()?;
+        let desktop_system_modals = if self.desktop_policy.is_some() {
+            desktop::modals::collect_from_records(&windows, &displays)?
+        } else {
+            Vec::new()
+        };
         let foreground = if self.desktop_policy.is_some() {
             match desktop::foreground_identity() {
                 Ok(identity) => json!({"status":"known","identity":identity}),
@@ -429,11 +434,11 @@ impl Backend for NativeWindows {
             .as_bytes(),
         );
         self.catalog_header = json!({"identity":self.identity,"foreground":foreground,"captured_unix_ms":input::now_ms(),"activated":false,"input_sent":false,"enumeration_complete":complete,"native_windows_enumerated":native_count,"catalog_ttl_ms":crate::CATALOG_TTL_MS,"displays":displays,"selected":self.selected,"filter":query,"input_grant_scoped":self.desktop_policy.is_none() && self.input_grant.is_some(),"native_api":"EnumWindows, GetWindow(GW_OWNER), QueryFullProcessImageNameW, process creation FILETIME, DWM, PMv2","coverage_note":"complete is true only if this response includes every matching native window and enumeration completed; pagination/partial is not absence. Prefer pid/owner/title filtering."});
-        crate::catalog_page(
+        crate::system_modal_policy::catalog_page_with_optional_modals(
             self.catalog_header.clone(),
+            &desktop_system_modals,
             &self.catalog,
             &self.catalog_id,
-            0,
             complete,
         )
     }
@@ -601,12 +606,38 @@ impl Backend for NativeWindows {
         if let Some(action) = target.native_action.as_deref() {
             return self.dispatch_bound_native_action(expected, target, intent, action, value);
         }
+        let grant = self.input_grant.clone().ok_or_else(|| fault("input_not_enabled", "Use a fresh allocated --windows-input-grant with --allow-input; default is read-only."))?;
+        grant.validate(&self.identity, input::now_ms())?;
+        let deadline = self.grant_deadline.ok_or_else(|| {
+            fault(
+                "input_grant_expired",
+                "Monotonic input grant deadline is missing; obtain a fresh input grant.",
+            )
+        })?;
+        if Instant::now() >= deadline {
+            return Err(fault(
+                "input_grant_expired",
+                "Allocated monotonic deadline passed; obtain a fresh input grant.",
+            ));
+        }
         if self.agent_input.is_some() {
             self.fresh_agent_selected_proof(expected, target)?;
         }
-        let grant = self.input_grant.clone().ok_or_else(|| fault("input_not_enabled", "Use a fresh allocated --windows-input-grant with --allow-input; default is read-only."))?;
         let plan = input_plan::plan_with_policy(intent, value, self.desktop_policy.is_some())?;
         let _dpi = DpiScope::enter()?;
+        let pre_window = self.current()?;
+        if !grant.allows(&pre_window) {
+            return Err(fault(
+                "input_window_not_allocated",
+                "Only the granted root and native-owned dialogs may receive input.",
+            ));
+        }
+        desktop::integrity::require_uipi_compatible(pre_window.pid)?;
+        desktop::activity::ensure_window_responsive_within(
+            hwnd(&pre_window.window)?,
+            &pre_window.window,
+            Some(deadline),
+        )?;
         let now = self.revalidate(target)?;
         if !grounding_matches(expected, &now, target)
             || !now.mutation_ready
@@ -642,12 +673,6 @@ impl Backend for NativeWindows {
                 "The exact editable element needs a bounded native value revision; unrelated document trees are not required.",
             ));
         }
-        let deadline = self.grant_deadline.ok_or_else(|| {
-            fault(
-                "input_grant_expired",
-                "Monotonic input grant deadline is missing; obtain a fresh input grant.",
-            )
-        })?;
         let res = input::dispatch(
             &grant,
             deadline,
