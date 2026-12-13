@@ -132,6 +132,7 @@ async fn remote_device_streams_headlessly_to_operator_host_without_remote_popup(
 
     let companion_cfg = CompanionLiveConfig {
         enabled: true,
+        scope: rwi_native_link::device::CompanionLiveScope::All,
         idle_complete_ms: 60_000,
         presenter_device_id: Some("mac-host".into()),
         ..Default::default()

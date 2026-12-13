@@ -98,6 +98,65 @@ impl Session {
 }
 
 impl Controls {
+    pub(crate) fn refresh_companion_deadline_native(
+        &self,
+        source_target: &str,
+        duration_ms: u64,
+        host_client_pid: Option<u32>,
+    ) -> Result<Option<Value>> {
+        let next_host_pid = host_client_pid.and_then(|p| host_scope::resolve_host_app_pid(Some(p)));
+        let mut s = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| fault("live_state_unavailable", "Preview state unavailable."))?;
+        s.expire();
+        if s.mode == Mode::Stopped {
+            if s.options.companion
+                && !s.options.host_image_only
+                && s.stop_reason.as_deref() == Some("requested")
+            {
+                return Err(fault(
+                    "companion_live_user_dismissed",
+                    "User closed the companion Live panel for this session.",
+                ));
+            }
+            return Ok(None);
+        }
+        if !s.options.companion {
+            return Err(fault(
+                "manual_live_active",
+                "A manual Live preview is already active on this target.",
+            ));
+        }
+        if s.remote_feed {
+            return Ok(None);
+        }
+        let Some(src) = s.source.as_ref() else {
+            return Ok(None);
+        };
+        let expected_window = format!("cgwindow:{}", src.window);
+        let matches_target = source_target.ends_with(&format!(":window:{expected_window}"))
+            || !source_target.contains(":window:");
+        if !matches_target {
+            return Ok(None);
+        }
+        s.deadline = Instant::now() + Duration::from_millis(duration_ms);
+        if next_host_pid.is_some() && s.host_app_pid != next_host_pid {
+            s.host_app_pid = next_host_pid;
+        }
+        if s.mode == Mode::Completing {
+            s.mode = Mode::Running;
+            s.completing_since = None;
+            s.clear();
+            drop(s);
+            self.shared.wake.notify_all();
+        } else {
+            drop(s);
+        }
+        Ok(Some(self.status()))
+    }
+
     pub(crate) fn control_companion_native(&self, action: LiveAction) -> Value {
         let is_companion = self
             .shared

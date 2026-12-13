@@ -1,9 +1,11 @@
 //! One bounded shared PNG retained after native presenter consumption.
 //! Reads never capture, renew Host presence, select/focus a window or send input.
 use super::*;
+#[cfg(test)]
+use rwi_core::live_image::MAX_LIVE_IMAGE_BYTES;
 use rwi_core::live_image::{
     CachedLiveImage, LiveImageCursor, LiveImageQuery, LiveImageReply, MAX_LIVE_IMAGE_AGE_MS,
-    MAX_LIVE_IMAGE_BYTES,
+    validate_live_image_bytes,
 };
 
 pub(super) struct CachedFrame {
@@ -13,23 +15,8 @@ pub(super) struct CachedFrame {
 }
 impl CachedFrame {
     pub(super) fn new(generation: u64, sequence: u64, image: Arc<VisualCapture>) -> Option<Self> {
-        let png = &image.png;
-        let [w, h] = image.image_size;
-        // Producer is the existing native encoder; this is a bounded header check,
-        // not a new untrusted PNG decoder or a claim of complete CRC validation.
-        if png.len() < 24
-            || png.len() > MAX_LIVE_IMAGE_BYTES
-            || !png.starts_with(b"\x89PNG\r\n\x1a\n")
-            || &png[12..16] != b"IHDR"
-            || w == 0
-            || h == 0
-            || w > 2048
-            || h > 2048
-            || u32::from_be_bytes(png[16..20].try_into().ok()?) != w
-            || u32::from_be_bytes(png[20..24].try_into().ok()?) != h
-        {
-            return None;
-        }
+        // Producer is the existing native encoder (PNG or JPEG q68); bounded header check only.
+        validate_live_image_bytes(&image.png, image.image_size)?;
         Some(Self {
             cursor: LiveImageCursor {
                 generation,

@@ -1,6 +1,6 @@
 //! Bounded validation/decoding for operator-host remote Companion Live frames.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use rwi_core::{LiveOptions, RemoteCompanionFrame, fault, live_image::MAX_LIVE_IMAGE_BYTES};
+use rwi_core::{LiveOptions, RemoteCompanionFrame, fault};
 use serde_json::json;
 
 const MAX_REMOTE_ICON_BYTES: usize = 16_384;
@@ -47,19 +47,13 @@ pub(super) fn decode_remote_frame(
     let png = STANDARD.decode(&remote.png_base64).map_err(|_| {
         fault(
             "live_image_bounds",
-            "Remote companion frame PNG base64 is invalid.",
+            "Remote companion frame image base64 is invalid.",
         )
     })?;
-    if png.len() < 24
-        || png.len() > MAX_LIVE_IMAGE_BYTES
-        || !png.starts_with(b"\x89PNG\r\n\x1a\n")
-        || &png[12..16] != b"IHDR"
-        || u32::from_be_bytes(png[16..20].try_into().unwrap()) != w
-        || u32::from_be_bytes(png[20..24].try_into().unwrap()) != h
-    {
+    if rwi_core::live_image::validate_live_image_bytes(&png, [w, h]).is_none() {
         return Err(fault(
             "live_image_bounds",
-            "Remote companion PNG header or byte size is out of bounds.",
+            "Remote companion PNG/JPEG header or byte size is out of bounds.",
         ));
     }
     let (app_icon_id, app_icon_label, app_icon_png) = if let Some(icon) = remote.app_icon {

@@ -70,7 +70,7 @@ fn remote_icon(frame: &RemoteCompanionFrame) -> Option<(String, String, Vec<u8>)
     ))
 }
 
-impl Session {
+impl Controls {
     pub(crate) fn present_remote_companion(
         &self,
         identity: &rwi_core::Identity,
@@ -79,6 +79,10 @@ impl Session {
         let capture = Arc::new(build_remote_capture(identity.clone(), frame));
         let meta = remote_metadata(frame);
         let icon = remote_icon(frame);
+        let next_host_pid = frame
+            .options
+            .host_client_pid
+            .and_then(|pid| host_scope::resolve_host_app_pid(Some(pid)));
         {
             let mut s = self
                 .shared
@@ -102,6 +106,10 @@ impl Session {
                 ));
             }
             s.deadline = Instant::now() + Duration::from_millis(frame.options.duration_ms);
+            if next_host_pid.is_some() && s.host_app_pid != next_host_pid {
+                s.host_app_pid = next_host_pid;
+            }
+            s.options.pinned = frame.options.pinned;
             if !s.remote_feed {
                 s.clear();
                 s.remote_feed = true;
@@ -120,6 +128,16 @@ impl Session {
         }
         self.shared.wake.notify_all();
         Ok(Ok(self.status()))
+    }
+}
+
+impl Session {
+    pub(crate) fn present_remote_companion(
+        &self,
+        identity: &rwi_core::Identity,
+        frame: &RemoteCompanionFrame,
+    ) -> Result<std::result::Result<Value, ()>> {
+        self.controls.present_remote_companion(identity, frame)
     }
 
     pub(crate) fn start_remote_companion(
@@ -164,9 +182,11 @@ impl Session {
         let meta = remote_metadata(&frame);
         let icon = remote_icon(&frame);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let host_app_pid = host_scope::resolve_host_app_pid(frame.options.host_client_pid);
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 host_view: None,
+                host_app_pid,
                 source: None,
                 remote_feed: true,
                 remote_app_icon: icon,

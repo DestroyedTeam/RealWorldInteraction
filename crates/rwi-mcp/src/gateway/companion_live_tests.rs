@@ -383,3 +383,70 @@ async fn companion_backs_off_on_slot_occupied_and_yields_to_manual_live() {
     stop.send_replace(true);
     server.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn default_remote_or_background_scope_skips_local_foreground_and_triggers_on_occluded() {
+    use rwi_native_link::device::CompanionLiveScope;
+
+    let ctrl = Controller::for_test_with_scope(
+        Duration::from_secs(60),
+        Duration::from_secs(30),
+        CompanionLiveScope::RemoteOrBackground,
+    );
+    let (_tmp, gw, state, stop, server) = setup_mock_gateway(ctrl).await;
+    let calc = "dev:inst:ctx:window:cgwindow:50";
+    gw.remember("dev", &json!({"target": calc}));
+
+    // Local foreground visible window must NOT auto-pop a floating native Companion Live panel.
+    gw.companion_live_after_tool(
+        "computer.snapshot",
+        &json!({"target": calc}),
+        &DeviceResult::value(json!({"window_occluded": false, "foreground": true})),
+    )
+    .await;
+    assert_eq!(
+        state.calls.lock().unwrap().len(),
+        0,
+        "local foreground op must not pop floating Companion Live by default"
+    );
+
+    // Local occluded/background window DOES activate Companion Live and includes host_client_pid.
+    gw.companion_live_after_tool(
+        "computer.snapshot",
+        &json!({"target": calc}),
+        &DeviceResult::value(json!({"window_occluded": true})),
+    )
+    .await;
+    {
+        let calls = state.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1["action"], "sync");
+        assert_eq!(
+            calls[0].1["options"]["host_client_pid"],
+            json!(std::process::id())
+        );
+    }
+
+    gw.close().await;
+    stop.send_replace(true);
+    server.await.unwrap().unwrap();
+
+    // RemoteOnly never triggers on local device even when occluded.
+    let remote_only = Controller::for_test_with_scope(
+        Duration::from_secs(60),
+        Duration::from_secs(30),
+        CompanionLiveScope::RemoteOnly,
+    );
+    let (_tmp2, gw2, state2, stop2, server2) = setup_mock_gateway(remote_only).await;
+    gw2.remember("dev", &json!({"target": calc}));
+    gw2.companion_live_after_tool(
+        "computer.snapshot",
+        &json!({"target": calc}),
+        &DeviceResult::value(json!({"window_occluded": true})),
+    )
+    .await;
+    assert_eq!(state2.calls.lock().unwrap().len(), 0);
+    gw2.close().await;
+    stop2.send_replace(true);
+    server2.await.unwrap().unwrap();
+}

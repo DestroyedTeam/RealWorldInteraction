@@ -34,17 +34,18 @@ fn remaining_budget(
 }
 
 fn uses_control_lane(call: &Call) -> bool {
-    matches!(
-        call,
-        Call::Cancel { .. }
-            | Call::Operation { .. }
-            | Call::Describe
-            | Call::CloseContext
-            | Call::BrowserSession {
-                arguments: rwi_core::device::browser::SessionArgs::Query { .. }
-                    | rwi_core::device::browser::SessionArgs::Close { .. }
-            }
-    )
+    match call {
+        Call::Cancel { .. } | Call::Operation { .. } | Call::Describe | Call::CloseContext => true,
+        Call::Cached { tool, .. } => {
+            tool == "computer.companion_live" || tool == "computer.live_image"
+        }
+        Call::BrowserSession {
+            arguments:
+                rwi_core::device::browser::SessionArgs::Query { .. }
+                | rwi_core::device::browser::SessionArgs::Close { .. },
+        } => true,
+        _ => false,
+    }
 }
 #[cfg(test)]
 #[test]
@@ -69,6 +70,18 @@ fn f14_browser_status_close_have_control_capacity_not_native_work_lane() {
             request_id: "three".into(),
             url: "about:blank".into()
         }
+    }));
+    assert!(uses_control_lane(&Call::Cached {
+        tool: "computer.companion_live".into(),
+        arguments: serde_json::json!({}),
+    }));
+    assert!(uses_control_lane(&Call::Cached {
+        tool: "computer.live_image".into(),
+        arguments: serde_json::json!({}),
+    }));
+    assert!(!uses_control_lane(&Call::Cached {
+        tool: "computer.snapshot".into(),
+        arguments: serde_json::json!({}),
     }));
 }
 

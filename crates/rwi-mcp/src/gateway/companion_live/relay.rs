@@ -3,9 +3,9 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const RELAY_POLL_INTERVAL: Duration = Duration::from_millis(350);
-// Device ViewGate lease is 1500ms; renew every 800ms so headless streams never suspend.
-const RELAY_VIEW_RENEW_INTERVAL: Duration = Duration::from_millis(800);
+const RELAY_POLL_INTERVAL: Duration = Duration::from_millis(200);
+// Device ViewGate lease is 4000ms; renew every 1000ms on an independent task so slow frames never expire it.
+const RELAY_VIEW_RENEW_INTERVAL: Duration = Duration::from_millis(1000);
 const RELAY_RPC_TIMEOUT: Duration = Duration::from_millis(1200);
 const LIVE_IMAGE_METHOD: &str = "computer.live_image";
 
@@ -317,29 +317,33 @@ impl Gateway {
         view_seq: Arc<AtomicU64>,
     ) {
         let mut last_cursor: Option<Value> = None;
-        let mut last_view_renew = Instant::now();
         let mut interval = tokio::time::interval(RELAY_POLL_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let renew_gw = self.clone();
+        let (r_dev, r_own, r_vid, r_seq) = (
+            source_device.clone(),
+            source_owner.clone(),
+            view_id.clone(),
+            view_seq.clone(),
+        );
+        let renew_task = tokio::spawn(async move {
+            let mut tick = tokio::time::interval(RELAY_VIEW_RENEW_INTERVAL);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            tick.tick().await;
+            while !*renew_gw.shutdown.borrow() {
+                tick.tick().await;
+                let seq = r_seq.fetch_add(1, Ordering::AcqRel) + 1;
+                let args = json!({"action":"view_update","owner_target":r_own,"view":{"view_id":r_vid,"sequence":seq,"visible":true}});
+                let _ = renew_gw
+                    .send_companion_live(&r_dev, args, RELAY_RPC_TIMEOUT)
+                    .await;
+            }
+        });
 
         loop {
             interval.tick().await;
             if *self.shutdown.borrow() {
                 break;
-            }
-            if last_view_renew.elapsed() >= RELAY_VIEW_RENEW_INTERVAL {
-                let next_seq = view_seq.fetch_add(1, Ordering::AcqRel) + 1;
-                let _ = self
-                    .send_companion_live(
-                        &source_device,
-                        json!({
-                            "action": "view_update",
-                            "owner_target": source_owner,
-                            "view": {"view_id": view_id, "sequence": next_seq, "visible": true},
-                        }),
-                        RELAY_RPC_TIMEOUT,
-                    )
-                    .await;
-                last_view_renew = Instant::now();
             }
 
             let mut query = json!({"view_id": view_id});
@@ -440,6 +444,7 @@ impl Gateway {
                 last_cursor = next_cursor;
             }
         }
+        renew_task.abort();
     }
 
     pub(super) async fn send_cached_rpc(

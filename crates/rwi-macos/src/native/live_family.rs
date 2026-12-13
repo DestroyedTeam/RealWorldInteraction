@@ -8,6 +8,10 @@ mod composite;
 const MAX_SHEETS: usize = 3;
 const SCAN_BUDGET: Duration = Duration::from_millis(200);
 const RELAY_COOLDOWN: Duration = Duration::from_secs(1);
+/// Cache NotificationCenter/chrome probes and empty-sheet AX walks across Live frames
+/// (`RWI-TICKET-20261213-003`) to avoid 250ms NC AX + 2x200ms AXChildren scans per frame.
+const CHROME_ENV_TTL: Duration = Duration::from_millis(2500);
+const EMPTY_SHEETS_TTL: Duration = Duration::from_millis(2000);
 
 fn temporary_explicit_source_loss(code: &str) -> bool {
     matches!(
@@ -99,6 +103,8 @@ pub(crate) struct LiveFamilyCapture {
     next_relay: Option<Instant>,
     relay_attempts: u64,
     retained_root_checks: u64,
+    chrome_env: Option<(Instant, occlusion::LiveChromeEnv)>,
+    empty_sheets_checked: Option<(Instant, u32, u32, Rect)>,
 }
 struct CachedRoot {
     record: WindowRecord,
@@ -122,6 +128,21 @@ fn relay_ready(now: Instant, next: Option<Instant>) -> bool {
     next.is_none_or(|deadline| now >= deadline)
 }
 impl LiveFamilyCapture {
+    fn chrome_env(&mut self) -> &mut occlusion::LiveChromeEnv {
+        let expired = self
+            .chrome_env
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed() >= CHROME_ENV_TTL);
+        if expired {
+            self.chrome_env = Some((Instant::now(), occlusion::LiveChromeEnv::new()));
+        }
+        &mut self.chrome_env.as_mut().unwrap().1
+    }
+    fn empty_sheets_fresh(&self, pid: u32, window: u32, rect: Rect) -> bool {
+        self.empty_sheets_checked.is_some_and(|(at, p, w, r)| {
+            at.elapsed() < EMPTY_SHEETS_TTL && p == pid && w == window && r.same(rect)
+        })
+    }
     fn root(&mut self, source: &NativeMac, native: &visual::VisualWindow) -> Result<Cf> {
         if let Some(cached) = &self.root {
             if cached.record.same_authoritative_observation(&native.record) {
@@ -334,10 +355,25 @@ impl NativeMac {
         additional: &[std::sync::Arc<NativeMac>],
     ) -> Result<VisualCapture> {
         let before = self.visual_window()?;
-        let family = self.live_sheets(&before, memo);
+        let cached_empty = memo.empty_sheets_fresh(self.pid, self.window, before.rect);
+        let family = if cached_empty {
+            Family {
+                sheets: Vec::new(),
+                complete: true,
+                reasons: Vec::new(),
+            }
+        } else {
+            let f = self.live_sheets(&before, memo);
+            if f.complete && f.sheets.is_empty() {
+                memo.empty_sheets_checked =
+                    Some((Instant::now(), self.pid, self.window, before.rect));
+            } else {
+                memo.empty_sheets_checked = None;
+            }
+            f
+        };
         let order_before = windows()?;
-        let mut chrome_env = occlusion::LiveChromeEnv::new();
-        let mut root = self.visual_capture_with_chrome_env(options, &mut chrome_env)?;
+        let mut root = self.visual_capture_with_chrome_env(options, memo.chrome_env())?;
         let mut frames = Vec::new();
         let mut explicit_windows = Vec::new();
         let mut explicit_omissions = Vec::new();
@@ -348,7 +384,7 @@ impl NativeMac {
             child.allow_input = false;
             child.semantic_only = false;
             child.record_sheet_surface(true);
-            let frame = child.visual_capture_with_chrome_env(options, &mut chrome_env)?;
+            let frame = child.visual_capture_with_chrome_env(options, memo.chrome_env())?;
             let actual = Rect {
                 x: f64::from(frame.source_rect.x),
                 y: f64::from(frame.source_rect.y),
@@ -365,7 +401,7 @@ impl NativeMac {
         }
         for source in additional {
             operation::checkpoint("live_explicit_source_capture")?;
-            match source.visual_capture_with_chrome_env(options, &mut chrome_env) {
+            match source.visual_capture_with_chrome_env(options, memo.chrome_env()) {
                 Ok(frame) => {
                     // A caller may explicitly select an already verified sheet.
                     // Do not composite one window twice or call it a new edge.
@@ -395,7 +431,15 @@ impl NativeMac {
             .map(|frame| frame.window.window.clone())
             .collect::<Vec<_>>();
         let after = self.visual_window()?;
-        let rechecked = self.live_sheets(&after, memo);
+        let rechecked = if cached_empty && before.rect.same(after.rect) {
+            Family {
+                sheets: Vec::new(),
+                complete: true,
+                reasons: Vec::new(),
+            }
+        } else {
+            self.live_sheets(&after, memo)
+        };
         let native_pre_post_match = before.record.same_authoritative_observation(&after.record)
             && before.on_screen_inventory_match == after.on_screen_inventory_match
             && before.displays == after.displays;

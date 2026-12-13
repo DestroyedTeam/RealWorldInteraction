@@ -1,6 +1,6 @@
 //! Short-lived Host-view presence, independent of user pause and worker lifetime.
 use super::*;
-pub(super) const VIEW_LEASE: Duration = Duration::from_millis(1500);
+pub(super) const VIEW_LEASE: Duration = Duration::from_millis(4000);
 pub(super) struct ViewGate {
     pub id: String,
     pub sequence: u64,
