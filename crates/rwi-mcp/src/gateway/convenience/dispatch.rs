@@ -317,17 +317,19 @@ impl Gateway {
                     }
                     // A separate exact-current-binding visual read. It neither
                     // repairs AX, retries input, nor creates a usable input frame.
-                    let visual = call(
+                    let (visual, encoding_fallback) = call_preview_with_legacy_encoding_fallback(
                         "computer.capture_visual",
-                        a.with_encoding(
-                            json!({"target":a.target,"max_edge":a.max_edge,"feedback":"exclude"}),
-                        ),
-                        false,
+                        json!({"target":a.target,"max_edge":a.max_edge,"feedback":"exclude"}),
+                        &a,
+                        call,
                     )
                     .await;
                     let mut degraded = degraded_ax_snapshot(&a.target, observed, visual);
                     if let Some(root) = a.root_element.as_ref() {
                         degraded.data["root_element"] = json!(root);
+                    }
+                    if let Some(fallback) = encoding_fallback {
+                        degraded.data["encoding_fallback"] = fallback;
                     }
                     return degraded;
                 }
@@ -335,14 +337,23 @@ impl Gateway {
                 let details = self.presentation.lock().ok().and_then(|mut c| {
                     c.retain_observation(d.clone(), &a.target, a.root_element.as_deref(), a.limit)
                 });
-                let image = if d["artifact_id"].is_null()
+                let (image, encoding_fallback) = if d["artifact_id"].is_null()
                     && d["scene"]["image_size"] == json!([0, 0])
                 {
-                    DeviceResult::value(
-                        json!({"view_id":null,"mapping":null,"input_reference_available":false}),
+                    (
+                        DeviceResult::value(
+                            json!({"view_id":null,"mapping":null,"input_reference_available":false}),
+                        ),
+                        None,
                     )
                 } else {
-                    call("computer.image", a.with_encoding(json!({"target":a.target,"frame":d["frame"],"artifact_id":d["artifact_id"],"max_edge":a.max_edge})), false).await
+                    call_preview_with_legacy_encoding_fallback(
+                        "computer.image",
+                        json!({"target":a.target,"frame":d["frame"],"artifact_id":d["artifact_id"],"max_edge":a.max_edge}),
+                        &a,
+                        call,
+                    )
+                    .await
                 };
                 if image.is_error {
                     if let Some(ref_id) = details.as_deref()
@@ -382,6 +393,9 @@ impl Gateway {
                 }
                 if let Some(root) = a.root_element.as_ref() {
                     result.data["root_element"] = json!(root);
+                }
+                if let Some(fallback) = encoding_fallback {
+                    result.data["encoding_fallback"] = fallback;
                 }
                 if let Some(base_ref) = diff_base.as_deref() {
                     apply_snapshot_diff(

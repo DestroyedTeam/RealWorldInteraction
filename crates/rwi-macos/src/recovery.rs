@@ -240,6 +240,7 @@ pub fn input_resources(uid: u32) -> Result<Value> {
         "source":"CoreGraphics.CGEventSourceKeyState/ButtonState/FlagsState",
         "evidence":"native_api_observed","identity":before,"input_sent":false,
         "listen_event_preflight":true,"pressed_keys":0,"pressed_buttons":0,
+        "waived_stale_hid_key_count":obs.stale_hid_latched_keys.len(),
         "stale_session_keys":states.iter().filter(|s|s.source==0).flat_map(|s|s.keys.clone()).collect::<Vec<_>>(),
         "stale_arrow_secondary_fn_states":obs.stale_secondary_fn_states,
         "stale_hid_latched_keys":obs.stale_hid_latched_keys,

@@ -154,6 +154,12 @@ impl TrajectorySink for Sink<'_> {
                     "Foreground drag permissions changed mid-drag; stop and release.",
                 ));
             }
+            if crate::activity::seconds_since_hid_input().is_none_or(|seconds| seconds < 1.2) {
+                return Err(crate::activity::user_active_fault(
+                    "Foreground HID drag yields to recent or unknown HID activity mid-drag; stop and release.",
+                    None,
+                ));
+            }
             foreground_move::require_display_point(&displays()?, point)?;
             if activation::foreground_state()? != *expected_foreground {
                 return Err(fault(

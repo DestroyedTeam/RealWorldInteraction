@@ -6,6 +6,9 @@
 //! and full raw payload in `computer.result`.
 use serde_json::{Map, Value, json};
 
+#[path = "targets_budget_tiers.rs"]
+mod tiers;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AdapterKind {
     Unspecified,
@@ -40,7 +43,7 @@ fn has_unknown_adapter(v: &Value) -> bool {
 }
 
 fn is_fault_key(k: &str) -> bool {
-    if k == "ax_error_preserved" {
+    if matches!(k, "ax_error_preserved" | "unavailable_error") {
         return false;
     }
     matches!(
@@ -238,20 +241,7 @@ fn compact_section_object(entry: &Value, pointer: String) -> Value {
 }
 
 fn collapse_idle_pointer_feedback(pf: &mut Map<String, Value>, pointer: String) -> bool {
-    if pf.get("visible").and_then(Value::as_bool) == Some(false)
-        && !pf.iter().any(|(k, v)| is_active_fault_entry(k, v))
-    {
-        let mut next = Map::new();
-        for keep in ["implemented", "installed", "created", "visible"] {
-            if let Some(v) = pf.get(keep) {
-                next.insert(keep.into(), v.clone());
-            }
-        }
-        next.insert("details_pointer".into(), Value::String(pointer));
-        *pf = next;
-        return true;
-    }
-    false
+    tiers::collapse_idle_pointer_feedback(pf, pointer, is_active_fault_entry)
 }
 
 pub(super) fn compact_over_budget(
@@ -326,6 +316,15 @@ pub(super) fn compact_over_budget(
                 {
                     pm.remove("note");
                     compacted = true;
+                }
+                if let Some(pf) = rt
+                    .get_mut("pointer_feedback")
+                    .and_then(Value::as_object_mut)
+                {
+                    compacted |= collapse_idle_pointer_feedback(
+                        pf,
+                        format!("/devices/{didx}/state/runtime_status/pointer_feedback"),
+                    );
                 }
             }
             if let Some(facts) = state
@@ -551,7 +550,17 @@ pub(super) fn compact_over_budget(
             sync_omitted(data, omitted);
         }
     }
+    if json_bytes(data) > budget && tiers::compact_ready_tool_lists(data, &known_native_devs) {
+        omitted.push(
+            "/devices/*/state/capabilities ready tool lists summarized to counts (raw in computer.result)",
+        );
+        sync_omitted(data, omitted);
+    }
     if super::super::version_drift::compact_for_targets_budget(data, budget, omitted) {
         sync_omitted(data, omitted);
     }
 }
+
+#[cfg(test)]
+#[path = "targets_budget_tests.rs"]
+mod extra_tests;

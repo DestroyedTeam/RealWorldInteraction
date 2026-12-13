@@ -59,7 +59,9 @@ impl DragDeliveryOptions {
                 }
             }
             Self::ForegroundSystem { .. } => {
-                if capabilities["pointer_drag"]["foreground_system"]["implemented"] != true {
+                if capabilities["pointer_drag"]["implemented"] != true
+                    || capabilities["pointer_drag"]["foreground_system"]["implemented"] != true
+                {
                     return Err(fault(
                         "capability_unavailable",
                         "This backend does not advertise explicit foreground HID drag delivery; no activation or background fallback.",
@@ -128,6 +130,20 @@ mod tests {
         assert_eq!(
             DragDeliveryOptions::BackgroundWindow {}
                 .require_capability(&win_caps)
+                .unwrap_err()
+                .code,
+            "capability_unavailable"
+        );
+
+        // Top-level pointer_drag.implemented must ALSO be true even if nested foreground_system is set.
+        let unimplemented_top = json!({
+            "pointer_drag": {
+                "implemented": false,
+                "foreground_system": {"implemented": true}
+            }
+        });
+        assert_eq!(
+            opts.require_capability(&unimplemented_top)
                 .unwrap_err()
                 .code,
             "capability_unavailable"
