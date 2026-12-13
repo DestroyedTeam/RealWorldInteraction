@@ -11,6 +11,8 @@ mod foreground;
 #[cfg(windows)]
 pub mod recovery;
 #[cfg(any(windows, test))]
+mod recovery_policy;
+#[cfg(any(windows, test))]
 mod uia_focus;
 #[cfg(any(windows, test))]
 mod value_guard;
