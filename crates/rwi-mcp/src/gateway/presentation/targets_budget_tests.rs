@@ -399,3 +399,130 @@ fn degraded_pointer_feedback_non_array_tools_and_external_unavailable_error_are_
         }
     })));
 }
+
+fn realistic_mac_pointer_click() -> Value {
+    let prose = "selected native window supports an opt-in attempted pair; receiving/effect must be independently verified";
+    json!({
+        "implemented": true,
+        "default_delivery": "background_window",
+        "background_skylight_experimental": {
+            "implemented": true,
+            "available": true,
+            "delivery": "background_skylight_experimental",
+            "route": "private SkyLight window-local experimental down/up pair with strict native bounds and PID checks",
+            "scope": "explicitly opted-in selected native window only; never substitutes AXPress or foreground HID clicks",
+            "reason": prose,
+            "extra_notes": "x".repeat(900)
+        },
+        "background_skylight_appkit_experimental": {
+            "implemented": true,
+            "available": true,
+            "delivery": "background_skylight_appkit_experimental",
+            "route": "private SkyLight AppKit experimental down/up pair with strict native bounds and PID checks",
+            "scope": "explicitly opted-in selected native window only; never substitutes AXPress or foreground HID clicks",
+            "reason": prose,
+            "extra_notes": "y".repeat(900)
+        },
+        "background_public_appkit_experimental": {
+            "implemented": true,
+            "available": true,
+            "delivery": "background_public_appkit_experimental",
+            "mouse_subtypes": ["default", "touch"],
+            "event_sources": ["private", "appkit_factory"],
+            "route": "public AppKit NSEvent/CGEvent experimental pair with strict native bounds and PID checks",
+            "reason": "ready to attempt; client acceptance unknown",
+            "extra_notes": "z".repeat(900)
+        },
+        "background_public_appkit_zero_number_experimental": {
+            "implemented": true,
+            "available": true,
+            "delivery": "background_public_appkit_zero_number_experimental",
+            "mouse_subtypes": ["default", "touch"],
+            "event_sources": ["private", "appkit_factory"],
+            "route": "public AppKit zero-window-number experimental pair with strict native bounds and PID checks",
+            "reason": "ready to attempt; client acceptance unknown",
+            "extra_notes": "w".repeat(900)
+        }
+    })
+}
+
+#[test]
+fn three_online_devices_with_mac_window_selected_pointer_click_stays_within_16kib_and_preserves_real_faults()
+ {
+    let (mac_dev, mut mac_target) = online_device("mac-host", "macos", "rust-macos-native");
+    let (win_vm_dev, win_vm_target) = online_device("win11-vm", "windows", "rust-windows-native");
+    let (win_phys_dev, win_phys_target) =
+        online_device("win-phys-x64", "windows", "rust-windows-native");
+    mac_target["capabilities"]["window_selected"] = json!(true);
+    mac_target["capabilities"]["pointer_click"] = realistic_mac_pointer_click();
+    assert!(json_bytes(&mac_target["capabilities"]["pointer_click"]) > 4000);
+
+    let mut child_target = mac_target.clone();
+    child_target["target"] = json!("mac-host:attached-child");
+
+    let mut data = json!({
+        "devices": [mac_dev, win_vm_dev, win_phys_dev],
+        "targets": [mac_target, child_target, win_vm_target, win_phys_target],
+        "presentation": {"version": "compact_v1", "omitted_sections": []}
+    });
+    let mut omitted = Vec::new();
+    compact_over_budget(&mut data, &mut omitted, COMPACT_BYTES);
+    let final_bytes = json_bytes(&data);
+    assert!(
+        final_bytes <= COMPACT_BYTES,
+        "3-device + selected mac window + attached child targets ({final_bytes} B) exceeded {COMPACT_BYTES} B"
+    );
+    assert!(data.get("over_budget").is_none());
+    assert_eq!(data["targets"][0]["capabilities"]["window_selected"], true);
+    // Tier-1 already compacts healthy pointer_click sub-branches so 3-device + selected window
+    // fits within 16 KiB; if Tier-3 also triggers, pointer_click drops cleanly to details_pointer.
+    if let Some(pc) = data["targets"][0]["capabilities"].get("pointer_click") {
+        assert_eq!(
+            pc["background_skylight_experimental"]["details_pointer"],
+            "/targets/0/capabilities/pointer_click/background_skylight_experimental"
+        );
+        assert!(
+            pc["background_skylight_experimental"]
+                .get("reason")
+                .is_none()
+        );
+    } else {
+        assert_eq!(
+            data["targets"][0]["capabilities"]["details_pointer"],
+            "/targets/0/capabilities"
+        );
+    }
+
+    // Under a tighter budget forcing Tier-3, healthy pointer_click MUST drop completely.
+    let mut tight_data = data.clone();
+    let mut tight_omitted = Vec::new();
+    compact_over_budget(&mut tight_data, &mut tight_omitted, 512);
+    assert!(
+        tight_data["targets"][0]["capabilities"]
+            .get("pointer_click")
+            .is_none(),
+        "healthy pointer_click must drop in Tier-3 when over budget"
+    );
+    assert_eq!(
+        tight_data["targets"][0]["capabilities"]["details_pointer"],
+        "/targets/0/capabilities"
+    );
+
+    // Real error inside pointer_click MUST still be preserved (never silently dropped).
+    let (mac_dev2, mut mac_target2) = online_device("mac-host", "macos", "rust-macos-native");
+    mac_target2["capabilities"]["window_selected"] = json!(true);
+    let mut faulty_pc = realistic_mac_pointer_click();
+    faulty_pc["background_skylight_experimental"]["last_error"] = json!("skylight_symbol_missing");
+    mac_target2["capabilities"]["pointer_click"] = faulty_pc;
+    let mut data2 = json!({
+        "devices": [mac_dev2],
+        "targets": [mac_target2],
+        "presentation": {"version": "compact_v1", "omitted_sections": []}
+    });
+    let mut omitted2 = Vec::new();
+    compact_over_budget(&mut data2, &mut omitted2, 512);
+    assert_eq!(
+        data2["targets"][0]["capabilities"]["pointer_click"]["background_skylight_experimental"]["last_error"],
+        "skylight_symbol_missing"
+    );
+}

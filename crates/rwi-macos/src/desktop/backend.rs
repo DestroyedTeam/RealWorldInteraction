@@ -344,7 +344,7 @@ impl Backend for NativeMacDesktop {
             }
             placed = Some(moved_rect);
         }
-        let backend = self.selected_backend(&selected, &current)?;
+        let backend = self.selected_backend(&selected, &current, display.as_ref().map(|d| d.id))?;
         let subrole = backend.window_subrole().ok().flatten();
         if let Some(live) = &self.live
             && live.active()
@@ -370,8 +370,8 @@ impl Backend for NativeMacDesktop {
                 "Use the original desktop discovery target.",
             ));
         }
-        let (selected, current, _) = self.validate_selection(selection)?;
-        let backend = self.selected_backend(&selected, &current)?;
+        let (selected, current, display) = self.validate_selection(selection)?;
+        let backend = self.selected_backend(&selected, &current, display.as_ref().map(|d| d.id))?;
         // Each attachment has its own selected AX registry and Live session,
         // but capture resources, event counter and physical lease identity are shared.
         let mut attached = Self::from_identity(

@@ -24,9 +24,10 @@ pub(super) struct Facts<K> {
     pub class: TextClass,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     Pointer,
+    Drag,
     DoubleClick,
     Text,
     Keyboard,
@@ -40,6 +41,7 @@ impl Kind {
         match intent {
             Intent::Click if click_count > 1 => Self::DoubleClick,
             Intent::DoubleClick => Self::DoubleClick,
+            Intent::Drag(_) => Self::Drag,
             Intent::Text => Self::Text,
             Intent::KeyChord => Self::Keyboard,
             Intent::Scroll => Self::Scroll,

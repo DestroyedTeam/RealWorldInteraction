@@ -232,6 +232,7 @@ impl NativeMacDesktop {
         &self,
         selected: &WindowRecord,
         current: &crate::native::Window,
+        bound_display_id: Option<u32>,
     ) -> Result<NativeMac> {
         let mut backend = NativeMac::with_shared_resources(
             current.pid,
@@ -242,6 +243,7 @@ impl NativeMacDesktop {
         )?;
         backend.semantic_only = selected.semantic_only;
         backend.set_authorized_display(self.authorized_display);
+        backend.set_bound_display_id(bound_display_id);
         backend.require_discovered_process(&selected.process_start)?;
         if backend.identity() != self.identity {
             return Err(fault(

@@ -51,8 +51,16 @@ pub(super) fn require_canvas(
     point: [f64; 2],
     point_hit_evidence: PointHitEvidence,
     system_hit_evidence: Option<system_window_hit::Evidence>,
+    allow_drag_application_hit: bool,
 ) -> Result<()> {
-    if local_pixel_canvas(role, proof) {
+    // Drags have no Locator::Element path and legitimately originate on real
+    // DOM/UI controls (e.g. Chromium/Electron AXSlider, AXGroup, AXWebArea once
+    // AXManualAccessibility is active). Accept when point_element positively
+    // proved an exact-window application_hit containing `point` (same PID,
+    // same window, valid geometry); keep fallback hits and pixel clicks strict.
+    if local_pixel_canvas(role, proof)
+        || (allow_drag_application_hit && point_hit_evidence.selection == "application_hit")
+    {
         return Ok(());
     }
     let mut error = fault(
@@ -112,6 +120,7 @@ mod tests {
             [10., 20.],
             PointHitEvidence::default(),
             None,
+            false,
         )
         .unwrap_err();
         assert_eq!(error.code, "local_pixel_surface_changed");
@@ -134,9 +143,61 @@ mod tests {
                 },
                 [10., 20.],
                 PointHitEvidence::default(),
-                None
+                None,
+                false,
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn drag_accepts_exact_application_hit_on_chromium_dom_roles_while_keeping_clicks_and_fallbacks_strict()
+     {
+        let mut exact_hit = PointHitEvidence::default();
+        exact_hit.exact_application_hit();
+        let proof = WindowCanvasProof::default();
+        // Chromium/Electron DOM roles once AXManualAccessibility is active (RWI-TICKET-20261213-020).
+        for role in [Some("AXSlider"), Some("AXGroup"), Some("AXWebArea")] {
+            assert!(
+                require_canvas(
+                    role,
+                    proof,
+                    [120., 240.],
+                    PointHitEvidence { ..exact_hit },
+                    None,
+                    true
+                )
+                .is_ok(),
+                "drag with exact application_hit must allow role {role:?}"
+            );
+            let click_err = require_canvas(
+                role,
+                proof,
+                [120., 240.],
+                PointHitEvidence { ..exact_hit },
+                None,
+                false,
+            )
+            .unwrap_err();
+            assert_eq!(click_err.code, "local_pixel_surface_changed");
+        }
+        // Fallback/unproven hit selections MUST still fail closed even for drags.
+        for selection in [
+            "window_root_geometry_fallback",
+            "exact_window_tree_candidate",
+            "not_selected",
+        ] {
+            let fallback = PointHitEvidence {
+                selection,
+                ..PointHitEvidence::default()
+            };
+            let err = require_canvas(Some("AXSlider"), proof, [120., 240.], fallback, None, true)
+                .unwrap_err();
+            assert_eq!(err.code, "local_pixel_surface_changed");
+            assert_eq!(
+                err.diagnostic.unwrap()["reason"],
+                "local_pixel_canvas_unproven"
+            );
+        }
     }
 }

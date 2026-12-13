@@ -83,3 +83,97 @@ pub(super) fn compact_ready_tool_lists(data: &mut Value, known_native_devs: &[St
     }
     compacted
 }
+
+const POINTER_CLICK_BRANCHES: &[&str] = &[
+    "background_skylight_experimental",
+    "background_skylight_appkit_experimental",
+    "background_public_appkit_experimental",
+    "background_public_appkit_zero_number_experimental",
+];
+
+/// Scoped fault check for `pointer_click` (`RWI-TICKET-20261213-021`):
+/// Experimental macOS `pointer_click` routes unconditionally emit informational
+/// `"reason"` strings even when healthy (`available: true`), which previously
+/// caused `is_active_fault_entry` to retain all ~4.6 KiB across every compaction
+/// tier. Ignore informational `"reason"` strings inside `pointer_click` only while
+/// keeping real fault keys (`error`, `last_error`, `ax_error`, `code`, `outcome=="failed"`)
+/// fail-closed.
+pub(super) fn pointer_click_has_fault(
+    v: &Value,
+    is_fault_key: &impl Fn(&str) -> bool,
+    is_truthy: &impl Fn(&Value) -> bool,
+) -> bool {
+    match v {
+        Value::Object(map) => map.iter().any(|(k, val)| {
+            if k == "reason" && val.is_string() {
+                return false;
+            }
+            (is_fault_key(k) && is_truthy(val))
+                || (k == "outcome" && val.as_str() == Some("failed"))
+                || pointer_click_has_fault(val, is_fault_key, is_truthy)
+        }),
+        Value::Array(arr) => arr
+            .iter()
+            .any(|item| pointer_click_has_fault(item, is_fault_key, is_truthy)),
+        _ => false,
+    }
+}
+
+/// Tier-1 compaction for `targets[*].capabilities.pointer_click` (`RWI-TICKET-20261213-021`):
+/// preserves capability flags (`implemented`, `available`, `mouse_subtypes`, `event_sources`)
+/// and any real fault fields while dropping verbose experimental prose and informational
+/// `"reason"` strings with a `details_pointer`.
+pub(super) fn compact_pointer_click(
+    caps: &mut Map<String, Value>,
+    target_idx: usize,
+    is_fault_key: &impl Fn(&str) -> bool,
+    is_truthy: &impl Fn(&Value) -> bool,
+) -> bool {
+    let Some(pc) = caps.get_mut("pointer_click").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let mut compacted = false;
+    for branch in POINTER_CLICK_BRANCHES {
+        let Some(entry) = pc.get_mut(*branch) else {
+            continue;
+        };
+        let Some(obj) = entry.as_object() else {
+            continue;
+        };
+        let mut next = Map::new();
+        for (k, v) in obj {
+            if matches!(
+                k.as_str(),
+                "implemented" | "available" | "mouse_subtypes" | "event_sources"
+            ) || (k != "reason"
+                && ((is_fault_key(k) && is_truthy(v))
+                    || (k == "outcome" && v.as_str() == Some("failed"))
+                    || pointer_click_has_fault(v, is_fault_key, is_truthy)))
+            {
+                next.insert(k.clone(), v.clone());
+            }
+        }
+        next.insert(
+            "details_pointer".into(),
+            Value::String(format!(
+                "/targets/{target_idx}/capabilities/pointer_click/{branch}"
+            )),
+        );
+        *entry = Value::Object(next);
+        compacted = true;
+    }
+    compacted
+}
+
+pub(super) fn target_cap_has_active_fault(
+    k: &str,
+    v: &Value,
+    is_fault_key: &impl Fn(&str) -> bool,
+    is_truthy: &impl Fn(&Value) -> bool,
+    is_active_fault: &impl Fn(&str, &Value) -> bool,
+) -> bool {
+    if k == "pointer_click" {
+        return pointer_click_has_fault(v, is_fault_key, is_truthy);
+    }
+    is_active_fault(k, v)
+}

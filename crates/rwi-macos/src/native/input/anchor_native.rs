@@ -318,6 +318,7 @@ impl NativeMac {
                 target.point,
                 point_hit_evidence,
                 system_hit_evidence,
+                matches!(kind, Kind::Drag),
             )?;
         }
         require_nonsecure_input(&hit_description)?;
@@ -385,7 +386,7 @@ impl NativeMac {
         Ok(facts)
     }
     pub(super) fn drag_anchor_facts(&self, target: &Resolved) -> Result<Facts<AxObject>> {
-        self.input_anchor_facts(target, Kind::Pointer)
+        self.input_anchor_facts(target, Kind::Drag)
     }
 }
 

@@ -83,6 +83,31 @@ fn click_capability(
         .map_err(|error| DeviceResult::error(&error.code, &error.next_step))
 }
 
+fn is_pre_dispatch_semantic_action_required(result: &DeviceResult) -> bool {
+    let receipt = result.data.get("receipt").unwrap_or(&result.data);
+    let dispatch = receipt
+        .get("dispatch")
+        .or_else(|| result.data.get("dispatch"))
+        .and_then(Value::as_str);
+    let code = receipt
+        .get("dispatch_error")
+        .and_then(|e| e.get("code"))
+        .or_else(|| result.data.get("code"))
+        .and_then(Value::as_str);
+    code == Some("semantic_action_required")
+        && matches!(dispatch, Some("rejected_before_dispatch") | None)
+}
+
+fn derive_semantic_action_request_id(request_id: &str) -> String {
+    const SUFFIX: &str = ":axpress";
+    if request_id.len() + SUFFIX.len() <= 128 {
+        format!("{request_id}{SUFFIX}")
+    } else {
+        let hash = rwi_core::digest(request_id.as_bytes());
+        format!("{}-{}{SUFFIX}", &request_id[..80], &hash[..32])
+    }
+}
+
 pub(super) async fn click<F, Fut>(
     a: ClickArgs,
     device_id: Option<String>,
@@ -148,6 +173,18 @@ where
     } else {
         None
     };
+    let auto_axpress_eligible = a.delivery.is_none()
+        && a.click_count == 1
+        && a.modifiers.is_empty()
+        && matches!(&a.at, ClickTarget::Element { action: None, .. });
+    let element_for_axpress = if auto_axpress_eligible {
+        match &a.at {
+            ClickTarget::Element { frame, element, .. } => Some((frame.clone(), element.clone())),
+            ClickTarget::View { .. } => None,
+        }
+    } else {
+        None
+    };
     let action = match a.at {
         ClickTarget::Element {
             frame,
@@ -180,6 +217,34 @@ where
         }
     };
     let mut result = leased(&a.target, &a.request_id, tool, action, &mut call).await;
+    // RWI-TICKET-20261213-023(a): Logical `semantic_only: true` OS dialogs (e.g.
+    // macOS Gatekeeper / CoreServicesUIAgent) reject pointer clicks pre-dispatch
+    // with `semantic_action_required` (0 native dispatches). For plain element
+    // clicks without explicit delivery/modifiers/multi-click, automatically
+    // invoke the advertised `AXPress` semantic action using a deterministic
+    // derived idempotency key (zero replay on disconnect, zero extra RPC on
+    // normal windows, and raw `act_checked` remains fail-closed).
+    if let Some((frame, element)) = element_for_axpress
+        && is_pre_dispatch_semantic_action_required(&result)
+    {
+        let retry_request_id = derive_semantic_action_request_id(&a.request_id);
+        let axpress_action = json!({
+            "frame": frame,
+            "element": element,
+            "intent": intent,
+            "value": "AXPress",
+        });
+        let mut retry = leased(
+            &a.target,
+            &retry_request_id,
+            tool,
+            axpress_action,
+            &mut call,
+        )
+        .await;
+        retry.data["auto_semantic_action"] = json!("AXPress");
+        result = retry;
+    }
     if let Some(probe) = focus_probe.filter(|probe| probe.needs_post(&result)) {
         // The action has already returned and released its lease. Observation
         // failure must never turn into input replay, restoration or fallback.
@@ -202,4 +267,124 @@ where
         }
     }
     result
+}
+
+#[cfg(test)]
+mod semantic_action_tests {
+    use super::*;
+
+    #[test]
+    fn derived_axpress_request_id_is_deterministic_and_always_valid() {
+        let short = derive_semantic_action_request_id("gk-open-1");
+        assert_eq!(short, "gk-open-1:axpress");
+        assert!(device::valid_id(&short));
+
+        let max_len = "a".repeat(128);
+        let derived = derive_semantic_action_request_id(&max_len);
+        assert!(derived.len() <= 128);
+        assert!(device::valid_id(&derived));
+        assert_eq!(derived, derive_semantic_action_request_id(&max_len));
+        assert_ne!(derived, max_len);
+    }
+
+    #[test]
+    fn pre_dispatch_semantic_action_detector_accepts_only_pre_dispatch_semantic_action_required() {
+        let nested_pre = DeviceResult {
+            is_error: false,
+            data: json!({
+                "receipt": {
+                    "dispatch": "rejected_before_dispatch",
+                    "dispatch_error": {"code": "semantic_action_required"}
+                }
+            }),
+            images: vec![],
+        };
+        assert!(is_pre_dispatch_semantic_action_required(&nested_pre));
+
+        let promoted = DeviceResult {
+            is_error: true,
+            data: json!({
+                "code": "semantic_action_required",
+                "dispatch": "rejected_before_dispatch"
+            }),
+            images: vec![],
+        };
+        assert!(is_pre_dispatch_semantic_action_required(&promoted));
+
+        let uncertain = DeviceResult {
+            is_error: true,
+            data: json!({
+                "code": "semantic_action_required",
+                "dispatch": "uncertain"
+            }),
+            images: vec![],
+        };
+        assert!(!is_pre_dispatch_semantic_action_required(&uncertain));
+
+        let other = DeviceResult::error("stale_reference", "observe again");
+        assert!(!is_pre_dispatch_semantic_action_required(&other));
+    }
+
+    #[tokio::test]
+    async fn computer_click_auto_promotes_axpress_on_pre_dispatch_semantic_action_required() {
+        let mut seen = Vec::new();
+        let res = click(
+            ClickArgs {
+                target: "mac-host:gatekeeper".into(),
+                request_id: "gk-1".into(),
+                at: ClickTarget::Element {
+                    frame: "frame-1".into(),
+                    element: "ax-open-btn".into(),
+                    action: None,
+                },
+                click_count: 1,
+                modifiers: vec![],
+                delivery: None,
+            },
+            Some("mac-host".into()),
+            |tool, args, _write| {
+                seen.push((tool, args.clone()));
+                async move {
+                    match tool {
+                        "computer.claim" => DeviceResult::value(json!({"lease": "L1"})),
+                        "computer.release" => DeviceResult::value(json!({"released": true})),
+                        "computer.act_checked" => {
+                            if args.get("value").is_none_or(Value::is_null) {
+                                DeviceResult {
+                                    is_error: true,
+                                    data: json!({
+                                        "code": "semantic_action_required",
+                                        "dispatch": "rejected_before_dispatch",
+                                        "receipt": {
+                                            "dispatch": "rejected_before_dispatch",
+                                            "dispatch_error": {"code": "semantic_action_required"}
+                                        }
+                                    }),
+                                    images: vec![],
+                                }
+                            } else {
+                                assert_eq!(args["value"], "AXPress");
+                                assert_eq!(args["request_id"], "gk-1:axpress");
+                                DeviceResult::value(json!({
+                                    "dispatch": "returned",
+                                    "goal_verified": false
+                                }))
+                            }
+                        }
+                        other => panic!("unexpected tool {other}"),
+                    }
+                }
+            },
+        )
+        .await;
+        assert!(!res.is_error, "{res:?}");
+        assert_eq!(res.data["dispatch"], "returned");
+        assert_eq!(res.data["auto_semantic_action"], "AXPress");
+        assert_eq!(
+            seen.iter()
+                .filter(|(t, _)| *t == "computer.act_checked")
+                .count(),
+            2
+        );
+    }
 }

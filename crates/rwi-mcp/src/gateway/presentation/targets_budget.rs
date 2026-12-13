@@ -401,6 +401,8 @@ pub(super) fn compact_over_budget(
                     }
                 }
             }
+            compacted |=
+                tiers::compact_pointer_click(caps, idx, &is_fault_key, &is_truthy_fault_value);
             for section in [
                 "keyboard_preparation",
                 "select_window_local",
@@ -551,7 +553,13 @@ pub(super) fn compact_over_budget(
                             | "window_selected"
                             | "unsupported"
                             | "foreground_diagnostics"
-                    ) || is_active_fault_entry(k, v)
+                    ) || tiers::target_cap_has_active_fault(
+                        k,
+                        v,
+                        &is_fault_key,
+                        &is_truthy_fault_value,
+                        &is_active_fault_entry,
+                    )
                 });
                 if caps.len() != before {
                     caps.insert(

@@ -38,6 +38,9 @@ impl NativeMacDesktop {
             &target,
             requested_origin,
         )?;
+        if let Ok(native) = self.selected() {
+            native.set_bound_display_id(Some(target.id));
+        }
         readback["requested"] = json!(display);
         Ok(readback)
     }
