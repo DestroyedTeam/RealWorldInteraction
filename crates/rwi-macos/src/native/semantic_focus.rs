@@ -442,6 +442,8 @@ impl NativeMac {
         target: &Resolved,
         ceiling: FocusWritePlan,
     ) -> Result<FocusReadback> {
+        // Wait for cold-activated Chromium/Electron action bridge before sampling & writing AXFocused (P2-1).
+        crate::native::metadata::wait_for_cold_action_readiness(self.pid, &self.process)?;
         let (plan, sample, attempted) = once(
             || {
                 let fresh = self.semantic_focus_sample(target, Some(expected), None)?;

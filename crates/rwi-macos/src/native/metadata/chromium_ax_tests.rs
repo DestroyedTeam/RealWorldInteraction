@@ -101,12 +101,10 @@ fn cold_action_readiness_gate_fast_paths_warm_waits_once_and_honors_cancellation
     assert!(wait_for_cold_action_readiness(999_102, "999102:1:1").is_ok());
 
     // 2. Pure bounded wait helper: steps by poll_step until ready_window elapses, then stops.
-    let now = Instant::now();
     let elapsed_ms = Cell::new(0u64);
     let sleeps = Cell::new(0usize);
-    let checkpoints = Cell::new(0usize);
+    let checks = Cell::new(0usize);
     let ready = wait_until_cold_action_ready(
-        now,
         Duration::from_millis(120),
         Duration::from_millis(50),
         || Duration::from_millis(elapsed_ms.get()),
@@ -115,25 +113,24 @@ fn cold_action_readiness_gate_fast_paths_warm_waits_once_and_honors_cancellation
             elapsed_ms.set(elapsed_ms.get() + d.as_millis() as u64);
         },
         || {
-            checkpoints.set(checkpoints.get() + 1);
-            Ok(())
+            checks.set(checks.get() + 1);
+            Ok(None)
         },
     )
     .unwrap();
     assert!(ready);
     assert_eq!(sleeps.get(), 3); // 50ms + 50ms + 20ms
-    assert_eq!(checkpoints.get(), 3);
+    assert_eq!(checks.get(), 4); // 3 before sleeps + 1 final check before Ok
     assert_eq!(elapsed_ms.get(), 120);
 
-    // 3. Already-elapsed cold activation does 0 sleeps and 0 checkpoints.
+    // 3. Already-elapsed cold activation does 0 sleeps and 1 final budget check.
     let sleeps_after = Cell::new(0usize);
     let ready_now = wait_until_cold_action_ready(
-        now,
         Duration::from_millis(120),
         Duration::from_millis(50),
         || Duration::from_millis(250),
         |_| sleeps_after.set(sleeps_after.get() + 1),
-        || Ok(()),
+        || Ok(None),
     )
     .unwrap();
     assert!(ready_now);
@@ -142,7 +139,6 @@ fn cold_action_readiness_gate_fast_paths_warm_waits_once_and_honors_cancellation
     // 4. Cancellation checkpoint aborts immediately without sleeping.
     let sleeps_cancel = Cell::new(0usize);
     let err = wait_until_cold_action_ready(
-        now,
         Duration::from_millis(2300),
         Duration::from_millis(50),
         || Duration::from_millis(10),
@@ -159,6 +155,67 @@ fn cold_action_readiness_gate_fast_paths_warm_waits_once_and_honors_cancellation
     assert!(cold_activated_at_for(999_103, "999103:1:1").is_some());
     assert!(wait_for_cold_action_readiness(999_103, "999103:1:1").is_ok());
     assert!(cold_activated_at_for(999_103, "999103:1:1").is_none());
+}
+
+#[test]
+fn cold_action_readiness_enforces_cooperative_dispatch_budget_and_preserves_marker_on_expiry() {
+    // 1. Expired lease fails immediately with 0 sleeps and preserves cold_activated_at (B1).
+    let fresh = Instant::now();
+    record_activation_result(999_201, "999201:1:1", true, Some(fresh));
+    let started = Instant::now();
+    let expired_err = rwi_core::operation::with_dispatch_deadline(
+        Instant::now() - Duration::from_millis(5),
+        || wait_for_cold_action_readiness(999_201, "999201:1:1"),
+    )
+    .unwrap_err();
+    assert_eq!(expired_err.code, "lease_expired_during_dispatch");
+    assert!(started.elapsed() < Duration::from_millis(50));
+    assert!(
+        cold_activated_at_for(999_201, "999201:1:1").is_some(),
+        "expired lease must never clear cold_activated_at"
+    );
+
+    // 2. Short lease clamps every sleep slice to remaining budget and stops on expiry without overshoot.
+    let elapsed_ms = Cell::new(0u64);
+    let lease_ms = 85u64;
+    let sleep_slices = std::cell::RefCell::new(Vec::<u64>::new());
+    let clamp_err = wait_until_cold_action_ready(
+        Duration::from_millis(2300),
+        Duration::from_millis(50),
+        || Duration::from_millis(elapsed_ms.get()),
+        |d| {
+            let ms = d.as_millis() as u64;
+            sleep_slices.borrow_mut().push(ms);
+            elapsed_ms.set(elapsed_ms.get() + ms);
+        },
+        || match lease_ms.checked_sub(elapsed_ms.get()).filter(|&r| r > 0) {
+            Some(r) => Ok(Some(Duration::from_millis(r))),
+            None => Err(rwi_core::fault("lease_expired_during_dispatch", "expired")),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(clamp_err.code, "lease_expired_during_dispatch");
+    assert_eq!(*sleep_slices.borrow(), vec![50, 35]);
+
+    // Real wall-clock short lease (75ms) aborts promptly without sleeping 2300ms or clearing marker.
+    record_activation_result(999_202, "999202:1:1", true, Some(Instant::now()));
+    let short_start = Instant::now();
+    let short_err = rwi_core::operation::with_dispatch_deadline(
+        Instant::now() + Duration::from_millis(75),
+        || wait_for_cold_action_readiness(999_202, "999202:1:1"),
+    )
+    .unwrap_err();
+    assert_eq!(short_err.code, "lease_expired_during_dispatch");
+    assert!(short_start.elapsed() < Duration::from_millis(400));
+    assert!(cold_activated_at_for(999_202, "999202:1:1").is_some());
+
+    // 3. Outside any cooperative lease, live_dispatch_budget falls back cleanly to checkpoint.
+    assert_eq!(live_dispatch_budget().unwrap(), None);
+    let registry = rwi_core::operation::Registry::default();
+    let op = registry.begin(Some("cold-ax-cancel-test".into())).unwrap();
+    let _ = registry.get("cold-ax-cancel-test", true).unwrap();
+    let cancel_err = rwi_core::operation::run(&op, live_dispatch_budget).unwrap_err();
+    assert_eq!(cancel_err.code, "operation_cancelled");
 }
 
 #[test]

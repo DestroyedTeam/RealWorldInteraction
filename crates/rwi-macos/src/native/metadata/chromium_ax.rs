@@ -246,26 +246,42 @@ fn clear_cold_activated_at(pid: u32, process: &str) {
     }
 }
 
+fn live_dispatch_budget() -> rwi_core::Result<Option<Duration>> {
+    match rwi_core::operation::dispatch_budget() {
+        Ok(remaining) => Ok(Some(remaining)),
+        Err(err) if err.code == "dispatch_budget_unavailable" => {
+            rwi_core::operation::checkpoint("macos_chromium_ax_action_ready")?;
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
 fn wait_until_cold_action_ready(
-    _activated_at: Instant,
     ready_window: Duration,
     poll_step: Duration,
     mut elapsed_fn: impl FnMut() -> Duration,
     mut sleep_fn: impl FnMut(Duration),
-    mut checkpoint_fn: impl FnMut() -> rwi_core::Result<()>,
+    mut budget_fn: impl FnMut() -> rwi_core::Result<Option<Duration>>,
 ) -> rwi_core::Result<bool> {
     loop {
         let remaining = ready_window.saturating_sub(elapsed_fn());
         if remaining.is_zero() {
+            budget_fn()?;
             return Ok(true);
         }
-        checkpoint_fn()?;
-        sleep_fn(remaining.min(poll_step));
+        let sleep_dur = match budget_fn()? {
+            Some(budget) => remaining.min(poll_step).min(budget),
+            None => remaining.min(poll_step),
+        };
+        sleep_fn(sleep_dur);
     }
 }
 
 /// Bounded once-per-process action-readiness gate for cold-activated Chromium/Electron apps
-/// (`RWI-PROP-20261213-001`). Already-warm and native AppKit/SwiftUI/Qt processes take 0ms.
+/// (`RWI-PROP-20261213-001`, `AUDIT-20261213-013` B1). Already-warm and native AppKit/SwiftUI/Qt
+/// processes take 0ms; active cooperative lease deadlines (`dispatch_budget`) strictly clamp every
+/// wait slice and fail closed without clearing `cold_activated_at` on expiry or cancellation.
 pub(in crate::native) fn wait_for_cold_action_readiness(
     pid: u32,
     process: &str,
@@ -274,12 +290,11 @@ pub(in crate::native) fn wait_for_cold_action_readiness(
         return Ok(());
     };
     wait_until_cold_action_ready(
-        activated_at,
         Duration::from_millis(COLD_ACTION_READY_MS),
         Duration::from_millis(COLD_ACTION_POLL_MS),
         || activated_at.elapsed(),
         std::thread::sleep,
-        || rwi_core::operation::checkpoint("macos_chromium_ax_action_ready"),
+        live_dispatch_budget,
     )?;
     clear_cold_activated_at(pid, process);
     Ok(())
