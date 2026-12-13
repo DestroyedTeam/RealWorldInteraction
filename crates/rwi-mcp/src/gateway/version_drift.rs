@@ -257,9 +257,26 @@ pub(super) fn compact_for_targets_budget(
             );
             trimmed_features = true;
         }
+        if serde_json::to_vec(data).map(|b| b.len()).unwrap_or(0) > budget
+            && let Some(devices) = data.get_mut("devices").and_then(Value::as_array_mut)
+        {
+            for (idx, dev) in devices.iter_mut().enumerate() {
+                if let Some(bi) = dev
+                    .pointer_mut("/state/build_info")
+                    .and_then(Value::as_object_mut)
+                    && bi.remove("features").is_some()
+                {
+                    bi.insert(
+                        "details_pointer".into(),
+                        Value::String(format!("/devices/{idx}/state/build_info")),
+                    );
+                    trimmed_features = true;
+                }
+            }
+        }
         if trimmed_features {
             omitted.push(
-                "/version_drift_warnings/*/*_features and /adapter_runtime/features (raw in computer.result)",
+                "/version_drift_warnings/*/*_features, /adapter_runtime/features, and /devices/*/state/build_info/features (raw in computer.result)",
             );
             changed = true;
         }
