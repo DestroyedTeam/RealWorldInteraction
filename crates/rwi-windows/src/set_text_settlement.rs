@@ -5,6 +5,7 @@
 //! setter replay.
 use rwi_core::{
     Result, fault,
+    operation::{checkpoint, dispatch_budget},
     set_text::{
         SET_TEXT_SETTLEMENT_BUDGET_MS, SET_TEXT_SETTLEMENT_MAX_READS,
         SET_TEXT_SETTLEMENT_POLL_INTERVAL_MS, SetTextReadback, SetTextSettlement,
@@ -12,7 +13,56 @@ use rwi_core::{
         set_text_value_read_known, summarize_set_text_readback,
     },
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Compute the remaining readonly probe budget while always enforcing cooperative
+/// cancellation and active dispatch-lease expiry—even on the initial fast path
+/// where no bounded settlement `deadline` is supplied (`deadline == None`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn remaining_text_probe_budget(
+    deadline: Option<Instant>,
+    fallback: Duration,
+) -> Result<Duration> {
+    checkpoint("windows_set_text_probe_budget")?;
+    match deadline {
+        Some(dl) => {
+            let rem = dl
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+                .ok_or_else(|| {
+                    fault(
+                        "set_text_settlement_budget_expired",
+                        "Readonly settlement budget expired; no replay.",
+                    )
+                })?;
+            Ok(rem.min(dispatch_budget()?))
+        }
+        None => match dispatch_budget() {
+            Ok(rem) => Ok(rem.min(fallback)),
+            Err(err) if err.code == "dispatch_budget_unavailable" => Ok(fallback),
+            Err(err) => Err(err),
+        },
+    }
+}
+
+/// Before emitting `set_text_settlement_context_changed`, re-check cooperative
+/// cancellation and active dispatch/settlement budget so an abort or lease
+/// expiry occurring during a preceding native probe is never downgraded into
+/// an ordinary context-change error.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn context_changed_unless_aborted(
+    deadline: Option<Instant>,
+    fallback: Duration,
+    detail: &str,
+) -> rwi_core::Fault {
+    if let Err(err) = checkpoint("windows_set_text_context_verify") {
+        return err;
+    }
+    if let Err(err) = remaining_text_probe_budget(deadline, fallback) {
+        return err;
+    }
+    fault("set_text_settlement_context_changed", detail)
+}
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn collect_set_text_settlement(
@@ -383,5 +433,66 @@ mod tests {
         assert_eq!(win32_proof["attribute"], "WM_SETTEXT");
         assert_eq!(win32_proof["held_input_resources"], false);
         assert_eq!(win32_proof["replay_allowed"], false);
+    }
+
+    #[test]
+    fn remaining_text_probe_budget_enforces_cancel_and_lease_even_without_settlement_deadline() {
+        use rwi_core::operation::{Registry, run, with_dispatch_deadline};
+        let fallback = Duration::from_millis(50);
+
+        // 1. Active non-leased context returns fallback cleanly.
+        let op = Registry::default().begin(None).unwrap();
+        let active = run(&op, || remaining_text_probe_budget(None, fallback)).unwrap();
+        assert_eq!(active, fallback);
+
+        // 2. Active leased context clamps fallback when remaining lease < fallback.
+        let short_lease = Instant::now() + Duration::from_millis(15);
+        let clamped = run(&op, || {
+            with_dispatch_deadline(short_lease, || remaining_text_probe_budget(None, fallback))
+        })
+        .unwrap();
+        assert!(clamped <= Duration::from_millis(15) && !clamped.is_zero());
+
+        // 3. Cancelled operation fails closed even when `deadline == None`.
+        op.cancel();
+        let cancel_err = run(&op, || remaining_text_probe_budget(None, fallback)).unwrap_err();
+        assert_eq!(cancel_err.code, "operation_cancelled");
+
+        // 4. Expired dispatch lease fails closed even when `deadline == None`.
+        let op2 = Registry::default().begin(None).unwrap();
+        let past_lease = Instant::now() - Duration::from_millis(1);
+        let lease_err = run(&op2, || {
+            with_dispatch_deadline(past_lease, || remaining_text_probe_budget(None, fallback))
+        })
+        .unwrap_err();
+        assert_eq!(lease_err.code, "lease_expired_during_dispatch");
+
+        // 5. Expired explicit settlement deadline fails closed with settlement budget error.
+        let past_dl = Instant::now() - Duration::from_millis(1);
+        let dl_err = run(&op2, || {
+            with_dispatch_deadline(Instant::now() + Duration::from_secs(5), || {
+                remaining_text_probe_budget(Some(past_dl), fallback)
+            })
+        })
+        .unwrap_err();
+        assert_eq!(dl_err.code, "set_text_settlement_budget_expired");
+
+        // 6. Early context-changed paths preserve cancel/lease expiry instead of downgrading.
+        let normal_ctx = run(&op2, || {
+            context_changed_unless_aborted(None, fallback, "pid changed")
+        });
+        assert_eq!(normal_ctx.code, "set_text_settlement_context_changed");
+
+        let cancelled_ctx = run(&op, || {
+            context_changed_unless_aborted(None, fallback, "pid changed during cancel")
+        });
+        assert_eq!(cancelled_ctx.code, "operation_cancelled");
+
+        let expired_lease_ctx = run(&op2, || {
+            with_dispatch_deadline(past_lease, || {
+                context_changed_unless_aborted(None, fallback, "pid changed after lease expiry")
+            })
+        });
+        assert_eq!(expired_lease_ctx.code, "lease_expired_during_dispatch");
     }
 }

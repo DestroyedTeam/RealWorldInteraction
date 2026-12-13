@@ -422,8 +422,12 @@ pub(crate) fn poll_focus_window_settle<F: PartialEq + Clone>(
         match sample_foreground() {
             Ok(now) => {
                 if is_target(&now) {
+                    let budget_ok = checkpoint_step("windows_focus_window_poll").is_ok()
+                        && dispatch_budget().is_ok_and(|d| !d.is_zero());
                     return Ok(FocusSettleOutcome {
-                        status: if elapsed() <= max_wait {
+                        status: if !budget_ok {
+                            FocusSettleStatus::BudgetStopped
+                        } else if elapsed() <= max_wait {
                             FocusSettleStatus::Observed
                         } else {
                             FocusSettleStatus::TimedOut
@@ -470,13 +474,42 @@ pub(crate) fn poll_focus_window_settle<F: PartialEq + Clone>(
     }
 }
 
-/// Build the structured `activation` payload returned by Windows
-/// `focus_window_impl`. Only `FocusSettleStatus::Observed` emits
-/// `state: "foreground_observed"` (which `bring_to_front_returned` treats as
-/// converged); foreground lock rejection and non-convergence stay explicit
-/// (`settled: false`, `foreground_observed: false`, `input_sent: false`,
-/// `held_input_resources: false`, `goal_verified: false`) without falsely
-/// fencing the input domain.
+/// Fail closed before post-request observation when `AttachThreadInput` detach
+/// or another native resource cleanup was uncertain, preserving accurate fault attribution.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn require_focus_cleanup_released(
+    detach_failed: bool,
+    cleanup_uncertain: bool,
+    set_ok: bool,
+    used_attach: bool,
+) -> Result<()> {
+    if !detach_failed && !cleanup_uncertain {
+        return Ok(());
+    }
+    let (code, msg) = if detach_failed {
+        (
+            "foreground_detach_uncertain",
+            "AttachThreadInput cleanup failed after SetForegroundWindow; input queue attachment may still be held. Never replay and re-establish desktop state.",
+        )
+    } else {
+        (
+            "resource_release_uncertain",
+            "Native resource cleanup uncertainty was recorded during explicit foreground escalation; input state may still be held. Never replay and re-establish desktop state.",
+        )
+    };
+    let mut err = fault(code, msg);
+    err.diagnostic = Some(Box::new(json!({
+        "native_requests": 1,
+        "set_foreground_returned": set_ok,
+        "foreground_lock_attached": used_attach,
+        "detach_failed": detach_failed,
+        "held_input_resources": true,
+        "replay_allowed": false,
+    })));
+    Err(err)
+}
+
+/// Build the structured `activation` payload for Windows `focus_window_impl`.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn build_focus_window_activation(
     before: &rwi_core::ForegroundState,

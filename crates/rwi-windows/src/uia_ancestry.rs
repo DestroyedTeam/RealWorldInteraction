@@ -1,6 +1,8 @@
 //! One fresh pointer ancestry proof, with the existing root/target depth bounds.
 use crate::uia_semantics::{HitMatch, UIA_TREE_RAW_MAX_DEPTH};
 use rwi_core::{Result, fault};
+use std::collections::HashSet;
+use std::hash::Hash;
 
 /// Maximum upward hops from `ElementFromPoint` to prove `hit_root` is `target`
 /// itself or a descendant of `target`.
@@ -90,43 +92,126 @@ pub(crate) fn walk_under_root_until<N>(
     ))
 }
 
+fn parent_step_abort_or_unknown<N>(res: Result<Option<N>>) -> Result<Option<Option<N>>> {
+    match res {
+        Ok(next) => Ok(Some(next)),
+        Err(err)
+            if crate::uia_walk::is_abort_fault(&err)
+                || err.code == "lease_expired_during_dispatch" =>
+        {
+            Err(err)
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+/// Walk upward from `start` until reaching a root (`parent_of == Ok(None)`),
+/// proving the remaining tail is acyclic within `max_steps` hops in O(N) time
+/// via `visited` (and optional `forbidden` set from the companion pass).
+#[allow(clippy::too_many_arguments)]
+fn prove_acyclic_to_root<N, K: Eq + Hash>(
+    mut cur: N,
+    max_steps: usize,
+    visited: &mut HashSet<K>,
+    forbidden: Option<&HashSet<K>>,
+    deadline_exceeded: &mut impl FnMut() -> bool,
+    checkpoint_step: &mut impl FnMut() -> Result<()>,
+    node_key: &mut impl FnMut(&N) -> Result<Option<K>>,
+    parent_of: &mut impl FnMut(&N) -> Result<Option<N>>,
+) -> Result<bool> {
+    for _ in 0..=max_steps {
+        checkpoint_step()?;
+        if deadline_exceeded() {
+            return Ok(false);
+        }
+        let Some(next) = parent_step_abort_or_unknown(parent_of(&cur))? else {
+            return Ok(false);
+        };
+        match next {
+            None => return Ok(true),
+            Some(p) => {
+                checkpoint_step()?;
+                if deadline_exceeded() {
+                    return Ok(false);
+                }
+                let Some(key) = node_key(&p)? else {
+                    return Ok(false);
+                };
+                if forbidden.is_some_and(|f| f.contains(&key)) || !visited.insert(key) {
+                    return Ok(false);
+                }
+                cur = p;
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Classify the relationship between an observed element `target` and
 /// `ElementFromPoint(center)` (`hit_root`) within the same top-level window.
 ///
-/// 1. Pass 1 walks up from `hit_root` (up to `max_descendant_steps`) to check
-///    whether `hit_root` is `target` itself or a descendant (`HitMatch::Matched`).
+/// 1. Pass 1 walks up from `hit_root` (`0..=max_descendant_steps` inclusive
+///    parent hops) to check whether `hit_root` is `target` itself or a
+///    descendant (`HitMatch::Matched`). Any non-zero descendant match proves
+///    the remaining tail reaches root acyclicly before returning `Matched`.
 /// 2. Pass 2 checks whether a non-desktop `hit_root` (`hit_has_parent == true`)
 ///    is a strict ancestor container of `target` (up to `max_ancestor_steps`),
 ///    even when `hit_root` itself is deeper than `max_descendant_steps` below
 ///    the Desktop root (common for Chromium/Edge outer `UIADocument` / Shadow
-///    DOM wrappers above an unfocused `<iframe>` control).
-/// 3. Same-window sibling overlays/modals are never ancestors of `target` and
-///    therefore resolve to `HitMatch::OtherElement` (occluded) when both walks
-///    reach root, or `HitMatch::Unknown` (fail-closed) if depth/deadline/COM
-///    errors prevent proof. Desktop root (`!hit_has_parent`) is never accepted
+///    DOM wrappers above an unfocused `<iframe>` control). Before returning
+///    `AncestorContainer`, if Pass 1 did not already reach root, the remaining
+///    `hit_root` tail is proven acyclic to root so no ring of any length can be
+///    accepted as an ancestor.
+/// 3. Both passes use O(1) `HashSet<K>` identity tracking (`node_key`) so cycle
+///    detection adds zero `same_element` COM comparisons, and immediately fail
+///    closed (`HitMatch::Unknown`) on any cycle, unreadable key, depth cap, or
+///    deadline/COM failure. Desktop root (`!hit_has_parent`) is never accepted
 ///    as `AncestorContainer`.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn classify_hit_match<N: Clone>(
+pub(crate) fn classify_hit_match<N: Clone, K: Eq + Hash>(
     target: &N,
     hit_root: N,
     max_descendant_steps: usize,
     max_ancestor_steps: usize,
     mut deadline_exceeded: impl FnMut() -> bool,
     mut checkpoint_step: impl FnMut() -> Result<()>,
+    mut node_key: impl FnMut(&N) -> Result<Option<K>>,
     mut same_element: impl FnMut(&N, &N) -> Result<Option<bool>>,
     mut parent_of: impl FnMut(&N) -> Result<Option<N>>,
 ) -> Result<HitMatch> {
+    checkpoint_step()?;
+    if deadline_exceeded() {
+        return Ok(HitMatch::Unknown);
+    }
+    let Some(hit_key) = node_key(&hit_root)? else {
+        return Ok(HitMatch::Unknown);
+    };
+    let mut visited_hit = HashSet::from([hit_key]);
     let mut cur = hit_root.clone();
     let mut hit_has_parent = false;
     let mut hit_reached_root = false;
-    for step in 0..max_descendant_steps {
+    for step in 0..=max_descendant_steps {
         checkpoint_step()?;
         if deadline_exceeded() {
             return Ok(HitMatch::Unknown);
         }
         match same_element(target, &cur)? {
             Some(true) => {
+                if step > 0
+                    && !prove_acyclic_to_root(
+                        cur,
+                        max_ancestor_steps,
+                        &mut visited_hit,
+                        None,
+                        &mut deadline_exceeded,
+                        &mut checkpoint_step,
+                        &mut node_key,
+                        &mut parent_of,
+                    )?
+                {
+                    return Ok(HitMatch::Unknown);
+                }
                 checkpoint_step()?;
                 if deadline_exceeded() {
                     return Ok(HitMatch::Unknown);
@@ -136,24 +221,30 @@ pub(crate) fn classify_hit_match<N: Clone>(
             Some(false) => {}
             None => return Ok(HitMatch::Unknown),
         }
-        match parent_of(&cur) {
-            Ok(Some(p)) => {
+        let Some(next) = parent_step_abort_or_unknown(parent_of(&cur))? else {
+            return Ok(HitMatch::Unknown);
+        };
+        match next {
+            Some(p) => {
+                checkpoint_step()?;
+                if deadline_exceeded() {
+                    return Ok(HitMatch::Unknown);
+                }
+                let Some(key) = node_key(&p)? else {
+                    return Ok(HitMatch::Unknown);
+                };
+                if !visited_hit.insert(key) {
+                    return Ok(HitMatch::Unknown);
+                }
                 if step == 0 {
                     hit_has_parent = true;
                 }
                 cur = p;
             }
-            Ok(None) => {
+            None => {
                 hit_reached_root = true;
                 break;
             }
-            Err(err)
-                if crate::uia_walk::is_abort_fault(&err)
-                    || err.code == "lease_expired_during_dispatch" =>
-            {
-                return Err(err);
-            }
-            Err(_) => return Ok(HitMatch::Unknown),
         }
     }
     if hit_has_parent {
@@ -161,22 +252,34 @@ pub(crate) fn classify_hit_match<N: Clone>(
         if deadline_exceeded() {
             return Ok(HitMatch::Unknown);
         }
-        let mut anc = match parent_of(target) {
-            Ok(Some(p)) => p,
-            Ok(None) => {
+        let Some(target_key) = node_key(target)? else {
+            return Ok(HitMatch::Unknown);
+        };
+        let mut visited_anc = HashSet::from([target_key]);
+        let Some(first_parent) = parent_step_abort_or_unknown(parent_of(target))? else {
+            return Ok(HitMatch::Unknown);
+        };
+        let mut anc = match first_parent {
+            Some(p) => {
+                checkpoint_step()?;
+                if deadline_exceeded() {
+                    return Ok(HitMatch::Unknown);
+                }
+                let Some(key) = node_key(&p)? else {
+                    return Ok(HitMatch::Unknown);
+                };
+                if !visited_anc.insert(key) {
+                    return Ok(HitMatch::Unknown);
+                }
+                p
+            }
+            None => {
                 return Ok(if hit_reached_root {
                     HitMatch::OtherElement
                 } else {
                     HitMatch::Unknown
                 });
             }
-            Err(err)
-                if crate::uia_walk::is_abort_fault(&err)
-                    || err.code == "lease_expired_during_dispatch" =>
-            {
-                return Err(err);
-            }
-            Err(_) => return Ok(HitMatch::Unknown),
         };
         let mut anc_reached_root = false;
         for _ in 0..max_ancestor_steps {
@@ -186,6 +289,20 @@ pub(crate) fn classify_hit_match<N: Clone>(
             }
             match same_element(&anc, &hit_root)? {
                 Some(true) => {
+                    if !hit_reached_root
+                        && !prove_acyclic_to_root(
+                            cur,
+                            max_ancestor_steps,
+                            &mut visited_hit,
+                            Some(&visited_anc),
+                            &mut deadline_exceeded,
+                            &mut checkpoint_step,
+                            &mut node_key,
+                            &mut parent_of,
+                        )?
+                    {
+                        return Ok(HitMatch::Unknown);
+                    }
                     checkpoint_step()?;
                     if deadline_exceeded() {
                         return Ok(HitMatch::Unknown);
@@ -195,19 +312,27 @@ pub(crate) fn classify_hit_match<N: Clone>(
                 Some(false) => {}
                 None => return Ok(HitMatch::Unknown),
             }
-            match parent_of(&anc) {
-                Ok(Some(p)) => anc = p,
-                Ok(None) => {
+            let Some(next) = parent_step_abort_or_unknown(parent_of(&anc))? else {
+                return Ok(HitMatch::Unknown);
+            };
+            match next {
+                Some(p) => {
+                    checkpoint_step()?;
+                    if deadline_exceeded() {
+                        return Ok(HitMatch::Unknown);
+                    }
+                    let Some(key) = node_key(&p)? else {
+                        return Ok(HitMatch::Unknown);
+                    };
+                    if !visited_anc.insert(key) {
+                        return Ok(HitMatch::Unknown);
+                    }
+                    anc = p;
+                }
+                None => {
                     anc_reached_root = true;
                     break;
                 }
-                Err(err)
-                    if crate::uia_walk::is_abort_fault(&err)
-                        || err.code == "lease_expired_during_dispatch" =>
-                {
-                    return Err(err);
-                }
-                Err(_) => return Ok(HitMatch::Unknown),
             }
         }
         return Ok(if hit_reached_root && anc_reached_root {
@@ -222,6 +347,9 @@ pub(crate) fn classify_hit_match<N: Clone>(
         HitMatch::Unknown
     })
 }
+
+#[cfg(test)]
+mod hit_match_tests;
 
 #[cfg(test)]
 mod tests {
@@ -359,224 +487,5 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(cancelled.code, "operation_cancelled");
-    }
-
-    #[test]
-    fn classify_hit_match_recognizes_deep_unfocused_iframe_ancestor_and_blocks_overlays() {
-        use crate::uia_semantics::resolve_same_window_occlusion;
-
-        // Tree layout (0 = Desktop root, parent(n) = n - 1 along main chain 0..=40):
-        // - 0: Desktop
-        // - 1..=20: Chrome_WidgetWin_1 -> ... -> outer UIADocument (node 20, >16 hops from desktop!)
-        // - 21..=35: Shadow DOM wrappers -> iframe UIADocument -> iframe UIAEdit (node 35, 15 hops below node 20!)
-        // - 100: sibling modal overlay whose parent is outer UIADocument (node 20)
-        let parent_fn = |node: &usize| -> Result<Option<usize>> {
-            match *node {
-                0 => Ok(None),
-                100 => Ok(Some(20)),
-                n => Ok(Some(n - 1)),
-            }
-        };
-
-        // 1. Exact target hit -> Matched -> unoccluded.
-        let exact = classify_hit_match(
-            &35usize,
-            35usize,
-            HIT_DESCENDANT_MAX_STEPS,
-            HIT_ANCESTOR_MAX_STEPS,
-            || false,
-            || Ok(()),
-            |a, b| Ok(Some(a == b)),
-            parent_fn,
-        )
-        .unwrap();
-        assert_eq!(exact, HitMatch::Matched);
-        assert_eq!(
-            resolve_same_window_occlusion(exact, false, false, Some(false), true),
-            Some(false)
-        );
-
-        // 2. Unfocused iframe: ElementFromPoint returns outer UIADocument (node 20), which is
-        //    20 hops below Desktop (> HIT_DESCENDANT_MAX_STEPS=16) and 15 hops above iframe UIAEdit (node 35).
-        let iframe_ancestor = classify_hit_match(
-            &35usize,
-            20usize,
-            HIT_DESCENDANT_MAX_STEPS,
-            HIT_ANCESTOR_MAX_STEPS,
-            || false,
-            || Ok(()),
-            |a, b| Ok(Some(a == b)),
-            parent_fn,
-        )
-        .unwrap();
-        assert_eq!(iframe_ancestor, HitMatch::AncestorContainer);
-        assert_eq!(
-            resolve_same_window_occlusion(iframe_ancestor, false, false, Some(false), true),
-            Some(false)
-        );
-        // Window blocked / offscreen / outside-window still fail closed even for AncestorContainer.
-        assert_eq!(
-            resolve_same_window_occlusion(iframe_ancestor, false, true, Some(false), true),
-            Some(true)
-        );
-        assert_eq!(
-            resolve_same_window_occlusion(iframe_ancestor, false, false, Some(true), true),
-            Some(true)
-        );
-        assert_eq!(
-            resolve_same_window_occlusion(iframe_ancestor, false, false, Some(false), false),
-            Some(true)
-        );
-
-        // 3. Same-window sibling modal overlay (node 100 under node 10, <= 16 hops to desktop) -> OtherElement -> occluded.
-        let shallow_parent = |node: &usize| -> Result<Option<usize>> {
-            match *node {
-                0 => Ok(None),
-                100 => Ok(Some(10)),
-                n => Ok(Some(n - 1)),
-            }
-        };
-        let sibling_overlay = classify_hit_match(
-            &24usize,
-            100usize,
-            HIT_DESCENDANT_MAX_STEPS,
-            HIT_ANCESTOR_MAX_STEPS,
-            || false,
-            || Ok(()),
-            |a, b| Ok(Some(a == b)),
-            shallow_parent,
-        )
-        .unwrap();
-        assert_eq!(sibling_overlay, HitMatch::OtherElement);
-        assert_eq!(
-            resolve_same_window_occlusion(sibling_overlay, false, false, Some(false), true),
-            Some(true)
-        );
-
-        // 4. Desktop root (parent == None) is NEVER treated as AncestorContainer.
-        let desktop_hit = classify_hit_match(
-            &35usize,
-            0usize,
-            HIT_DESCENDANT_MAX_STEPS,
-            HIT_ANCESTOR_MAX_STEPS,
-            || false,
-            || Ok(()),
-            |a, b| Ok(Some(a == b)),
-            parent_fn,
-        )
-        .unwrap();
-        assert_eq!(desktop_hit, HitMatch::OtherElement);
-
-        // 5. Deep sibling overlay whose chain exceeds descendant cap fails closed (Unknown, never false).
-        let deep_sibling = classify_hit_match(
-            &35usize,
-            100usize,
-            HIT_DESCENDANT_MAX_STEPS,
-            HIT_ANCESTOR_MAX_STEPS,
-            || false,
-            || Ok(()),
-            |a, b| Ok(Some(a == b)),
-            parent_fn,
-        )
-        .unwrap();
-        assert_eq!(deep_sibling, HitMatch::Unknown);
-        assert_eq!(
-            resolve_same_window_occlusion(deep_sibling, false, false, Some(false), true),
-            None
-        );
-
-        // 6. COM comparison error and cancellation propagate cleanly / fail closed.
-        let com_err = classify_hit_match(
-            &35usize,
-            20usize,
-            HIT_DESCENDANT_MAX_STEPS,
-            HIT_ANCESTOR_MAX_STEPS,
-            || false,
-            || Ok(()),
-            |_, _| Ok(None),
-            parent_fn,
-        )
-        .unwrap();
-        assert_eq!(com_err, HitMatch::Unknown);
-
-        let aborted = classify_hit_match(
-            &35usize,
-            20usize,
-            HIT_DESCENDANT_MAX_STEPS,
-            HIT_ANCESTOR_MAX_STEPS,
-            || false,
-            || Ok(()),
-            |_, _| Ok(Some(false)),
-            |_| Err(fault("operation_cancelled", "cancelled")),
-        )
-        .unwrap_err();
-        assert_eq!(aborted.code, "operation_cancelled");
-
-        // 7. Deadline expiring DURING same_element (Pass 1 or Pass 2) or right before Pass 2
-        //    must fail closed with Unknown rather than accepting late positive evidence.
-        let expired = std::cell::Cell::new(false);
-        let late_match = classify_hit_match(
-            &35usize,
-            35usize,
-            HIT_DESCENDANT_MAX_STEPS,
-            HIT_ANCESTOR_MAX_STEPS,
-            || expired.get(),
-            || Ok(()),
-            |a, b| {
-                expired.set(true);
-                Ok(Some(a == b))
-            },
-            parent_fn,
-        )
-        .unwrap();
-        assert_eq!(late_match, HitMatch::Unknown);
-
-        let expired_p2 = std::cell::Cell::new(false);
-        let late_ancestor = classify_hit_match(
-            &3usize,
-            1usize,
-            HIT_DESCENDANT_MAX_STEPS,
-            HIT_ANCESTOR_MAX_STEPS,
-            || expired_p2.get(),
-            || Ok(()),
-            |a, b| {
-                if *a == 1 && *b == 1 {
-                    expired_p2.set(true);
-                    Ok(Some(true))
-                } else {
-                    Ok(Some(false))
-                }
-            },
-            parent_fn,
-        )
-        .unwrap();
-        assert_eq!(late_ancestor, HitMatch::Unknown);
-
-        let expired_transition = std::cell::Cell::new(false);
-        let target_parent_called = std::cell::Cell::new(false);
-        let transition_timeout = classify_hit_match(
-            &35usize,
-            1usize,
-            HIT_DESCENDANT_MAX_STEPS,
-            HIT_ANCESTOR_MAX_STEPS,
-            || expired_transition.get(),
-            || Ok(()),
-            |_, _| Ok(Some(false)),
-            |node| {
-                if *node == 35 {
-                    target_parent_called.set(true);
-                }
-                if *node == 0 {
-                    expired_transition.set(true);
-                }
-                parent_fn(node)
-            },
-        )
-        .unwrap();
-        assert_eq!(transition_timeout, HitMatch::Unknown);
-        assert!(
-            !target_parent_called.get(),
-            "Pass 2 must check deadline before calling parent_of(target)"
-        );
     }
 }

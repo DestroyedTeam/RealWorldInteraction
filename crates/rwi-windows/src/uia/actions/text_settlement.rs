@@ -5,7 +5,12 @@ use super::{
     },
     *,
 };
-use crate::{desktop, set_text_settlement::collect_set_text_settlement};
+use crate::{
+    desktop,
+    set_text_settlement::{
+        collect_set_text_settlement, context_changed_unless_aborted, remaining_text_probe_budget,
+    },
+};
 use rwi_core::{
     operation::{self, dispatch_budget},
     set_text::{
@@ -35,23 +40,18 @@ pub(super) fn classify_initial_context_check(res: Result<()>) -> Result<bool> {
 }
 
 fn remaining_probe_budget(deadline: Option<Instant>) -> Result<Duration> {
-    match deadline {
-        Some(dl) => {
-            let rem = dl
-                .checked_duration_since(Instant::now())
-                .filter(|d| !d.is_zero())
-                .ok_or_else(|| {
-                    fault(
-                        "set_text_settlement_budget_expired",
-                        "Readonly settlement budget expired; no replay.",
-                    )
-                })?;
-            Ok(rem.min(dispatch_budget()?))
-        }
-        None => Ok(Duration::from_millis(u64::from(
-            Client::MIN_TRANSACTION_TIMEOUT_MS,
-        ))),
-    }
+    remaining_text_probe_budget(
+        deadline,
+        Duration::from_millis(u64::from(Client::MIN_TRANSACTION_TIMEOUT_MS)),
+    )
+}
+
+fn context_changed(deadline: Option<Instant>, detail: &str) -> rwi_core::Fault {
+    context_changed_unless_aborted(
+        deadline,
+        Duration::from_millis(u64::from(Client::MIN_TRANSACTION_TIMEOUT_MS)),
+        detail,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -71,15 +71,15 @@ pub(super) fn verify_windows_text_context(
         if is_abort_or_lease_fault(&err) {
             err
         } else {
-            fault(
-                "set_text_settlement_context_changed",
+            context_changed(
+                probe_deadline,
                 "Bound target window disappeared during readonly set_text readback; no replay.",
             )
         }
     })?;
     if live.pid != pid || live.native_epoch.as_deref() != Some(epoch) {
-        return Err(fault(
-            "set_text_settlement_context_changed",
+        return Err(context_changed(
+            probe_deadline,
             "Bound window PID or native epoch changed during readonly set_text readback; no replay.",
         ));
     }
@@ -124,12 +124,17 @@ pub(super) fn verify_windows_text_context(
         }
         None => true,
     };
+    // Unconditionally re-check cooperative cancellation and lease/probe budget
+    // after `CurrentIsEnabled()` / Win32 class probes so the `probe_deadline == None`
+    // initial fast path can never drop an abort or lease fault.
     if !id_ok || !non_password || !enabled || !hwnd_ok {
-        return Err(fault(
-            "set_text_settlement_context_changed",
+        return Err(context_changed(
+            probe_deadline,
             "Target element identity, password class, enabled state, or HWND changed during readonly set_text readback; no replay.",
         ));
     }
+    checkpoint("windows_set_text_context_verify")?;
+    let _ = remaining_probe_budget(probe_deadline)?;
     Ok(())
 }
 

@@ -282,3 +282,125 @@ fn poll_focus_window_settle_discriminates_checkpoint_order_budget_faults_and_ses
     .unwrap_err();
     assert_eq!(mismatch.code, "session_mismatch");
 }
+
+#[test]
+fn poll_focus_window_settle_rejects_observed_when_cancelled_or_lease_expired_during_sample() {
+    let before = fg("hwnd:100", 10);
+    let target = fg("hwnd:200", 20);
+
+    // 1. Cancellation raised while `sample_foreground` reads metadata must NEVER return Observed.
+    let cancelled = Cell::new(false);
+    let cancel_out = poll_focus_window_settle(
+        &before,
+        Duration::from_millis(FOCUS_SETTLE_ACCEPTED_MS),
+        Duration::from_millis(FOCUS_SETTLE_POLL_MS),
+        || Duration::from_millis(10),
+        || Ok(()),
+        |_| {
+            if cancelled.get() {
+                Err(fault("operation_cancelled", "cancelled during sample"))
+            } else {
+                Ok(())
+            }
+        },
+        || Ok(Duration::from_secs(5)),
+        || Ok(()),
+        || {
+            cancelled.set(true);
+            Ok(target.clone())
+        },
+        |f| f == &target,
+        |_| panic!("must not sleep after post-sample cancel stop"),
+    )
+    .unwrap();
+    assert_eq!(cancel_out.status, FocusSettleStatus::BudgetStopped);
+    let cancel_act = build_focus_window_activation(&before, cancel_out, true, false, "win32_route");
+    assert_eq!(cancel_act["settled"], false);
+    assert_eq!(cancel_act["foreground_observed"], false);
+    assert_eq!(cancel_act["poll_stopped_by_budget"], true);
+
+    // 2. Lease budget hitting zero during `sample_foreground` must NEVER return Observed.
+    let budget = Cell::new(Duration::from_secs(5));
+    let zero_budget_out = poll_focus_window_settle(
+        &before,
+        Duration::from_millis(FOCUS_SETTLE_ACCEPTED_MS),
+        Duration::from_millis(FOCUS_SETTLE_POLL_MS),
+        || Duration::from_millis(10),
+        || Ok(()),
+        |_| Ok(()),
+        || Ok(budget.get()),
+        || Ok(()),
+        || {
+            budget.set(Duration::ZERO);
+            Ok(target.clone())
+        },
+        |f| f == &target,
+        |_| panic!("must not sleep after zero-budget stop"),
+    )
+    .unwrap();
+    assert_eq!(zero_budget_out.status, FocusSettleStatus::BudgetStopped);
+    let zero_act =
+        build_focus_window_activation(&before, zero_budget_out, true, false, "win32_route");
+    assert_eq!(zero_act["settled"], false);
+    assert_eq!(zero_act["poll_stopped_by_budget"], true);
+
+    // 3. `dispatch_budget()` transitioning to `lease_expired_during_dispatch` during `sample_foreground`.
+    let expired = Cell::new(false);
+    let expired_out = poll_focus_window_settle(
+        &before,
+        Duration::from_millis(FOCUS_SETTLE_ACCEPTED_MS),
+        Duration::from_millis(FOCUS_SETTLE_POLL_MS),
+        || Duration::from_millis(10),
+        || Ok(()),
+        |_| Ok(()),
+        || {
+            if expired.get() {
+                Err(fault("lease_expired_during_dispatch", "lease expired"))
+            } else {
+                Ok(Duration::from_secs(5))
+            }
+        },
+        || Ok(()),
+        || {
+            expired.set(true);
+            Ok(target.clone())
+        },
+        |f| f == &target,
+        |_| panic!("must not sleep after lease expiry"),
+    )
+    .unwrap();
+    assert_eq!(expired_out.status, FocusSettleStatus::BudgetStopped);
+}
+
+#[test]
+fn require_focus_cleanup_released_fails_closed_with_accurate_attribution() {
+    assert!(require_focus_cleanup_released(false, false, true, true).is_ok());
+
+    let audit = rwi_core::operation::CleanupAudit::begin();
+    assert!(!audit.uncertain());
+    rwi_core::operation::resource_release_uncertain();
+    assert!(audit.uncertain());
+
+    // 1. Actual AttachThreadInput detach failure -> `foreground_detach_uncertain`.
+    let detach_err =
+        require_focus_cleanup_released(true, audit.uncertain(), true, true).unwrap_err();
+    assert_eq!(detach_err.code, "foreground_detach_uncertain");
+    let diag = detach_err.diagnostic.expect("detach diagnostic");
+    assert_eq!(diag["detach_failed"], true);
+    assert_eq!(diag["held_input_resources"], true);
+    assert_eq!(diag["replay_allowed"], false);
+    assert_eq!(diag["foreground_lock_attached"], true);
+    assert_eq!(diag["set_foreground_returned"], true);
+    assert_eq!(diag["native_requests"], 1);
+
+    // 2. Unrelated prior/other cleanup uncertainty without attach detach failure ->
+    //    still fails closed (`resource_release_uncertain`), never misattributed as AttachThreadInput failure.
+    let prior_err =
+        require_focus_cleanup_released(false, audit.uncertain(), true, false).unwrap_err();
+    assert_eq!(prior_err.code, "resource_release_uncertain");
+    let prior_diag = prior_err.diagnostic.expect("prior diagnostic");
+    assert_eq!(prior_diag["detach_failed"], false);
+    assert_eq!(prior_diag["foreground_lock_attached"], false);
+    assert_eq!(prior_diag["held_input_resources"], true);
+    assert_eq!(prior_diag["replay_allowed"], false);
+}

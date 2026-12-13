@@ -288,6 +288,10 @@ impl Client {
                     || hit_start.elapsed() > Duration::from_millis(400)
             },
             || checkpoint("uia_hit_ancestor"),
+            |node| {
+                let _call = native_call("uia_hit_runtime_id")?;
+                Ok(runtime_id(node).ok())
+            },
             |lhs, rhs| {
                 let _call = native_call("uia_hit_compare")?;
                 Ok(unsafe { self.automation.CompareElements(lhs, rhs) }

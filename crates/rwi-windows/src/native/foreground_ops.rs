@@ -41,14 +41,25 @@ impl ThreadInputAttach {
         let my_tid = unsafe { GetCurrentThreadId() };
         Self::acquire_pair(my_tid, other_tid)
     }
+
+    fn detach_into(mut self, detach_failed: &mut bool) {
+        if self.attached {
+            self.attached = false;
+            if !unsafe { AttachThreadInput(self.from_tid, self.to_tid, false) }.as_bool() {
+                *detach_failed = true;
+                rwi_core::operation::resource_release_uncertain();
+            }
+        }
+    }
 }
 
 impl Drop for ThreadInputAttach {
     fn drop(&mut self) {
-        if self.attached
-            && !unsafe { AttachThreadInput(self.from_tid, self.to_tid, false) }.as_bool()
-        {
-            rwi_core::operation::resource_release_uncertain();
+        if self.attached {
+            self.attached = false;
+            if !unsafe { AttachThreadInput(self.from_tid, self.to_tid, false) }.as_bool() {
+                rwi_core::operation::resource_release_uncertain();
+            }
         }
     }
 }
@@ -113,18 +124,26 @@ impl NativeWindows {
         checkpoint("windows_focus_window_dispatch")?;
         // Scope `native_call` strictly to the Win32 foreground request and RAII
         // thread-input attach/detach so post-request read-only observation never
-        // leaves `native_call_pending == true`.
+        // leaves `native_call_pending == true`, while `CleanupAudit` + explicit
+        // `detach_failed` fail closed with accurate attribution if cleanup fails.
+        let can_escalate = || {
+            checkpoint("windows_focus_window_attach").is_ok()
+                && rwi_core::operation::dispatch_budget().is_ok_and(|d| !d.is_zero())
+        };
+        let cleanup_audit = rwi_core::operation::CleanupAudit::begin();
+        let mut detach_failed = false;
         let (set_ok, used_attach) = {
             let _call = native_call("windows_explicit_foreground")?;
             // Try plain public SetForegroundWindow first. If Windows's background
             // foreground lock rejects it, perform one strictly RAII-scoped
             // AttachThreadInput + SetForegroundWindow + BringWindowToTop without
-            // synthetic keystrokes or window style mutations.
+            // synthetic keystrokes or window style mutations—only while the
+            // operation and lease budget remain active.
             self.input_counters.focus_requests =
                 self.input_counters.focus_requests.saturating_add(1);
             let mut set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
             let mut used_attach = false;
-            if !set_ok && unsafe { GetForegroundWindow() } != target_hwnd {
+            if !set_ok && unsafe { GetForegroundWindow() } != target_hwnd && can_escalate() {
                 let fg_tid = unsafe { GetWindowThreadProcessId(before_hwnd, None) };
                 let target_tid = unsafe { GetWindowThreadProcessId(target_hwnd, None) };
                 let mut active_tid = fg_tid;
@@ -150,24 +169,36 @@ impl NativeWindows {
                         }
                     }
                 }
-                let g1 = ThreadInputAttach::acquire(active_tid);
-                let g2 = ThreadInputAttach::acquire_pair(target_tid, active_tid);
-                let g3 = if active_tid != fg_tid {
-                    Some(ThreadInputAttach::acquire(fg_tid))
-                } else {
-                    None
-                };
-                used_attach = g1.attached || g2.attached || g3.as_ref().is_some_and(|g| g.attached);
-                if used_attach {
-                    let _ = unsafe { BringWindowToTop(target_hwnd) };
-                    set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
+                if can_escalate() {
+                    let g1 = ThreadInputAttach::acquire(active_tid);
+                    let g2 = ThreadInputAttach::acquire_pair(target_tid, active_tid);
+                    let g3 = if active_tid != fg_tid {
+                        Some(ThreadInputAttach::acquire(fg_tid))
+                    } else {
+                        None
+                    };
+                    used_attach =
+                        g1.attached || g2.attached || g3.as_ref().is_some_and(|g| g.attached);
+                    if used_attach && can_escalate() {
+                        let _ = unsafe { BringWindowToTop(target_hwnd) };
+                        set_ok = unsafe { SetForegroundWindow(target_hwnd) }.as_bool();
+                    }
+                    if let Some(g3) = g3 {
+                        g3.detach_into(&mut detach_failed);
+                    }
+                    g2.detach_into(&mut detach_failed);
+                    g1.detach_into(&mut detach_failed);
                 }
-                drop(g3);
-                drop(g2);
-                drop(g1);
             }
             (set_ok, used_attach)
         };
+        crate::window_ready_policy::require_focus_cleanup_released(
+            detach_failed,
+            cleanup_audit.uncertain(),
+            set_ok,
+            used_attach,
+        )?;
+        drop(cleanup_audit);
         let route = if used_attach {
             "win32_AttachThreadInput_SetForegroundWindow_once; no synthetic keystroke or style hack"
         } else {
