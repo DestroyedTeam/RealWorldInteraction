@@ -79,13 +79,15 @@ impl Drop for SessionGuard {
 pub(crate) fn capture_hwnd_rgb(
     w: HWND,
     win_rect: Rect,
+    dwm_rect: Option<Rect>,
     crop_rect: Rect,
     mode: VisualFeedbackMode,
     prior_reason: &str,
 ) -> std::result::Result<RawCapture, String> {
     let win_rect = win_rect.checked().map_err(|e| e.code)?;
+    let dwm_rect = dwm_rect.and_then(|r| r.checked().ok());
     let crop_rect = crop_rect.checked().map_err(|e| e.code)?;
-    if !win_rect.contains(crop_rect) {
+    if !win_rect.contains(crop_rect) && !dwm_rect.is_some_and(|d| d.contains(crop_rect)) {
         return Err(format!("{prior_reason}; wgc_crop_out_of_bounds"));
     }
     if unsafe { IsIconic(w) }.as_bool() {
@@ -94,6 +96,7 @@ pub(crate) fn capture_hwnd_rgb(
     match capture_with_driver(
         w,
         win_rect,
+        dwm_rect,
         crop_rect,
         mode,
         D3D_DRIVER_TYPE_HARDWARE,
@@ -108,6 +111,7 @@ pub(crate) fn capture_hwnd_rgb(
             let mut raw = capture_with_driver(
                 w,
                 win_rect,
+                dwm_rect,
                 crop_rect,
                 mode,
                 D3D_DRIVER_TYPE_WARP,
@@ -120,9 +124,11 @@ pub(crate) fn capture_hwnd_rgb(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn capture_with_driver(
     w: HWND,
     win_rect: Rect,
+    dwm_rect: Option<Rect>,
     crop_rect: Rect,
     mode: VisualFeedbackMode,
     driver_type: D3D_DRIVER_TYPE,
@@ -145,7 +151,7 @@ fn capture_with_driver(
     }
 
     let convert = Instant::now();
-    let rgb = convert_or_crop_wgc_bgra(win_rect, crop_rect, tex_w, tex_h, &bgra)?;
+    let rgb = convert_or_crop_wgc_bgra(win_rect, dwm_rect, crop_rect, tex_w, tex_h, &bgra)?;
     let conversion_ms = convert.elapsed().as_secs_f64() * 1000.;
     let after_copy = crate::pointer_feedback::capture_status();
 
@@ -304,6 +310,7 @@ unsafe fn read_wgc_bgra(
 
 fn convert_or_crop_wgc_bgra(
     win_rect: Rect,
+    dwm_rect: Option<Rect>,
     crop_rect: Rect,
     tex_w: u32,
     tex_h: u32,
@@ -313,14 +320,24 @@ fn convert_or_crop_wgc_bgra(
         return bgra_to_rgb([tex_w, tex_h], (tex_w as usize).saturating_mul(4), bgra)
             .map_err(|e| e.code);
     }
-    if tex_w == win_rect.width && tex_h == win_rect.height {
+    if let Some(dwm) = dwm_rect
+        && tex_w == dwm.width
+        && tex_h == dwm.height
+        && dwm.contains(crop_rect)
+    {
+        return crop_bgra_window_to_rgb(dwm, crop_rect, bgra).map_err(|e| e.code);
+    }
+    if tex_w == win_rect.width && tex_h == win_rect.height && win_rect.contains(crop_rect) {
         return crop_bgra_window_to_rgb(win_rect, crop_rect, bgra).map_err(|e| e.code);
     }
+    let origin = dwm_rect
+        .filter(|d| d.contains(crop_rect))
+        .unwrap_or(win_rect);
     if tex_w >= crop_rect.width && tex_h >= crop_rect.height {
         let max_dx = (tex_w - crop_rect.width) as i32;
         let max_dy = (tex_h - crop_rect.height) as i32;
-        let dx = (crop_rect.x - win_rect.x).clamp(0, max_dx);
-        let dy = (crop_rect.y - win_rect.y).clamp(0, max_dy);
+        let dx = (crop_rect.x - origin.x).clamp(0, max_dx);
+        let dy = (crop_rect.y - origin.y).clamp(0, max_dy);
         let synth_win = Rect {
             x: 0,
             y: 0,
@@ -338,7 +355,7 @@ fn convert_or_crop_wgc_bgra(
     if tex_w > 0 && tex_h > 0 {
         return crate::capture_policy::scale_and_crop_bgra_to_rgb(
             [tex_w, tex_h],
-            win_rect,
+            origin,
             crop_rect,
             bgra,
         )

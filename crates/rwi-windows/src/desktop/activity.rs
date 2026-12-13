@@ -70,6 +70,22 @@ pub(crate) fn ensure_window_responsive(w: HWND, window: &str) -> Result<()> {
     ensure_window_responsive_within(w, window, None)
 }
 
+pub fn hit_window(point: [f64; 2]) -> Option<String> {
+    if !point.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    let w = unsafe {
+        WindowFromPoint(POINT {
+            x: point[0].round() as i32,
+            y: point[1].round() as i32,
+        })
+    };
+    if w.0.is_null() {
+        return None;
+    }
+    Some(window_id(unsafe { GetAncestor(w, GA_ROOT) }))
+}
+
 /// Elapsed seconds since the last physical HID event in this interactive session.
 pub(crate) fn seconds_since_user_input() -> Option<f64> {
     let mut info = LASTINPUTINFO {
@@ -264,9 +280,13 @@ pub(crate) fn popups_for_scope(scope: &Scope) -> Result<Vec<Popup>> {
         let bounds = w.dwm_visible_frame.or(w.rectangle);
         let display = bounds.and_then(|rect| {
             displays.as_ref().and_then(|list| {
-                list.iter()
-                    .find(|d| d.physical_rect.contains(rect))
-                    .and_then(|d| serde_json::to_value(d).ok())
+                let rects: Vec<Rect> = list.iter().map(|d| d.physical_rect).collect();
+                crate::capture_policy::resolve_single_monitor_capture_rect(
+                    rect,
+                    is_window_maximized(handle),
+                    &rects,
+                )
+                .and_then(|(idx, _)| serde_json::to_value(&list[idx]).ok())
             })
         });
         let relation = if is_active_popup {

@@ -164,6 +164,80 @@ pub fn scale_and_crop_bgra_to_rgb(
     Ok(rgb)
 }
 
+/// Maximum per-edge invisible border overhang (in physical pixels) tolerated
+/// when a Win32 window is maximized (`IsZoomed == true`). Windows 10/11
+/// `SM_CXSIZEFRAME + SM_CXPADDEDBORDER` overhangs by ~8px at 100% DPI, ~9-10px
+/// at 125% DPI (`win-phys-x64` `BUG-WINPHYS-01`), up to ~24px at 300% DPI.
+pub const MAX_MAXIMIZED_BORDER_OVERHANG_PX: i64 = 32;
+
+/// Resolve the single owning physical monitor and capture rectangle for a
+/// window. Normal windows must fit strictly inside one monitor (`contains`);
+/// maximized windows (`IsZoomed`) whose DWM/Win32 border overhangs the owning
+/// monitor by at most `MAX_MAXIMIZED_BORDER_OVERHANG_PX` per edge are clamped
+/// to that owning monitor's bounds so GDI/PrintWindow/WGC and coordinate
+/// projection stay pixel-exact without admitting genuinely spanning/offscreen
+/// windows.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn resolve_single_monitor_capture_rect(
+    rect: Rect,
+    maximized: bool,
+    displays: &[Rect],
+) -> Option<(usize, Rect)> {
+    let rect = rect.checked().ok()?;
+    if let Some(idx) = displays.iter().position(|d| d.contains(rect)) {
+        return Some((idx, rect));
+    }
+    if !maximized {
+        return None;
+    }
+    let rx0 = i64::from(rect.x);
+    let ry0 = i64::from(rect.y);
+    let rx1 = rx0 + i64::from(rect.width);
+    let ry1 = ry0 + i64::from(rect.height);
+    let (idx, owning, ix0, iy0, ix1, iy1) = displays
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &d)| {
+            let dx0 = i64::from(d.x);
+            let dy0 = i64::from(d.y);
+            let dx1 = dx0 + i64::from(d.width);
+            let dy1 = dy0 + i64::from(d.height);
+            let x0 = rx0.max(dx0);
+            let y0 = ry0.max(dy0);
+            let x1 = rx1.min(dx1);
+            let y1 = ry1.min(dy1);
+            let w = x1 - x0;
+            let h = y1 - y0;
+            (w > 0 && h > 0).then_some((i, d, x0, y0, x1, y1, w.saturating_mul(h)))
+        })
+        .max_by_key(|&(_, _, _, _, _, _, area)| area)
+        .map(|(i, d, x0, y0, x1, y1, _)| (i, d, x0, y0, x1, y1))?;
+    let dx0 = i64::from(owning.x);
+    let dy0 = i64::from(owning.y);
+    let dx1 = dx0 + i64::from(owning.width);
+    let dy1 = dy0 + i64::from(owning.height);
+    let over_left = (dx0 - rx0).max(0);
+    let over_top = (dy0 - ry0).max(0);
+    let over_right = (rx1 - dx1).max(0);
+    let over_bottom = (ry1 - dy1).max(0);
+    if over_left > MAX_MAXIMIZED_BORDER_OVERHANG_PX
+        || over_top > MAX_MAXIMIZED_BORDER_OVERHANG_PX
+        || over_right > MAX_MAXIMIZED_BORDER_OVERHANG_PX
+        || over_bottom > MAX_MAXIMIZED_BORDER_OVERHANG_PX
+    {
+        return None;
+    }
+    let clamped = Rect {
+        x: i32::try_from(ix0).ok()?,
+        y: i32::try_from(iy0).ok()?,
+        width: u32::try_from(ix1 - ix0).ok()?,
+        height: u32::try_from(iy1 - iy0).ok()?,
+    }
+    .checked()
+    .ok()?;
+    (owning.contains(clamped) && rect.contains(clamped)).then_some((idx, clamped))
+}
+
 /// Compute a centered target origin for `window` inside `display` without
 /// silently resizing or clipping a window that exceeds the display bounds.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -313,5 +387,85 @@ mod tests {
         assert_eq!(rgb.len(), 2 * 2 * 3);
         assert_eq!(&rgb[..3], &[33, 22, 11]);
         assert_eq!(&rgb[9..12], &[33, 22, 11]);
+    }
+
+    #[test]
+    fn maximized_dwm_border_overhang_clamps_to_owning_monitor_while_non_maximized_and_spanning_fail()
+     {
+        let primary = Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let secondary = Rect {
+            x: 1920,
+            y: 0,
+            width: 2560,
+            height: 1440,
+        };
+        // Exact BUG-WINPHYS-01 repro: 125% DPI maximized 360ChromeX.exe on 1920x1080.
+        let winphys_repro = Rect {
+            x: -9,
+            y: -9,
+            width: 1938,
+            height: 1038,
+        };
+        let (idx, clamped) =
+            resolve_single_monitor_capture_rect(winphys_repro, true, &[primary]).unwrap();
+        assert_eq!(idx, 0);
+        assert_eq!(
+            clamped,
+            Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1029,
+            }
+        );
+        assert!(primary.contains(clamped));
+        assert!(winphys_repro.contains(clamped));
+
+        // Same overhang on a non-maximized window MUST still fail closed.
+        assert!(resolve_single_monitor_capture_rect(winphys_repro, false, &[primary]).is_none());
+
+        // Multi-monitor maximized window on secondary monitor with 9px border bleeding onto primary.
+        let sec_max = Rect {
+            x: 1911,
+            y: -9,
+            width: 2578,
+            height: 1408,
+        };
+        let (sec_idx, sec_clamped) =
+            resolve_single_monitor_capture_rect(sec_max, true, &[primary, secondary]).unwrap();
+        assert_eq!(sec_idx, 1);
+        assert_eq!(
+            sec_clamped,
+            Rect {
+                x: 1920,
+                y: 0,
+                width: 2560,
+                height: 1399,
+            }
+        );
+
+        // Overhang > MAX_MAXIMIZED_BORDER_OVERHANG_PX (33px) or genuine spanning MUST fail closed.
+        let too_wide = Rect {
+            x: -33,
+            y: 0,
+            width: 1986,
+            height: 1040,
+        };
+        assert!(resolve_single_monitor_capture_rect(too_wide, true, &[primary]).is_none());
+        let spanning = Rect {
+            x: 0,
+            y: 0,
+            width: 3000,
+            height: 1040,
+        };
+        assert!(
+            resolve_single_monitor_capture_rect(spanning, true, &[primary, secondary]).is_none()
+        );
+        assert!(resolve_single_monitor_capture_rect(winphys_repro, true, &[]).is_none());
     }
 }

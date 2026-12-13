@@ -14,7 +14,7 @@ impl NativeWindows {
         let before = self.current()?;
         let foreground = desktop::input_foreground(&before, self.desktop_policy.is_some())?;
         let displays = desktop::displays()?;
-        let rectangle = before
+        let raw_rectangle = before
             .dwm_visible_frame
             .or(before.rectangle)
             .ok_or_else(|| {
@@ -23,12 +23,21 @@ impl NativeWindows {
                     "Window bounds unavailable or exceed image budget.",
                 )
             })?;
-        if !displays.iter().any(|d| d.physical_rect.contains(rectangle)) {
-            return Err(fault(
+        let target_hwnd = hwnd(&before.window)?;
+        let before_maximized = desktop::is_window_maximized(target_hwnd);
+        let display_rects: Vec<_> = displays.iter().map(|d| d.physical_rect).collect();
+        let (_, rectangle) = crate::capture_policy::resolve_single_monitor_capture_rect(
+            raw_rectangle,
+            before_maximized,
+            &display_rects,
+        )
+        .ok_or_else(|| {
+            fault(
                 "capture_spanning_or_offscreen_unavailable",
                 "M1 requires the entire window on one physical monitor. No silent clipping or resolution changes.",
-            ));
-        }
+            )
+        })?;
+        let maximized_overhang_clamped = rectangle != raw_rectangle;
         if !before.visible || before.minimized || before.cloaked != Some(false) {
             return Err(fault(
                 "window_not_visible",
@@ -45,7 +54,6 @@ impl NativeWindows {
                 "Selected window native epoch is unavailable; discover and bind again.",
             )
         })?;
-        let target_hwnd = hwnd(&before.window)?;
         let semantic_read = match &semantic_scope {
             crate::revalidation::Scope::FullTree => uia::walk(target_hwnd, before.pid, epoch),
             crate::revalidation::Scope::RootIdentity => uia::root_identity(target_hwnd),
@@ -94,11 +102,22 @@ impl NativeWindows {
                 && e.point[0] < f64::from(rectangle.x) + f64::from(rectangle.width)
                 && e.point[1] < f64::from(rectangle.y) + f64::from(rectangle.height)
         });
-        let occluding_windows = capture::occluding_windows(target_hwnd, rectangle);
+        let modal_displays = if self.desktop_policy.is_some() {
+            displays.as_slice()
+        } else {
+            &[]
+        };
+        let (occluding_windows, desktop_system_modals) =
+            desktop::modals::collect_occlusion_and_modals(target_hwnd, rectangle, modal_displays);
         let window_occluded = !occluding_windows.is_empty();
         let (png, timing, capture_backend, print_window_fallback) = if with_capture {
-            let (p, t, backend, fallback) =
-                capture::capture_window(target_hwnd, before.rectangle, rectangle, window_occluded)?;
+            let (p, t, backend, fallback) = capture::capture_window(
+                target_hwnd,
+                before.rectangle,
+                before.dwm_visible_frame,
+                rectangle,
+                window_occluded,
+            )?;
             (p, Some(t), backend, fallback)
         } else {
             (vec![], None, "not_requested", None)
@@ -110,6 +129,7 @@ impl NativeWindows {
         if foreground != desktop::input_foreground(&after, self.desktop_policy.is_some())?
             || before.visible != after.visible
             || before.minimized != after.minimized
+            || before_maximized != desktop::is_window_maximized(target_hwnd)
             || before.cloaked != after.cloaked
             || before.window_dpi != after.window_dpi
             || before.rectangle != after.rectangle
@@ -212,7 +232,19 @@ impl NativeWindows {
         } else {
             "8-bit SDR; HDR/protected-content/cursor fidelity unavailable"
         };
-        self.diagnostics = json!({"window":before,"target_security":target_security,"display_affinity":target_display_affinity,"capture_protected":target_capture_protected,"window_hierarchy":window_hierarchy,"occluding_windows":occluding_windows,"input_foreground":foreground,"displays":displays,"focused_element_ids":focused_element_ids,"uia":uia_details,"capture_timing":timing,"window_occluded":window_occluded,"capture_backend":capture_backend,"print_window_fallback_reason":print_window_fallback,"capture_scope":capture_scope,"capture_bounds_source":if before.dwm_visible_frame.is_some(){"DWM_EXTENDED_FRAME_BOUNDS in global physical pixels"}else{"GetWindowRect in PMv2 physical pixels"},"control_channels":{"native_semantic":{"channel":"windows_uia_and_win32_wm_settext","available":uia_details["status"]=="available","foreground_required":false,"capabilities":["uia_invoke","uia_toggle","uia_select","uia_scroll","uia_value","win32_wm_settext"]},"synthetic_input":{"channel":"windows_sendinput_foreground_gated","available":self.input_grant.as_ref().is_some_and(|g| g.allows(&before)),"background_window_scoped":false,"foreground_system_available":true}},"content_fidelity":content_fidelity,"native_window_epoch_assurance":"HWND + PID + process creation + class; UIA root runtime when available. No WinEvent generation tracking","physical_host_guest_mapping":"not attested inside Windows; external input grant records configured VM route separately","input_grant":self.input_grant});
+        let mut diagnostics = json!({"window":before,"target_security":target_security,"display_affinity":target_display_affinity,"capture_protected":target_capture_protected,"window_hierarchy":window_hierarchy,"occluding_windows":occluding_windows,"input_foreground":foreground,"displays":displays,"focused_element_ids":focused_element_ids,"uia":uia_details,"capture_timing":timing,"window_occluded":window_occluded,"capture_backend":capture_backend,"print_window_fallback_reason":print_window_fallback,"capture_scope":capture_scope,"capture_bounds_source":if before.dwm_visible_frame.is_some(){"DWM_EXTENDED_FRAME_BOUNDS in global physical pixels"}else{"GetWindowRect in PMv2 physical pixels"},"control_channels":{"native_semantic":{"channel":"windows_uia_and_win32_wm_settext","available":uia_details["status"]=="available","foreground_required":false,"capabilities":["uia_invoke","uia_toggle","uia_select","uia_scroll","uia_value","win32_wm_settext"]},"synthetic_input":{"channel":"windows_sendinput_foreground_gated","available":self.input_grant.as_ref().is_some_and(|g| g.allows(&before)),"background_window_scoped":false,"foreground_system_available":true}},"content_fidelity":content_fidelity,"native_window_epoch_assurance":"HWND + PID + process creation + class; UIA root runtime when available. No WinEvent generation tracking","physical_host_guest_mapping":"not attested inside Windows; external input grant records configured VM route separately","input_grant":self.input_grant});
+        if let Some(map) = diagnostics.as_object_mut() {
+            if !desktop_system_modals.is_empty() {
+                map.insert("desktop_system_modals".into(), json!(desktop_system_modals));
+            }
+            if maximized_overhang_clamped {
+                map.insert(
+                    "capture_bounds_clamped_for_maximized_overhang".into(),
+                    json!(true),
+                );
+            }
+        }
+        self.diagnostics = diagnostics;
         Ok(Scene{identity:self.identity.clone(),assurance:"native-attested".into(),binding:Some(binding),mutation_ready,blocked:Some(blocked),image_size:[rectangle.width,rectangle.height],pixel_to_desktop:Some([1.,0.,0.,1.,f64::from(rectangle.x),f64::from(rectangle.y)]),elements,captured_unix_ms:SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,atomicity:"bounded UIA walk/GDI pre-post checks; input rechecks native focus/identity per balanced gesture; no atomic window-scoped SendInput or compositor transaction".into(),image_normalization:format!("top-down BGRA BI_RGB to RGB PNG; alpha discarded; physical pixels, no scaling; modal={modal:?}"),png})
     }
 

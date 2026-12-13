@@ -269,7 +269,22 @@ impl NativeWindows {
         }
         let started = Instant::now();
         let scope = crate::revalidation::Scope::RootIdentity;
-        let result = self.scene(false, None, scope.clone(), Some(reference));
+        let result = (|| {
+            self.check_identity()?;
+            let current = self.current()?;
+            if !current.visible || current.minimized || current.cloaked != Some(false) {
+                return Err(fault(
+                    "window_not_visible",
+                    "Window hidden, minimized, or cloak state unknown. No restore/focus side effect.",
+                ));
+            }
+            desktop::activity::ensure_window_responsive_within(
+                hwnd(&current.window)?,
+                &current.window,
+                self.input_grant.as_ref().and(self.grant_deadline),
+            )?;
+            self.scene(false, None, scope.clone(), Some(reference))
+        })();
         self.revalidation_timings
             .record(scope, started.elapsed(), result.is_ok());
         result

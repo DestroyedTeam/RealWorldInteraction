@@ -44,12 +44,11 @@ pub(crate) fn enumerate_preview_displays() -> Result<Vec<PreviewDisplay>> {
     let displays = desktop::displays()?;
     Ok(displays
         .into_iter()
-        .enumerate()
-        .map(|(idx, d)| PreviewDisplay {
-            id: (idx + 1) as u32,
+        .map(|d| PreviewDisplay {
+            id: d.id,
             device: d.device,
             primary: d.primary,
-            built_in: d.primary,
+            built_in: d.built_in,
             uuid: None,
             bounds: [
                 f64::from(d.physical_rect.x),
@@ -146,19 +145,27 @@ impl SourceCapture for WindowsLiveSource {
         }
         let displays = desktop::displays()?;
         let before = verify_live_window(&self.primary)?;
-        let rect = crate::visual_policy::rectangle(&before)?;
-        if !displays.iter().any(|d| d.physical_rect.contains(rect)) {
-            return Err(fault(
+        let raw_rect = crate::visual_policy::rectangle(&before)?;
+        let target_hwnd = hwnd(&before.window)?;
+        let before_maximized = desktop::is_window_maximized(target_hwnd);
+        let display_rects: Vec<_> = displays.iter().map(|d| d.physical_rect).collect();
+        let (_, rect) = crate::capture_policy::resolve_single_monitor_capture_rect(
+            raw_rect,
+            before_maximized,
+            &display_rects,
+        )
+        .ok_or_else(|| {
+            fault(
                 "capture_spanning_or_offscreen_unavailable",
                 "The selected visible rectangle must fit one physical monitor.",
-            ));
-        }
-        let target_hwnd = hwnd(&before.window)?;
+            )
+        })?;
         let occluding = capture::occluding_windows(target_hwnd, rect);
         let occluded = !occluding.is_empty();
         let raw = capture::capture_window_rgb(
             target_hwnd,
             before.rectangle,
+            before.dwm_visible_frame,
             rect,
             occluded,
             VisualFeedbackMode::Exclude,
@@ -179,6 +186,12 @@ impl SourceCapture for WindowsLiveSource {
         let after = verify_live_window(&self.primary)?;
         let after_displays = desktop::displays()?;
         crate::visual_policy::unchanged(&before, &after)?;
+        if before_maximized != desktop::is_window_maximized(target_hwnd) {
+            return Err(fault(
+                "visual_window_changed",
+                "Window maximize state changed during Live capture; discard frame.",
+            ));
+        }
         if serde_json::to_value(&displays).ok() != serde_json::to_value(&after_displays).ok() {
             return Err(fault(
                 "visual_display_changed",

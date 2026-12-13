@@ -10,8 +10,9 @@ use windows::Win32::{
     System::Threading::{AttachThreadInput, GetCurrentThreadId},
     UI::WindowsAndMessaging::{
         BringWindowToTop, GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetLastActivePopup,
-        GetWindowThreadProcessId, IsWindowVisible, MSG, PM_NOREMOVE, PeekMessageW, SWP_NOACTIVATE,
-        SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+        GetWindowThreadProcessId, IsWindowVisible, MSG, PM_NOREMOVE, PeekMessageW,
+        SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+        SetWindowPos,
     },
 };
 
@@ -331,24 +332,24 @@ impl NativeWindows {
         })?;
         desktop::integrity::require_uipi_compatible(selected.pid)?;
         let displays = desktop::displays()?;
-        let (target_id, target) = displays
+        let target = displays
             .into_iter()
-            .enumerate()
-            .find_map(|(idx, candidate)| {
-                let id = u32::try_from(idx + 1).ok()?;
-                display
-                    .matches(candidate.primary, id, None)
-                    .then_some((id, candidate))
-            })
+            .find(|candidate| display.matches(candidate.built_in, candidate.id, None))
             .ok_or_else(|| {
                 fault(
                     "display_not_found",
                     "No active Windows display matches the requested target (UUID matching is unsupported on Windows); nothing was moved.",
                 )
             })?;
+        let target_id = target.id;
         let [target_x, target_y] =
             crate::capture_policy::centered_origin_in_display(target.physical_rect, win_rect)?;
         let target_hwnd = hwnd(&selected.window)?;
+        desktop::activity::ensure_window_responsive_within(
+            target_hwnd,
+            &selected.window,
+            self.input_grant.as_ref().and(self.grant_deadline),
+        )?;
         checkpoint("windows_move_window_dispatch")?;
         let _call = native_call("windows_set_window_pos_move")?;
         self.input_counters.window_moves += 1;
@@ -360,7 +361,7 @@ impl NativeWindows {
                 target_y,
                 0,
                 0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
             )
         })?;
         let after = desktop::record(target_hwnd, 0).ok();
@@ -370,14 +371,14 @@ impl NativeWindows {
                 "id": target_id,
                 "device": target.device,
                 "primary": target.primary,
-                "built_in": target.primary,
+                "built_in": target.built_in,
                 "uuid": Value::Null,
             },
             "requested_origin": [target_x, target_y],
             "observed_rectangle": after.and_then(|r| r.rectangle),
             "input_sent": false,
             "activated": false,
-            "route": "win32_SetWindowPos_SWP_NOSIZE_SWP_NOZORDER_SWP_NOACTIVATE",
+            "route": "win32_SetWindowPos_SWP_NOSIZE_SWP_NOZORDER_SWP_NOACTIVATE_SWP_ASYNCWINDOWPOS",
         }))
     }
 }

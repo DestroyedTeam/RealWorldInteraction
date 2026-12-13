@@ -147,6 +147,43 @@ fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_inp
     let hkd = hotkey_err.diagnostic.as_deref().unwrap();
     assert_eq!(hkd["probe"], ResponsiveProbe::WmNullError.as_str());
     assert_eq!(hkd["win32_error"], 5);
+
+    // AUDIT-20261213-012 P3 #1: post-probe `windows_after_responsive_probe` checkpoint failure
+    // must propagate directly rather than being masked as `window_unresponsive`.
+    let post_cp = run_window_responsive_probe(
+        "hwnd:10",
+        |stage| {
+            if stage == "windows_after_responsive_probe" {
+                Err(fault("operation_cancelled", "cancelled during probe"))
+            } else {
+                Ok(())
+            }
+        },
+        || Some(120),
+        || Ok(Duration::from_millis(120)),
+        || false,
+        |_| Ok((false, Some(WIN32_ERROR_TIMEOUT))),
+    )
+    .unwrap_err();
+    assert_eq!(post_cp.code, "operation_cancelled");
+
+    // AUDIT-20261213-012 P3 #2: post-probe `grant_remaining_ms() == Some(0)` must return
+    // `input_grant_expired` rather than being masked as `window_unresponsive`.
+    let mut grant_reads = 0;
+    let post_grant = run_window_responsive_probe(
+        "hwnd:11",
+        |_| Ok(()),
+        || {
+            grant_reads += 1;
+            if grant_reads == 1 { Some(50) } else { Some(0) }
+        },
+        || Ok(Duration::from_millis(120)),
+        || false,
+        |_| Ok((false, Some(WIN32_ERROR_TIMEOUT))),
+    )
+    .unwrap_err();
+    assert_eq!(grant_reads, 2);
+    assert_eq!(post_grant.code, "input_grant_expired");
 }
 
 #[test]

@@ -78,7 +78,7 @@ impl NativeWindows {
                 "Paired drag endpoint native epoch is unavailable.",
             )
         })?;
-        let rect = current
+        let raw_rect = current
             .dwm_visible_frame
             .or(current.rectangle)
             .ok_or_else(|| {
@@ -88,6 +88,19 @@ impl NativeWindows {
                 )
             })?;
         let displays = desktop::displays()?;
+        let target_hwnd = hwnd(&current.window)?;
+        let display_rects: Vec<_> = displays.iter().map(|d| d.physical_rect).collect();
+        let (_, rect) = crate::capture_policy::resolve_single_monitor_capture_rect(
+            raw_rect,
+            desktop::is_window_maximized(target_hwnd),
+            &display_rects,
+        )
+        .ok_or_else(|| {
+            fault(
+                "capture_spanning_or_offscreen_unavailable",
+                "Paired drag endpoint must fit one physical monitor.",
+            )
+        })?;
         let layout = crate::revalidation::layout_fingerprint(&displays, rect, &current)?;
         if layout != endpoint.binding.layout {
             return Err(fault(
@@ -96,11 +109,6 @@ impl NativeWindows {
             ));
         }
         if initial {
-            desktop::activity::ensure_window_responsive_within(
-                hwnd(&current.window)?,
-                &current.window,
-                Some(deadline),
-            )?;
             let scene = self.revalidate(&endpoint.resolved)?;
             if !grounding_matches(&endpoint.binding, &scene, &endpoint.resolved)
                 || !scene.mutation_ready

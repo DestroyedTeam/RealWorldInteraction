@@ -35,14 +35,21 @@ impl NativeWindows {
         let dpi = DpiScope::enter()?;
         let before = self.visual_window()?;
         let displays = desktop::displays()?;
-        let rectangle = crate::visual_policy::rectangle(&before)?;
-        if !displays.iter().any(|d| d.physical_rect.contains(rectangle)) {
-            return Err(fault(
+        let raw_rectangle = crate::visual_policy::rectangle(&before)?;
+        let target_hwnd = hwnd(&before.window)?;
+        let before_maximized = desktop::is_window_maximized(target_hwnd);
+        let display_rects: Vec<_> = displays.iter().map(|d| d.physical_rect).collect();
+        let (_, rectangle) = crate::capture_policy::resolve_single_monitor_capture_rect(
+            raw_rectangle,
+            before_maximized,
+            &display_rects,
+        )
+        .ok_or_else(|| {
+            fault(
                 "capture_spanning_or_offscreen_unavailable",
                 "The selected visible rectangle must fit one physical monitor; no clipping or display changes.",
-            ));
-        }
-        let target_hwnd = hwnd(&before.window)?;
+            )
+        })?;
         let target_affinity = capture::window_display_affinity(target_hwnd);
         let target_capture_protected = crate::popup_policy::is_capture_protected(target_affinity);
         let target_display_affinity = crate::popup_policy::display_affinity_label(target_affinity);
@@ -51,6 +58,7 @@ impl NativeWindows {
         let raw = capture::capture_window_rgb(
             target_hwnd,
             before.rectangle,
+            before.dwm_visible_frame,
             rectangle,
             window_occluded,
             options.feedback,
@@ -60,6 +68,12 @@ impl NativeWindows {
         let after = self.visual_window()?;
         let after_displays = desktop::displays()?;
         crate::visual_policy::unchanged(&before, &after)?;
+        if before_maximized != desktop::is_window_maximized(target_hwnd) {
+            return Err(fault(
+                "visual_window_changed",
+                "Window maximize state changed during capture; discard the visual.",
+            ));
+        }
         if serde_json::to_value(&displays).ok() != serde_json::to_value(&after_displays).ok() {
             return Err(fault(
                 "visual_display_changed",
