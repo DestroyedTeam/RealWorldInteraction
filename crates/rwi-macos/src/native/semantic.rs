@@ -203,6 +203,7 @@ mod tests {
         Window {
             id: 3849,
             pid: 42,
+            layer: 0,
             rect: Rect {
                 x: 625.,
                 y: 205.,

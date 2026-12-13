@@ -151,3 +151,76 @@ fn native_plain_display_candidate_legacy_pages_and_budget_omissions_are_preserve
     }
     assert_eq!(observation, original);
 }
+
+#[test]
+fn promote_snapshot_occlusion_promotes_desktop_system_modals_across_macos_and_windows_paths() {
+    let modal = json!({
+        "window": "cgwindow:404",
+        "pid": 512,
+        "owner_name": "CoreServicesUIAgent",
+        "title": "Blender",
+        "interruption_class": "dismissible_os_dialog",
+        "requires_human_action": false,
+        "recommended_action": "inspect_or_dismiss_dialog",
+        "semantic_only": true
+    });
+    // 1. macOS path: adapter_status.observation_consistency.desktop_system_modals
+    let mut mac_snap = json!({});
+    promote_snapshot_occlusion(
+        &mut mac_snap,
+        &json!({
+            "adapter_status": {
+                "observation_consistency": {
+                    "window_occluded": false,
+                    "desktop_system_modals": [modal.clone()]
+                }
+            }
+        }),
+    );
+    assert_eq!(mac_snap["desktop_system_modals"], json!([modal.clone()]));
+    assert_eq!(mac_snap["system_modal_present"], true);
+
+    // 2. Windows top-level adapter_status.desktop_system_modals
+    let mut win_snap = json!({});
+    promote_snapshot_occlusion(
+        &mut win_snap,
+        &json!({
+            "adapter_status": {
+                "desktop_system_modals": [modal.clone()]
+            }
+        }),
+    );
+    assert_eq!(win_snap["desktop_system_modals"], json!([modal.clone()]));
+    assert_eq!(win_snap["system_modal_present"], true);
+
+    // 3. Windows native_details.desktop_system_modals
+    let mut win_nested_snap = json!({});
+    promote_snapshot_occlusion(
+        &mut win_nested_snap,
+        &json!({
+            "adapter_status": {
+                "native_details": {
+                    "desktop_system_modals": [modal.clone()]
+                }
+            }
+        }),
+    );
+    assert_eq!(win_nested_snap["desktop_system_modals"], json!([modal]));
+    assert_eq!(win_nested_snap["system_modal_present"], true);
+
+    // 4. Empty or absent desktop_system_modals must stay strictly omitted (0 B).
+    let mut clean_snap = json!({});
+    promote_snapshot_occlusion(
+        &mut clean_snap,
+        &json!({
+            "adapter_status": {
+                "observation_consistency": {
+                    "window_occluded": false,
+                    "desktop_system_modals": []
+                }
+            }
+        }),
+    );
+    assert!(clean_snap.get("desktop_system_modals").is_none());
+    assert!(clean_snap.get("system_modal_present").is_none());
+}

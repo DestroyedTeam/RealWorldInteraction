@@ -553,6 +553,7 @@ pub(super) fn compact_over_budget(
                             | "window_selected"
                             | "unsupported"
                             | "foreground_diagnostics"
+                            | "desktop_system_modals"
                     ) || tiers::target_cap_has_active_fault(
                         k,
                         v,

@@ -31,6 +31,14 @@ pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value)
         &observed["adapter_status"],
         &observed["adapter_status"]["native_details"],
     ];
+    if let Some(modals) = layers
+        .iter()
+        .find_map(|layer| layer.get("desktop_system_modals"))
+        .filter(|v| v.as_array().is_some_and(|rows| !rows.is_empty()))
+    {
+        snapshot["desktop_system_modals"] = modals.clone();
+        snapshot["system_modal_present"] = json!(true);
+    }
     let priority = |cls: &str| -> u8 {
         match cls {
             "protected_security_modal" => 5,

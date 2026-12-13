@@ -17,7 +17,7 @@ const MAX_TRACKED_PROCESSES: usize = 256;
 const AX_ERROR_NOT_IMPLEMENTED: i32 = -25208;
 const MAX_ACTIVATION_ATTEMPTS: u8 = 2;
 const COLD_SETTLE_POLL_MS: u64 = 50;
-const COLD_SETTLE_MIN_READBACK_MS: u64 = 150;
+const COLD_SETTLE_CONTENT_WAIT_MS: u64 = 600;
 const COLD_SETTLE_MAX_MS: u64 = 1200;
 /// Chromium/Electron exposes readable AX trees within ~150ms of cold `AXManualAccessibility`
 /// activation, but silently drops `AXUIElementPerformAction`/`AXValue` writes for the first
@@ -317,16 +317,51 @@ fn readback_active(application: &Cf, mode: ChromiumAxMode) -> bool {
     }
 }
 
+/// Return `true` iff the window's direct AX children represent materialized app/DOM
+/// content rather than ONLY the 3 AppKit window chrome traffic-light buttons
+/// (`AXCloseButton`, `AXMinimizeButton`, `AXFullScreenButton`/`AXZoomButton`).
+/// (`RWI-TICKET-20261213-025`: prevents cold-launched Chromium/Vivaldi/Electron
+/// from breaking out of `ensure_enabled_once` on iteration 0 with 3 controls.)
+fn window_children_materialized(child_roles: &[Option<&str>]) -> bool {
+    child_roles.len() > 3
+        || child_roles.iter().any(|role| {
+            matches!(
+                role.as_deref(),
+                Some(
+                    "AXWebArea"
+                        | "AXScrollArea"
+                        | "AXGroup"
+                        | "AXSplitGroup"
+                        | "AXTabGroup"
+                        | "AXToolbar"
+                        | "AXOutline"
+                        | "AXTable"
+                        | "AXList"
+                )
+            )
+        })
+}
+
 fn window_has_materialized_children(application: &Cf) -> bool {
     application
         .attr("AXWindows")
         .ok()
         .and_then(|v| unsafe { ffi::array(v.0, 16) }.ok())
         .is_some_and(|windows| {
-            windows
-                .into_iter()
-                .take(4)
-                .any(|w| w.children().map(|c| c.len() > 1).unwrap_or(false))
+            windows.into_iter().take(4).any(|w| {
+                w.children()
+                    .map(|children| {
+                        let roles: Vec<Option<String>> = children
+                            .iter()
+                            .take(6)
+                            .map(|child| child.attr("AXRole").ok().and_then(|r| r.string().ok()))
+                            .collect();
+                        let role_refs: Vec<Option<&str>> =
+                            roles.iter().map(|r| r.as_deref()).collect();
+                        window_children_materialized(&role_refs)
+                    })
+                    .unwrap_or(false)
+            })
         })
 }
 
@@ -424,7 +459,7 @@ pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf) {
         }
         if verified
             && (window_has_materialized_children(application)
-                || start.elapsed() >= Duration::from_millis(COLD_SETTLE_MIN_READBACK_MS))
+                || start.elapsed() >= Duration::from_millis(COLD_SETTLE_CONTENT_WAIT_MS))
         {
             break;
         }

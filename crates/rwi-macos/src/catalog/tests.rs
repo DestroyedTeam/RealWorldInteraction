@@ -14,6 +14,7 @@ pub(super) fn row(id: u32) -> WindowRecord {
         &Window {
             id,
             pid: 100,
+            layer: 0,
             rect: Rect {
                 x: 0.,
                 y: 0.,
@@ -148,6 +149,7 @@ fn utf8_and_unknown_titles_are_bounded_and_filters_are_explicit() {
     let w = Window {
         id: 1,
         pid: 100,
+        layer: 0,
         rect: row(1).rect(),
         alpha: 1.,
         title: Some("中文🙂".repeat(2000)),
@@ -219,6 +221,7 @@ fn volatile_memory_counter_in_title_does_not_drift_native_epoch() {
     let base = Window {
         id: 7,
         pid: 100,
+        layer: 0,
         rect: row(1).rect(),
         alpha: 1.,
         title: Some("pelican.png (9.6 MiB) — Krita".into()),
@@ -250,6 +253,7 @@ fn discovery_exposes_owner_and_bundle_id_and_matches_owner_contains_filter() {
     let t3 = Window {
         id: 18119,
         pid: 50453,
+        layer: 0,
         rect: row(1).rect(),
         alpha: 1.,
         title: Some("Nexus / Resume Update and AI Harness Design".into()),
@@ -320,6 +324,7 @@ fn app_identity_enrichment_does_not_break_require_same_or_catalog_select() {
     let raw_window = Window {
         id: 20429,
         pid: 16051,
+        layer: 0,
         rect: Rect {
             x: 786.,
             y: 280.,
@@ -402,6 +407,7 @@ fn effective_owner_filter_matches_emitted_row_and_rejects_whitespace_only_owner(
     let cg_named = Window {
         id: 501,
         pid: 42,
+        layer: 0,
         rect: row(1).rect(),
         alpha: 1.,
         title: Some("Doc".into()),

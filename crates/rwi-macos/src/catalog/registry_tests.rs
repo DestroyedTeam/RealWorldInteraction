@@ -338,6 +338,7 @@ fn changed_display_fingerprint_allows_exact_rediscovery_without_reusing_old_nati
     let window = Window {
         id: 1,
         pid: 100,
+        layer: 0,
         rect: Rect {
             x: 1810.,
             y: 10.,

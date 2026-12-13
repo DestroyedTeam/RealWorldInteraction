@@ -199,6 +199,7 @@ mod window_local_visual_contract {
         Window {
             id: 128,
             pid: 42,
+            layer: 0,
             rect: Rect {
                 x,
                 y: 24.,

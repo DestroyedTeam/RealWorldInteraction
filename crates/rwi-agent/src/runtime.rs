@@ -196,19 +196,32 @@ impl Runtime {
             }
             Call::BrowserAct { arguments } => self.browser.clone().act(policy, arguments).await,
             Call::Describe => {
-                let mut r = self.describe(policy);
-                let context = self.context(peer, token);
-                r.data["context_valid"] = json!(token.is_none() || context.is_some());
-                if let Some(context) = context {
-                    r.data["targets"] = context
-                        .target_catalog
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone();
-                    let facts = r.data["live_desktop_facts"].clone();
-                    capabilities::refresh_volatile_target_facts(&mut r.data["targets"], &facts);
-                }
-                r
+                let this = Arc::clone(self);
+                let peer = peer.clone();
+                let policy = policy.clone();
+                let token = token.map(str::to_owned);
+                tokio::task::spawn_blocking(move || {
+                    let mut r = this.describe(&policy);
+                    let context = this.context(&peer, token.as_deref());
+                    r.data["context_valid"] = json!(token.is_none() || context.is_some());
+                    if let Some(context) = context {
+                        r.data["targets"] = context
+                            .target_catalog
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone();
+                        let facts = r.data["live_desktop_facts"].clone();
+                        capabilities::refresh_volatile_target_facts(&mut r.data["targets"], &facts);
+                    }
+                    r
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    DeviceResult::error(
+                        "describe_worker_unavailable",
+                        "Blocking describe worker exited unexpectedly.",
+                    )
+                })
             }
             Call::OpenContext => {
                 if !policy.observe {
@@ -217,110 +230,124 @@ impl Runtime {
                         "No observation policy for this principal.",
                     );
                 }
-                let token = uuid::Uuid::new_v4().to_string();
-                let backend = match platform::backend(&self.config, policy, &token) {
-                    Ok(b) => b,
-                    Err(e) => return DeviceResult::error(&e.code, &e.next_step),
-                };
-                let domain = match self.domain(&backend.identity().key()) {
-                    Ok(d) => d,
-                    Err(e) => return e,
-                };
-                let mut engine = match rwi_core::Engine::with_lease_root(
-                    self.config
-                        .state_root
-                        .join("principals")
-                        .join(rwi_core::digest(peer.as_str().as_bytes())),
-                    self.config.state_root.join("shared-native"),
-                ) {
-                    Ok(e) => e,
-                    Err(e) => return DeviceResult::error(&e.code, &e.next_step),
-                };
-                let target = format!("{}:{}:{}", self.config.device_id, self.instance, token);
-                let entered = Arc::new(AtomicBool::new(false));
-                if let Err(e) = engine.register(
-                    target.clone(),
-                    Box::new(crate::observed_backend::Observed {
-                        inner: backend,
-                        entered: entered.clone(),
-                    }),
-                ) {
-                    return DeviceResult::error(&e.code, &e.next_step);
-                }
-                let targets = engine.targets();
-                let mut contexts = match self.contexts.lock() {
-                    Ok(c) => c,
-                    Err(_) => {
+                let this = Arc::clone(self);
+                let peer = peer.clone();
+                let policy = policy.clone();
+                tokio::task::spawn_blocking(move || {
+                    let token = uuid::Uuid::new_v4().to_string();
+                    let backend = match platform::backend(&this.config, &policy, &token) {
+                        Ok(b) => b,
+                        Err(e) => return DeviceResult::error(&e.code, &e.next_step),
+                    };
+                    let domain = match this.domain(&backend.identity().key()) {
+                        Ok(d) => d,
+                        Err(e) => return e,
+                    };
+                    let mut engine = match rwi_core::Engine::with_lease_root(
+                        this.config
+                            .state_root
+                            .join("principals")
+                            .join(rwi_core::digest(peer.as_str().as_bytes())),
+                        this.config.state_root.join("shared-native"),
+                    ) {
+                        Ok(e) => e,
+                        Err(e) => return DeviceResult::error(&e.code, &e.next_step),
+                    };
+                    let target = format!("{}:{}:{}", this.config.device_id, this.instance, token);
+                    let entered = Arc::new(AtomicBool::new(false));
+                    if let Err(e) = engine.register(
+                        target.clone(),
+                        Box::new(crate::observed_backend::Observed {
+                            inner: backend,
+                            entered: entered.clone(),
+                        }),
+                    ) {
+                        return DeviceResult::error(&e.code, &e.next_step);
+                    }
+                    let targets = engine.targets();
+                    let mut contexts = match this.contexts.lock() {
+                        Ok(c) => c,
+                        Err(_) => {
+                            return DeviceResult::error(
+                                "context_registry_error",
+                                "Read-only service metadata remains available.",
+                            );
+                        }
+                    };
+                    contexts.retain(|_, c| {
+                        if c.touched
+                            .lock()
+                            .map(|t| t.elapsed().as_secs() < 600)
+                            .unwrap_or(true)
+                        {
+                            return true;
+                        }
+                        let Ok(_idle) = c.gate.clone().try_acquire_owned() else {
+                            return true;
+                        };
+                        let Ok(_live_idle) = c.live_gate.clone().try_acquire_owned() else {
+                            return true;
+                        };
+                        let Ok(_image_idle) = c
+                            .image_gate
+                            .clone()
+                            .try_acquire_many_owned(live_image::READERS)
+                        else {
+                            return true;
+                        };
+                        if !c.native_quiescent() {
+                            return true;
+                        }
+                        c.closed.store(true, Ordering::Release);
+                        false
+                    });
+                    if contexts.len() >= 16 {
                         return DeviceResult::error(
-                            "context_registry_error",
-                            "Read-only service metadata remains available.",
+                            "context_capacity",
+                            "Close idle contexts; metadata remains available.",
                         );
                     }
-                };
-                contexts.retain(|_, c| {
-                    if c.touched
-                        .lock()
-                        .map(|t| t.elapsed().as_secs() < 600)
-                        .unwrap_or(true)
-                    {
-                        return true;
-                    }
-                    let Ok(_idle) = c.gate.clone().try_acquire_owned() else {
-                        return true;
-                    };
-                    let Ok(_live_idle) = c.live_gate.clone().try_acquire_owned() else {
-                        return true;
-                    };
-                    let Ok(_image_idle) = c
-                        .image_gate
-                        .clone()
-                        .try_acquire_many_owned(live_image::READERS)
-                    else {
-                        return true;
-                    };
-                    if !c.native_quiescent() {
-                        return true;
-                    }
-                    c.closed.store(true, Ordering::Release);
-                    false
-                });
-                if contexts.len() >= 16 {
-                    return DeviceResult::error(
-                        "context_capacity",
-                        "Close idle contexts; metadata remains available.",
+                    let executor = Executor::new(engine);
+                    let target_catalog = executor.target_catalog.clone();
+                    let live_controls = executor.live_controls.clone();
+                    contexts.insert(
+                        token.clone(),
+                        Arc::new(Context {
+                            domain,
+                            closed: AtomicBool::new(false),
+                            generation: token.clone(),
+                            executions: Mutex::new(BTreeMap::new()),
+                            sequence: AtomicU64::new(1),
+                            principal: peer.as_str().into(),
+                            executor: Arc::new(Mutex::new(executor)),
+                            target_catalog,
+                            gate: Arc::new(tokio::sync::Semaphore::new(1)),
+                            read_waiters: Arc::new(tokio::sync::Semaphore::new(
+                                read_admission::LIMIT,
+                            )),
+                            registry: Arc::new(Registry::default()),
+                            live_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+                            image_gate: Arc::new(tokio::sync::Semaphore::new(
+                                live_image::READERS as usize,
+                            )),
+                            image_rate: Mutex::new(BTreeMap::new()),
+                            live_controls,
+                            touched: Mutex::new(Instant::now()),
+                            target,
+                            entered,
+                        }),
                     );
-                }
-                let executor = Executor::new(engine);
-                let target_catalog = executor.target_catalog.clone();
-                let live_controls = executor.live_controls.clone();
-                contexts.insert(
-                    token.clone(),
-                    Arc::new(Context {
-                        domain,
-                        closed: AtomicBool::new(false),
-                        generation: token.clone(),
-                        executions: Mutex::new(BTreeMap::new()),
-                        sequence: AtomicU64::new(1),
-                        principal: peer.as_str().into(),
-                        executor: Arc::new(Mutex::new(executor)),
-                        target_catalog,
-                        gate: Arc::new(tokio::sync::Semaphore::new(1)),
-                        read_waiters: Arc::new(tokio::sync::Semaphore::new(read_admission::LIMIT)),
-                        registry: Arc::new(Registry::default()),
-                        live_gate: Arc::new(tokio::sync::Semaphore::new(1)),
-                        image_gate: Arc::new(tokio::sync::Semaphore::new(
-                            live_image::READERS as usize,
-                        )),
-                        image_rate: Mutex::new(BTreeMap::new()),
-                        live_controls,
-                        touched: Mutex::new(Instant::now()),
-                        target,
-                        entered,
-                    }),
-                );
-                DeviceResult::value(
-                    json!({"context":token,"targets":targets,"instance":self.instance,"service":"healthy"}),
-                )
+                    DeviceResult::value(
+                        json!({"context":token,"targets":targets,"instance":this.instance,"service":"healthy"}),
+                    )
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    DeviceResult::error(
+                        "open_context_worker_unavailable",
+                        "Blocking open-context worker exited unexpectedly.",
+                    )
+                })
             }
             Call::CloseContext => {
                 let Some(context) = self.context(peer, token) else {

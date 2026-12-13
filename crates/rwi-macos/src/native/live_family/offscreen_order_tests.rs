@@ -24,6 +24,7 @@ fn row(id: u32, pid: u32) -> Window {
     Window {
         id,
         pid,
+        layer: 0,
         rect: Rect {
             x: 0.,
             y: 0.,

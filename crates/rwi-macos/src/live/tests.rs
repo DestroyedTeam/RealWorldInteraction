@@ -236,6 +236,7 @@ fn window_server_readback_requires_exact_owner_unique_id_and_complete_absence() 
     let row = crate::native::Window {
         id: 99,
         pid: 42,
+        layer: 0,
         rect,
         alpha: 1.,
         title: None,

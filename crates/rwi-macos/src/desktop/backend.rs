@@ -43,39 +43,20 @@ impl Backend for NativeMacDesktop {
             "selection":"fresh exact window/PID/process fingerprint","activation":false,"placement":false,
             "independent_references":true,"physical_lease_shared":true});
         caps["window_selected"] = json!(self.selected.is_some());
-        caps["set_text"]["available"] = json!(
-            self.allow_input
-                && self
-                    .selected
-                    .as_ref()
-                    .is_some_and(|selected| !selected.semantic_only)
-                && unsafe { crate::ffi::AXIsProcessTrusted() } != 0
-        );
-        caps["focus_element"]["available"] = json!(
-            self.allow_input
-                && self
-                    .selected
-                    .as_ref()
-                    .is_some_and(|selected| !selected.semantic_only)
-                && unsafe { crate::ffi::AXIsProcessTrusted() } != 0
-        );
-
-        caps["select_window_local"]["available"] = json!(
-            self.allow_input
-                && self
-                    .selected
-                    .as_ref()
-                    .is_some_and(|selected| !selected.semantic_only)
-                && unsafe { crate::ffi::AXIsProcessTrusted() } != 0
-        );
-        caps["window_geometry"]["available"] = json!(
-            self.allow_input
-                && self
-                    .selected
-                    .as_ref()
-                    .is_some_and(|selected| !selected.semantic_only)
-                && unsafe { crate::ffi::AXIsProcessTrusted() } != 0
-        );
+        let ax_writable = self.allow_input
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|selected| !selected.semantic_only)
+            && unsafe { crate::ffi::AXIsProcessTrusted() } != 0;
+        for key in [
+            "set_text",
+            "focus_element",
+            "select_window_local",
+            "window_geometry",
+        ] {
+            caps[key]["available"] = json!(ax_writable);
+        }
         apply_selected_click_capabilities(
             &mut caps,
             self.allow_input,
@@ -95,12 +76,19 @@ impl Backend for NativeMacDesktop {
                 .as_ref()
                 .is_some_and(|selected| selected.semantic_only)
         );
-        if let Some(selected) = &self.selected {
-            caps["observation_consistency"] = selected
+        let last_obs = self.selected.as_ref().map(|selected| {
+            selected
                 .last_observation
                 .lock()
                 .map(|v| v.clone())
-                .unwrap_or_default();
+                .unwrap_or_default()
+        });
+        crate::native::occlusion::attach_desktop_system_modals_to_caps(
+            &mut caps,
+            last_obs.as_ref(),
+        );
+        if let Some(obs) = last_obs {
+            caps["observation_consistency"] = obs;
         }
         if let Some(selected) = &self.selected
             && let Ok(rows) = selected.hit_diagnostics.lock()
@@ -207,6 +195,11 @@ impl Backend for NativeMacDesktop {
             .as_ref()
             .is_some_and(|list| list.iter().all(|display| display.uuid.is_some()));
         let missing_titles = native.iter().filter(|w| w.title.is_none()).count();
+        // RWI-PROP-20261213-006: extract cross-display OS modals before query filters (0 extra IPC).
+        let desktop_modals = crate::native::occlusion::collect_desktop_system_modals_live(
+            &native,
+            display_list.as_deref(),
+        );
         let (mut rows, unknown, missing_owners) = crate::catalog::build_discovery_rows(
             &self.identity,
             native,
@@ -251,7 +244,7 @@ impl Backend for NativeMacDesktop {
             }
         }
         self.check_identity()?;
-        self.catalog.replace(rows,json!({
+        let mut header = json!({
             "identity":self.identity,"filter":query,"native_windows_enumerated":count,
             "displays":display_records,"display_catalog_complete":display_list.is_some(),
             "display_uuid_complete":display_uuid_complete,
@@ -266,7 +259,11 @@ impl Backend for NativeMacDesktop {
             "epoch_assurance":"observed_fingerprint_not_native_window_birth",
             "captured_unix_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().to_string(),
             "input_sent":false,"activated":false
-        }))
+        });
+        if !desktop_modals.is_empty() {
+            header["desktop_system_modals"] = json!(desktop_modals);
+        }
+        self.catalog.replace(rows, header)
     }
     fn bind_window(&mut self, selection: &WindowSelection) -> Result<Value> {
         if self.fixed_attachment {

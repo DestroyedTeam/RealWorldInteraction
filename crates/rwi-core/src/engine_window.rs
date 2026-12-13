@@ -152,6 +152,21 @@ impl Engine {
         }) {
             Ok(value) => {
                 receipt.dispatch = "returned".into();
+                if let Some(pid) = value
+                    .get("pid")
+                    .and_then(Value::as_u64)
+                    .and_then(|p| u32::try_from(p).ok())
+                    .filter(|p| *p > 0)
+                {
+                    receipt.scope.pid = pid;
+                }
+                if let Some(win) = value
+                    .get("window")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    receipt.scope.window = win.to_owned();
+                }
                 detail = Some(value);
             }
             Err(error) => {
@@ -354,6 +369,8 @@ mod tests {
             }
             Ok(json!({
                 "native_api": "AXSize",
+                "pid": 4242,
+                "window": "cgwindow:888",
                 "coordinate_space": "macos_desktop_points",
                 "requested": {"width": size.width, "height": size.height},
                 "observed_rectangle": [0.0, 25.0, size.width as f64, size.height as f64]
@@ -452,6 +469,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(first["receipt"]["dispatch"], "returned");
+        assert_eq!(first["receipt"]["scope"]["pid"], 4242);
+        assert_eq!(first["receipt"]["scope"]["window"], "cgwindow:888");
         assert_eq!(first["deduplicated"], false);
         assert_eq!(first["window_geometry"]["native_api"], "AXSize");
         assert_eq!(first["window_geometry"]["requested"]["width"], 960);
@@ -472,6 +491,8 @@ mod tests {
         assert_eq!(dup["deduplicated"], true);
         assert_eq!(dup["receipt"]["deduplicated"], true);
         assert_eq!(dup["receipt"]["dispatch"], "returned");
+        assert_eq!(dup["receipt"]["scope"]["pid"], 4242);
+        assert_eq!(dup["receipt"]["scope"]["window"], "cgwindow:888");
         assert_eq!(
             dup["window_geometry"], first["window_geometry"],
             "deduplicated replay must preserve window_geometry detail"

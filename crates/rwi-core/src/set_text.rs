@@ -56,7 +56,7 @@ pub fn assess_set_text(
     if !native.ordinary_string_value {
         return Err(fault(
             "plain_string_value_required",
-            "Only fresh ordinary AXTextField/AXTextArea with known nonspecialized subrole and a writable CFString AXValue. Secure, unknown, numeric/date/combobox roles are unsupported.",
+            "Only fresh ordinary plain text controls (macOS AXTextField/AXTextArea or Windows UIA ValuePattern) with a writable string value. Secure, unknown, numeric/date/combobox roles are unsupported.",
         ));
     }
     Ok(())

@@ -5,8 +5,15 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 mod chrome;
+pub(crate) mod desktop_modals;
 pub(crate) use chrome::LiveChromeEnv;
 use chrome::{ChromeEnv, ChromeResolution, resolve_chrome};
+pub(crate) use desktop_modals::{
+    DesktopSystemModal, attach_desktop_system_modals_to_caps, collect_desktop_system_modals_live,
+    foreground_failure_diagnostics, with_foreground_modal_diagnostic,
+};
+#[cfg(test)]
+pub(crate) use desktop_modals::{analyze_top_windows, analyze_top_windows_with_env};
 
 const MAX_OCCLUDING_WINDOWS: usize = 5;
 const MAX_TOP_WINDOWS: usize = 5;
@@ -86,6 +93,7 @@ pub(crate) struct OcclusionSummary {
     pub primary_interruption: Option<InterruptionClass>,
     pub primary_interrupter: Option<OccludingWindow>,
     pub owned_popups: Vec<OwnedPopup>,
+    pub desktop_system_modals: Vec<DesktopSystemModal>,
 }
 
 impl OcclusionSummary {
@@ -98,6 +106,13 @@ impl OcclusionSummary {
         if !self.owned_popups.is_empty() {
             object.insert("owned_popups".into(), json!(self.owned_popups));
         }
+        if !self.desktop_system_modals.is_empty() {
+            object.insert(
+                "desktop_system_modals".into(),
+                json!(self.desktop_system_modals),
+            );
+            object.insert("system_modal_present".into(), json!(true));
+        }
         if self.window_occluded {
             object.insert(
                 "occluding_windows_total".into(),
@@ -105,7 +120,7 @@ impl OcclusionSummary {
             );
             object.insert(
                 "system_modal_present".into(),
-                json!(self.system_modal_present),
+                json!(self.system_modal_present || !self.desktop_system_modals.is_empty()),
             );
             if let Some(primary) = self.primary_interruption {
                 let top = self
@@ -463,62 +478,18 @@ pub(crate) fn analyze_occlusion_with_env(
             }
         }
     }
+    let desktop_system_modals =
+        desktop_modals::collect_desktop_system_modals_from_on_screen(rows, None, self_pid, env);
     Some(OcclusionSummary {
         window_occluded: total_occluding_windows > 0,
         occluding_windows,
         total_occluding_windows,
-        system_modal_present,
+        system_modal_present: system_modal_present || !desktop_system_modals.is_empty(),
         primary_interruption,
         primary_interrupter,
         owned_popups,
+        desktop_system_modals,
     })
-}
-
-#[cfg(test)]
-pub(crate) fn analyze_top_windows(rows: &[OnScreenWindow], self_pid: u32) -> Vec<Value> {
-    let mut env = chrome::FailClosedTestEnv;
-    analyze_top_windows_with_env(rows, self_pid, &mut env)
-}
-
-pub(crate) fn analyze_top_windows_with_env(
-    rows: &[OnScreenWindow],
-    self_pid: u32,
-    env: &mut impl ChromeEnv,
-) -> Vec<Value> {
-    let mut out = Vec::new();
-    for row in rows {
-        if out.len() >= MAX_TOP_WINDOWS {
-            break;
-        }
-        let rects = match resolve_chrome(row, self_pid, env) {
-            ChromeResolution::Ignore => continue,
-            ChromeResolution::KeepOriginal => vec![row.rect],
-            ChromeResolution::SubRegions(rects) => rects,
-        };
-        for rect in rects {
-            if out.len() >= MAX_TOP_WINDOWS {
-                break;
-            }
-            if rect.w < 40.0 || rect.h < 24.0 {
-                continue;
-            }
-            let class = classify_interruption(row, None, Some([rect.w, rect.h]));
-            let modal = !matches!(class, InterruptionClass::OrdinaryAppInterruption);
-            out.push(json!({
-                "window": format!("cgwindow:{}", row.id),
-                "pid": row.pid,
-                "owner_name": row.owner_name,
-                "title": row.title,
-                "layer": row.layer,
-                "bounds": [rect.x, rect.y, rect.w, rect.h],
-                "system_modal_likely": modal,
-                "interruption_class": class,
-                "requires_human_action": class.requires_human_action(),
-                "recommended_action": class.recommended_action(),
-            }));
-        }
-    }
-    out
 }
 
 pub(crate) fn inspect_window(
@@ -526,10 +497,13 @@ pub(crate) fn inspect_window(
     target_pid: u32,
     target_rect: Rect,
 ) -> Option<OcclusionSummary> {
-    let mut env = LiveChromeEnv::new();
-    inspect_window_with_env(target_id, target_pid, target_rect, &mut env)
+    inspect_window_with_env(
+        target_id,
+        target_pid,
+        target_rect,
+        &mut LiveChromeEnv::new(),
+    )
 }
-
 pub(crate) fn inspect_window_with_env(
     target_id: u32,
     target_pid: u32,
@@ -537,53 +511,26 @@ pub(crate) fn inspect_window_with_env(
     env: &mut LiveChromeEnv,
 ) -> Option<OcclusionSummary> {
     let rows = on_screen_windows().ok()?;
-    analyze_occlusion_with_env(
+    let mut summary = analyze_occlusion_with_env(
         target_id,
         target_pid,
         target_rect,
         &rows,
         std::process::id(),
         env,
-    )
-}
-
-pub(crate) fn foreground_failure_diagnostics(error: &Fault) -> Value {
-    let top_windows = on_screen_windows()
-        .map(|rows| {
-            let mut env = LiveChromeEnv::new();
-            analyze_top_windows_with_env(&rows, std::process::id(), &mut env)
-        })
-        .unwrap_or_default();
-    let system_modal_present = top_windows
-        .iter()
-        .any(|row| row["system_modal_likely"] == true);
-    json!({
-        "error_code": error.code,
-        "message": error.next_step,
-        "system_modal_present": system_modal_present,
-        "top_on_screen_windows": top_windows,
-        "read_only": true,
-        "input_authority_granted": false,
-    })
-}
-
-/// Attach read-only modal evidence when an on-screen OS/external modal explains
-/// a foreground change, then classify the fault. No-op if no modal is present.
-pub(crate) fn with_foreground_modal_diagnostic(mut error: Fault) -> Fault {
-    let diag = foreground_failure_diagnostics(&error);
-    if let Some(class) = rwi_core::fault_class::class_from_modal_evidence(&diag) {
-        error.diagnostic = Some(Box::new(json!({ "foreground_diagnostics": diag })));
-        rwi_core::fault_class::annotate(&mut error, class, None);
+    )?;
+    if !summary.desktop_system_modals.is_empty()
+        && let Ok(d) = crate::native::displays()
+    {
+        desktop_modals::enrich_modal_displays(&mut summary.desktop_system_modals, &d);
     }
-    error
+    Some(summary)
 }
-
-#[cfg(test)]
-mod tests;
 
 #[cfg(test)]
 mod chrome_tests;
-
 #[cfg(test)]
 #[path = "occlusion_comprehensive_tests.rs"]
 mod occlusion_comprehensive_tests;
+#[cfg(test)]
+mod tests;

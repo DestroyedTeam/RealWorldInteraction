@@ -361,22 +361,26 @@ fn expanded_preserves_false_and_true_while_focused_is_sparse_and_diffable() {
 #[test]
 fn uia_scroll_is_retained_on_qualified_controls_without_admitting_decorative_noise() {
     let rows = vec![
-        // Decorative nodes exposing only UIAScroll / UIAScrollIntoView must NOT crowd budget.
+        // Decorative nodes & non-scrollable UIAPane must NOT crowd the 12 KiB budget.
         json!({"id":"img-scroll","name":"","role":"UIAImage","actions":["UIAScroll"],"point":[50.0,50.0],"enabled":true,"visible":true,"occluded":false}),
         json!({"id":"txt-scroll","name":"Paragraph","role":"UIAText","actions":["UIAScroll","UIAScrollIntoView"],"point":[60.0,60.0],"enabled":true,"visible":true,"occluded":false}),
-        json!({"id":"pane-scroll","name":"Wrapper","role":"UIAPane","actions":["UIAScroll"],"point":[70.0,70.0],"enabled":true,"visible":true,"occluded":false}),
+        json!({"id":"group-scroll","name":"Wrapper","role":"UIAGroup","actions":["UIAScroll"],"point":[65.0,65.0],"enabled":true,"visible":true,"occluded":false}),
+        json!({"id":"pane-nonscroll","name":"Static Pane","role":"UIAPane","actions":["UIAScrollIntoView"],"point":[70.0,70.0],"enabled":true,"visible":true,"occluded":false}),
+        // Qualified scrollable UIAPane (WinUI3/Settings/Explorer ScrollViewer with IUIAutomationScrollPattern).
+        json!({"id":"pane-scroll","name":"Scrollable Pane","role":"UIAPane","actions":["UIAScroll"],"point":[75.0,75.0],"enabled":true,"visible":true,"occluded":false}),
         // Qualified UIADocument (Chromium/Edge/Electron/WebView2) retains UIAScroll.
         json!({"id":"edge-doc","name":"Web Page","role":"UIADocument","actions":["UIAScroll"],"point":[400.0,300.0],"enabled":true,"visible":false,"occluded":true}),
         // Qualified custom widget with primary action retains both primary action and UIAScroll.
         json!({"id":"custom-list","name":"Feed","role":"UIACustom","actions":["UIAInvoke","UIAScroll","UIAScrollIntoView"],"point":[400.0,500.0],"enabled":true,"visible":true,"occluded":false}),
     ];
     let (snapshot, total) = compact_controls(&rows, 64);
-    assert_eq!(total, 2);
+    assert_eq!(total, 3);
     let ids: Vec<_> = snapshot.iter().filter_map(|e| e["id"].as_str()).collect();
-    assert_eq!(ids, vec!["edge-doc", "custom-list"]);
+    assert_eq!(ids, vec!["pane-scroll", "edge-doc", "custom-list"]);
     assert_eq!(snapshot[0]["actions"], json!(["UIAScroll"]));
+    assert_eq!(snapshot[1]["actions"], json!(["UIAScroll"]));
     assert_eq!(
-        snapshot[1]["actions"],
+        snapshot[2]["actions"],
         json!(["UIAInvoke", "UIAScroll", "UIAScrollIntoView"])
     );
     let page = control_page(
@@ -403,16 +407,18 @@ fn uia_scrollable_containers_qualify_with_uia_scroll_without_breaking_12_kib_bud
         json!({"id":"explorer-grid","name":"","role":"UIADataGrid","actions":["UIAScroll","UIAScrollIntoView"],"point":[420.0,320.0],"enabled":true,"visible":false,"occluded":true}),
         json!({"id":"nav-tree","name":"Navigation Pane","role":"UIATree","actions":["UIAScroll"],"point":[120.0,300.0],"enabled":true,"visible":false,"occluded":true}),
         json!({"id":"wpf-table","name":"Results Table","role":"UIATable","actions":["UIAScroll"],"point":[500.0,400.0],"enabled":true,"visible":true,"occluded":false}),
-        // Non-scrollable containers (no UIAScroll) must NOT be admitted.
+        json!({"id":"settings-pane","name":"Settings Content","role":"UIAPane","actions":["UIAScroll"],"point":[520.0,420.0],"enabled":true,"visible":true,"occluded":false}),
+        // Non-scrollable containers (no UIAScroll) must NOT be admitted, including UIAPane without UIAScroll.
         json!({"id":"static-list","name":"Static List","role":"UIAList","actions":[],"point":[100.0,100.0],"enabled":true,"visible":true,"occluded":false}),
         json!({"id":"scrollinto-tree","name":"Child Tree","role":"UIATree","actions":["UIAScrollIntoView"],"point":[110.0,110.0],"enabled":true,"visible":true,"occluded":false}),
+        json!({"id":"static-pane","name":"Static Pane","role":"UIAPane","actions":["UIAScrollIntoView"],"point":[115.0,115.0],"enabled":true,"visible":true,"occluded":false}),
     ];
-    // Flood with 80 decorative UIAImage/UIAText/UIAPane nodes exposing UIAScroll + UIAScrollIntoView.
+    // Flood with 80 decorative UIAImage/UIAText/UIAGroup nodes exposing UIAScroll + UIAScrollIntoView.
     for i in 0..80 {
         let role = match i % 3 {
             0 => "UIAImage",
             1 => "UIAText",
-            _ => "UIAPane",
+            _ => "UIAGroup",
         };
         rows.insert(
             0,
@@ -421,11 +427,17 @@ fn uia_scrollable_containers_qualify_with_uia_scroll_without_breaking_12_kib_bud
     }
 
     let (snapshot, total) = compact_controls(&rows, 64);
-    assert_eq!(total, 4);
+    assert_eq!(total, 5);
     let ids: Vec<_> = snapshot.iter().filter_map(|e| e["id"].as_str()).collect();
     assert_eq!(
         ids,
-        vec!["explorer-list", "explorer-grid", "nav-tree", "wpf-table"]
+        vec![
+            "explorer-list",
+            "explorer-grid",
+            "nav-tree",
+            "wpf-table",
+            "settings-pane"
+        ]
     );
     assert!(serde_json::to_vec(&snapshot).unwrap().len() < 12 * 1024);
     assert_eq!(snapshot[0]["actions"], json!(["UIAScroll"]));
@@ -448,4 +460,25 @@ fn uia_scrollable_containers_qualify_with_uia_scroll_without_breaking_12_kib_bud
     assert_eq!(page.data["matches"], 1);
     assert_eq!(page.data["elements"][0]["id"], "nav-tree");
     assert_eq!(page.data["elements"][0]["actions"], json!(["UIAScroll"]));
+}
+
+#[test]
+fn control_page_query_matches_element_value_case_insensitively() {
+    let rows = vec![
+        json!({"id":"addr","name":"Address","role":"AXTextField","value":"https://Example.com/docs","actions":["AXConfirm"],"point":[100.0,40.0],"enabled":true,"visible":true,"occluded":false}),
+        json!({"id":"btn","name":"Reload","role":"AXButton","actions":["AXPress"],"point":[40.0,40.0],"enabled":true,"visible":true,"occluded":false}),
+    ];
+    let page = control_page(
+        &rows,
+        &ControlsArgs {
+            observation_ref: "obs".into(),
+            frame: "frame".into(),
+            query: "example.com".into(),
+            offset: 0,
+            limit: 16,
+        },
+    );
+    assert!(!page.is_error);
+    assert_eq!(page.data["matches"], 1);
+    assert_eq!(page.data["elements"][0]["id"], "addr");
 }

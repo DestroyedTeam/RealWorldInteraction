@@ -508,13 +508,31 @@ impl NativeMac {
             let deadline = Instant::now() + Duration::from_millis(1000);
             loop {
                 check()?;
-                let now = readback::post_dispatch_foreground_state(
+                let now = match readback::post_dispatch_foreground_state(
                     "post_request_observation",
                     &mut settlement,
                     &check,
-                )?;
+                ) {
+                    Ok(now) => now,
+                    Err(err)
+                        if ffi::observation_read_can_settle(&err) && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    Err(err) => return Err(err),
+                };
                 let current_row = self.window_record()?;
-                let current_window = self.resolve_window_element(&app, current_row.rect)?;
+                let current_window = match self.resolve_window_element(&app, current_row.rect) {
+                    Ok(win) => win,
+                    Err(err)
+                        if ffi::observation_read_can_settle(&err) && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    Err(err) => return Err(err),
+                };
                 unsafe {
                     ffi::AXUIElementSetMessagingTimeout(current_window.0, 0.25);
                 }
