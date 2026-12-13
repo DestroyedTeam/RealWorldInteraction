@@ -271,8 +271,10 @@ different situations must not be confused:
    `owner_contains`. This is **not** an RWI safety refusal. Launch apps
    non-blocking during startup checks and inspect `desktop_system_modals`
    (strictly omitted when empty; surfaced on `computer.targets` under
-   `live_desktop_facts.values`, on `computer.discover` before query filters, and
-   on `computer.snapshot` with `system_modal_present: true`):
+   `devices[*].state.live_desktop_facts.values`, on `computer.discover` Page-0
+   before query filters, and on `computer.snapshot`, raising
+   `system_modal_present: true` only when `requires_human_action: true` or
+   overlapping the target):
    - `dismissible_os_dialog` (`requires_human_action: false`, e.g., Gatekeeper
      `"Open"`): if the task authorizes handling it, bind its exact window and
      dismiss via semantic `computer.click` (`AXPress` / `UIAInvoke`).
