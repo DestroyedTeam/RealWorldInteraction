@@ -10,7 +10,8 @@ use rwi_core::device::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-const REMEDIATION: &str = "Re-sync rwi-mcp, rwi-agent, and Harness Skills atomically from the same commit (macOS: python3 tools/sync_rwi_macos_prod.py; Windows: redeploy matching rwi-agent.exe).";
+const REMEDIATION: &str =
+    "Run tools/sync_rwi_macos_prod.py (macOS) or redeploy matching rwi-agent.exe.";
 
 pub(super) fn adapter_build_info() -> BuildInfo {
     current("rwi-mcp")
@@ -180,6 +181,109 @@ pub(super) fn detect_version_drift(mcp: &BuildInfo, devices: &[Value]) -> Vec<Va
     warnings
 }
 
+/// Two-stage budget compaction for `version_drift_warnings` and `adapter_runtime.features`:
+/// Stage 1 strips redundant prose (`message`/`remediation`) while retaining structured fields;
+/// Stage 2 truncates long `agent_only_features`/`mcp_only_features` arrays and `adapter_runtime.features`
+/// if payload still exceeds `budget`, recording exact omitted pointers for `computer.result`.
+pub(super) fn compact_for_targets_budget(
+    data: &mut Value,
+    budget: usize,
+    omitted: &mut Vec<&'static str>,
+) -> bool {
+    let mut changed = false;
+    if serde_json::to_vec(data).map(|b| b.len()).unwrap_or(0) > budget
+        && let Some(warnings) = data
+            .get_mut("version_drift_warnings")
+            .and_then(Value::as_array_mut)
+    {
+        let mut compacted_prose = false;
+        for (idx, w) in warnings.iter_mut().enumerate() {
+            if let Some(obj) = w.as_object_mut() {
+                let removed_msg = obj.remove("message").is_some();
+                let removed_rem = obj.remove("remediation").is_some();
+                if removed_msg || removed_rem {
+                    obj.insert(
+                        "details_pointer".into(),
+                        Value::String(format!("/version_drift_warnings/{idx}")),
+                    );
+                    compacted_prose = true;
+                }
+            }
+        }
+        if compacted_prose {
+            omitted.push(
+                "/version_drift_warnings/*/{message,remediation} prose (raw in computer.result)",
+            );
+            changed = true;
+        }
+    }
+    if serde_json::to_vec(data).map(|b| b.len()).unwrap_or(0) > budget {
+        let mut trimmed_features = false;
+        if let Some(warnings) = data
+            .get_mut("version_drift_warnings")
+            .and_then(Value::as_array_mut)
+        {
+            for (idx, w) in warnings.iter_mut().enumerate() {
+                let Some(obj) = w.as_object_mut() else {
+                    continue;
+                };
+                for (key, trunc_key) in [
+                    ("agent_only_features", "agent_only_features_truncated_count"),
+                    ("mcp_only_features", "mcp_only_features_truncated_count"),
+                ] {
+                    if let Some(arr) = obj.get_mut(key).and_then(Value::as_array_mut)
+                        && arr.len() > 4
+                    {
+                        let dropped = arr.len() - 4;
+                        arr.truncate(4);
+                        obj.insert(trunc_key.into(), json!(dropped));
+                        obj.entry("details_pointer".to_owned()).or_insert_with(|| {
+                            Value::String(format!("/version_drift_warnings/{idx}"))
+                        });
+                        trimmed_features = true;
+                    }
+                }
+            }
+        }
+        if serde_json::to_vec(data).map(|b| b.len()).unwrap_or(0) > budget
+            && let Some(rt) = data
+                .get_mut("adapter_runtime")
+                .and_then(Value::as_object_mut)
+            && rt.remove("features").is_some()
+        {
+            rt.insert(
+                "details_pointer".into(),
+                Value::String("/adapter_runtime".into()),
+            );
+            trimmed_features = true;
+        }
+        if serde_json::to_vec(data).map(|b| b.len()).unwrap_or(0) > budget
+            && let Some(devices) = data.get_mut("devices").and_then(Value::as_array_mut)
+        {
+            for (idx, dev) in devices.iter_mut().enumerate() {
+                if let Some(bi) = dev
+                    .pointer_mut("/state/build_info")
+                    .and_then(Value::as_object_mut)
+                    && bi.remove("features").is_some()
+                {
+                    bi.insert(
+                        "details_pointer".into(),
+                        Value::String(format!("/devices/{idx}/state/build_info")),
+                    );
+                    trimmed_features = true;
+                }
+            }
+        }
+        if trimmed_features {
+            omitted.push(
+                "/version_drift_warnings/*/*_features, /adapter_runtime/features, and /devices/*/state/build_info/features (raw in computer.result)",
+            );
+            changed = true;
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,6 +386,133 @@ mod tests {
         assert_eq!(
             summary["version_drift_warnings"][0]["kind"], "version_mismatch",
             "structured_summary_v1 must preserve top-level version_drift_warnings"
+        );
+    }
+
+    #[test]
+    fn two_drifted_devices_compact_warning_prose_and_stay_within_16_kib_budget() {
+        let mut ahead = adapter_build_info();
+        ahead.component = "rwi-agent".into();
+        ahead.git_sha = "12a606a880ac".into();
+        ahead.features.push("future_feature_v9".into());
+
+        let devices = vec![
+            json!({
+                "device_id": "mac-host",
+                "is_error": false,
+                "state": {
+                    "device_id": "mac-host",
+                    "instance": "mac-inst",
+                    "platform": "macos",
+                    "availability": "available",
+                    "service": "healthy",
+                    "build_info": ahead,
+                    "capabilities": vec![json!({"id":"computer.snapshot","implemented":true,"available":true,"authorized":true,"reason":null}); 40],
+                    "executor_features": {"padding": "x".repeat(12_000)},
+                }
+            }),
+            json!({
+                "device_id": "win-phys-x64",
+                "is_error": false,
+                "state": {
+                    "device_id": "win-phys-x64",
+                    "instance": "win-inst",
+                    "platform": "windows",
+                    "availability": "available",
+                    "service": "healthy",
+                    "capabilities": vec![json!({"id":"computer.snapshot","implemented":true,"available":true,"authorized":true,"reason":null}); 40],
+                    "executor_features": {"padding": "y".repeat(12_000)},
+                }
+            }),
+        ];
+        let targets = vec![
+            json!({
+                "target": "mac-host:mac-inst:desktop",
+                "capabilities": {"adapter": "rust-macos-native", "platform": "macos", "extra_detail": "m".repeat(5_000)}
+            }),
+            json!({
+                "target": "win-phys-x64:win-inst:desktop",
+                "capabilities": {"adapter": "rust-windows-native", "platform": "windows", "extra_detail": "w".repeat(5_000)}
+            }),
+        ];
+        let raw = targets_payload(devices, targets, None, "adapter-2");
+        assert_eq!(
+            raw.data["version_drift_warnings"].as_array().unwrap().len(),
+            2
+        );
+
+        let mut pres = Presentation::default();
+        let projected = pres.project("computer.targets", raw);
+        let projected_bytes = serde_json::to_vec(&projected.data).unwrap().len();
+        assert!(
+            projected_bytes <= 16 * 1024,
+            "2-device drifted computer.targets ({projected_bytes} B) exceeded 16 KiB budget"
+        );
+        assert!(projected.data["presentation"].get("over_budget").is_none());
+        let warnings = projected.data["version_drift_warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(warnings[0]["device_id"], "mac-host");
+        assert_eq!(warnings[0]["kind"], "agent_ahead_of_mcp");
+        assert_eq!(
+            warnings[0]["agent_only_features"],
+            json!(["future_feature_v9"])
+        );
+        assert_eq!(warnings[1]["device_id"], "win-phys-x64");
+        assert_eq!(warnings[1]["kind"], "agent_missing_build_info");
+    }
+
+    #[test]
+    fn oversized_drift_feature_arrays_trigger_stage_two_truncation_within_16_kib() {
+        use super::super::presentation::Presentation;
+
+        let long_features: Vec<String> = (0..40)
+            .map(|i| format!("experimental_long_protocol_capability_feature_flag_{i:02}_v9"))
+            .collect();
+        let make_dev = |id: &str| {
+            json!({
+                "device_id": id,
+                "is_error": false,
+                "state": {
+                    "device_id": id,
+                    "instance": format!("{id}-inst"),
+                    "platform": "macos",
+                    "availability": "available",
+                    "service": "healthy",
+                    "build_info": {
+                        "component": "rwi-agent",
+                        "version": rwi_core::device::build_info::BUILD_VERSION,
+                        "git_sha": "deadbeef1234",
+                        "protocol_version": rwi_core::device::PROTOCOL_VERSION,
+                        "features": long_features,
+                    },
+                    "capabilities": vec![json!({"id":"computer.snapshot","implemented":true,"available":true,"authorized":true,"reason":null}); 40],
+                }
+            })
+        };
+        let devices = vec![make_dev("mac-a"), make_dev("mac-b"), make_dev("mac-c")];
+        let targets = vec![json!({
+            "target": "mac-a:mac-a-inst:desktop",
+            "capabilities": {"adapter": "rust-macos-native", "platform": "macos", "pad": "x".repeat(4_000)}
+        })];
+        let raw = targets_payload(devices, targets, None, "adapter-3");
+        let mut pres = Presentation::default();
+        let projected = pres.project("computer.targets", raw);
+        let projected_bytes = serde_json::to_vec(&projected.data).unwrap().len();
+        assert!(
+            projected_bytes <= 16 * 1024,
+            "oversized feature-array drift targets ({projected_bytes} B) exceeded 16 KiB"
+        );
+        let warnings = projected.data["version_drift_warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 3);
+        assert!(
+            warnings[0]["agent_only_features"].as_array().unwrap().len() <= 4,
+            "stage-2 feature truncation should cap long feature arrays"
+        );
+        assert!(
+            warnings[0]["agent_only_features_truncated_count"]
+                .as_u64()
+                .unwrap()
+                > 0
         );
     }
 }

@@ -47,17 +47,32 @@ pub fn version_banner(component: &str) -> String {
     )
 }
 
-/// Returns true when both git SHAs are known and agree (exact or 7..=40 hex prefix),
-/// or when either side was built outside a git checkout (`"unknown"`).
+fn is_valid_git_sha(s: &str) -> bool {
+    (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Returns true when both git SHAs are valid 7..=40 ASCII hex strings and agree
+/// (exact or prefix match), or when either side explicitly reports `"unknown"`
+/// (built outside a git checkout). Empty, blank, or malformed SHAs fail closed (`false`).
 pub fn git_shas_compatible(a: &str, b: &str) -> bool {
     let a = a.trim();
     let b = b.trim();
-    if a.is_empty()
-        || b.is_empty()
-        || a.eq_ignore_ascii_case("unknown")
-        || b.eq_ignore_ascii_case("unknown")
-    {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let a_unknown = a.eq_ignore_ascii_case("unknown");
+    let b_unknown = b.eq_ignore_ascii_case("unknown");
+    if a_unknown && b_unknown {
         return true;
+    }
+    if a_unknown {
+        return is_valid_git_sha(b);
+    }
+    if b_unknown {
+        return is_valid_git_sha(a);
+    }
+    if !is_valid_git_sha(a) || !is_valid_git_sha(b) {
+        return false;
     }
     let a_low = a.to_ascii_lowercase();
     let b_low = b.to_ascii_lowercase();
@@ -69,7 +84,7 @@ pub fn git_shas_compatible(a: &str, b: &str) -> bool {
     } else {
         (b_low.as_str(), a_low.as_str())
     };
-    short.len() >= 7 && long.starts_with(short)
+    long.starts_with(short)
 }
 
 #[cfg(test)]
@@ -112,6 +127,16 @@ mod tests {
         assert!(git_shas_compatible("0e359e986fba", "0E359E9"));
         assert!(!git_shas_compatible("0e359e986fba", "12a606a880ac"));
         assert!(!git_shas_compatible("2103f60", "12a606a"));
+        assert!(!git_shas_compatible("", "0e359e986fba"));
+        assert!(!git_shas_compatible("0e359e986fba", ""));
+        assert!(!git_shas_compatible("   ", "unknown"));
+        assert!(!git_shas_compatible("", ""));
+        assert!(!git_shas_compatible("abc", "abc"));
+        assert!(!git_shas_compatible("123456", "123456"));
+        assert!(!git_shas_compatible("zzzzzzz", "zzzzzzz"));
+        assert!(!git_shas_compatible("unknown", "abc"));
+        assert!(!git_shas_compatible("not-a-sha", "unknown"));
+        assert!(git_shas_compatible("unknown", "unknown"));
         assert!(git_shas_compatible("unknown", "0e359e986fba"));
         assert!(git_shas_compatible("0e359e986fba", "unknown"));
     }

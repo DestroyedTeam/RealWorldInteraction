@@ -551,4 +551,7 @@ pub(super) fn compact_over_budget(
             sync_omitted(data, omitted);
         }
     }
+    if super::super::version_drift::compact_for_targets_budget(data, budget, omitted) {
+        sync_omitted(data, omitted);
+    }
 }

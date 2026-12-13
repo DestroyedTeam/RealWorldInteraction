@@ -40,7 +40,7 @@ fn independent_pid_and_filtered_queries_preserve_exact_selections_and_cursors() 
             "mode":"multi_snapshot",
             "max_snapshots":8,
             "max_total_rows":2048,
-            "per_snapshot_ttl_ms":30000,
+            "per_snapshot_ttl_ms":90000,
         })
     );
 }
@@ -396,4 +396,19 @@ fn changed_display_fingerprint_allows_exact_rediscovery_without_reusing_old_nati
         assert_ne!(changed.clone().logical().native_epoch, changed.native_epoch);
     }
     assert_ne!(make(&window, None).native_epoch, original.native_epoch);
+}
+
+#[test]
+fn snapshot_ttl_boundary_90000ms_fresh_and_90001ms_expired() {
+    let mut catalog = Catalog::default();
+    catalog.replace(vec![row(1)], json!({})).unwrap();
+    let snap = &catalog.snapshots[0];
+    let at = snap.at;
+    assert!(snap.fresh(at + Duration::from_millis(89_999)));
+    assert!(snap.fresh(at + Duration::from_millis(90_000)));
+    assert!(!snap.fresh(at + Duration::from_millis(90_001)));
+    assert_eq!(
+        crate::desktop::native_capabilities(false, json!({}), None)["window_discovery"]["catalog_ttl_ms"],
+        json!(CATALOG_TTL_MS)
+    );
 }

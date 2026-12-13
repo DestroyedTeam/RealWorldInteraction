@@ -5,7 +5,7 @@
 use rwi_core::lifecycle::WindowIdentity;
 use rwi_native_link::{
     budget::{Budget, BudgetSpec, MODEL_ADMISSION_MS, MODEL_USABLE_MS, ModelAdmission, now_ms},
-    control::{CATALOG_TTL_MS, CatalogChain},
+    control::{CATALOG_TTL_MS, CatalogChain, LEGACY_CATALOG_TTL_MS},
     frame, net,
     private::Directory,
     runtime::Runtime,
@@ -28,6 +28,9 @@ fn window(index: usize) -> WindowIdentity {
     }
 }
 fn pages(count: usize, foreground: usize) -> Vec<Value> {
+    pages_with_ttl(count, foreground, CATALOG_TTL_MS)
+}
+fn pages_with_ttl(count: usize, foreground: usize, catalog_ttl_ms: u64) -> Vec<Value> {
     let rows = (0..count)
         .map(|index| {
             let key = window(index);
@@ -57,7 +60,7 @@ fn pages(count: usize, foreground: usize) -> Vec<Value> {
         })
         .collect::<Vec<_>>();
     let header = json!({"identity":identity(),"enumeration_complete":true,"native_windows_enumerated":count,
-        "catalog_ttl_ms":30000,"displays":[],"selected":null,"filter":{"cursor":null,"pid":null,"title_contains":null},
+        "catalog_ttl_ms":catalog_ttl_ms,"displays":[],"selected":null,"filter":{"cursor":null,"pid":null,"title_contains":null},
         "input_grant_scoped":false,"native_api":"test-original-production-page-formatter","coverage_note":"not native enumeration"});
     (0..count)
         .step_by(8)
@@ -125,7 +128,7 @@ fn catalog_changes_missing_duplicates_ambiguity_and_ttl_fail_closed() {
     ] {
         let mut changed = base.clone();
         let elapsed = if fault == "expiry" {
-            Duration::from_millis(CATALOG_TTL_MS)
+            Duration::from_millis(CATALOG_TTL_MS + 1)
         } else {
             Duration::ZERO
         };
@@ -160,6 +163,21 @@ fn catalog_changes_missing_duplicates_ambiguity_and_ttl_fail_closed() {
             .push_at(&base[0], Some("fabricated/0"), Duration::ZERO)
             .is_err()
     );
+    // Exact strict-`>` boundaries for both 90s current and 30s transitional Windows chains.
+    assert!(validate(&base, 18, Duration::from_millis(CATALOG_TTL_MS)).is_ok());
+    assert!(validate(&base, 18, Duration::from_millis(CATALOG_TTL_MS + 1)).is_err());
+    let legacy = pages_with_ttl(20, 10, LEGACY_CATALOG_TTL_MS);
+    assert!(validate(&legacy, 18, Duration::from_millis(LEGACY_CATALOG_TTL_MS)).is_ok());
+    assert!(
+        validate(
+            &legacy,
+            18,
+            Duration::from_millis(LEGACY_CATALOG_TTL_MS + 1)
+        )
+        .is_err()
+    );
+    let unsupported = pages_with_ttl(20, 10, 60_000);
+    assert!(validate(&unsupported, 18, Duration::ZERO).is_err());
 }
 fn spec(ms: u64) -> BudgetSpec {
     let now = now_ms();
@@ -554,7 +572,7 @@ fn foreground_template_revalidates_original_page_blobs_and_current_worker_bindin
             }
             "raw_digest" => changed["pages"][1]["raw_sha256"] = json!("b".repeat(64)),
             "later_as_zero" => changed["pages"][1]["request_cursor"] = Value::Null,
-            "expired" => changed["started_unix_ms"] = json!(now_ms() - 10_000),
+            "expired" => changed["started_unix_ms"] = json!(now_ms() - (CATALOG_TTL_MS + 1_000)),
             "worker" => changed["worker_binding_sha256"] = json!("b".repeat(64)),
             "extra_field" => changed["offset"] = json!(0),
             _ => unreachable!(),

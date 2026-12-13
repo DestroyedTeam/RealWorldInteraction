@@ -11,6 +11,7 @@ Use the available `computer.*` MCP tools directly. Prefer RWI native tools over 
 
 - Start with `computer.targets` (pass `{"device_id": "..."}` when the target device is known; pass `"text_projection": "structured_summary_v1"` for a compact text summary).
 - Inspect `version_drift_warnings` if present: if `rwi-mcp` and `rwi-agent` report mismatched versions, git SHAs, or protocol features (`agent_ahead_of_mcp`, `mcp_ahead_of_agent`, `agent_missing_build_info`, `git_sha_mismatch`), notify the operator to run the atomic sync/deploy workflow (`python3 tools/sync_rwi_macos_prod.py` on macOS, or matching `rwi-agent.exe` deployment on Windows) rather than working around missing schema fields.
+- When selecting a window from `computer.discover` (`90s` read-only discovery catalog TTL on macOS & shared layer; independent `30s` pre-activation gate), **prefer `computer.attach_window`** for independent windows and pass **ONLY `{window, pid, native_epoch, relation}`** in `selection` (omit `owner_name`/`title`/`bounds`); both `attach_window` and `bind_window` (`relation="initial"`) auto-refresh an expired catalog without replaying input.
 
 ## Preserve the requested Host entry
 

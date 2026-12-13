@@ -507,6 +507,9 @@ mod region_tests;
 mod window_targets;
 pub use grounding_diagnostics::grounding_diagnostic;
 
+/// Exact four-field window selection for `computer.bind_window` and `computer.attach_window`.
+/// Pass ONLY `{window, pid, native_epoch, relation}` — do NOT copy `owner_name`, `title`, or
+/// `bounds` from `computer.discover` rows (`deny_unknown_fields` rejects extra display fields).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WindowSelection {
