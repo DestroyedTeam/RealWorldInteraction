@@ -184,7 +184,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "computer.bind_window",
-            description: "Select an exact recently discovered window/PID/epoch. On macOS only relation='initial' is supported (select popups/menus with a fresh explicit initial selection); Windows also supports native owner-chain owned_popup/return_to_owner transitions. Invalidates old frames/references; does not focus or input.",
+            description: "Select an exact recently discovered window on the context target (prefer computer.attach_window for independent windows on macOS/Windows). selection accepts ONLY {window, pid, native_epoch, relation}—omit owner_name/title/bounds from discover rows. For relation='initial', an expired catalog may refresh once after proven clean pre-dispatch rejection if the exact same window/PID/epoch is verified. On macOS only relation='initial' is supported; Windows also supports owned_popup/return_to_owner. Invalidates old frames; does not focus or input.",
             input_schema: serde_json::to_value(schemars::schema_for!(BindArgs)).unwrap(),
             writes: false,
         },

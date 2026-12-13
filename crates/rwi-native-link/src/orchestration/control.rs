@@ -294,7 +294,7 @@ async fn run_stage(runtime: &Runtime, stage: Stage, previous: &str) -> io::Resul
             }
             if matches!(step.tool, ControlTool::ActivateWindow) && runtime.config.backend.is_windows() {
                 let (aggregate, started) = catalog.as_ref().ok_or_else(|| invalid("activation_without_same_worker_catalog"))?;
-                if started.elapsed() >= Duration::from_millis(CATALOG_TTL_MS) { return Err(invalid("activation_catalog_monotonic_expired")); }
+                if is_activation_catalog_expired(started.elapsed()) { return Err(invalid("activation_catalog_monotonic_expired")); }
                 let selection = catalog_selection(runtime, aggregate)?;
                 let permissions = lifecycle_authority["activations"].as_array().ok_or_else(|| invalid("activation_authority_missing"))?;
                 let permissions = permissions.iter().filter(|p| p["authorization_id"] == args["authorization_id"]).collect::<Vec<_>>();
@@ -615,7 +615,23 @@ pub fn model_root_epoch(runtime: &Runtime, input: &Value) -> io::Result<String> 
 
 pub const CATALOG_MAX_PAGES: usize = 32;
 pub const CATALOG_MAX_WINDOWS: usize = 256;
-pub const CATALOG_TTL_MS: u64 = 30_000;
+pub const CATALOG_TTL_MS: u64 = 90_000;
+/// Transitional compatibility for 30s Windows agents on main before PR #45 merges.
+pub const LEGACY_CATALOG_TTL_MS: u64 = 30_000;
+/// Independent 30s pre-activation freshness gate (kept strict when read-only catalog TTL is 90s).
+pub const ACTIVATION_CATALOG_TTL_MS: u64 = 30_000;
+/// Supported discovery `catalog_ttl_ms` values (`90_000` current, `30_000` legacy Windows).
+pub fn is_supported_catalog_ttl_ms(ttl_ms: u64) -> bool {
+    ttl_ms == CATALOG_TTL_MS || ttl_ms == LEGACY_CATALOG_TTL_MS
+}
+/// Strict `>` expiry aligned with macOS (`catalog.rs`) and Windows (`contract.rs`).
+pub fn is_read_catalog_expired(elapsed: Duration) -> bool {
+    elapsed > Duration::from_millis(CATALOG_TTL_MS)
+}
+/// Strict `>` expiry for the 30s pre-activation freshness gate.
+pub fn is_activation_catalog_expired(elapsed: Duration) -> bool {
+    elapsed > Duration::from_millis(ACTIVATION_CATALOG_TTL_MS)
+}
 
 #[derive(Clone, Debug, serde::Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -692,12 +708,14 @@ impl CatalogChain {
                 object.remove(key);
             }
         }
+        let page_ttl = value["catalog_ttl_ms"]
+            .as_u64()
+            .filter(|&ms| is_supported_catalog_ttl_ms(ms));
         if self.closed
             || self.pages >= CATALOG_MAX_PAGES
-            || elapsed >= Duration::from_millis(CATALOG_TTL_MS)
+            || page_ttl.is_none_or(|ms| elapsed > Duration::from_millis(ms))
             || value["identity"] != self.identity
             || value["enumeration_complete"] != true
-            || value["catalog_ttl_ms"] != CATALOG_TTL_MS
             || !crate::types::digest_shape(catalog)
             || value["offset"].as_u64() != Some(self.count as u64)
             || value["page_count"].as_u64() != Some(rows.len() as u64)
@@ -777,10 +795,15 @@ impl CatalogChain {
         Ok(())
     }
     pub fn finish_at(&self, elapsed: Duration) -> io::Result<CatalogSelection> {
+        let ttl_ms = self
+            .header
+            .as_ref()
+            .and_then(|h| h["catalog_ttl_ms"].as_u64())
+            .unwrap_or(CATALOG_TTL_MS);
         if !self.closed
             || self.count != self.total
             || self.pages == 0
-            || elapsed >= Duration::from_millis(CATALOG_TTL_MS)
+            || elapsed > Duration::from_millis(ttl_ms)
             || self.foreground.len() != 1
             || self.target_count != 1
         {
@@ -858,7 +881,7 @@ async fn collect_catalog(
     loop {
         runtime.dispatch_allowed()?;
         worker.budget.check()?;
-        if started.elapsed() >= Duration::from_millis(CATALOG_TTL_MS) {
+        if is_read_catalog_expired(started.elapsed()) {
             return Err(invalid("catalog_expired_before_next_page"));
         }
         let cursor = chain.next_cursor().map(str::to_owned);
@@ -1227,3 +1250,7 @@ fn walk(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "control_ttl_tests.rs"]
+mod ttl_tests;
