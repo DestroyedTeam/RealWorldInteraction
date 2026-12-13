@@ -558,34 +558,5 @@ fn three_online_devices_with_mac_window_selected_pointer_click_stays_within_16ki
     );
 }
 
-#[test]
-fn desktop_system_modals_survive_tier3_compaction_on_devices_and_targets() {
-    let (mut dev, mut target) = online_device("mac-host", "macos", "rust-macos-native");
-    let modal = json!([{
-        "window": "cgwindow:404",
-        "pid": 512,
-        "owner_name": "CoreServicesUIAgent",
-        "title": "Blender",
-        "interruption_class": "dismissible_os_dialog",
-        "requires_human_action": false,
-        "recommended_action": "inspect_or_dismiss_dialog",
-        "semantic_only": true
-    }]);
-    dev["state"]["live_desktop_facts"]["values"]["desktop_system_modals"] = modal.clone();
-    target["capabilities"]["desktop_system_modals"] = modal.clone();
-    let mut data = json!({
-        "devices": [dev],
-        "targets": [target],
-        "presentation": {"version": "compact_v1", "omitted_sections": []}
-    });
-    let mut omitted = Vec::new();
-    compact_over_budget(&mut data, &mut omitted, 512);
-    assert_eq!(
-        data["devices"][0]["state"]["live_desktop_facts"]["values"]["desktop_system_modals"],
-        modal
-    );
-    assert_eq!(
-        data["targets"][0]["capabilities"]["desktop_system_modals"],
-        modal
-    );
-}
+#[path = "targets_budget_modals_tests.rs"]
+mod modal_budget_tests;

@@ -125,6 +125,22 @@ impl Engine {
             replay: "forbidden".into(),
             deduplicated: false,
         };
+        let cached_scope = self
+            .snapshots
+            .iter()
+            .rev()
+            .find_map(|(_, s)| {
+                (s.target == target)
+                    .then_some(s.scene.binding.as_ref().map(|b| b.scope.clone()))
+                    .flatten()
+            })
+            .or_else(|| {
+                self.refs
+                    .iter()
+                    .rev()
+                    .find(|r| r.target == target)
+                    .map(|r| r.scope.clone())
+            });
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -157,6 +173,7 @@ impl Engine {
                     .and_then(Value::as_u64)
                     .and_then(|p| u32::try_from(p).ok())
                     .filter(|p| *p > 0)
+                    .or_else(|| cached_scope.as_ref().map(|s| s.pid).filter(|p| *p > 0))
                 {
                     receipt.scope.pid = pid;
                 }
@@ -164,6 +181,12 @@ impl Engine {
                     .get("window")
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        cached_scope
+                            .as_ref()
+                            .map(|s| s.window.as_str())
+                            .filter(|s| !s.is_empty())
+                    })
                 {
                     receipt.scope.window = win.to_owned();
                 }
@@ -385,8 +408,10 @@ mod tests {
                     "AXMinimized returned error after dispatch.",
                 ));
             }
+            // Mirrors real Windows `window_ops.rs` return shape (has `"window"`, no `"pid"`).
             Ok(json!({
-                "native_api": "AXMinimized",
+                "window": "hwnd:0x1234",
+                "native_api": "ShowWindowAsync",
                 "requested": state.as_str(),
                 "dispatched": true,
                 "settled": true
@@ -496,6 +521,23 @@ mod tests {
         assert_eq!(
             dup["window_geometry"], first["window_geometry"],
             "deduplicated replay must preserve window_geometry detail"
+        );
+        // Real Windows envelope (no `"pid"` field) backfills `receipt.scope.pid` from
+        // the cached verified observation binding after re-observe.
+        let _scene2 = engine.observe("fixture").unwrap();
+        let win_state = engine
+            .window_state(
+                "fixture",
+                &lease,
+                "win-state-fallback-1",
+                WindowStateAction::Restore,
+            )
+            .unwrap();
+        assert_eq!(win_state["receipt"]["dispatch"], "returned");
+        assert_eq!(win_state["receipt"]["scope"]["window"], "hwnd:0x1234");
+        assert!(
+            win_state["receipt"]["scope"]["pid"].as_u64().unwrap_or(0) > 0,
+            "missing detail.pid must backfill from verified observation binding"
         );
         let _ = fs::remove_dir_all(&dir);
     }

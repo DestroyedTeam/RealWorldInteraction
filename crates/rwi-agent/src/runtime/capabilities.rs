@@ -257,15 +257,9 @@ pub(super) fn refresh_volatile_target_facts(
             };
             caps.insert(name.into(), value);
         }
-        if same_identity
-            && let Some(modals) = facts["values"]
-                .get("desktop_system_modals")
-                .filter(|v| v.as_array().is_some_and(|rows| !rows.is_empty()))
-        {
-            caps.insert("desktop_system_modals".into(), modals.clone());
-        } else {
-            caps.remove("desktop_system_modals");
-        }
+        // Keep `desktop_system_modals` exclusively on `devices[*].state.live_desktop_facts.values`
+        // (single deduplicated location per device; never repeated across every target handle).
+        caps.remove("desktop_system_modals");
     }
 }
 

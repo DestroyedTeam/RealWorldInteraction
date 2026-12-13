@@ -77,6 +77,7 @@ impl NativeMac {
             StatePlan::AlreadySatisfied(flag) => {
                 let mut reply = json!({
                     "window": self.window_name(),
+                    "pid": self.pid,
                     "requested": state.as_str(),
                     "native_api": "AXMinimized",
                     "coordinate_space": "macos_desktop_points",
@@ -108,6 +109,7 @@ impl NativeMac {
                 let (settled, min_after, after) = self.settle_window_state(&window, plan, None)?;
                 Ok(json!({
                     "window": self.window_name(),
+                    "pid": self.pid,
                     "requested": "minimize",
                     "native_api": "AXMinimized",
                     "coordinate_space": "macos_desktop_points",
@@ -139,6 +141,7 @@ impl NativeMac {
                 let (settled, min_after, after) = self.settle_window_state(&window, plan, None)?;
                 Ok(json!({
                     "window": self.window_name(),
+                    "pid": self.pid,
                     "requested": "restore",
                     "native_api": "AXMinimized",
                     "coordinate_space": "macos_desktop_points",
@@ -190,6 +193,7 @@ impl NativeMac {
                 let max_after = after.map(|r| rect_matches_work_area(r, work_area));
                 Ok(json!({
                     "window": self.window_name(),
+                    "pid": self.pid,
                     "requested": "maximize",
                     "native_api": "AXPosition+AXSize",
                     "coordinate_space": "macos_desktop_points",
@@ -241,6 +245,7 @@ impl NativeMac {
                     .map(|(r, w)| rect_matches_work_area(r, w));
                 Ok(json!({
                     "window": self.window_name(),
+                    "pid": self.pid,
                     "requested": "restore",
                     "native_api": "AXPosition+AXSize",
                     "coordinate_space": "macos_desktop_points",

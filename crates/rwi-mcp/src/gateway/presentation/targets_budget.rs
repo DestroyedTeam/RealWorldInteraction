@@ -241,21 +241,7 @@ fn sync_omitted(data: &mut Value, omitted: &[&'static str]) {
 }
 
 fn compact_section_object(entry: &Value, pointer: String) -> Value {
-    let mut compact = Map::new();
-    if let Some(obj) = entry.as_object() {
-        for (k, v) in obj {
-            let keep_bool = matches!(
-                k.as_str(),
-                "implemented" | "available" | "authorized" | "enabled" | "visible"
-            );
-            let keep_fault = is_active_fault_entry(k, v);
-            if (keep_bool && !v.is_null()) || keep_fault {
-                compact.insert(k.clone(), v.clone());
-            }
-        }
-    }
-    compact.insert("details_pointer".into(), Value::String(pointer));
-    Value::Object(compact)
+    tiers::compact_section_object(entry, pointer, is_active_fault_entry)
 }
 
 fn collapse_idle_pointer_feedback(pf: &mut Map<String, Value>, pointer: String) -> bool {
@@ -381,6 +367,9 @@ pub(super) fn compact_over_budget(
             else {
                 continue;
             };
+            if caps.remove("desktop_system_modals").is_some() {
+                compacted = true;
+            }
             if let Some(pm) = caps.get_mut("pointer_move").and_then(Value::as_object_mut) {
                 for branch in [
                     "background_appkit_experimental",
@@ -553,7 +542,6 @@ pub(super) fn compact_over_budget(
                             | "window_selected"
                             | "unsupported"
                             | "foreground_diagnostics"
-                            | "desktop_system_modals"
                     ) || tiers::target_cap_has_active_fault(
                         k,
                         v,
@@ -580,6 +568,14 @@ pub(super) fn compact_over_budget(
     if json_bytes(data) > budget && tiers::compact_ready_tool_lists(data, &known_native_devs) {
         omitted.push(
             "/devices/*/state/capabilities ready tool lists summarized to counts (raw in computer.result)",
+        );
+        sync_omitted(data, omitted);
+    }
+    if json_bytes(data) > budget
+        && tiers::compact_desktop_system_modals_for_budget(data, &known_native_devs, budget)
+    {
+        omitted.push(
+            "/devices/*/state/live_desktop_facts/values/desktop_system_modals bounded to fit 16 KiB budget (raw in computer.result)",
         );
         sync_omitted(data, omitted);
     }

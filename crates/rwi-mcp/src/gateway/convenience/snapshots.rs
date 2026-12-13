@@ -31,13 +31,18 @@ pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value)
         &observed["adapter_status"],
         &observed["adapter_status"]["native_details"],
     ];
-    if let Some(modals) = layers
-        .iter()
-        .find_map(|layer| layer.get("desktop_system_modals"))
-        .filter(|v| v.as_array().is_some_and(|rows| !rows.is_empty()))
-    {
+    if let Some(modals) = layers.iter().find_map(|layer| {
+        layer
+            .get("desktop_system_modals")
+            .filter(|v| v.as_array().is_some_and(|rows| !rows.is_empty()))
+    }) {
         snapshot["desktop_system_modals"] = modals.clone();
-        snapshot["system_modal_present"] = json!(true);
+        if modals
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|r| r["requires_human_action"] == true))
+        {
+            snapshot["system_modal_present"] = json!(true);
+        }
     }
     let priority = |cls: &str| -> u8 {
         match cls {
@@ -568,29 +573,5 @@ mod f16_capture_phase_optin_copy_oracle {
             default_ok && detailed_ok && completed_ok,
             "Expected retained known capture phases hidden only by default; full cache and explicit timings stay intact."
         );
-    }
-
-    #[test]
-    fn promote_snapshot_occlusion_surfaces_capture_protected_and_uipi_priority() {
-        let mut snap = json!({});
-        promote_snapshot_occlusion(
-            &mut snap,
-            &json!({
-                "adapter_status": {
-                    "capture_protected": true,
-                    "display_affinity": "exclude_from_capture",
-                    "window_occluded": true,
-                    "occluding_windows": [
-                        {"window": "hwnd:1", "interruption_class": "app_popup_overlay", "popup_subtype": "borderless_topmost_ad_or_promo", "requires_human_action": false},
-                        {"window": "hwnd:2", "interruption_class": "elevated_uipi_modal", "popup_subtype": "elevated_uipi_dialog", "uipi_blocked": true, "requires_human_action": true, "recommended_action": "escalate_to_human_or_run_elevated"}
-                    ]
-                }
-            }),
-        );
-        assert_eq!(snap["capture_protected"], true);
-        assert_eq!(snap["display_affinity"], "exclude_from_capture");
-        assert_eq!(snap["interruption"]["primary_class"], "elevated_uipi_modal");
-        assert_eq!(snap["interruption"]["requires_human_action"], true);
-        assert_eq!(snap["interruption"]["uipi_blocked"], true);
     }
 }

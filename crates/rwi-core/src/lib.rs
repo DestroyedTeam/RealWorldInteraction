@@ -617,6 +617,7 @@ struct Snapshot {
     scene: Scene,
     artifact_id: Option<String>,
     source_region: Option<[u32; 4]>,
+    sensitive_element_ids: Vec<String>,
 }
 /// One window of the bound process as seen through the accessibility layer.
 /// Advisory inventory: unknown purposes are reported verbatim, never guessed.

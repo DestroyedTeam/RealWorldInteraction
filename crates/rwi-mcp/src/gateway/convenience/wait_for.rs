@@ -7,13 +7,17 @@ mod polls;
 mod schema;
 mod visual;
 
-use polls::{eval_control, eval_foreground, eval_unblocked, poll_window};
+#[cfg(test)]
+pub(super) use polls::eval_unblocked;
+#[cfg(not(test))]
+use polls::eval_unblocked;
+use polls::{eval_control, eval_foreground, poll_window};
 pub(super) use schema::{
     VisualWaitMode, WaitCondition, WaitForArgs, validate_wait_for, wait_for_tool,
 };
 use visual::{VisualWaitState, eval_visual};
 
-enum PollEval {
+pub(super) enum PollEval {
     Matched(Value),
     Pending(Value),
     Fatal(DeviceResult),

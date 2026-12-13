@@ -244,7 +244,7 @@ impl Backend for NativeMacDesktop {
             }
         }
         self.check_identity()?;
-        let mut header = json!({
+        let header = json!({
             "identity":self.identity,"filter":query,"native_windows_enumerated":count,
             "displays":display_records,"display_catalog_complete":display_list.is_some(),
             "display_uuid_complete":display_uuid_complete,
@@ -260,10 +260,12 @@ impl Backend for NativeMacDesktop {
             "captured_unix_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().to_string(),
             "input_sent":false,"activated":false
         });
-        if !desktop_modals.is_empty() {
-            header["desktop_system_modals"] = json!(desktop_modals);
-        }
-        self.catalog.replace(rows, header)
+        let modal_values: Vec<Value> = desktop_modals
+            .into_iter()
+            .filter_map(|m| serde_json::to_value(m).ok())
+            .collect();
+        self.catalog
+            .replace_with_modals(rows, header, &modal_values)
     }
     fn bind_window(&mut self, selection: &WindowSelection) -> Result<Value> {
         if self.fixed_attachment {

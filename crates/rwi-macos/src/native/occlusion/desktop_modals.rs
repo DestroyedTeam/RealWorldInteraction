@@ -1,14 +1,17 @@
 //! Cross-display active high-priority OS modal radar (`RWI-PROP-20261213-006`).
-//! Reuses already-enumerated on-screen windows (zero extra CGWindowList IPC),
-//! strictly omits output (0 B) when empty, and emits an isomorphic JSON schema
-//! matching Windows `desktop_system_modals`.
+//! Reuses already-enumerated on-screen windows and displays (when provided),
+//! enforces zero-contact WeChat/WXWork/WeCom exclusion, same-UID verification,
+//! and fail-closed unknown-owner redaction BEFORE classification (`AUDIT-20261213-024` P0-1),
+//! and strictly omits output (0 B) when empty.
 use super::chrome::{ChromeEnv, ChromeResolution, LiveChromeEnv, resolve_chrome};
 use super::{
     InterruptionClass, OnScreenWindow, classify_interruption, title_indicates_security_auth,
 };
 use crate::geometry::Rect;
+use crate::native::metadata::{is_excluded_name, precheck_process_allowed};
 use crate::native::{Display, Window};
 use serde::Serialize;
+use std::path::Path;
 
 pub(crate) const MAX_DESKTOP_SYSTEM_MODALS: usize = 8;
 
@@ -64,6 +67,26 @@ fn is_explicit_os_modal_owner(owner: Option<&str>) -> bool {
     )
 }
 
+/// Core Apple security daemons that legitimately execute under a non-console system UID
+/// (e.g. `_securityagent` UID 92 / root) while presenting Touch ID, TCC, or auth sheets.
+fn is_system_daemon_modal_owner(owner: Option<&str>) -> bool {
+    matches!(
+        owner,
+        Some(
+            "SecurityAgent"
+                | "AuthorizationHost"
+                | "CoreAuthUI"
+                | "universalAccessAuthWarn"
+                | "LocalAuthenticationRemoteUI"
+                | "TCC"
+        )
+    )
+}
+
+fn is_apple_system_exec_path(path: &str) -> bool {
+    path.starts_with("/System/") || path.starts_with("/Library/Apple/")
+}
+
 fn class_rank(cls: InterruptionClass) -> u8 {
     match cls {
         InterruptionClass::ProtectedSecurityModal => 3,
@@ -83,12 +106,87 @@ pub(crate) fn collect_desktop_system_modals_from_on_screen(
         if row.pid == self_pid || !row.rect.valid() || row.rect.w < 40.0 || row.rect.h < 20.0 {
             continue;
         }
+        // P0-1 fast fail-closed WeChat/WXWork/WeCom guard on CG metadata BEFORE any classification.
+        if row.owner_name.as_deref().is_some_and(is_excluded_name)
+            || row.title.as_deref().is_some_and(is_excluded_name)
+        {
+            continue;
+        }
         let explicit_owner = is_explicit_os_modal_owner(row.owner_name.as_deref());
         let elevated_security_title =
             row.layer >= 8 && title_indicates_security_auth(row.title.as_deref());
         if !explicit_owner && !elevated_security_title {
             continue;
         }
+        // P0-1 mandatory process-identity + WeChat 3-way exclusion + same-UID check BEFORE emission.
+        let exec_path = env.executable_path(row.pid);
+        let (localized, bundle_id) = env.app_identity(row.pid);
+        if exec_path.as_deref().is_some_and(is_excluded_name)
+            || localized.as_deref().is_some_and(is_excluded_name)
+            || bundle_id.as_deref().is_some_and(is_excluded_name)
+        {
+            continue;
+        }
+        let same_uid = env.is_same_uid(row.pid);
+        let (owner_name, allow_title) = if explicit_owner {
+            let Some(raw_owner) = row
+                .owner_name
+                .as_deref()
+                .map(|s| bound_str(s, 128))
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            if same_uid {
+                let verified_exec = precheck_process_allowed(
+                    exec_path.as_deref().map(Path::new),
+                    bundle_id.as_deref(),
+                    localized.as_deref(),
+                );
+                if verified_exec.is_none() && !is_system_daemon_modal_owner(Some(&raw_owner)) {
+                    continue;
+                }
+                (raw_owner, verified_exec.is_some())
+            } else {
+                // Non-console UID: ONLY allow core Apple system security daemons; if exec_path is
+                // readable it must be an Apple system path, and raw title is always redacted (None).
+                if !is_system_daemon_modal_owner(Some(&raw_owner)) {
+                    continue;
+                }
+                if let Some(path) = exec_path.as_deref()
+                    && !is_apple_system_exec_path(path)
+                {
+                    continue;
+                }
+                (raw_owner, false)
+            }
+        } else {
+            // `elevated_security_title` (non-allowlisted process): strictly require same UID,
+            // verified executable path passing 3-way WeChat precheck, and readable non-empty owner.
+            // Never fall back to `"unknown"` and never emit raw title for an unverified process.
+            if !same_uid {
+                continue;
+            }
+            if precheck_process_allowed(
+                exec_path.as_deref().map(Path::new),
+                bundle_id.as_deref(),
+                localized.as_deref(),
+            )
+            .is_none()
+            {
+                continue;
+            }
+            let Some(raw_owner) = row
+                .owner_name
+                .as_deref()
+                .or(localized.as_deref())
+                .map(|s| bound_str(s, 128))
+                .filter(|s| !s.is_empty() && !is_excluded_name(s))
+            else {
+                continue;
+            };
+            (raw_owner, true)
+        };
         let effective_rect = match resolve_chrome(row, self_pid, env) {
             ChromeResolution::Ignore => continue,
             ChromeResolution::KeepOriginal => row.rect,
@@ -106,17 +204,14 @@ pub(crate) fn collect_desktop_system_modals_from_on_screen(
         if cls == InterruptionClass::OrdinaryAppInterruption {
             continue;
         }
-        let owner_name = row
-            .owner_name
-            .as_deref()
-            .map(|s| bound_str(s, 128))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "unknown".into());
-        let title = row
-            .title
-            .as_deref()
-            .map(|s| bound_str(s, 120))
-            .filter(|s| !s.is_empty());
+        let title = if allow_title {
+            row.title
+                .as_deref()
+                .map(|s| bound_str(s, 120))
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        };
         let display = displays
             .and_then(|list| crate::native::metadata::display_for_window(list, effective_rect))
             .map(|d| DesktopSystemModalDisplay {
@@ -203,7 +298,7 @@ pub(crate) fn collect_desktop_system_modals_live(
     windows: &[Window],
     displays: Option<&[Display]>,
 ) -> Vec<DesktopSystemModal> {
-    let mut env = LiveChromeEnv::new();
+    let mut env = LiveChromeEnv::with_displays(displays);
     collect_desktop_system_modals_from_windows(windows, displays, std::process::id(), &mut env)
 }
 
@@ -315,137 +410,5 @@ pub(crate) fn with_foreground_modal_diagnostic(mut error: rwi_core::Fault) -> rw
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::native::occlusion::chrome::ChromeEnv;
-
-    struct StubEnv {
-        displays: Vec<Rect>,
-        nc_regions: Option<Vec<Rect>>,
-    }
-    impl ChromeEnv for StubEnv {
-        fn executable_path(&mut self, pid: u32) -> Option<String> {
-            (pid == 900).then(|| {
-                "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter"
-                    .into()
-            })
-        }
-        fn active_displays(&self) -> &[Rect] {
-            &self.displays
-        }
-        fn notification_center_regions(
-            &mut self,
-            _pid: u32,
-            _window_id: u32,
-            _window_rect: Rect,
-        ) -> Option<Vec<Rect>> {
-            self.nc_regions.clone()
-        }
-    }
-
-    #[test]
-    fn collects_and_sorts_cross_display_os_modals_while_ignoring_empty_nc_and_ordinary_apps() {
-        let displays = vec![
-            Display {
-                id: 1,
-                uuid: None,
-                built_in: true,
-                rect: Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    w: 1800.0,
-                    h: 1169.0,
-                },
-                pixels: [3600, 2338],
-                rotation: 0.0,
-            },
-            Display {
-                id: 2,
-                uuid: None,
-                built_in: false,
-                rect: Rect {
-                    x: 1800.0,
-                    y: 0.0,
-                    w: 1920.0,
-                    h: 1080.0,
-                },
-                pixels: [1920, 1080],
-                rotation: 0.0,
-            },
-        ];
-        let windows = vec![
-            Window {
-                id: 10,
-                pid: 900,
-                layer: 23,
-                rect: Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    w: 1800.0,
-                    h: 1169.0,
-                },
-                alpha: 1.0,
-                title: None,
-                owner_name: Some("NotificationCenter".into()),
-            },
-            Window {
-                id: 20,
-                pid: 500,
-                layer: 8,
-                rect: Rect {
-                    x: 2000.0,
-                    y: 300.0,
-                    w: 420.0,
-                    h: 220.0,
-                },
-                alpha: 1.0,
-                title: Some("Blender".into()),
-                owner_name: Some("CoreServicesUIAgent".into()),
-            },
-            Window {
-                id: 30,
-                pid: 600,
-                layer: 1000,
-                rect: Rect {
-                    x: 600.0,
-                    y: 300.0,
-                    w: 440.0,
-                    h: 240.0,
-                },
-                alpha: 1.0,
-                title: Some("Touch ID".into()),
-                owner_name: Some("SecurityAgent".into()),
-            },
-            Window {
-                id: 40,
-                pid: 700,
-                layer: 0,
-                rect: Rect {
-                    x: 100.0,
-                    y: 100.0,
-                    w: 800.0,
-                    h: 600.0,
-                },
-                alpha: 1.0,
-                title: Some("Krita".into()),
-                owner_name: Some("Krita".into()),
-            },
-        ];
-        let mut env = StubEnv {
-            displays: displays.iter().map(|d| d.rect).collect(),
-            nc_regions: Some(vec![]), // empty NotificationCenter -> ignored
-        };
-        let modals =
-            collect_desktop_system_modals_from_windows(&windows, Some(&displays), 1, &mut env);
-        assert_eq!(modals.len(), 2);
-        // ProtectedSecurityModal (requires_human_action=true) sorts before DismissibleOsDialog.
-        assert_eq!(modals[0].owner_name, "SecurityAgent");
-        assert!(modals[0].requires_human_action);
-        assert_eq!(modals[0].display.as_ref().unwrap().id, 1);
-        assert_eq!(modals[1].owner_name, "CoreServicesUIAgent");
-        assert!(!modals[1].requires_human_action);
-        assert!(modals[1].semantic_only);
-        assert_eq!(modals[1].display.as_ref().unwrap().id, 2);
-        assert!(!modals[1].display.as_ref().unwrap().built_in);
-    }
-}
+#[path = "desktop_modals_tests.rs"]
+mod tests;

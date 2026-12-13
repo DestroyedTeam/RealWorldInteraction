@@ -106,11 +106,17 @@ impl OcclusionSummary {
         if !self.owned_popups.is_empty() {
             object.insert("owned_popups".into(), json!(self.owned_popups));
         }
+        let has_blocking_desktop_modal = self
+            .desktop_system_modals
+            .iter()
+            .any(|m| m.requires_human_action);
         if !self.desktop_system_modals.is_empty() {
             object.insert(
                 "desktop_system_modals".into(),
                 json!(self.desktop_system_modals),
             );
+        }
+        if has_blocking_desktop_modal {
             object.insert("system_modal_present".into(), json!(true));
         }
         if self.window_occluded {
@@ -120,7 +126,7 @@ impl OcclusionSummary {
             );
             object.insert(
                 "system_modal_present".into(),
-                json!(self.system_modal_present || !self.desktop_system_modals.is_empty()),
+                json!(self.system_modal_present || has_blocking_desktop_modal),
             );
             if let Some(primary) = self.primary_interruption {
                 let top = self
@@ -480,11 +486,14 @@ pub(crate) fn analyze_occlusion_with_env(
     }
     let desktop_system_modals =
         desktop_modals::collect_desktop_system_modals_from_on_screen(rows, None, self_pid, env);
+    let has_blocking_desktop_modal = desktop_system_modals
+        .iter()
+        .any(|m| m.requires_human_action);
     Some(OcclusionSummary {
         window_occluded: total_occluding_windows > 0,
         occluding_windows,
         total_occluding_windows,
-        system_modal_present: system_modal_present || !desktop_system_modals.is_empty(),
+        system_modal_present: system_modal_present || has_blocking_desktop_modal,
         primary_interruption,
         primary_interrupter,
         owned_popups,

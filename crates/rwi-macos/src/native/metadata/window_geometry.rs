@@ -416,6 +416,7 @@ impl NativeMac {
         let after = ax_rect(&window).ok();
         Ok(json!({
             "window": self.window_name(),
+            "pid": self.pid,
             "native_api": "AXSize",
             "coordinate_space": "macos_desktop_points",
             "requested": size,

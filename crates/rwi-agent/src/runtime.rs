@@ -265,6 +265,9 @@ impl Runtime {
                         return DeviceResult::error(&e.code, &e.next_step);
                     }
                     let targets = engine.targets();
+                    let executor = Executor::with_targets(engine, targets.clone());
+                    let target_catalog = executor.target_catalog.clone();
+                    let live_controls = executor.live_controls.clone();
                     let mut contexts = match this.contexts.lock() {
                         Ok(c) => c,
                         Err(_) => {
@@ -307,9 +310,6 @@ impl Runtime {
                             "Close idle contexts; metadata remains available.",
                         );
                     }
-                    let executor = Executor::new(engine);
-                    let target_catalog = executor.target_catalog.clone();
-                    let live_controls = executor.live_controls.clone();
                     contexts.insert(
                         token.clone(),
                         Arc::new(Context {

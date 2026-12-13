@@ -508,6 +508,12 @@ impl NativeMac {
             let deadline = Instant::now() + Duration::from_millis(1000);
             loop {
                 check()?;
+                if Instant::now() >= deadline {
+                    return Err(fault(
+                        "foreground_observation_timeout",
+                        "Foreground not observed within 1000ms; effect may arrive later, no retry.",
+                    ));
+                }
                 let now = match readback::post_dispatch_foreground_state(
                     "post_request_observation",
                     &mut settlement,
@@ -542,6 +548,12 @@ impl NativeMac {
                     return Err(fault(
                         "window_epoch_changed",
                         "Target changed after a foreground request; never replay.",
+                    ));
+                }
+                if Instant::now() >= deadline {
+                    return Err(fault(
+                        "foreground_observation_timeout",
+                        "Foreground not observed within 1000ms; effect may arrive later, no retry.",
                     ));
                 }
                 if is_target(&now) {

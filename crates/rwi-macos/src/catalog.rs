@@ -12,9 +12,7 @@ use std::time::{Duration, Instant};
 pub(crate) const CATALOG_TTL_MS: u64 = 90_000;
 const TTL: Duration = Duration::from_millis(CATALOG_TTL_MS);
 
-/// Strip volatile parenthetical memory-usage readouts (e.g. ` (9.6 MiB)`, ` (12.4 MB)`)
-/// that creative apps like Krita asynchronously tick in their window titles during drawing,
-/// while preserving document names, dirty flags (`*`), and all ordinary title changes.
+/// Strip volatile parenthetical memory-usage readouts (e.g. ` (9.6 MiB)`) from titles.
 pub(crate) fn normalize_volatile_title(title: &str) -> String {
     let mut out = String::with_capacity(title.len());
     let mut rest = title;
@@ -44,7 +42,7 @@ fn is_memory_usage_tag(text: &str) -> bool {
         && !num.is_empty()
         && num
             .bytes()
-            .all(|b| b.is_ascii_digit() || b == b'.' || b == b',')
+            .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b','))
         && num.bytes().any(|b| b.is_ascii_digit())
 }
 const PAGE_ROWS: usize = 8;
@@ -67,9 +65,7 @@ pub(crate) struct WindowRecord {
     pub owner_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bundle_id: Option<String>,
-    /// The single unrotated active display containing this window, when it is
-    /// unambiguous. `built_in` distinguishes the laptop panel from external
-    /// displays so callers can honor a screen allocation exactly.
+    /// Single unrotated active display containing this window (`built_in` separates laptop panel).
     pub display: Option<DisplayRecord>,
     /// No capture/pixel input authority; only advertised AX actions.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -93,8 +89,7 @@ fn clean_opt_label(value: Option<&str>) -> Option<String> {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct DisplayRecord {
     pub id: u32,
-    /// ColorSync UUID when available; unlike CGDirectDisplayID this can be
-    /// used to rediscover a BetterDisplay virtual display after reconnect.
+    /// ColorSync UUID when available (stable across virtual-display reconnects).
     pub uuid: Option<String>,
     pub built_in: bool,
     pub bounds: [f64; 4],
@@ -107,9 +102,7 @@ pub(crate) struct DisplayRecord {
 pub struct AuthorizedDisplay {
     pub built_in: bool,
     pub id: Option<u32>,
-    /// Whether binding may implicitly move a window onto the authorized
-    /// display. Off by default: placement is a side effect and must be
-    /// requested explicitly (incident 2026-09-15).
+    /// Whether binding may implicitly move a window onto the authorized display (off by default).
     pub place_on_bind: bool,
 }
 impl AuthorizedDisplay {
@@ -307,8 +300,28 @@ impl Default for Catalog {
         }
     }
 }
+fn attach_modals_within_budget(page: &mut Value, modals: &[Value]) {
+    for count in (1..=modals.len()).rev() {
+        page["desktop_system_modals"] = json!(&modals[..count]);
+        if serde_json::to_vec(page).is_ok_and(|b| b.len() <= PAGE_BYTES) {
+            return;
+        }
+    }
+    if let Some(obj) = page.as_object_mut() {
+        obj.remove("desktop_system_modals");
+    }
+}
 impl Catalog {
+    #[cfg(test)]
     pub(crate) fn replace(&mut self, rows: Vec<WindowRecord>, header: Value) -> Result<Value> {
+        self.replace_with_modals(rows, header, &[])
+    }
+    pub(crate) fn replace_with_modals(
+        &mut self,
+        rows: Vec<WindowRecord>,
+        header: Value,
+        desktop_modals: &[Value],
+    ) -> Result<Value> {
         if rows.len() > MAX_TOTAL_ROWS
             || rows
                 .iter()
@@ -351,7 +364,8 @@ impl Catalog {
         };
         // Validate before pruning/eviction so refused metadata never destroys
         // a previously returned cursor or selectable observation.
-        let page = candidate.page(0)?;
+        let mut page = candidate.page(0)?;
+        attach_modals_within_budget(&mut page, desktop_modals);
         self.snapshots.retain(|snapshot| snapshot.fresh(now));
         let mut retained_rows: usize = self.snapshots.iter().map(|s| s.rows.len()).sum();
         while self.snapshots.len() >= MAX_SNAPSHOTS

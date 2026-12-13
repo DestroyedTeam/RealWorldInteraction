@@ -154,7 +154,7 @@ fn native_plain_display_candidate_legacy_pages_and_budget_omissions_are_preserve
 
 #[test]
 fn promote_snapshot_occlusion_promotes_desktop_system_modals_across_macos_and_windows_paths() {
-    let modal = json!({
+    let mac_advisory = json!({
         "window": "cgwindow:404",
         "pid": 512,
         "owner_name": "CoreServicesUIAgent",
@@ -164,48 +164,83 @@ fn promote_snapshot_occlusion_promotes_desktop_system_modals_across_macos_and_wi
         "recommended_action": "inspect_or_dismiss_dialog",
         "semantic_only": true
     });
-    // 1. macOS path: adapter_status.observation_consistency.desktop_system_modals
+    let win_blocking = json!({
+        "window": "hwnd:0x9999",
+        "pid": 4120,
+        "owner_name": "consent.exe",
+        "title": "User Account Control",
+        "interruption_class": "elevated_uipi_modal",
+        "requires_human_action": true,
+        "recommended_action": "escalate_to_human_or_run_elevated",
+        "display": {"id": 1, "built_in": true},
+        "rectangle": [420.0, 260.0, 520.0, 310.0]
+    });
+
+    // 1. macOS advisory modal (requires_human_action: false) surfaces `desktop_system_modals`
+    //    WITHOUT raising `system_modal_present`, so `wait_for(unblocked)` on an unoccluded window succeeds.
+    let mac_observed = json!({
+        "frame": "f-mac-1",
+        "scene": {"blocked": false},
+        "adapter_status": {
+            "observation_consistency": {
+                "window_occluded": false,
+                "desktop_system_modals": [mac_advisory.clone()]
+            }
+        }
+    });
     let mut mac_snap = json!({});
-    promote_snapshot_occlusion(
-        &mut mac_snap,
-        &json!({
-            "adapter_status": {
-                "observation_consistency": {
-                    "window_occluded": false,
-                    "desktop_system_modals": [modal.clone()]
-                }
-            }
-        }),
+    promote_snapshot_occlusion(&mut mac_snap, &mac_observed);
+    assert_eq!(
+        mac_snap["desktop_system_modals"],
+        json!([mac_advisory.clone()])
     );
-    assert_eq!(mac_snap["desktop_system_modals"], json!([modal.clone()]));
-    assert_eq!(mac_snap["system_modal_present"], true);
+    assert!(mac_snap.get("system_modal_present").is_none());
+    assert!(matches!(
+        super::super::wait_for::eval_unblocked(DeviceResult::value(mac_observed), false),
+        super::super::wait_for::PollEval::Matched(_)
+    ));
 
-    // 2. Windows top-level adapter_status.desktop_system_modals
+    // 2. Windows realistic blocking modal (`hwnd:`, `elevated_uipi_modal`, `requires_human_action: true`)
+    //    raises `system_modal_present: true` and keeps `wait_for(unblocked)` Pending.
+    let win_observed = json!({
+        "frame": "f-win-1",
+        "scene": {"blocked": false},
+        "adapter_status": {
+            "window_occluded": false,
+            "desktop_system_modals": [win_blocking.clone()]
+        }
+    });
     let mut win_snap = json!({});
-    promote_snapshot_occlusion(
-        &mut win_snap,
-        &json!({
-            "adapter_status": {
-                "desktop_system_modals": [modal.clone()]
-            }
-        }),
+    promote_snapshot_occlusion(&mut win_snap, &win_observed);
+    assert_eq!(
+        win_snap["desktop_system_modals"],
+        json!([win_blocking.clone()])
     );
-    assert_eq!(win_snap["desktop_system_modals"], json!([modal.clone()]));
     assert_eq!(win_snap["system_modal_present"], true);
+    assert!(matches!(
+        super::super::wait_for::eval_unblocked(DeviceResult::value(win_observed), false),
+        super::super::wait_for::PollEval::Pending(_)
+    ));
 
-    // 3. Windows native_details.desktop_system_modals
+    // 3. Monotonic multi-layer scan (AUDIT-20261209-001 / AUDIT-20261213-024 P2-1):
+    //    earlier empty `[]` MUST NOT shadow a non-empty `native_details.desktop_system_modals`.
     let mut win_nested_snap = json!({});
     promote_snapshot_occlusion(
         &mut win_nested_snap,
         &json!({
             "adapter_status": {
+                "observation_consistency": { "desktop_system_modals": [] },
+                "desktop_system_modals": [],
                 "native_details": {
-                    "desktop_system_modals": [modal.clone()]
+                    "desktop_system_modals": [win_blocking.clone()]
                 }
             }
         }),
     );
-    assert_eq!(win_nested_snap["desktop_system_modals"], json!([modal]));
+    assert_eq!(
+        win_nested_snap["desktop_system_modals"],
+        json!([win_blocking])
+    );
     assert_eq!(win_nested_snap["system_modal_present"], true);
 
     // 4. Empty or absent desktop_system_modals must stay strictly omitted (0 B).
@@ -223,4 +258,28 @@ fn promote_snapshot_occlusion_promotes_desktop_system_modals_across_macos_and_wi
     );
     assert!(clean_snap.get("desktop_system_modals").is_none());
     assert!(clean_snap.get("system_modal_present").is_none());
+}
+
+#[test]
+fn promote_snapshot_occlusion_surfaces_capture_protected_and_uipi_priority() {
+    let mut snap = json!({});
+    promote_snapshot_occlusion(
+        &mut snap,
+        &json!({
+            "adapter_status": {
+                "capture_protected": true,
+                "display_affinity": "exclude_from_capture",
+                "window_occluded": true,
+                "occluding_windows": [
+                    {"window": "hwnd:1", "interruption_class": "app_popup_overlay", "popup_subtype": "borderless_topmost_ad_or_promo", "requires_human_action": false},
+                    {"window": "hwnd:2", "interruption_class": "elevated_uipi_modal", "popup_subtype": "elevated_uipi_dialog", "uipi_blocked": true, "requires_human_action": true, "recommended_action": "escalate_to_human_or_run_elevated"}
+                ]
+            }
+        }),
+    );
+    assert_eq!(snap["capture_protected"], true);
+    assert_eq!(snap["display_affinity"], "exclude_from_capture");
+    assert_eq!(snap["interruption"]["primary_class"], "elevated_uipi_modal");
+    assert_eq!(snap["interruption"]["requires_human_action"], true);
+    assert_eq!(snap["interruption"]["uipi_blocked"], true);
 }

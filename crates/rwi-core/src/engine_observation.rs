@@ -75,19 +75,6 @@ impl Engine {
         }
         let scene_budget_serialization_ms = wall_ms(phase);
         let phase = Instant::now();
-        self.snapshots.push_back((
-            frame.clone(),
-            Snapshot {
-                target: target.into(),
-                at: Instant::now(),
-                scene: scene.clone(),
-                artifact_id: artifact.clone(),
-                source_region: region,
-            },
-        ));
-        while self.snapshots.len() > SNAPSHOT_LIMIT {
-            self.snapshots.pop_front();
-        }
         let snapshot_retention_ms = wall_ms(phase);
         let phase = Instant::now();
         let popups = match &scene.binding {
@@ -101,6 +88,29 @@ impl Engine {
         let phase = Instant::now();
         let mut adapter_status = self.backend(target)?.capabilities();
         let capabilities_ms = wall_ms(phase);
+        let sensitive_element_ids: Vec<String> =
+            adapter_status["native_details"]["uia"]["walk"]["details"]
+                .as_array()
+                .or_else(|| adapter_status["uia"]["walk"]["details"].as_array())
+                .into_iter()
+                .flatten()
+                .filter(|r| r["password"] == true)
+                .filter_map(|r| r["element_id"].as_str().map(str::to_owned))
+                .collect();
+        self.snapshots.push_back((
+            frame.clone(),
+            Snapshot {
+                target: target.into(),
+                at: Instant::now(),
+                scene: scene.clone(),
+                artifact_id: artifact.clone(),
+                source_region: region,
+                sensitive_element_ids,
+            },
+        ));
+        while self.snapshots.len() > SNAPSHOT_LIMIT {
+            self.snapshots.pop_front();
+        }
         if let Some(capabilities) = adapter_status.as_object_mut() {
             capabilities.insert(
                 "input_proposal_max_age_ms".into(),
@@ -249,22 +259,11 @@ impl Engine {
                         ));
                     }
                 } else if e.visible != Some(true) || e.occluded != Some(false) {
-                    if let Some(entry) = self.targets.get(target) {
-                        let caps = entry.backend.capabilities();
-                        let details = caps["native_details"]["uia"]["walk"]["details"]
-                            .as_array()
-                            .or_else(|| caps["uia"]["walk"]["details"].as_array());
-                        if details.is_some_and(|rows| {
-                            rows.iter().any(|r| {
-                                r["element_id"].as_str() == Some(e.id.as_str())
-                                    && r["password"] == true
-                            })
-                        }) {
-                            return Err(fault(
-                                "sensitive_target_refused",
-                                "Password or sensitive control is excluded from automation; no input sent.",
-                            ));
-                        }
+                    if snapshot.sensitive_element_ids.iter().any(|id| id == &e.id) {
+                        return Err(fault(
+                            "sensitive_target_refused",
+                            "Password or sensitive control is excluded from automation; no input sent.",
+                        ));
                     }
                     let unavailable = e.visible == Some(false) || e.occluded == Some(true);
                     let mut error = fault(

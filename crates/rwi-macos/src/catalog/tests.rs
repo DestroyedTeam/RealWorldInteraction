@@ -452,3 +452,85 @@ fn effective_owner_filter_matches_emitted_row_and_rejects_whitespace_only_owner(
         serde_json::from_value(json!({"owner_contains": "   "})).unwrap();
     assert!(ws_query.validate().is_err());
 }
+
+#[test]
+fn replace_with_modals_trims_and_omits_cjk_modals_within_12kib_and_never_repeats_on_cursor_pages() {
+    let id = Identity {
+        host: "mac-host".into(),
+        guest: None,
+        session: "console".into(),
+        seat: "seat0".into(),
+        desktop: "main".into(),
+    };
+    let rows: Vec<WindowRecord> = (1..=10)
+        .map(|i| {
+            WindowRecord::from_native(
+                &id,
+                &Window {
+                    id: i,
+                    pid: 500 + i,
+                    layer: 0,
+                    rect: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        w: 1200.0,
+                        h: 800.0,
+                    },
+                    alpha: 1.0,
+                    title: Some(format!("Window {i}")),
+                    owner_name: Some("DemoApp".into()),
+                },
+                format!("epoch-{i}"),
+                None,
+            )
+            .unwrap()
+        })
+        .collect();
+    let cjk_owner: String = "系统安全授权提示弹窗所有者".repeat(10); // ~120 CJK chars -> 360+ UTF-8 B
+    let cjk_title: String = "请验证管理员密码以继续安装应用程序".repeat(7); // ~119 CJK chars -> 357+ UTF-8 B
+    let modals: Vec<Value> = (0..8)
+        .map(|i| {
+            json!({
+                "window": format!("cgwindow:{}", 9000 + i),
+                "pid": 8000 + i,
+                "owner_name": format!("{cjk_owner}-{i}"),
+                "title": format!("{cjk_title}-{i}"),
+                "interruption_class": if i == 0 { "protected_security_modal" } else { "dismissible_os_dialog" },
+                "requires_human_action": i == 0,
+                "recommended_action": if i == 0 { "escalate_to_human_and_wait" } else { "inspect_or_dismiss_dialog" },
+                "display": {"id": 1, "built_in": true},
+                "rectangle": [100.0, 100.0, 440.0, 240.0]
+            })
+        })
+        .collect();
+    // 1. Heavy Page-0 + 8 max-length CJK modals trims gracefully without `catalog_page_budget` error.
+    let mut catalog = Catalog::default();
+    let heavy_header = json!({
+        "enumeration_complete": true,
+        "extra_padding": "x".repeat(4_500)
+    });
+    let page0 = catalog
+        .replace_with_modals(rows.clone(), heavy_header, &modals)
+        .expect("Page-0 must trim modals instead of failing catalog_page_budget");
+    assert!(serde_json::to_vec(&page0).unwrap().len() <= PAGE_BYTES);
+    let kept = page0["desktop_system_modals"]
+        .as_array()
+        .expect("partial headroom should retain highest-priority modals");
+    assert!(!kept.is_empty() && kept.len() < modals.len());
+    assert_eq!(kept[0]["requires_human_action"], true);
+    // Cursor page 2 MUST NOT repeat `desktop_system_modals`.
+    let cursor = page0["next_cursor"].as_str().expect("10 rows span 2 pages");
+    let page1 = catalog.page(Some(cursor)).unwrap();
+    assert!(page1.get("desktop_system_modals").is_none());
+
+    // 2. Saturated header leaving < 1 modal headroom omits `desktop_system_modals` cleanly.
+    let tight_header = json!({
+        "enumeration_complete": true,
+        "extra_padding": "x".repeat(10_800)
+    });
+    let tight_page0 = catalog
+        .replace_with_modals(rows[..1].to_vec(), tight_header, &modals)
+        .expect("saturated header must omit advisory modals rather than fail discover");
+    assert!(serde_json::to_vec(&tight_page0).unwrap().len() <= PAGE_BYTES);
+    assert!(tight_page0.get("desktop_system_modals").is_none());
+}

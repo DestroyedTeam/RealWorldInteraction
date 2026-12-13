@@ -40,20 +40,37 @@ pub(crate) trait ChromeEnv {
         window_id: u32,
         window_rect: Rect,
     ) -> Option<Vec<Rect>>;
+    fn is_same_uid(&mut self, _pid: u32) -> bool {
+        false
+    }
+    fn app_identity(&mut self, _pid: u32) -> (Option<String>, Option<String>) {
+        (None, None)
+    }
 }
 
 pub(crate) struct LiveChromeEnv {
     pid_paths: HashMap<u32, Option<String>>,
     displays: Vec<Rect>,
     nc_regions: HashMap<(u32, u32), Option<Vec<Rect>>>,
+    same_uid_cache: HashMap<u32, bool>,
+    app_id_cache: HashMap<u32, (Option<String>, Option<String>)>,
 }
 
 impl LiveChromeEnv {
     pub(crate) fn new() -> Self {
+        Self::with_displays(None)
+    }
+    pub(crate) fn with_displays(displays: Option<&[crate::native::Display]>) -> Self {
+        let rects = match displays {
+            Some(list) => list.iter().map(|d| d.rect).collect(),
+            None => active_display_rects(),
+        };
         Self {
             pid_paths: HashMap::new(),
-            displays: active_display_rects(),
+            displays: rects,
             nc_regions: HashMap::new(),
+            same_uid_cache: HashMap::new(),
+            app_id_cache: HashMap::new(),
         }
     }
 }
@@ -79,6 +96,20 @@ impl ChromeEnv for LiveChromeEnv {
         self.nc_regions
             .entry((pid, window_id))
             .or_insert_with(|| probe_notification_center_regions(pid, window_id, window_rect))
+            .clone()
+    }
+
+    fn is_same_uid(&mut self, pid: u32) -> bool {
+        *self
+            .same_uid_cache
+            .entry(pid)
+            .or_insert_with(|| crate::native::process_epoch(pid).is_ok())
+    }
+
+    fn app_identity(&mut self, pid: u32) -> (Option<String>, Option<String>) {
+        self.app_id_cache
+            .entry(pid)
+            .or_insert_with(|| crate::native::app_icon::process_identity_for_pid(pid))
             .clone()
     }
 }

@@ -163,12 +163,15 @@ struct PasswordAndWindowFixture {
     fixture: Fixture,
     window: String,
     password: bool,
+    cap_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 impl Backend for PasswordAndWindowFixture {
     fn identity(&self) -> Identity {
         self.fixture.identity()
     }
     fn capabilities(&self) -> serde_json::Value {
+        self.cap_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         serde_json::json!({
             "platform": if self.window.starts_with("hwnd:") { "windows" } else { "macos" },
             "native_details": {
@@ -225,6 +228,7 @@ impl Backend for PasswordAndWindowFixture {
 fn resolve_action_distinguishes_element_not_found_sensitive_password_and_platform_pointer() {
     let dir = tempfile::tempdir().unwrap();
     let mut engine = Engine::new(dir.path().into()).unwrap();
+    let cap_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     engine
         .register(
             "win".into(),
@@ -232,10 +236,12 @@ fn resolve_action_distinguishes_element_not_found_sensitive_password_and_platfor
                 fixture: Fixture::default(),
                 window: "hwnd:0x1234".into(),
                 password: true,
+                cap_calls: cap_calls.clone(),
             }),
         )
         .unwrap();
     let frame = engine.observe("win").unwrap().frame;
+    let calls_after_observe = cap_calls.load(std::sync::atomic::Ordering::Relaxed);
     // 0 matches returns `element_not_found` (not `ambiguous_target`).
     let missing = engine
         .resolve_action(
@@ -249,13 +255,20 @@ fn resolve_action_distinguishes_element_not_found_sensitive_password_and_platfor
         .unwrap_err();
     assert_eq!(missing.code, "element_not_found");
 
-    // Password element with visible=None returns `sensitive_target_refused` before `visibility_unknown`.
+    // Password element with visible=None returns `sensitive_target_refused` using frame-cached IDs
+    // with ZERO extra live `backend.capabilities()` calls (`AUDIT-20261213-024` P2-2).
     let pw = engine
         .resolve_action("win", &frame, Locator::Element { id: "pw-1".into() }, None)
         .unwrap_err();
     assert_eq!(pw.code, "sensitive_target_refused");
+    assert_eq!(
+        cap_calls.load(std::sync::atomic::Ordering::Relaxed),
+        calls_after_observe,
+        "resolve_action must use frame-cached sensitive IDs without calling backend.capabilities()"
+    );
 
     // Non-password Windows unproven visibility does NOT hardcode macOS `/adapter_status/ax_hit_diagnostics`.
+    let cap_calls2 = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     engine
         .register(
             "win-plain".into(),
@@ -263,10 +276,12 @@ fn resolve_action_distinguishes_element_not_found_sensitive_password_and_platfor
                 fixture: Fixture::default(),
                 window: "hwnd:0x5678".into(),
                 password: false,
+                cap_calls: cap_calls2.clone(),
             }),
         )
         .unwrap();
     let frame2 = engine.observe("win-plain").unwrap().frame;
+    let calls_after_observe2 = cap_calls2.load(std::sync::atomic::Ordering::Relaxed);
     let vis = engine
         .resolve_action(
             "win-plain",
@@ -276,6 +291,10 @@ fn resolve_action_distinguishes_element_not_found_sensitive_password_and_platfor
         )
         .unwrap_err();
     assert_eq!(vis.code, "visibility_unknown");
+    assert_eq!(
+        cap_calls2.load(std::sync::atomic::Ordering::Relaxed),
+        calls_after_observe2
+    );
     let diag = vis.diagnostic.unwrap();
     assert_eq!(
         diag["retained_metadata_pointer"],

@@ -152,9 +152,8 @@ fn macos_occlusion_summary_keeps_seed_nonobject_safe() {
     assert!(v.is_null());
 }
 #[test]
-fn macos_occlusion_summary_preserves_system_modal_present_when_desktop_modal_and_ordinary_occlusion_coexist()
- {
-    let mut v = json!({});
+fn macos_occlusion_summary_decouples_advisory_dismissible_modal_from_blocking_security_modal() {
+    let mut advisory = json!({});
     OcclusionSummary {
         window_occluded: true,
         occluding_windows: vec![],
@@ -176,10 +175,39 @@ fn macos_occlusion_summary_preserves_system_modal_present_when_desktop_modal_and
             semantic_only: true,
         }],
     }
-    .apply_to(&mut v);
-    assert_eq!(v["system_modal_present"], true);
+    .apply_to(&mut advisory);
+    assert_eq!(advisory["system_modal_present"], false);
     assert_eq!(
-        v["desktop_system_modals"][0]["owner_name"],
+        advisory["desktop_system_modals"][0]["owner_name"],
         "CoreServicesUIAgent"
+    );
+
+    let mut blocking = json!({});
+    OcclusionSummary {
+        window_occluded: true,
+        occluding_windows: vec![],
+        total_occluding_windows: 1,
+        system_modal_present: false,
+        primary_interruption: Some(InterruptionClass::OrdinaryAppInterruption),
+        primary_interrupter: None,
+        owned_popups: vec![],
+        desktop_system_modals: vec![super::DesktopSystemModal {
+            window: "cgwindow:30".into(),
+            pid: 600,
+            owner_name: "SecurityAgent".into(),
+            title: None,
+            interruption_class: InterruptionClass::ProtectedSecurityModal,
+            requires_human_action: true,
+            recommended_action: "escalate_to_human_and_wait",
+            display: None,
+            rectangle: Some([600.0, 300.0, 440.0, 240.0]),
+            semantic_only: false,
+        }],
+    }
+    .apply_to(&mut blocking);
+    assert_eq!(blocking["system_modal_present"], true);
+    assert_eq!(
+        blocking["desktop_system_modals"][0]["owner_name"],
+        "SecurityAgent"
     );
 }
