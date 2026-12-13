@@ -31,12 +31,73 @@ pub(crate) enum ValueSource {
 /// Win32 `ES_PASSWORD` edit-control window style bit (`0x0020`) used for
 /// optional same-process `Edit`/`RichEdit*` defense-in-depth (`P3-016`).
 pub(crate) const WIN32_ES_PASSWORD: u32 = 0x0020;
+/// Win32 `EM_GETPASSWORDCHAR` edit-control message (`0x00D2`) used to detect
+/// runtime-masked password edits (`EM_SETPASSWORDCHAR`) in addition to `ES_PASSWORD`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const WIN32_EM_GETPASSWORDCHAR: u32 = 0x00D2;
+
+/// Decode `(raw_style, last_error)` after `SetLastError(0); GetWindowLongW(h, GWL_STYLE)`.
+/// Returns `None` on Win32 error (`raw_style == 0 && last_error != 0`) so callers fail closed.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn decode_win32_window_style(raw_style: i32, last_error: u32) -> Option<u32> {
+    if raw_style == 0 && last_error != 0 {
+        None
+    } else {
+        Some(raw_style as u32)
+    }
+}
 
 /// Returns `true` when a Win32 `Edit`/`RichEdit*` `GWL_STYLE` has `ES_PASSWORD`
 /// set. Only consulted when a same-process native text child HWND exists.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn has_win32_es_password_style(style: u32) -> bool {
     (style & WIN32_ES_PASSWORD) != 0
+}
+
+/// Fail-closed sensitivity verdict for one probed same-process Win32 `Edit`/`RichEdit*` HWND:
+/// - `style_read == None` (`GetWindowLongW` returned 0 with nonzero `GetLastError`) -> sensitive;
+/// - `style & ES_PASSWORD != 0` -> sensitive;
+/// - `password_char_read == None` (`SendMessageTimeoutW(EM_GETPASSWORDCHAR)` failed/timed out) -> sensitive;
+/// - `password_char != 0` (runtime `EM_SETPASSWORDCHAR` mask active) -> sensitive.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn win32_edit_is_sensitive(
+    style_read: Option<u32>,
+    password_char_read: Option<usize>,
+) -> bool {
+    match style_read {
+        None => true,
+        Some(style) if has_win32_es_password_style(style) => true,
+        Some(_) => match password_char_read {
+            None => true,
+            Some(ch) => ch != 0,
+        },
+    }
+}
+
+/// Returns `true` if any probed same-process Win32 `Edit`/`RichEdit*` HWND
+/// (the element's direct HWND or its adjacent child/parent `Edit` HWND) is
+/// password-masked or fails its style/mask query (`AUDIT-20261213-005` B2).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn any_win32_text_hwnd_is_sensitive(
+    probes: impl IntoIterator<Item = (Option<u32>, Option<usize>)>,
+) -> bool {
+    probes.into_iter().any(|(style_read, password_char_read)| {
+        win32_edit_is_sensitive(style_read, password_char_read)
+    })
+}
+
+/// Fail-closed wrapper over `any_win32_text_hwnd_is_sensitive`: if live HWND
+/// discovery itself fails (`None` — e.g. COM error on `CurrentNativeWindowHandle`
+/// or `client.related`, or unreadable class on a non-null HWND), treat the target
+/// as sensitive rather than failing open (`AUDIT-20261213-005`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn win32_hwnd_discovery_is_sensitive(
+    probes: Option<impl IntoIterator<Item = (Option<u32>, Option<usize>)>>,
+) -> bool {
+    match probes {
+        None => true,
+        Some(iter) => any_win32_text_hwnd_is_sensitive(iter),
+    }
 }
 
 /// Strictly fail-closed gate: only `EditableClass::PlainEditable` may proceed
@@ -278,11 +339,76 @@ mod tests {
     }
 
     #[test]
-    fn win32_es_password_style_bit_detects_password_edits_without_false_positives() {
+    fn win32_es_password_and_mask_char_policy_fails_closed_without_false_positives() {
+        const {
+            assert!(WIN32_ES_PASSWORD == 0x0020);
+            assert!(WIN32_EM_GETPASSWORDCHAR == 0x00D2);
+        }
         assert!(has_win32_es_password_style(WIN32_ES_PASSWORD));
         assert!(has_win32_es_password_style(0x5001_0020));
         assert!(!has_win32_es_password_style(0));
         // Typical Win32 multiline RichEdit/Notepad style bits (ES_MULTILINE|ES_AUTOVSCROLL|ES_AUTOHSCROLL|ES_WANTRETURN).
         assert!(!has_win32_es_password_style(0x5020_10C4));
+
+        // GetWindowLongW error decoding (SetLastError(0) + GetLastError() != 0 -> None).
+        assert_eq!(decode_win32_window_style(0, 1400), None);
+        assert_eq!(decode_win32_window_style(0, 5), None);
+        assert_eq!(decode_win32_window_style(0, 0), Some(0));
+        assert_eq!(
+            decode_win32_window_style(0x8000_0020_u32 as i32, 0),
+            Some(0x8000_0020)
+        );
+        assert_eq!(
+            decode_win32_window_style(0x5020_10C4_u32 as i32, 0),
+            Some(0x5020_10C4)
+        );
+
+        // Single-HWND fail-closed matrix.
+        assert!(win32_edit_is_sensitive(None, Some(0)));
+        assert!(win32_edit_is_sensitive(Some(0x5001_0020), Some(0)));
+        assert!(win32_edit_is_sensitive(Some(0x5020_10C4), None));
+        assert!(win32_edit_is_sensitive(Some(0x5020_10C4), Some(0x25CF)));
+        assert!(win32_edit_is_sensitive(Some(0x5020_10C4), Some(0x002A)));
+        assert!(!win32_edit_is_sensitive(Some(0x5020_10C4), Some(0)));
+        assert!(!win32_edit_is_sensitive(Some(0), Some(0)));
+
+        // Multi-candidate (direct + adjacent child/parent HWND) policy.
+        assert!(!any_win32_text_hwnd_is_sensitive([]));
+        assert!(!any_win32_text_hwnd_is_sensitive([
+            (Some(0x5020_10C4), Some(0)),
+            (Some(0x5001_0080), Some(0)),
+        ]));
+        assert!(any_win32_text_hwnd_is_sensitive([
+            (Some(0x5001_0080), Some(0)),
+            (Some(0x5001_0020), Some(0)),
+        ]));
+        assert!(any_win32_text_hwnd_is_sensitive([
+            (Some(0x5001_0080), Some(0)),
+            (None, Some(0)),
+        ]));
+        assert!(any_win32_text_hwnd_is_sensitive([
+            (Some(0x5001_0080), Some(0)),
+            (Some(0x5001_0080), Some(0x25CF)),
+        ]));
+        assert!(any_win32_text_hwnd_is_sensitive([
+            (Some(0x5001_0080), Some(0)),
+            (Some(0x5001_0080), None),
+        ]));
+
+        // Discovery failure (`None`) or budget exhaustion (`(None, None)`) must fail closed.
+        assert!(win32_hwnd_discovery_is_sensitive(
+            None::<[(Option<u32>, Option<usize>); 0]>
+        ));
+        assert!(!win32_hwnd_discovery_is_sensitive(Some(
+            [] as [(Option<u32>, Option<usize>); 0]
+        )));
+        assert!(!win32_hwnd_discovery_is_sensitive(Some([(
+            Some(0x5020_10C4),
+            Some(0),
+        )])));
+        assert!(win32_hwnd_discovery_is_sensitive(Some([
+            (Some(0x5020_10C4), Some(0)),
+            (None, None),
+        ])));
     }
 }

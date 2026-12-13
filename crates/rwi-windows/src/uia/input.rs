@@ -83,6 +83,7 @@ impl InputScope {
                 || !api("uia_focus_unknown", unsafe { e.CurrentHasKeyboardFocus() })?.as_bool()
                 || !api("uia_enabled_unknown", unsafe { e.CurrentIsEnabled() })?.as_bool()
                 || api("uia_password_unknown", unsafe { e.CurrentIsPassword() })?.as_bool()
+                || actions::is_win32_password_edit_hwnd(&self.client, &e, self.pid)
             {
                 return Err(fault(
                     "keyboard_focus_changed",
@@ -155,6 +156,7 @@ impl InputScope {
             // These remain current reads AFTER potentially blocking ancestry,
             // not stale classifications cached before walking the tree.
             if api("uia_password_unknown", unsafe { leaf.CurrentIsPassword() })?.as_bool()
+                || actions::is_win32_password_edit_hwnd(&self.client, &leaf, self.pid)
                 || !api("uia_enabled_unknown", unsafe { leaf.CurrentIsEnabled() })?.as_bool()
             {
                 return Err(fault(

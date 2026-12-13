@@ -157,7 +157,8 @@ fn classify_plain_field(
     pid: u32,
     budget: &Budget,
 ) -> std::result::Result<(), Reason> {
-    let (class, _, _) = budget.query(|| classify_editable_and_writable(client, e, pid))?;
+    let (class, _, _) = budget
+        .query(|| classify_editable_and_writable(client, e, pid, Some(budget.remaining())))?;
     require_plain_editable_class(class)
 }
 

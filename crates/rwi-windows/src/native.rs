@@ -340,9 +340,7 @@ impl Backend for NativeWindows {
     }
     fn validate_activation(&self, window: &rwi_core::lifecycle::WindowIdentity) -> Result<()> {
         self.lifecycle_deadline()?;
-        if self
-            .catalog_at
-            .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
+        if crate::activation_catalog_is_expired(self.catalog_at, Instant::now())
             || !self.catalog.iter().any(|w| {
                 w.window == window.window
                     && w.pid == window.pid
@@ -352,7 +350,7 @@ impl Backend for NativeWindows {
         {
             return Err(fault(
                 "stale_activation_window",
-                "Discover the exact native HWND/PID/birth/epoch within 10 seconds; read-only binding does not activate it.",
+                "Discover the exact native HWND/PID/birth/epoch within 30 seconds; read-only binding does not activate it.",
             ));
         }
         Ok(())
@@ -370,11 +368,7 @@ impl Backend for NativeWindows {
                     "Use the returned opaque next_cursor.",
                 )
             })?;
-            if id != self.catalog_id
-                || self
-                    .catalog_at
-                    .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
-            {
+            if id != self.catalog_id || crate::catalog_is_expired(self.catalog_at, Instant::now()) {
                 return Err(fault(
                     "catalog_expired",
                     "Repeat discovery with an exact pid/title filter; do not manually traverse unrelated windows.",
@@ -434,7 +428,7 @@ impl Backend for NativeWindows {
             )
             .as_bytes(),
         );
-        self.catalog_header = json!({"identity":self.identity,"foreground":foreground,"captured_unix_ms":input::now_ms(),"activated":false,"input_sent":false,"enumeration_complete":complete,"native_windows_enumerated":native_count,"catalog_ttl_ms":30000,"displays":displays,"selected":self.selected,"filter":query,"input_grant_scoped":self.desktop_policy.is_none() && self.input_grant.is_some(),"native_api":"EnumWindows, GetWindow(GW_OWNER), QueryFullProcessImageNameW, process creation FILETIME, DWM, PMv2","coverage_note":"complete is true only if this response includes every matching native window and enumeration completed; pagination/partial is not absence. Prefer pid/owner/title filtering."});
+        self.catalog_header = json!({"identity":self.identity,"foreground":foreground,"captured_unix_ms":input::now_ms(),"activated":false,"input_sent":false,"enumeration_complete":complete,"native_windows_enumerated":native_count,"catalog_ttl_ms":crate::CATALOG_TTL_MS,"displays":displays,"selected":self.selected,"filter":query,"input_grant_scoped":self.desktop_policy.is_none() && self.input_grant.is_some(),"native_api":"EnumWindows, GetWindow(GW_OWNER), QueryFullProcessImageNameW, process creation FILETIME, DWM, PMv2","coverage_note":"complete is true only if this response includes every matching native window and enumeration completed; pagination/partial is not absence. Prefer pid/owner/title filtering."});
         crate::catalog_page(
             self.catalog_header.clone(),
             &self.catalog,

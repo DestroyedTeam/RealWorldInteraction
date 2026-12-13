@@ -1,8 +1,9 @@
 //! Background-first Windows UIA SetFocus and ValuePattern::SetValue mutations.
 use super::{
     win32_text::{
-        is_win32_password_edit_hwnd, is_win32_text_class, native_win32_text_hwnd,
-        notify_win32_edit_value_changed, set_hwnd_text_execute,
+        hwnd_has_win32_es_password_within, is_win32_password_edit_hwnd,
+        is_win32_password_edit_hwnd_within, is_win32_text_class, native_win32_text_hwnd,
+        notify_win32_edit_value_changed, set_hwnd_text_execute, unknown_text_read,
     },
     *,
 };
@@ -21,14 +22,30 @@ use rwi_core::{
 };
 use windows::core::BSTR;
 
+fn bool_read(res: windows::core::Result<windows::core::BOOL>) -> FocusBooleanRead {
+    match res {
+        Ok(b) => FocusBooleanRead {
+            native_status: 0,
+            value: Some(b.as_bool()),
+        },
+        Err(err) => FocusBooleanRead {
+            native_status: err.code().0,
+            value: None,
+        },
+    }
+}
+
 pub(in crate::uia) fn classify_editable_and_writable(
     client: &Client,
     e: &IUIAutomationElement,
     pid: u32,
+    probe_budget: Option<Duration>,
 ) -> Result<(EditableClass, bool, bool)> {
-    if api("uia_password_unknown", unsafe { e.CurrentIsPassword() })?.as_bool()
-        || is_win32_password_edit_hwnd(e, pid)
-    {
+    let win32_sensitive = match probe_budget {
+        Some(budget) => is_win32_password_edit_hwnd_within(client, e, pid, budget),
+        None => is_win32_password_edit_hwnd(client, e, pid),
+    };
+    if api("uia_password_unknown", unsafe { e.CurrentIsPassword() })?.as_bool() || win32_sensitive {
         return Ok((EditableClass::Secure, false, false));
     }
     let kind = api("uia_control_type_unknown", unsafe {
@@ -85,25 +102,10 @@ pub(crate) fn focus_element_preflight(
     let (e, _, _) =
         locate_exact_element(&client, &root, w, pid, epoch, wanted, target.point, start)?;
     verify_actionable_element(&client, &root, w, pid, epoch, wanted, &e)?;
-    let (editable_class, value_writable, _) = classify_editable_and_writable(&client, &e, pid)?;
-    let focusable = unsafe { e.CurrentIsKeyboardFocusable() }
-        .map(|b| FocusBooleanRead {
-            native_status: 0,
-            value: Some(b.as_bool()),
-        })
-        .unwrap_or_else(|err| FocusBooleanRead {
-            native_status: err.code().0,
-            value: None,
-        });
-    let focused = unsafe { e.CurrentHasKeyboardFocus() }
-        .map(|b| FocusBooleanRead {
-            native_status: 0,
-            value: Some(b.as_bool()),
-        })
-        .unwrap_or_else(|err| FocusBooleanRead {
-            native_status: err.code().0,
-            value: None,
-        });
+    let (editable_class, value_writable, _) =
+        classify_editable_and_writable(&client, &e, pid, None)?;
+    let focusable = bool_read(unsafe { e.CurrentIsKeyboardFocusable() });
+    let focused = bool_read(unsafe { e.CurrentHasKeyboardFocus() });
     let uipi = desktop::integrity::inspect_target_process(pid);
     Ok(FocusNativeFacts {
         platform: FocusPlatform::Windows,
@@ -149,7 +151,8 @@ pub(crate) fn set_text_preflight(
     let (e, _, _) =
         locate_exact_element(&client, &root, w, pid, epoch, wanted, target.point, start)?;
     verify_actionable_element(&client, &root, w, pid, epoch, wanted, &e)?;
-    let (_, _, has_writable_value_pattern) = classify_editable_and_writable(&client, &e, pid)?;
+    let (_, _, has_writable_value_pattern) =
+        classify_editable_and_writable(&client, &e, pid, None)?;
     let mut exact = focus_element_preflight(w, pid, epoch, target, input_authorized)?;
     // ValuePattern::SetValue and same-process Win32 WM_SETTEXT do not require keyboard focusability in background.
     if has_writable_value_pattern {
@@ -239,25 +242,9 @@ pub(crate) fn focus_element_execute(
             }
         }
     };
-    let element_focused = unsafe { e.CurrentHasKeyboardFocus() }
-        .map(|b| FocusBooleanRead {
-            native_status: 0,
-            value: Some(b.as_bool()),
-        })
-        .unwrap_or_else(|err| FocusBooleanRead {
-            native_status: err.code().0,
-            value: None,
-        });
+    let element_focused = bool_read(unsafe { e.CurrentHasKeyboardFocus() });
     let focused_match = match unsafe { client.automation.GetFocusedElement() } {
-        Ok(cur) => unsafe { client.automation.CompareElements(&cur, &e) }
-            .map(|b| FocusBooleanRead {
-                native_status: 0,
-                value: Some(b.as_bool()),
-            })
-            .unwrap_or_else(|err| FocusBooleanRead {
-                native_status: err.code().0,
-                value: None,
-            }),
+        Ok(cur) => bool_read(unsafe { client.automation.CompareElements(&cur, &e) }),
         Err(err) => FocusBooleanRead {
             native_status: err.code().0,
             value: None,
@@ -301,10 +288,7 @@ fn read_value_once(pat: &IUIAutomationValuePattern, expected: &str) -> TextValue
         }
         Err(err) => TextValueRead {
             native_status: err.code().0,
-            cf_string: None,
-            matches_requested: None,
-            utf8_bytes: None,
-            sha256: None,
+            ..unknown_text_read()
         },
     }
 }
@@ -327,6 +311,7 @@ pub(super) fn verify_windows_text_context(
     epoch: &str,
     wanted: &str,
     text_hwnd: Option<HWND>,
+    probe_budget: Option<Duration>,
 ) -> Result<()> {
     let live = desktop::record(w, 0).map_err(|_| {
         fault(
@@ -344,9 +329,14 @@ pub(super) fn verify_windows_text_context(
         && runtime_id(e)
             .ok()
             .is_some_and(|rid| element_id(w, pid, epoch, &rid) == wanted);
-    let non_password = unsafe { e.CurrentIsPassword() }.ok().map(|b| b.as_bool()) == Some(false);
+    let budget = probe_budget
+        .unwrap_or_else(|| Duration::from_millis(u64::from(Client::MIN_TRANSACTION_TIMEOUT_MS)));
+    let non_password = unsafe { e.CurrentIsPassword() }.ok().map(|b| b.as_bool()) == Some(false)
+        && !is_win32_password_edit_hwnd_within(client, e, pid, budget);
     let enabled = unsafe { e.CurrentIsEnabled() }.ok().map(|b| b.as_bool()) == Some(true);
-    let hwnd_ok = text_hwnd.is_none_or(|h| is_win32_text_class(h, pid));
+    let hwnd_ok = text_hwnd.is_none_or(|h| {
+        is_win32_text_class(h, pid) && !hwnd_has_win32_es_password_within(h, pid, budget)
+    });
     if !id_ok || !non_password || !enabled || !hwnd_ok {
         return Err(fault(
             "set_text_settlement_context_changed",
@@ -369,7 +359,7 @@ fn verify_windows_settlement_context(
     deadline: Instant,
 ) -> Result<()> {
     checkpoint("windows_set_text_settlement_context")?;
-    let _ = deadline
+    let rem = deadline
         .checked_duration_since(Instant::now())
         .filter(|d| !d.is_zero())
         .ok_or_else(|| {
@@ -381,7 +371,7 @@ fn verify_windows_settlement_context(
         .min(dispatch_budget()?);
     let _restore = UiaTxTimeoutRestore(client);
     client.set_transaction_timeout(Client::MIN_TRANSACTION_TIMEOUT_MS)?;
-    verify_windows_text_context(client, root, e, w, pid, epoch, wanted, text_hwnd)
+    verify_windows_text_context(client, root, e, w, pid, epoch, wanted, text_hwnd, Some(rem))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -545,11 +535,16 @@ pub(crate) fn set_text_execute(
         };
         let setter_returned = Instant::now();
         let pre_ok =
-            verify_windows_text_context(&client, &root, &e, w, pid, epoch, wanted, None).is_ok();
-        let first = read_value_once(&pat, text);
-        let second = read_value_once(&pat, text);
+            verify_windows_text_context(&client, &root, &e, w, pid, epoch, wanted, None, None)
+                .is_ok();
+        let (first, second) = if pre_ok {
+            (read_value_once(&pat, text), read_value_once(&pat, text))
+        } else {
+            (unknown_text_read(), unknown_text_read())
+        };
         let post_ok =
-            verify_windows_text_context(&client, &root, &e, w, pid, epoch, wanted, None).is_ok();
+            verify_windows_text_context(&client, &root, &e, w, pid, epoch, wanted, None, None)
+                .is_ok();
         let context_verified = pre_ok && post_ok;
         let mut raw = SetTextReadback {
             setter_attempts: 1,
@@ -576,7 +571,7 @@ pub(crate) fn set_text_execute(
         return Ok(raw);
     }
 
-    let (_, _, has_hwnd_writer) = classify_editable_and_writable(&client, &e, pid)?;
+    let (_, _, has_hwnd_writer) = classify_editable_and_writable(&client, &e, pid, None)?;
     let Some(text_hwnd) = (if has_hwnd_writer {
         native_win32_text_hwnd(&client, &e, pid)
     } else {

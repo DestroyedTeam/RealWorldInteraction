@@ -17,10 +17,7 @@ impl NativeWindows {
             self.check_identity()?;
         }
         let _dpi = DpiScope::enter()?;
-        if self
-            .catalog_at
-            .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
-        {
+        if crate::catalog_is_expired(self.catalog_at, Instant::now()) {
             return Err(fault("catalog_expired", "Discover again before binding."));
         }
         let selected = self
