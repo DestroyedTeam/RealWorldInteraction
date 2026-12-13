@@ -338,6 +338,79 @@ pub(crate) fn resize_transition_settled(
         && (after.width != before.width || after.height != before.height)
 }
 
+/// Returns true once read-only observed geometry reflects an async
+/// `SWP_ASYNCWINDOWPOS` move (either matching `target_origin` exactly, or
+/// moving to a different origin when an app clamps via `WM_WINDOWPOSCHANGING`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn move_transition_settled(
+    before: Rect,
+    after: Option<Rect>,
+    target_origin: [i32; 2],
+) -> bool {
+    let Some(after) = after else {
+        return false;
+    };
+    if after.x == target_origin[0] && after.y == target_origin[1] {
+        return true;
+    }
+    (before.x != target_origin[0] || before.y != target_origin[1])
+        && (after.x != before.x || after.y != before.y)
+}
+
+/// Run bounded read-only settle polling AFTER `SetWindowPos` succeeded
+/// (`AUDIT-20261213-023` P1-1). Never returns `Err` on dispatch-budget expiry
+/// or cancellation (since the move was already dispatched, throwing here would
+/// flip the receipt to `uncertain` and fence the Windows input domain). Always
+/// computes `settled` exclusively from the final same-identity observation so
+/// `after == None` or a late regression forces `settled == false`.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn poll_move_settle<T>(
+    before: Rect,
+    target_origin: [i32; 2],
+    max_timeout: std::time::Duration,
+    poll_step: std::time::Duration,
+    mut read_budget: impl FnMut() -> Result<std::time::Duration>,
+    mut check_point: impl FnMut(&'static str) -> Result<()>,
+    mut observe_same_identity: impl FnMut() -> Option<(Rect, T)>,
+    mut sleep: impl FnMut(std::time::Duration),
+) -> (bool, Option<(Rect, T)>) {
+    let settle_cap = match read_budget() {
+        Ok(rem) => rem.min(max_timeout),
+        Err(err) if err.code == "dispatch_budget_unavailable" => max_timeout,
+        Err(_) => std::time::Duration::ZERO,
+    };
+    let start = std::time::Instant::now();
+    while start.elapsed() < settle_cap {
+        if check_point("windows_move_window_settle").is_err() {
+            break;
+        }
+        match read_budget() {
+            Ok(rem) if !rem.is_zero() => {}
+            Err(err) if err.code == "dispatch_budget_unavailable" => {}
+            _ => break,
+        }
+        let Some((live_rect, _)) = observe_same_identity() else {
+            break;
+        };
+        if move_transition_settled(before, Some(live_rect), target_origin) {
+            break;
+        }
+        let remaining = settle_cap.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            break;
+        }
+        sleep(poll_step.min(remaining));
+    }
+    let final_obs = observe_same_identity();
+    let settled = move_transition_settled(
+        before,
+        final_obs.as_ref().map(|(rect, _)| *rect),
+        target_origin,
+    );
+    (settled, final_obs)
+}
+
 /// Decide whether a `computer.window_state` request should fail closed,
 /// short-circuit as already satisfied, or dispatch a single `ShowWindowAsync`.
 #[cfg_attr(not(windows), allow(dead_code))]

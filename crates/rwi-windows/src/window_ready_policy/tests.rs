@@ -6,6 +6,7 @@ fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_inp
 
     const {
         assert!(WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS == 150);
+        assert!(WIN32_ERROR_ACCESS_DENIED == 5);
         assert!(WIN32_ERROR_TIMEOUT == 1460);
     }
     assert_eq!(
@@ -30,11 +31,15 @@ fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_inp
     );
     assert_eq!(
         classify_window_responsiveness(false, Some(false), Some(1400)),
+        ResponsiveProbe::InvalidWindowHandle
+    );
+    assert_eq!(
+        classify_window_responsiveness(false, Some(false), Some(87)),
         ResponsiveProbe::WmNullError
     );
     assert_eq!(
-        classify_window_responsiveness(false, Some(false), Some(5)),
-        ResponsiveProbe::WmNullError
+        classify_window_responsiveness(false, Some(false), Some(WIN32_ERROR_ACCESS_DENIED)),
+        ResponsiveProbe::UipiAccessDenied
     );
     assert_eq!(
         classify_window_responsiveness(false, Some(true), None),
@@ -70,19 +75,41 @@ fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_inp
     assert_eq!(hdiag["input_sent"], false);
     assert_eq!(hdiag["replay_allowed"], false);
 
+    // P2-1: ERROR_INVALID_WINDOW_HANDLE (1400) classifies as window_gone, not window_unresponsive.
+    let gone = check_window_responsive(
+        "hwnd:42",
+        false,
+        ResponsiveProbe::InvalidWindowHandle.as_str(),
+        Some(42),
+        Some(WIN32_ERROR_INVALID_WINDOW_HANDLE),
+    )
+    .unwrap_err();
+    assert_eq!(gone.code, "window_gone");
+    let gdiag = gone.diagnostic.as_deref().unwrap();
+    assert_eq!(gdiag["window_gone"], true);
+    assert_eq!(
+        gdiag["probe"],
+        ResponsiveProbe::InvalidWindowHandle.as_str()
+    );
+    assert_eq!(gdiag["timeout_ms"], 42);
+    assert_eq!(gdiag["win32_error"], WIN32_ERROR_INVALID_WINDOW_HANDLE);
+    assert_eq!(gdiag["input_sent"], false);
+    assert_eq!(gdiag["replay_allowed"], false);
+
+    // Other non-timeout Win32 errors retain WmNullError -> window_unresponsive.
     let win_err = check_window_responsive(
         "hwnd:42",
         false,
         ResponsiveProbe::WmNullError.as_str(),
         Some(42),
-        Some(1400),
+        Some(87),
     )
     .unwrap_err();
     assert_eq!(win_err.code, "window_unresponsive");
     let ediag = win_err.diagnostic.as_deref().unwrap();
     assert_eq!(ediag["probe"], ResponsiveProbe::WmNullError.as_str());
     assert_eq!(ediag["timeout_ms"], 42);
-    assert_eq!(ediag["win32_error"], 1400);
+    assert_eq!(ediag["win32_error"], 87);
 
     // B2: pre-probe expired dispatch_budget must fail BEFORE IsHungAppWindow.
     let mut is_hung_calls = 0;
@@ -128,7 +155,8 @@ fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_inp
     assert_eq!(post_lease.code, "lease_expired_during_dispatch");
 
     // Unleased hotkey path (dispatch_budget_unavailable): falls back to 150ms,
-    // does not fail post-probe on dispatch_budget_unavailable, and surfaces WmNullError.
+    // does not fail post-probe on dispatch_budget_unavailable, and classifies
+    // ERROR_ACCESS_DENIED (5) as `uipi_blocked` (not `window_unresponsive`).
     let mut hotkey_cap = 0;
     let hotkey_err = run_window_responsive_probe(
         "hwnd:9",
@@ -138,15 +166,55 @@ fn window_responsive_policy_rejects_hung_and_wm_null_timeout_without_queuing_inp
         || false,
         |cap| {
             hotkey_cap = cap;
-            Ok((false, Some(5)))
+            Ok((false, Some(WIN32_ERROR_ACCESS_DENIED)))
         },
     )
     .unwrap_err();
     assert_eq!(hotkey_cap, 150);
-    assert_eq!(hotkey_err.code, "window_unresponsive");
+    assert_eq!(hotkey_err.code, "uipi_blocked");
     let hkd = hotkey_err.diagnostic.as_deref().unwrap();
-    assert_eq!(hkd["probe"], ResponsiveProbe::WmNullError.as_str());
-    assert_eq!(hkd["win32_error"], 5);
+    assert_eq!(hkd["uipi_blocked"], true);
+    assert_eq!(hkd["probe"], ResponsiveProbe::UipiAccessDenied.as_str());
+    assert_eq!(hkd["win32_error"], WIN32_ERROR_ACCESS_DENIED);
+    assert_eq!(hkd["input_sent"], false);
+    assert_eq!(hkd["replay_allowed"], false);
+
+    // AUDIT-20261213-012 P3 #1: post-probe `windows_after_responsive_probe` checkpoint failure
+    // must propagate directly rather than being masked as `window_unresponsive`.
+    let post_cp = run_window_responsive_probe(
+        "hwnd:10",
+        |stage| {
+            if stage == "windows_after_responsive_probe" {
+                Err(fault("operation_cancelled", "cancelled during probe"))
+            } else {
+                Ok(())
+            }
+        },
+        || Some(120),
+        || Ok(Duration::from_millis(120)),
+        || false,
+        |_| Ok((false, Some(WIN32_ERROR_TIMEOUT))),
+    )
+    .unwrap_err();
+    assert_eq!(post_cp.code, "operation_cancelled");
+
+    // AUDIT-20261213-012 P3 #2: post-probe `grant_remaining_ms() == Some(0)` must return
+    // `input_grant_expired` rather than being masked as `window_unresponsive`.
+    let mut grant_reads = 0;
+    let post_grant = run_window_responsive_probe(
+        "hwnd:11",
+        |_| Ok(()),
+        || {
+            grant_reads += 1;
+            if grant_reads == 1 { Some(50) } else { Some(0) }
+        },
+        || Ok(Duration::from_millis(120)),
+        || false,
+        |_| Ok((false, Some(WIN32_ERROR_TIMEOUT))),
+    )
+    .unwrap_err();
+    assert_eq!(grant_reads, 2);
+    assert_eq!(post_grant.code, "input_grant_expired");
 }
 
 #[test]

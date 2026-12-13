@@ -1,15 +1,8 @@
 //! Visible desktop BitBlt plus PrintWindow(PW_RENDERFULLCONTENT) for occluded
 //! background windows. Never restores, activates, resizes or injects OS input.
 use crate::{
-    capture_policy::{
-        crop_bgra_window_to_rgb, is_dpi_virtualized_window, is_mostly_black_rgb,
-        occlusion_probe_points,
-    },
-    desktop::{api, window_id},
-    popup_policy::{
-        PopupStyleFacts, WS_EX_TOOLWINDOW_MASK, WS_EX_TOPMOST_MASK, WS_POPUP_MASK,
-        classify_interruption, display_affinity_label, is_non_blocking_overlay,
-    },
+    capture_policy::{crop_bgra_window_to_rgb, is_dpi_virtualized_window, is_mostly_black_rgb},
+    desktop::api,
 };
 use rwi_core::{
     Result, VisualFeedback, VisualFeedbackMode, fault,
@@ -18,23 +11,20 @@ use rwi_core::{
 use rwi_imaging::{Raster, Rect, bgra_to_rgb, encode_rgb};
 use serde::Serialize;
 use std::{ffi::c_void, mem::size_of, time::Instant};
-use windows::{
-    Win32::{
-        Foundation::{HWND, POINT},
-        Graphics::Gdi::*,
-        Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
-        UI::{
-            HiDpi::{
-                GetAwarenessFromDpiAwarenessContext, GetDpiForMonitor, GetDpiForWindow,
-                GetWindowDpiAwarenessContext, MDT_EFFECTIVE_DPI,
-            },
-            WindowsAndMessaging::{
-                FindWindowExW, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetWindow,
-                GetWindowDisplayAffinity, GetWindowLongPtrW, WindowFromPoint,
-            },
+use windows::Win32::{
+    Foundation::{GetLastError, HWND, LPARAM, SetLastError, WIN32_ERROR, WPARAM},
+    Graphics::Gdi::*,
+    Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
+    UI::{
+        HiDpi::{
+            GetAwarenessFromDpiAwarenessContext, GetDpiForMonitor, GetDpiForWindow,
+            GetWindowDpiAwarenessContext, MDT_EFFECTIVE_DPI,
+        },
+        WindowsAndMessaging::{
+            GetWindowDisplayAffinity, IsHungAppWindow, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+            SendMessageTimeoutW, WM_NULL,
         },
     },
-    core::PCWSTR,
 };
 
 const PW_RENDERFULLCONTENT_FLAG: u32 = 2;
@@ -94,194 +84,19 @@ pub(crate) fn window_display_affinity(w: HWND) -> u32 {
     }
 }
 
-fn build_occlusion_entry(
-    cur: HWND,
-    rec: &crate::WindowRecord,
-    owned_by_target: bool,
-    style: u32,
-    ex_style: u32,
-    bounds: Option<([i32; 4], [i64; 4], f64)>,
-) -> serde_json::Value {
-    let sec = crate::desktop::integrity::inspect_target_process(rec.pid);
-    let affinity = window_display_affinity(cur);
-    let classif = classify_interruption(&PopupStyleFacts {
-        class: &rec.class,
-        title: &rec.title,
-        process_name: sec.process_name.as_deref(),
-        style,
-        ex_style,
-        display_affinity: affinity,
-        uipi_blocked: sec.uipi_blocked,
-        target_elevated: sec.target_elevated,
-        owned_by_target,
-    });
-    let mut obj = serde_json::json!({
-        "window": rec.window,
-        "pid": rec.pid,
-        "process_name": sec.process_name,
-        "class": rec.class,
-        "title": rec.title,
-        "owned_by_target": owned_by_target,
-        "topmost": (ex_style & WS_EX_TOPMOST_MASK) != 0,
-        "tool_window": (ex_style & WS_EX_TOOLWINDOW_MASK) != 0,
-        "popup_style": (style & WS_POPUP_MASK) != 0,
-        "integrity_level": sec.target_integrity,
-        "target_elevated": sec.target_elevated,
-        "uipi_blocked": sec.uipi_blocked,
-        "display_affinity": display_affinity_label(affinity),
-        "capture_protected": classif.capture_protected,
-        "system_modal_likely": classif.system_modal_likely,
-        "interruption_class": classif.interruption_class,
-        "popup_subtype": classif.popup_subtype,
-        "requires_human_action": classif.requires_human_action,
-        "recommended_action": classif.recommended_action,
-    });
-    if let Some((b, ob, ratio)) = bounds
-        && let Some(map) = obj.as_object_mut()
-    {
-        map.insert("bounds".into(), serde_json::json!(b));
-        map.insert("overlap_bounds".into(), serde_json::json!(ob));
-        map.insert("overlap_ratio".into(), serde_json::json!(ratio));
-    }
-    obj
-}
-
 /// Return up to 5 unique higher-z windows overlapping `rect` in front-to-back
 /// Win32 Z-order (`FindWindowExW` across all ZBID bands + `WindowFromPoint`
-/// fallback), classifying OS dialogs, third-party ad/app popups, elevated UIPI
-/// modals, and capture-protected surfaces while skipping click-through/IME HUDs.
-pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Vec<serde_json::Value> {
-    let target = window_id(w);
-    let target_disabled = crate::desktop::record(w, 0).is_ok_and(|r| !r.enabled);
-    let target_area = (f64::from(rect.width) * f64::from(rect.height)).max(1.0);
-    let rx0 = i64::from(rect.x);
-    let ry0 = i64::from(rect.y);
-    let rx1 = rx0 + i64::from(rect.width);
-    let ry1 = ry0 + i64::from(rect.height);
-    let mut seen = Vec::new();
-    let mut out = Vec::new();
-
-    let mut cur =
-        unsafe { FindWindowExW(None, None, PCWSTR::null(), PCWSTR::null()) }.unwrap_or_default();
-    for z in 0..512 {
-        if cur.0.is_null() || cur == w || out.len() >= 5 {
-            break;
-        }
-        let next = unsafe { FindWindowExW(None, Some(cur), PCWSTR::null(), PCWSTR::null()) }
-            .unwrap_or_default();
-        let id = window_id(cur);
-        if id != target
-            && !seen.contains(&id)
-            && let Ok(rec) = crate::desktop::record(cur, z)
-            && rec.visible
-            && !rec.minimized
-            && rec.cloaked == Some(false)
-            && let Some(crect) = rec.dwm_visible_frame.or(rec.rectangle)
-            && crect.width > 0
-            && crect.height > 0
-        {
-            let style = unsafe { GetWindowLongPtrW(cur, GWL_STYLE) } as u32;
-            let ex_style = unsafe { GetWindowLongPtrW(cur, GWL_EXSTYLE) } as u32;
-            if !is_non_blocking_overlay(&rec.class, ex_style) {
-                let owner = unsafe { GetWindow(cur, GW_OWNER) }.unwrap_or_default();
-                let owned_by_target = owner == w;
-                let blocking_owned_dialog = owned_by_target
-                    && (target_disabled
-                        || matches!(
-                            rec.class.as_str(),
-                            "#32770" | "TaskDialog" | "Xaml_WindowedPopupClass" | "NUIDialog"
-                        ));
-                if !owned_by_target || blocking_owned_dialog {
-                    let cx0 = i64::from(crect.x);
-                    let cy0 = i64::from(crect.y);
-                    let cx1 = cx0 + i64::from(crect.width);
-                    let cy1 = cy0 + i64::from(crect.height);
-                    let ix0 = rx0.max(cx0);
-                    let iy0 = ry0.max(cy0);
-                    let ix1 = rx1.min(cx1);
-                    let iy1 = ry1.min(cy1);
-                    if ix1 > ix0 && iy1 > iy0 {
-                        seen.push(id);
-                        let overlap_area = ((ix1 - ix0) * (iy1 - iy0)) as f64;
-                        let overlap_ratio = (((overlap_area / target_area) * 10_000.0).round()
-                            / 10_000.0)
-                            .clamp(0.0, 1.0);
-                        out.push(build_occlusion_entry(
-                            cur,
-                            &rec,
-                            owned_by_target,
-                            style,
-                            ex_style,
-                            Some((
-                                [crect.x, crect.y, crect.width as i32, crect.height as i32],
-                                [ix0, iy0, ix1 - ix0, iy1 - iy0],
-                                overlap_ratio,
-                            )),
-                        ));
-                    }
-                }
-            }
-        }
-        cur = next;
-    }
-
-    for [x, y] in occlusion_probe_points(rect) {
-        if out.len() >= 5 {
-            break;
-        }
-        let hit = unsafe {
-            WindowFromPoint(POINT {
-                x: x.round() as i32,
-                y: y.round() as i32,
-            })
-        };
-        if hit.0.is_null() {
-            if out.is_empty() {
-                out.push(serde_json::json!({"window": null, "reason": "null_window_from_point"}));
-            }
-            continue;
-        }
-        let root = unsafe { GetAncestor(hit, GA_ROOT) };
-        let id = window_id(root);
-        if root == w || id == target || seen.contains(&id) {
-            continue;
-        }
-        let owner = unsafe { GetWindow(root, GW_OWNER) }.unwrap_or_default();
-        if owner == w && !target_disabled {
-            continue;
-        }
-        if let Ok(rec) = crate::desktop::record(root, 0) {
-            let style = unsafe { GetWindowLongPtrW(root, GWL_STYLE) } as u32;
-            let ex_style = unsafe { GetWindowLongPtrW(root, GWL_EXSTYLE) } as u32;
-            if is_non_blocking_overlay(&rec.class, ex_style) {
-                continue;
-            }
-            seen.push(id);
-            out.push(build_occlusion_entry(
-                root,
-                &rec,
-                owner == w,
-                style,
-                ex_style,
-                None,
-            ));
-        } else {
-            seen.push(id.clone());
-            out.push(serde_json::json!({
-                "window": id,
-                "interruption_class": "ordinary_app_interruption",
-                "popup_subtype": "standard_app_window",
-                "requires_human_action": false,
-                "recommended_action": "inspect_dismiss_or_reclaim_foreground",
-            }));
-        }
-    }
-    out
+/// fallback). Delegates to `desktop::modals` so `observe` can collect both
+/// occlusion and cross-monitor `desktop_system_modals` in one walk.
+pub(crate) fn occluding_windows(w: HWND, rect: Rect) -> Result<Vec<serde_json::Value>> {
+    Ok(crate::desktop::modals::collect_occlusion_and_modals(w, rect, &[])?.0)
 }
 
 pub(crate) fn capture_window(
     w: HWND,
     window_rect: Option<Rect>,
+    dwm_rect: Option<Rect>,
+    clamped_window_rect: Option<Rect>,
     crop_rect: Rect,
     occluded: bool,
 ) -> Result<(Vec<u8>, Timing, &'static str, Option<String>)> {
@@ -294,6 +109,8 @@ pub(crate) fn capture_window(
     } = capture_window_rgb(
         w,
         window_rect,
+        dwm_rect,
+        clamped_window_rect,
         crop_rect,
         occluded,
         VisualFeedbackMode::Exclude,
@@ -318,24 +135,97 @@ fn dpi_virtualized_window(w: HWND) -> bool {
     is_dpi_virtualized_window(awareness.0, win_dpi, mon_dpi)
 }
 
+fn print_window_skip_reason(w: HWND) -> Result<Option<&'static str>> {
+    use crate::window_ready_policy::{
+        WIN32_ERROR_ACCESS_DENIED, WIN32_ERROR_INVALID_WINDOW_HANDLE, WIN32_ERROR_TIMEOUT,
+        WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS,
+    };
+
+    checkpoint("print_window_responsive_probe")?;
+    let cap_ms = match rwi_core::operation::dispatch_budget() {
+        Ok(rem) => {
+            let ms = rem
+                .as_millis()
+                .min(u128::from(WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS)) as u32;
+            if ms == 0 {
+                return Err(fault(
+                    "lease_expired_during_dispatch",
+                    "Dispatch budget expired before PrintWindow responsiveness probe.",
+                ));
+            }
+            ms
+        }
+        Err(err) if err.code == "dispatch_budget_unavailable" => WINDOW_RESPONSIVE_PROBE_TIMEOUT_MS,
+        Err(err) => return Err(err),
+    };
+    if unsafe { IsHungAppWindow(w) }.as_bool() {
+        return Ok(Some("print_window_skipped_window_unresponsive"));
+    }
+    let mut result = 0usize;
+    let (acked, win32_error) = {
+        let _call = native_call("print_window_wm_null_probe")?;
+        unsafe {
+            SetLastError(WIN32_ERROR(0));
+        }
+        let ack = unsafe {
+            SendMessageTimeoutW(
+                w,
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                cap_ms,
+                Some(&mut result),
+            )
+        };
+        let ok = ack.0 != 0;
+        let err = (!ok).then(|| unsafe { GetLastError().0 });
+        (ok, err)
+    };
+    checkpoint("print_window_responsive_probe_done")?;
+    if acked {
+        return Ok(None);
+    }
+    let reason = match win32_error {
+        Some(WIN32_ERROR_ACCESS_DENIED) => "print_window_skipped_uipi_access_denied",
+        Some(WIN32_ERROR_INVALID_WINDOW_HANDLE) => "print_window_skipped_invalid_window",
+        None | Some(0) | Some(WIN32_ERROR_TIMEOUT) => "print_window_skipped_window_unresponsive",
+        Some(_) => "print_window_skipped_probe_failed",
+    };
+    Ok(Some(reason))
+}
+
 pub(crate) fn capture_window_rgb(
     w: HWND,
     window_rect: Option<Rect>,
+    dwm_rect: Option<Rect>,
+    clamped_window_rect: Option<Rect>,
     crop_rect: Rect,
     occluded: bool,
     mode: VisualFeedbackMode,
 ) -> Result<RawCapture> {
     if occluded && let Some(win_rect) = window_rect {
-        let pw_attempt = if dpi_virtualized_window(w) {
+        let dpi_virtualized = dpi_virtualized_window(w);
+        let pw_attempt = if dpi_virtualized {
             Err("print_window_skipped_dpi_virtualized".to_owned())
+        } else if let Some(skip_reason) = print_window_skip_reason(w)? {
+            Err(skip_reason.to_owned())
         } else {
             print_window_rgb(w, win_rect, crop_rect, mode)
         };
         match pw_attempt {
             Ok(raw) => return Ok(raw),
             Err(pw_reason) => {
-                match crate::capture_wgc::capture_hwnd_rgb(w, win_rect, crop_rect, mode, &pw_reason)
-                {
+                match crate::capture_wgc::capture_hwnd_rgb(
+                    w,
+                    win_rect,
+                    dwm_rect,
+                    clamped_window_rect,
+                    crop_rect,
+                    dpi_virtualized,
+                    mode,
+                    &pw_reason,
+                ) {
                     Ok(wgc_raw) => return Ok(wgc_raw),
                     Err(combined_reason) => {
                         let mut fallback = capture_rgb(crop_rect, mode)?;

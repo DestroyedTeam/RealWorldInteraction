@@ -191,6 +191,124 @@ fn resize_transition_settled_handles_async_pending_exact_clamped_and_noop() {
 }
 
 #[test]
+fn move_transition_settled_handles_async_pending_exact_clamped_and_noop() {
+    let before = rect(20, 20, 800, 600);
+    let target = [-1360, 240];
+    // Missing after or unchanged before async SWP_ASYNCWINDOWPOS runs -> not settled yet.
+    assert!(!move_transition_settled(before, None, target));
+    assert!(!move_transition_settled(before, Some(before), target));
+    // Exact target origin reached -> settled.
+    assert!(move_transition_settled(
+        before,
+        Some(rect(-1360, 240, 800, 600)),
+        target
+    ));
+    // App clamped origin to a different coordinate -> settled without stalling full timeout.
+    assert!(move_transition_settled(
+        before,
+        Some(rect(-1352, 240, 800, 600)),
+        target
+    ));
+    // No-op move requesting exact current origin settles immediately.
+    assert!(move_transition_settled(before, Some(before), [20, 20]));
+}
+
+#[test]
+fn poll_move_settle_never_fails_on_budget_expiry_and_computes_settled_from_final_after() {
+    use std::time::Duration;
+
+    let before = rect(20, 20, 800, 600);
+    let target = [-1360, 240];
+    let target_rect = rect(-1360, 240, 800, 600);
+
+    // 1) Expired dispatch_budget after SetWindowPos exits cleanly with settled=false (no Err/fence).
+    let (settled, after) = poll_move_settle(
+        before,
+        target,
+        Duration::from_millis(600),
+        Duration::from_millis(20),
+        || Err(fault("lease_expired_during_dispatch", "expired")),
+        |_| Ok(()),
+        || Some((before, "unchanged")),
+        |_| unreachable!("zero budget must not sleep"),
+    );
+    assert!(!settled);
+    assert_eq!(after, Some((before, "unchanged")));
+
+    // 2) Cancellation mid-settle exits cleanly with settled=false (never returns Err).
+    let (settled_cancel, after_cancel) = poll_move_settle(
+        before,
+        target,
+        Duration::from_millis(600),
+        Duration::from_millis(20),
+        || Ok(Duration::from_millis(200)),
+        |_| Err(fault("operation_cancelled", "cancelled")),
+        || None::<(Rect, ())>,
+        |_| unreachable!("cancelled checkpoint must not sleep"),
+    );
+    assert!(!settled_cancel);
+    assert!(after_cancel.is_none());
+
+    // 3) Mid-poll moves to target, then window disappears before final read -> settled MUST be false!
+    let mut calls = 0usize;
+    let (settled_gone, after_gone) = poll_move_settle(
+        before,
+        target,
+        Duration::from_millis(600),
+        Duration::from_millis(20),
+        || Ok(Duration::from_millis(500)),
+        |_| Ok(()),
+        || {
+            calls += 1;
+            if calls == 1 {
+                Some((target_rect, "mid"))
+            } else {
+                None
+            }
+        },
+        |_| {},
+    );
+    assert!(!settled_gone);
+    assert!(after_gone.is_none());
+
+    // 4) Mid-poll moves to target, then reverts back to before -> settled MUST be false!
+    let mut revert_calls = 0usize;
+    let (settled_revert, after_revert) = poll_move_settle(
+        before,
+        target,
+        Duration::from_millis(600),
+        Duration::from_millis(20),
+        || Ok(Duration::from_millis(500)),
+        |_| Ok(()),
+        || {
+            revert_calls += 1;
+            if revert_calls == 1 {
+                Some((target_rect, "mid"))
+            } else {
+                Some((before, "reverted"))
+            }
+        },
+        |_| {},
+    );
+    assert!(!settled_revert);
+    assert_eq!(after_revert, Some((before, "reverted")));
+
+    // 5) Final same-identity observation reaches target -> settled=true with matching after.
+    let (settled_ok, after_ok) = poll_move_settle(
+        before,
+        target,
+        Duration::from_millis(600),
+        Duration::from_millis(20),
+        || Ok(Duration::from_millis(500)),
+        |_| Ok(()),
+        || Some((target_rect, "ok")),
+        |_| {},
+    );
+    assert!(settled_ok);
+    assert_eq!(after_ok, Some((target_rect, "ok")));
+}
+
+#[test]
 fn plan_window_state_and_settle_cover_all_transitions() {
     for action in [
         WindowStateAction::Minimize,
