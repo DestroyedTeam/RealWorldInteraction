@@ -70,11 +70,18 @@ impl Backend for NativeMac {
                 caps["foreground_diagnostics"] = occlusion::foreground_failure_diagnostics(&error);
             }
         }
-        caps["observation_consistency"] = self
+        let last_obs = self
             .last_observation
             .lock()
             .map(|v| v.clone())
             .unwrap_or_default();
+        if let Some(modals) = last_obs
+            .get("desktop_system_modals")
+            .filter(|v| v.as_array().is_some_and(|rows| !rows.is_empty()))
+        {
+            caps["desktop_system_modals"] = modals.clone();
+        }
+        caps["observation_consistency"] = last_obs;
         caps["target_scope"] = serde_json::json!(
             "pinned PID + CGWindowID + process start; no implicit foreground requirement"
         );

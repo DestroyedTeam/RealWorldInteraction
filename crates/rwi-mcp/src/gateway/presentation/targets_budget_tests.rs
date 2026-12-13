@@ -557,3 +557,6 @@ fn three_online_devices_with_mac_window_selected_pointer_click_stays_within_16ki
             .is_none()
     );
 }
+
+#[path = "targets_budget_modals_tests.rs"]
+mod modal_budget_tests;

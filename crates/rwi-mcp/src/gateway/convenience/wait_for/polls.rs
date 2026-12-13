@@ -272,7 +272,10 @@ fn observed_window_occluded(observed: &Value) -> Option<bool> {
     saw_false.then_some(false)
 }
 
-pub(super) fn eval_unblocked(reply: DeviceResult, allow_ordinary_occlusion: bool) -> PollEval {
+pub(in crate::gateway::convenience) fn eval_unblocked(
+    reply: DeviceResult,
+    allow_ordinary_occlusion: bool,
+) -> PollEval {
     if reply.is_error {
         return PollEval::Fatal(reply);
     }

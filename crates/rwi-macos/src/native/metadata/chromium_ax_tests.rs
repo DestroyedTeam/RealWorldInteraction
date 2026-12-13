@@ -348,3 +348,33 @@ fn classify_process_for_ax_is_fail_closed_and_checks_exec_path_and_bundle_id_bef
         Some(ChromiumAxMode::ChromiumBrowser)
     );
 }
+
+#[test]
+fn window_children_materialized_rejects_three_traffic_lights_only_and_accepts_content_tree() {
+    assert!(!window_children_materialized(&[]));
+    assert!(!window_children_materialized(&[
+        Some("AXButton"),
+        Some("AXButton"),
+        Some("AXButton"),
+    ]));
+    assert!(!window_children_materialized(&[
+        Some("AXButton"),
+        None,
+        Some("AXButton"),
+    ]));
+    assert!(window_children_materialized(&[
+        Some("AXButton"),
+        Some("AXButton"),
+        Some("AXButton"),
+        Some("AXWebArea"),
+    ]));
+    assert!(window_children_materialized(&[Some("AXWebArea")]));
+    assert!(window_children_materialized(&[
+        Some("AXButton"),
+        Some("AXGroup"),
+    ]));
+    assert!(window_children_materialized(&[
+        Some("AXButton"),
+        Some("AXScrollArea"),
+    ]));
+}

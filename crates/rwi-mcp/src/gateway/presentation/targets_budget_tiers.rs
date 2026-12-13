@@ -17,6 +17,28 @@ fn pointer_feedback_has_degraded_state(pf: &Map<String, Value>) -> bool {
     false
 }
 
+pub(super) fn compact_section_object(
+    entry: &Value,
+    pointer: String,
+    is_active_fault: impl Fn(&str, &Value) -> bool,
+) -> Value {
+    let mut compact = Map::new();
+    if let Some(obj) = entry.as_object() {
+        for (k, v) in obj {
+            let keep_bool = matches!(
+                k.as_str(),
+                "implemented" | "available" | "authorized" | "enabled" | "visible"
+            );
+            let keep_fault = is_active_fault(k, v);
+            if (keep_bool && !v.is_null()) || keep_fault {
+                compact.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    compact.insert("details_pointer".into(), Value::String(pointer));
+    Value::Object(compact)
+}
+
 pub(super) fn collapse_idle_pointer_feedback(
     pf: &mut Map<String, Value>,
     pointer: String,
@@ -37,6 +59,152 @@ pub(super) fn collapse_idle_pointer_feedback(
         return true;
     }
     false
+}
+
+const MODALS_OMITTED_NOTE: &str = "/devices/*/state/live_desktop_facts/values/desktop_system_modals bounded to fit 16 KiB budget (raw in computer.result)";
+
+/// Progressive over-budget compaction for `devices[*].state.live_desktop_facts.values.desktop_system_modals`
+/// (`AUDIT-20261213-024` P1-3, `AUDIT-20261213-026` P1-1): accounts for the `omitted_sections` note
+/// BEFORE deciding whether Stage 1 fits `<= budget`, preserving highest-priority modals first while
+/// never sacrificing fault fields or `version_drift_warnings`.
+pub(super) fn compact_desktop_system_modals_for_budget(
+    data: &mut Value,
+    known_native_devs: &[String],
+    budget: usize,
+    omitted: &mut Vec<&'static str>,
+) -> bool {
+    let mut compacted = false;
+    // Stage 1: cap each device to top-2 highest-priority modals without bulky title/rectangle fields.
+    if let Some(devices) = data.get_mut("devices").and_then(Value::as_array_mut) {
+        for (didx, device) in devices.iter_mut().enumerate() {
+            let is_known = device
+                .get("device_id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| known_native_devs.iter().any(|d| d == id));
+            if !is_known {
+                continue;
+            }
+            let Some(values) = device
+                .get_mut("state")
+                .and_then(|s| s.get_mut("live_desktop_facts"))
+                .and_then(|f| f.get_mut("values"))
+                .and_then(Value::as_object_mut)
+            else {
+                continue;
+            };
+            let Some(arr) = values
+                .get("desktop_system_modals")
+                .and_then(Value::as_array)
+            else {
+                continue;
+            };
+            if arr.is_empty() {
+                continue;
+            }
+            let total = arr.len();
+            let slim: Vec<Value> = arr
+                .iter()
+                .take(2)
+                .map(|m| {
+                    let mut obj = Map::new();
+                    for k in [
+                        "window",
+                        "pid",
+                        "owner_name",
+                        "interruption_class",
+                        "requires_human_action",
+                        "recommended_action",
+                        "display",
+                        "semantic_only",
+                    ] {
+                        if let Some(v) = m.get(k) {
+                            obj.insert(k.into(), v.clone());
+                        }
+                    }
+                    Value::Object(obj)
+                })
+                .collect();
+            values.insert("desktop_system_modals".into(), Value::Array(slim));
+            if total > 2 {
+                values.insert("desktop_system_modals_omitted".into(), json!(total - 2));
+            }
+            values.insert(
+                "desktop_system_modals_details_pointer".into(),
+                Value::String(format!(
+                    "/devices/{didx}/state/live_desktop_facts/values/desktop_system_modals"
+                )),
+            );
+            compacted = true;
+        }
+    }
+    if compacted {
+        if !omitted.contains(&MODALS_OMITTED_NOTE) {
+            omitted.push(MODALS_OMITTED_NOTE);
+        }
+        if let Some(pres) = data.get_mut("presentation").and_then(Value::as_object_mut) {
+            pres.insert("omitted_sections".into(), json!(omitted));
+        }
+    }
+    if serde_json::to_vec(data).map_or(usize::MAX, |b| b.len()) <= budget {
+        return compacted;
+    }
+    // Stage 2: summarize to compact count + highest-priority severity + details_pointer.
+    if let Some(devices) = data.get_mut("devices").and_then(Value::as_array_mut) {
+        for (didx, device) in devices.iter_mut().enumerate() {
+            let is_known = device
+                .get("device_id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| known_native_devs.iter().any(|d| d == id));
+            if !is_known {
+                continue;
+            }
+            let Some(values) = device
+                .get_mut("state")
+                .and_then(|s| s.get_mut("live_desktop_facts"))
+                .and_then(|f| f.get_mut("values"))
+                .and_then(Value::as_object_mut)
+            else {
+                continue;
+            };
+            let Some((arr_len, requires_human, top_owner, top_class)) = values
+                .get("desktop_system_modals")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    let top = arr.first();
+                    (
+                        arr.len(),
+                        arr.iter().any(|m| m["requires_human_action"] == true),
+                        top.and_then(|m| m.get("owner_name"))
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                        top.and_then(|m| m.get("interruption_class"))
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                    )
+                })
+            else {
+                continue;
+            };
+            let omitted = values
+                .remove("desktop_system_modals_omitted")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize;
+            let count = arr_len + omitted;
+            values.remove("desktop_system_modals_details_pointer");
+            values.insert(
+                "desktop_system_modals".into(),
+                json!({
+                    "count": count,
+                    "requires_human_action": requires_human,
+                    "top_owner": top_owner,
+                    "top_class": top_class,
+                    "details_pointer": format!("/devices/{didx}/state/live_desktop_facts/values/desktop_system_modals")
+                }),
+            );
+            compacted = true;
+        }
+    }
+    compacted
 }
 
 /// Tier-4 compaction (over-budget fallback, e.g. 3+ online devices): summarize Tier-2

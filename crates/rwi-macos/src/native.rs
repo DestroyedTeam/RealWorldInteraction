@@ -133,6 +133,7 @@ struct Metadata {
 pub(crate) struct Window {
     pub id: u32,
     pub pid: u32,
+    pub layer: i64,
     pub rect: Rect,
     pub alpha: f64,
     pub title: Option<String>,
@@ -254,6 +255,7 @@ fn parse_window_inventory(array: Cf) -> Result<WindowInventory> {
                 out.push(Window {
                     id: id as u32,
                     pid: pid as u32,
+                    layer: ffi::number(ffi::field(row.0, "kCGWindowLayer")).unwrap_or(0),
                     rect: Rect {
                         x: rect.origin.x,
                         y: rect.origin.y,

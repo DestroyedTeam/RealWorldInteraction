@@ -17,7 +17,7 @@ const MAX_TRACKED_PROCESSES: usize = 256;
 const AX_ERROR_NOT_IMPLEMENTED: i32 = -25208;
 const MAX_ACTIVATION_ATTEMPTS: u8 = 2;
 const COLD_SETTLE_POLL_MS: u64 = 50;
-const COLD_SETTLE_MIN_READBACK_MS: u64 = 150;
+const COLD_SETTLE_CONTENT_WAIT_MS: u64 = 600;
 const COLD_SETTLE_MAX_MS: u64 = 1200;
 /// Chromium/Electron exposes readable AX trees within ~150ms of cold `AXManualAccessibility`
 /// activation, but silently drops `AXUIElementPerformAction`/`AXValue` writes for the first
@@ -38,7 +38,7 @@ pub(super) enum ChromiumAxMode {
     FlutterApp,
 }
 
-pub(super) fn is_excluded_name(text: &str) -> bool {
+pub(in crate::native) fn is_excluded_name(text: &str) -> bool {
     let lower = text.trim().to_ascii_lowercase();
     lower.contains("wechat")
         || lower.contains("weixin")
@@ -53,7 +53,7 @@ pub(super) fn is_excluded_name(text: &str) -> bool {
 /// Zero-AX-IPC pre-exclusion gate: requires a verified executable path and rejects
 /// any WeChat/WeWork/WeCom match across executable path, bundle identifier, or
 /// localized process name BEFORE any AX IPC (including `AXTitle`) is sent.
-pub(super) fn precheck_process_allowed<'a>(
+pub(in crate::native) fn precheck_process_allowed<'a>(
     exec_path: Option<&'a Path>,
     bundle_id: Option<&str>,
     localized_name: Option<&str>,
@@ -317,24 +317,81 @@ fn readback_active(application: &Cf, mode: ChromiumAxMode) -> bool {
     }
 }
 
-fn window_has_materialized_children(application: &Cf) -> bool {
-    application
+/// Return `true` iff the window's direct AX children represent materialized app/DOM
+/// content rather than ONLY the 3 AppKit window chrome traffic-light buttons
+/// (`AXCloseButton`, `AXMinimizeButton`, `AXFullScreenButton`/`AXZoomButton`).
+/// (`RWI-TICKET-20261213-025`: prevents cold-launched Chromium/Vivaldi/Electron
+/// from breaking out of `ensure_enabled_once` on iteration 0 with 3 controls.)
+fn window_children_materialized(child_roles: &[Option<&str>]) -> bool {
+    child_roles.len() > 3
+        || child_roles.iter().any(|role| {
+            matches!(
+                role.as_deref(),
+                Some(
+                    "AXWebArea"
+                        | "AXScrollArea"
+                        | "AXGroup"
+                        | "AXSplitGroup"
+                        | "AXTabGroup"
+                        | "AXToolbar"
+                        | "AXOutline"
+                        | "AXTable"
+                        | "AXList"
+                )
+            )
+        })
+}
+
+fn window_has_materialized_children(
+    application: &Cf,
+    target_window: u32,
+    deadline: Instant,
+) -> bool {
+    if Instant::now() >= deadline {
+        return false;
+    }
+    let Some(windows) = application
         .attr("AXWindows")
         .ok()
         .and_then(|v| unsafe { ffi::array(v.0, 16) }.ok())
-        .is_some_and(|windows| {
-            windows
-                .into_iter()
-                .take(4)
-                .any(|w| w.children().map(|c| c.len() > 1).unwrap_or(false))
-        })
+    else {
+        return false;
+    };
+    let check_window = |w: &Cf| -> bool {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        w.children()
+            .map(|children| {
+                let mut roles = Vec::new();
+                for child in children.iter().take(6) {
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    roles.push(child.attr("AXRole").ok().and_then(|r| r.string().ok()));
+                }
+                let role_refs: Vec<Option<&str>> = roles.iter().map(|r| r.as_deref()).collect();
+                window_children_materialized(&role_refs)
+            })
+            .unwrap_or(false)
+    };
+    for w in &windows {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        if ffi::window_number_for_ax_element(w) == Some(target_window) {
+            return check_window(w);
+        }
+    }
+    // Never short-circuit on an arbitrary unmatched window when target_window is absent or unreadable.
+    false
 }
 
 /// Enable Chromium/Electron/CEF/Flutter lazy accessibility per `(pid, process)`.
 /// Already-verified processes return immediately with 0ms wait; cold activations accept both
 /// `kAXErrorSuccess (0)` and Chromium's `kAXErrorNotImplemented (-25208)`, verify via readback,
 /// and poll boundedly before marking verified.
-pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf) {
+pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf, target_window: u32) {
     // Gate 1 (zero IPC): skip already-verified or attempt-capped processes immediately.
     if !should_attempt_activation(pid, process) {
         return;
@@ -417,14 +474,15 @@ pub(super) fn ensure_enabled_once(pid: u32, process: &str, application: &Cf) {
         return;
     }
     let start = Instant::now();
+    let settle_deadline = start + Duration::from_millis(COLD_SETTLE_MAX_MS);
     let mut verified = readback_active(application, mode);
-    while start.elapsed() < Duration::from_millis(COLD_SETTLE_MAX_MS) {
+    while Instant::now() < settle_deadline {
         if rwi_core::operation::checkpoint("macos_chromium_ax_settle").is_err() {
             break;
         }
         if verified
-            && (window_has_materialized_children(application)
-                || start.elapsed() >= Duration::from_millis(COLD_SETTLE_MIN_READBACK_MS))
+            && (window_has_materialized_children(application, target_window, settle_deadline)
+                || start.elapsed() >= Duration::from_millis(COLD_SETTLE_CONTENT_WAIT_MS))
         {
             break;
         }

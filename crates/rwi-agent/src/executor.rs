@@ -22,8 +22,13 @@ fn value(v: impl serde::Serialize) -> Result<DeviceResult> {
     Ok(DeviceResult::value(v))
 }
 impl Executor {
+    #[cfg(test)]
     pub fn new(engine: Engine) -> Self {
-        let target_catalog = Arc::new(Mutex::new(engine.targets()));
+        let targets = engine.targets();
+        Self::with_targets(engine, targets)
+    }
+    pub fn with_targets(engine: Engine, targets: Value) -> Self {
+        let target_catalog = Arc::new(Mutex::new(targets));
         let live_controls = Arc::new(Mutex::new(engine.live_controllers()));
         Self {
             target_catalog,

@@ -143,13 +143,20 @@ impl Runtime {
             .collect();
         // Describe already probes the backend independently of the busy native
         // executor. Keep volatile desktop facts separate from its owner catalog.
+        let mut live_values = json!({
+            "current_foreground": native_capabilities.get("current_foreground"),
+            "user_input_recent_seconds": native_capabilities.get("user_input_recent_seconds"),
+            "pointer_feedback": native_capabilities.get("pointer_feedback")
+        });
+        if let Some(modals) = native_capabilities
+            .get("desktop_system_modals")
+            .filter(|v| v.as_array().is_some_and(|rows| !rows.is_empty()))
+        {
+            live_values["desktop_system_modals"] = modals.clone();
+        }
         let live_desktop_facts = json!({
             "identity": identity,
-            "values": {
-                "current_foreground": native_capabilities.get("current_foreground"),
-                "user_input_recent_seconds": native_capabilities.get("user_input_recent_seconds"),
-                "pointer_feedback": native_capabilities.get("pointer_feedback")
-            },
+            "values": live_values,
             "captured_unix_ms": std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
             "scope": "sampled Describe desktop facts; not atomic target binding or input authority"
@@ -250,6 +257,9 @@ pub(super) fn refresh_volatile_target_facts(
             };
             caps.insert(name.into(), value);
         }
+        // Keep `desktop_system_modals` exclusively on `devices[*].state.live_desktop_facts.values`
+        // (single deduplicated location per device; never repeated across every target handle).
+        caps.remove("desktop_system_modals");
     }
 }
 

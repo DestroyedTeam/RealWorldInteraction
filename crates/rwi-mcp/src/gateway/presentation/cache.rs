@@ -283,11 +283,16 @@ impl Presentation {
         }) else {
             return false;
         };
-        let semantic_only = entry.data["adapter_status"]["observation_consistency"]["semantic_only"]
-            == true
-            || (entry.data["artifact_id"].is_null()
-                && entry.data["scene"]["image_size"] == json!([0, 0])
-                && entry.data["scene"]["pixel_to_desktop"].is_null());
+        let semantic_only =
+            match entry.data["adapter_status"]["observation_consistency"]["semantic_only"].as_bool()
+            {
+                Some(flag) => flag,
+                None => {
+                    entry.data["artifact_id"].is_null()
+                        && entry.data["scene"]["image_size"] == json!([0, 0])
+                        && entry.data["scene"]["pixel_to_desktop"].is_null()
+                }
+            };
         if !semantic_only {
             return false;
         }

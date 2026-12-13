@@ -10,7 +10,9 @@ mod window_geometry;
 mod window_geometry_policy;
 mod windows;
 pub(in crate::native) use ax_window::{owning_window, same_owning_window};
-pub(in crate::native) use chromium_ax::wait_for_cold_action_readiness;
+pub(in crate::native) use chromium_ax::{
+    is_excluded_name, precheck_process_allowed, wait_for_cold_action_readiness,
+};
 pub(crate) use menubar_extras::menubar_extras_probe;
 use placement::panel_placement_position;
 pub(in crate::native) use window_geometry::WindowGeometryState;
@@ -165,7 +167,7 @@ impl NativeMac {
         unsafe {
             ffi::AXUIElementSetMessagingTimeout(application.0, 0.05);
         }
-        chromium_ax::ensure_enabled_once(self.pid, &self.process, &application);
+        chromium_ax::ensure_enabled_once(self.pid, &self.process, &application, self.window);
         let mut window_recovery = None;
         let focused =
             self.resolve_window_element_traced(&application, window.rect, &mut window_recovery)?;

@@ -114,19 +114,20 @@ fn uia_interactive_role(role: &str) -> bool {
     )
 }
 
-/// Windows native scroll-container roles (`RWI-TICKET-20261209-008`) that qualify for
-/// `computer.snapshot` / `computer.controls` projection ONLY when they explicitly
-/// advertise `"UIAScroll"` (i.e. implement `IUIAutomationScrollPattern`).
-/// Decorative leaf/wrapper roles (`UIAImage`, `UIAText`, `UIAPane`) and non-scrollable
-/// containers advertising only `UIAScrollIntoView` (or no actions) stay excluded from
-/// crowding the 12 KiB display budget.
+/// Windows native scroll-container roles (`RWI-TICKET-20261209-008`, `AUDIT-20261213-019`)
+/// that qualify for `computer.snapshot` / `computer.controls` projection ONLY when they
+/// explicitly advertise `"UIAScroll"` (i.e. implement `IUIAutomationScrollPattern`).
+/// Decorative leaf roles (`UIAImage`, `UIAText`) and non-scrollable containers/panes
+/// advertising only `UIAScrollIntoView` (or no actions) stay excluded from the 12 KiB budget.
 fn uia_scrollable_container(e: &Value) -> bool {
-    e["role"]
-        .as_str()
-        .is_some_and(|role| matches!(role, "UIAList" | "UIADataGrid" | "UIATree" | "UIATable"))
-        && e["actions"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("UIAScroll")))
+    e["role"].as_str().is_some_and(|role| {
+        matches!(
+            role,
+            "UIAList" | "UIADataGrid" | "UIATree" | "UIATable" | "UIAPane"
+        )
+    }) && e["actions"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("UIAScroll")))
 }
 
 /// Actions that qualify an element as an interactive control in `computer.snapshot`
@@ -166,7 +167,7 @@ pub(super) fn control_page_with_candidates_and_complete(
         .filter(|e| {
             eligible_with_candidates(e, candidates)
                 && (query.is_empty()
-                    || ["name", "description", "role"].iter().any(|key| {
+                    || ["name", "description", "role", "value"].iter().any(|key| {
                         e[*key]
                             .as_str()
                             .is_some_and(|s| s.to_lowercase().contains(&query))

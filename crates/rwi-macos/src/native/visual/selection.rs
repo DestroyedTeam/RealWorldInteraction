@@ -68,6 +68,7 @@ mod tests {
         Window {
             pid,
             id,
+            layer: 0,
             rect: Rect {
                 x: 0.,
                 y: 0.,

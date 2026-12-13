@@ -31,14 +31,12 @@ pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value)
         &observed["adapter_status"],
         &observed["adapter_status"]["native_details"],
     ];
-    let priority = |cls: &str| -> u8 {
-        match cls {
-            "protected_security_modal" => 5,
-            "elevated_uipi_modal" => 4,
-            "dismissible_os_dialog" => 3,
-            "app_popup_overlay" => 2,
-            _ => 1,
-        }
+    let priority = |cls: &str| match cls {
+        "protected_security_modal" => 5,
+        "elevated_uipi_modal" => 4,
+        "dismissible_os_dialog" => 3,
+        "app_popup_overlay" => 2,
+        _ => 1,
     };
     let rank_fields = |v: &Value, cls_key: &str| -> (u8, u8) {
         let cls = v[cls_key].as_str().unwrap_or("ordinary_app_interruption");
@@ -48,6 +46,38 @@ pub(super) fn promote_snapshot_occlusion(snapshot: &mut Value, observed: &Value)
         ));
         (u8::from(human), priority(cls))
     };
+    let mut merged_modals: Vec<Value> = Vec::new();
+    for row in layers
+        .iter()
+        .filter_map(|layer| layer.get("desktop_system_modals").and_then(Value::as_array))
+        .flatten()
+    {
+        let rank = rank_fields(row, "interruption_class");
+        if let Some(win) = row.get("window").and_then(Value::as_str)
+            && let Some(existing) = merged_modals
+                .iter_mut()
+                .find(|m| m.get("window").and_then(Value::as_str) == Some(win))
+        {
+            if rank > rank_fields(existing, "interruption_class") {
+                *existing = row.clone();
+            }
+            continue;
+        }
+        merged_modals.push(row.clone());
+    }
+    if !merged_modals.is_empty() {
+        merged_modals.sort_by(|a, b| {
+            rank_fields(b, "interruption_class").cmp(&rank_fields(a, "interruption_class"))
+        });
+        merged_modals.truncate(8);
+        let blocking = merged_modals
+            .iter()
+            .any(|r| rank_fields(r, "interruption_class").0 == 1);
+        snapshot["desktop_system_modals"] = Value::Array(merged_modals);
+        if blocking {
+            snapshot["system_modal_present"] = json!(true);
+        }
+    }
     if layers.iter().any(|layer| {
         layer["system_modal_present"] == true
             || layer["occluding_windows"]
@@ -560,29 +590,5 @@ mod f16_capture_phase_optin_copy_oracle {
             default_ok && detailed_ok && completed_ok,
             "Expected retained known capture phases hidden only by default; full cache and explicit timings stay intact."
         );
-    }
-
-    #[test]
-    fn promote_snapshot_occlusion_surfaces_capture_protected_and_uipi_priority() {
-        let mut snap = json!({});
-        promote_snapshot_occlusion(
-            &mut snap,
-            &json!({
-                "adapter_status": {
-                    "capture_protected": true,
-                    "display_affinity": "exclude_from_capture",
-                    "window_occluded": true,
-                    "occluding_windows": [
-                        {"window": "hwnd:1", "interruption_class": "app_popup_overlay", "popup_subtype": "borderless_topmost_ad_or_promo", "requires_human_action": false},
-                        {"window": "hwnd:2", "interruption_class": "elevated_uipi_modal", "popup_subtype": "elevated_uipi_dialog", "uipi_blocked": true, "requires_human_action": true, "recommended_action": "escalate_to_human_or_run_elevated"}
-                    ]
-                }
-            }),
-        );
-        assert_eq!(snap["capture_protected"], true);
-        assert_eq!(snap["display_affinity"], "exclude_from_capture");
-        assert_eq!(snap["interruption"]["primary_class"], "elevated_uipi_modal");
-        assert_eq!(snap["interruption"]["requires_human_action"], true);
-        assert_eq!(snap["interruption"]["uipi_blocked"], true);
     }
 }

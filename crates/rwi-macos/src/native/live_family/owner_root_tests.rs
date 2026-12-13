@@ -11,6 +11,7 @@ fn explicit_visual_layers_follow_native_order_and_never_guess_missing_windows() 
         Window {
             id: 7,
             pid: 12,
+            layer: 0,
             rect,
             alpha: 1.,
             title: None,
@@ -19,6 +20,7 @@ fn explicit_visual_layers_follow_native_order_and_never_guess_missing_windows() 
         Window {
             id: 8,
             pid: 13,
+            layer: 0,
             rect,
             alpha: 1.,
             title: None,

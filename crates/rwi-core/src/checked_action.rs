@@ -197,6 +197,13 @@ impl Engine {
             ));
         }
         current.png.clear();
+        let sensitive_element_ids = self
+            .snapshots
+            .iter()
+            .rev()
+            .find(|(f, s)| f == frame && s.target == target)
+            .map(|(_, s)| s.sensitive_element_ids.clone())
+            .unwrap_or_default();
         let fresh = id();
         self.snapshots.push_back((
             fresh.clone(),
@@ -206,6 +213,7 @@ impl Engine {
                 scene: current,
                 artifact_id: None,
                 source_region: old.source_region,
+                sensitive_element_ids,
             },
         ));
         while self.snapshots.len() > SNAPSHOT_LIMIT {

@@ -53,6 +53,9 @@ pub(super) fn check_process_allowed_for_geometry(
 /// it intersects exactly ONE active display (unrotated). Windows spanning two or more
 /// displays fail closed (`None`) so cross-display drift can never bypass `authorized_display`.
 pub(crate) fn display_for_window(displays: &[Display], rect: Rect) -> Option<&Display> {
+    if !rect.valid() {
+        return None;
+    }
     if let Some(exact) = crate::native::containing_display(displays, rect) {
         return Some(exact);
     }

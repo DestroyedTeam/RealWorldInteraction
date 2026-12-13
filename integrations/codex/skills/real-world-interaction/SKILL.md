@@ -263,16 +263,25 @@ different situations must not be confused:
    "cleanup" yourself and never replay an uncertain action. If it keeps
    recurring, a human is actively using the machine: pause and tell the user
    rather than fighting for control.
-2. **External modal / OS consent dialog** — classification
+2. **External modal / OS consent dialog & cross-display `desktop_system_modals` radar** — classification
    `external_modal_detected` or `user_consent_dialog_required`. Another app or
-   the OS (TCC privacy prompt, SecurityAgent password sheet, an installer or
-   updater such as a background security tool) opened a dialog that blocks the
-   target. This is **not** an RWI safety refusal. Re-observe to identify the
-   dialog; if the task authorizes handling it and it is an ordinary dialog, act
-   on it with fresh grounding; if it is a system permission/password/consent
-   prompt, report to the user exactly which dialog needs a human click, then
-   continue once it is resolved. Do not try to bypass or auto-approve security
-   prompts.
+   the OS (Gatekeeper `CoreServicesUIAgent`, TCC privacy prompt, SecurityAgent
+   password sheet, UAC/SmartScreen, an installer or updater) opened a blocking
+   dialog — potentially on another display or under a system process excluded by
+   `owner_contains`. This is **not** an RWI safety refusal. Launch apps
+   non-blocking during startup checks and inspect `desktop_system_modals`
+   (strictly omitted when empty; surfaced on `computer.targets` under
+   `devices[*].state.live_desktop_facts.values`, on `computer.discover` Page-0
+   before query filters, and on `computer.snapshot`, raising
+   `system_modal_present: true` only when `requires_human_action: true` or
+   overlapping the target):
+   - `dismissible_os_dialog` (`requires_human_action: false`, e.g., Gatekeeper
+     `"Open"`): if the task authorizes handling it, bind its exact window and
+     dismiss via semantic `computer.click` (`AXPress` / `UIAInvoke`).
+   - `protected_security_modal` / `elevated_uipi_modal` (`requires_human_action: true`,
+     e.g., `SecurityAgent`, TCC, UAC, SmartScreen): report to the user exactly
+     which dialog needs a human click, then continue once it is resolved. Do not
+     try to bypass or auto-approve security prompts.
 3. **Policy denial** — classification `policy_denied` (and authorization codes
    such as an unauthorized target/grant, including strict zero contact with
    WeChat / WXWork / WeWork / 企业微信). This is a deliberate RWI/user policy
