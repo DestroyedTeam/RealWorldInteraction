@@ -14,12 +14,34 @@
 //! - Rejects any active human-action-required `desktop_system_modals` or any system modal
 //!   covering `point`.
 use super::*;
+use crate::native::metadata::is_excluded_name;
 use crate::native::occlusion::{
     ChromeEnv, ChromeResolution, LiveChromeEnv, OnScreenWindow, desktop_modals, on_screen_windows,
     resolve_chrome,
 };
 
 const AX_ERROR_NOT_IMPLEMENTED: i64 = -25208;
+
+/// 5-field excluded-app (WeChat/WXWork/WeCom) check on an occluding CG window row
+/// (`AUDIT-20261214-001` P1-1): checks CG `owner_name`, CG `title`, executable path,
+/// localized app name, and bundle identifier before serializing any occlusion diagnostic.
+fn is_excluded_occluding_row(row: &OnScreenWindow, env: &mut impl ChromeEnv) -> bool {
+    if row.owner_name.as_deref().is_some_and(is_excluded_name)
+        || row.title.as_deref().is_some_and(is_excluded_name)
+    {
+        return true;
+    }
+    if env
+        .executable_path(row.pid)
+        .as_deref()
+        .is_some_and(is_excluded_name)
+    {
+        return true;
+    }
+    let (localized_name, bundle_id) = env.app_identity(row.pid);
+    localized_name.as_deref().is_some_and(is_excluded_name)
+        || bundle_id.as_deref().is_some_and(is_excluded_name)
+}
 
 pub(super) fn is_ax_hit_test_not_implemented(error: &rwi_core::Fault) -> bool {
     error
@@ -103,17 +125,31 @@ pub(super) fn verify_point_unoccluded_in_z_order(
                 "foreground_hit_unproven",
                 "Another on-screen window or popup covers the foreground pointer point in CoreGraphics z-order; no fallback.",
             );
-            error.diagnostic = Some(Box::new(serde_json::json!({
-                "reason": "point_occluded_in_cg_z_order",
-                "point": point,
-                "occluding_window": format!("cgwindow:{}", row.id),
-                "occluding_pid": row.pid,
-                "occluding_owner": row.owner_name,
-                "occluding_layer": row.layer,
-                "same_pid": row.pid == target_pid,
-                "current_batch_native_input_dispatched": false,
-                "replay_allowed": false,
-            })));
+            let redacted = is_excluded_occluding_row(row, env);
+            error.diagnostic = Some(Box::new(if redacted {
+                serde_json::json!({
+                    "reason": "point_occluded_in_cg_z_order",
+                    "point": point,
+                    "occluding_window": serde_json::Value::Null,
+                    "occluding_pid": serde_json::Value::Null,
+                    "occluding_owner": serde_json::Value::Null,
+                    "redacted_excluded_app": true,
+                    "current_batch_native_input_dispatched": false,
+                    "replay_allowed": false,
+                })
+            } else {
+                serde_json::json!({
+                    "reason": "point_occluded_in_cg_z_order",
+                    "point": point,
+                    "occluding_window": format!("cgwindow:{}", row.id),
+                    "occluding_pid": row.pid,
+                    "occluding_owner": row.owner_name,
+                    "occluding_layer": row.layer,
+                    "same_pid": row.pid == target_pid,
+                    "current_batch_native_input_dispatched": false,
+                    "replay_allowed": false,
+                })
+            }));
             return Err(error);
         }
     }
@@ -145,21 +181,40 @@ pub(super) fn verify_not_implemented_fallback(
             "Exact AX window geometry changed or does not contain the point; no fallback.",
         ));
     }
+    // Run slower non-secure AX classification FIRST (`AUDIT-20261214-001` P2-1),
+    // then run fresh Secure Event Input + CGWindowList z-order + final foreground check
+    // immediately before returning so a floating window cannot slide over `point` unnoticed.
+    require_nonsecure_input(&element_description(root)?)?;
+    if let Some(candidate) = element_at_point(root, point)? {
+        require_nonsecure_input(&element_description(&candidate)?)?;
+    }
+    if unsafe { ffi::IsSecureEventInputEnabled() != 0 } {
+        return Err(fault(
+            "secure_input_blocked",
+            "macOS Secure Event Input became active; refusing foreground pointer fallback.",
+        ));
+    }
+    let fresh_record = native.window_record()?;
+    if !fresh_record.rect.same(window_record.rect)
+        || !ax_rect(root)?.same(fresh_record.rect)
+        || !fresh_record.rect.contains(point)
+    {
+        return Err(fault(
+            "foreground_hit_unproven",
+            "Exact AX window geometry changed during fallback verification; no fallback.",
+        ));
+    }
     let rows = on_screen_windows()?;
     let mut env = LiveChromeEnv::new();
     verify_point_unoccluded_in_z_order(
         native.window,
         native.pid,
-        window_record.rect,
+        fresh_record.rect,
         point,
         &rows,
         std::process::id(),
         &mut env,
     )?;
-    require_nonsecure_input(&element_description(root)?)?;
-    if let Some(candidate) = element_at_point(root, point)? {
-        require_nonsecure_input(&element_description(&candidate)?)?;
-    }
     if activation::foreground_state()? != *expected {
         return Err(fault(
             "foreground_changed",
@@ -170,212 +225,5 @@ pub(super) fn verify_not_implemented_fallback(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct TestChromeEnv;
-    impl ChromeEnv for TestChromeEnv {
-        fn executable_path(&mut self, _pid: u32) -> Option<String> {
-            None
-        }
-        fn active_displays(&self) -> &[Rect] {
-            &[]
-        }
-        fn notification_center_regions(
-            &mut self,
-            _pid: u32,
-            _window_id: u32,
-            _window_rect: Rect,
-        ) -> Option<Vec<Rect>> {
-            None
-        }
-    }
-
-    fn row(id: u32, pid: u32, owner: &str, layer: i64, rect: Rect) -> OnScreenWindow {
-        OnScreenWindow {
-            id,
-            pid,
-            owner_name: Some(owner.into()),
-            title: Some(format!("{owner} window")),
-            layer,
-            alpha: 1.0,
-            rect,
-        }
-    }
-
-    #[test]
-    fn only_exact_ax_not_implemented_enters_cg_fallback() {
-        let mut not_impl = fault("hit_test_unknown", "unavailable");
-        not_impl.diagnostic = Some(Box::new(serde_json::json!({
-            "api": "AXUIElementCopyElementAtPosition",
-            "ax_error": -25208,
-        })));
-        assert!(is_ax_hit_test_not_implemented(&not_impl));
-
-        for code in [-25204i64, -25200, -25205, -25212, 0] {
-            let mut other = fault("hit_test_unknown", "unavailable");
-            other.diagnostic = Some(Box::new(serde_json::json!({
-                "api": "AXUIElementCopyElementAtPosition",
-                "ax_error": code,
-            })));
-            assert!(
-                !is_ax_hit_test_not_implemented(&other),
-                "ax_error {code} must never trigger -25208 fallback"
-            );
-        }
-        assert!(!is_ax_hit_test_not_implemented(&fault(
-            "hit_test_unknown",
-            "no diagnostic"
-        )));
-    }
-
-    #[test]
-    fn z_order_point_check_allows_unoccluded_point_and_rejects_any_covering_window_or_modal() {
-        let target_rect = Rect {
-            x: 100.0,
-            y: 100.0,
-            w: 1000.0,
-            h: 800.0,
-        };
-        let target = row(77, 500, "LibreOffice", 0, target_rect);
-        let side_foreign = row(
-            88,
-            600,
-            "Finder",
-            0,
-            Rect {
-                x: 1200.0,
-                y: 100.0,
-                w: 400.0,
-                h: 400.0,
-            },
-        );
-        // 1. Disjoint foreign window above target does not cover point (300, 300).
-        let mut env = TestChromeEnv;
-        assert!(
-            verify_point_unoccluded_in_z_order(
-                77,
-                500,
-                target_rect,
-                [300.0, 300.0],
-                &[side_foreign.clone(), target.clone()],
-                999,
-                &mut env,
-            )
-            .is_ok()
-        );
-
-        // 2. Even a tiny (<1% area) foreign floating widget covering the exact point fails closed.
-        let tiny_foreign = row(
-            89,
-            601,
-            "MiniWidget",
-            3,
-            Rect {
-                x: 295.0,
-                y: 295.0,
-                w: 20.0,
-                h: 20.0,
-            },
-        );
-        let err = verify_point_unoccluded_in_z_order(
-            77,
-            500,
-            target_rect,
-            [300.0, 300.0],
-            &[tiny_foreign, target.clone()],
-            999,
-            &mut env,
-        )
-        .unwrap_err();
-        assert_eq!(err.code, "foreground_hit_unproven");
-        assert_eq!(
-            err.diagnostic.unwrap()["reason"],
-            "point_occluded_in_cg_z_order"
-        );
-
-        // 3. Same-PID popup/sheet above target covering point also fails closed.
-        let same_pid_popup = row(
-            90,
-            500,
-            "LibreOffice",
-            0,
-            Rect {
-                x: 200.0,
-                y: 200.0,
-                w: 300.0,
-                h: 200.0,
-            },
-        );
-        let err = verify_point_unoccluded_in_z_order(
-            77,
-            500,
-            target_rect,
-            [300.0, 300.0],
-            &[same_pid_popup, target.clone()],
-            999,
-            &mut env,
-        )
-        .unwrap_err();
-        assert_eq!(err.code, "foreground_hit_unproven");
-
-        // 4. Protected security system modal fails closed even when disjoint from point.
-        let security_modal = row(
-            91,
-            700,
-            "SecurityAgent",
-            1000,
-            Rect {
-                x: 1500.0,
-                y: 500.0,
-                w: 400.0,
-                h: 250.0,
-            },
-        );
-        let err = verify_point_unoccluded_in_z_order(
-            77,
-            500,
-            target_rect,
-            [300.0, 300.0],
-            &[security_modal, target.clone()],
-            999,
-            &mut env,
-        )
-        .unwrap_err();
-        assert_eq!(err.code, "foreground_hit_unproven");
-        assert_eq!(
-            err.diagnostic.unwrap()["reason"],
-            "desktop_system_modal_present"
-        );
-
-        // 5. Point outside target bounds or missing target window fails closed.
-        assert_eq!(
-            verify_point_unoccluded_in_z_order(
-                77,
-                500,
-                target_rect,
-                [50.0, 50.0],
-                std::slice::from_ref(&target),
-                999,
-                &mut env,
-            )
-            .unwrap_err()
-            .code,
-            "foreground_hit_unproven"
-        );
-        assert_eq!(
-            verify_point_unoccluded_in_z_order(
-                77,
-                500,
-                target_rect,
-                [300.0, 300.0],
-                &[side_foreign],
-                999,
-                &mut env,
-            )
-            .unwrap_err()
-            .code,
-            "foreground_hit_unproven"
-        );
-    }
-}
+#[path = "foreground_hit_tests.rs"]
+mod tests;

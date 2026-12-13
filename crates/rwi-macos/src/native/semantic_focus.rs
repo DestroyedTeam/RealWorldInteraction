@@ -16,6 +16,7 @@ struct Sample {
     element: Cf,
     owner: u32,
     provider_epoch: String,
+    before_document: Option<String>,
     facts: FocusNativeFacts,
     foreground: ForegroundCustodySample,
 }
@@ -203,6 +204,7 @@ impl NativeMac {
                 "Active sibling/unknown application-focus resource refuses semantic focus; no automatic foreground switch.",
             ));
         }
+        let before_document = window.attr("AXDocument").ok().and_then(|v| v.string().ok());
         Ok(Sample {
             meta,
             application,
@@ -210,6 +212,7 @@ impl NativeMac {
             element,
             owner,
             provider_epoch,
+            before_document,
             facts,
             foreground: foreground_after,
         })
@@ -235,13 +238,19 @@ impl NativeMac {
         status: Option<i32>,
         allow_post_write_title_change: bool,
     ) -> Result<FocusReadback> {
-        let binding_ok = |candidate: &Metadata| {
+        let binding_ok = |candidate: &Metadata, candidate_window: &Cf| {
             if allow_post_write_title_change {
+                let after_document = candidate_window
+                    .attr("AXDocument")
+                    .ok()
+                    .and_then(|v| v.string().ok());
                 post_write_binding_compatible(
                     &sample.meta,
                     candidate,
                     &self.process,
                     self.semantic_only,
+                    sample.before_document.as_deref(),
+                    after_document.as_deref(),
                 )
             } else {
                 candidate.identity == sample.meta.identity
@@ -266,7 +275,7 @@ impl NativeMac {
         let after = self.capture_guard_metadata()?;
         let after_window =
             self.resolve_window_element(&sample.application, self.window_record()?.rect)?;
-        if !binding_ok(&after)
+        if !binding_ok(&after, &after_window)
             || unsafe { ffi::CFEqual(sample.window.0, after_window.0) } == 0
             || process_epoch(sample.owner)? != sample.provider_epoch
         {
@@ -303,7 +312,7 @@ impl NativeMac {
         let final_guard = self.capture_guard_metadata()?;
         let final_window =
             self.resolve_window_element(&sample.application, self.window_record()?.rect)?;
-        if !binding_ok(&final_guard)
+        if !binding_ok(&final_guard, &final_window)
             || unsafe { ffi::CFEqual(sample.window.0, final_window.0) } == 0
             || process_epoch(sample.owner)? != sample.provider_epoch
         {

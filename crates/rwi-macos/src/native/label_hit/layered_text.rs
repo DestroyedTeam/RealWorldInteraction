@@ -10,8 +10,10 @@
 //!   EXACT SAME `CFEqual` owning `window`, contain `point`, have passive non-interactive
 //!   actions (`passive_actions`), and have role ONLY `AXStaticText` or `AXGroup`.
 //! - Bounded `AXParent` chains (max 6 hops, same PID, same window) MUST meet at a common
-//!   non-window container ancestor (`AXGroup` / `AXWebArea` / `AXScrollArea` / `AXLayoutArea`),
-//!   with ZERO intermediate dialog/sheet/menu/popover ancestors.
+//!   editor-local container ancestor (`AXGroup` / `AXScrollArea` / `AXLayoutArea` — NEVER
+//!   page-wide `AXWebArea`), and EVERY intermediate ancestor on `hit`'s chain MUST be a
+//!   passive non-interactive container (`passive_actions == true`), with ZERO interactive
+//!   (`AXButton`/`AXLink`/other) or dialog/sheet/menu/popover ancestors.
 use super::*;
 
 const MAX_ANCESTOR_HOPS: usize = 6;
@@ -58,7 +60,9 @@ fn classify_overlay_role(role: &str, subrole: Option<&str>) -> OverlayRole {
         "AXTextArea" => OverlayRole::TextArea,
         "AXStaticText" => OverlayRole::StaticText,
         "AXGroup" => OverlayRole::Group,
-        "AXWebArea" | "AXScrollArea" | "AXLayoutArea" => OverlayRole::Container,
+        // Strictly editor-local containers only (`AUDIT-20261214-001` P1-2):
+        // page-wide `AXWebArea` maps to `Other` so unrelated page siblings/toasts never match.
+        "AXScrollArea" | "AXLayoutArea" => OverlayRole::Container,
         _ => OverlayRole::Other,
     }
 }
@@ -93,7 +97,8 @@ pub(super) fn layered_text_overlay_allowed<K: Clone + PartialEq>(
     {
         return Ok(false);
     }
-    // Collect bounded same-PID/same-window container ancestors of `original` strictly below `window`.
+    // Collect bounded same-PID/same-window editor-local container ancestors of `original`
+    // strictly below `window` (stop at any non-container boundary such as `AXWebArea`).
     let mut original_ancestors: Vec<K> = Vec::with_capacity(MAX_ANCESTOR_HOPS);
     let mut cur = original.clone();
     for _ in 0..MAX_ANCESTOR_HOPS {
@@ -108,15 +113,19 @@ pub(super) fn layered_text_overlay_allowed<K: Clone + PartialEq>(
         if !pf.same_provider || !pf.same_window || pf.role == OverlayRole::Dialog {
             return Ok(false);
         }
-        if is_allowed_common_container(pf.role) {
-            original_ancestors.push(p.clone());
+        if !is_allowed_common_container(pf.role) {
+            break;
         }
+        original_ancestors.push(p.clone());
         cur = p;
     }
     if original_ancestors.is_empty() {
         return Ok(false);
     }
-    // Walk `hit`'s parent chain up to MAX_ANCESTOR_HOPS looking for a shared container ancestor.
+    // Walk `hit`'s parent chain up to MAX_ANCESTOR_HOPS looking for a shared editor-local
+    // container ancestor. EVERY intermediate ancestor on `hit`'s chain MUST be an allowed
+    // passive container (`passive_overlay == true`), rejecting nested `AXButton`/`AXLink`,
+    // interactive `AXGroup`, dialogs/sheets, or page-wide `AXWebArea` boundaries.
     let mut seen_hit: Vec<K> = Vec::with_capacity(MAX_ANCESTOR_HOPS);
     let mut cur = hit.clone();
     for _ in 0..MAX_ANCESTOR_HOPS {
@@ -128,10 +137,14 @@ pub(super) fn layered_text_overlay_allowed<K: Clone + PartialEq>(
             break;
         }
         let pf = inspect(&p)?;
-        if !pf.same_provider || !pf.same_window || pf.role == OverlayRole::Dialog {
+        if !pf.same_provider
+            || !pf.same_window
+            || !is_allowed_common_container(pf.role)
+            || !pf.passive_overlay
+        {
             return Ok(false);
         }
-        if original_ancestors.contains(&p) && is_allowed_common_container(pf.role) {
+        if original_ancestors.contains(&p) {
             return Ok(true);
         }
         seen_hit.push(p.clone());
@@ -223,7 +236,7 @@ pub(super) fn equivalent_layered_text_overlay(
             } else {
                 false
             };
-            let passive_overlay = if is_hit {
+            let passive_overlay = if !is_original {
                 bounded_read(cf, started, budget, passive_actions)?
             } else {
                 false
@@ -262,7 +275,10 @@ mod tests {
             plain_text_class: role == OverlayRole::TextArea,
             not_disabled: true,
             value_writable: role == OverlayRole::TextArea,
-            passive_overlay: matches!(role, OverlayRole::StaticText | OverlayRole::Group),
+            passive_overlay: matches!(
+                role,
+                OverlayRole::StaticText | OverlayRole::Group | OverlayRole::Container
+            ),
         }
     }
 
@@ -427,6 +443,54 @@ mod tests {
                 (3, base(OverlayRole::StaticText))
             ],
             &[(1, 99), (3, 99)],
+            99,
+            1,
+            3
+        ));
+
+        // 7. AUDIT-20261214-001 P1-2: Page-wide AXWebArea is NOT an allowed common container.
+        assert_eq!(classify_overlay_role("AXWebArea", None), OverlayRole::Other);
+        assert_eq!(
+            classify_overlay_role("AXScrollArea", None),
+            OverlayRole::Container
+        );
+        assert!(!eval(
+            &[
+                (1, base(OverlayRole::TextArea)),
+                (3, base(OverlayRole::StaticText)),
+                (10, base(OverlayRole::Other)), // AXWebArea
+            ],
+            &[(1, 10), (3, 10), (10, 99)],
+            99,
+            1,
+            3
+        ));
+
+        // 8. AUDIT-20261214-001 P1-2: Passive AXStaticText inside a sibling AXButton/AXLink fails closed.
+        assert!(!eval(
+            &[
+                (1, base(OverlayRole::TextArea)),
+                (3, base(OverlayRole::StaticText)),
+                (40, base(OverlayRole::Other)), // AXButton / AXLink
+                (20, base(OverlayRole::Group)),
+            ],
+            &[(1, 20), (3, 40), (40, 20), (20, 99)],
+            99,
+            1,
+            3
+        ));
+
+        // 9. AUDIT-20261214-001 P1-2: Passive AXStaticText inside an interactive (non-passive) AXGroup fails closed.
+        let mut clickable_group = base(OverlayRole::Group);
+        clickable_group.passive_overlay = false;
+        assert!(!eval(
+            &[
+                (1, base(OverlayRole::TextArea)),
+                (3, base(OverlayRole::StaticText)),
+                (41, clickable_group),
+                (20, base(OverlayRole::Group)),
+            ],
+            &[(1, 20), (3, 41), (41, 20), (20, 99)],
             99,
             1,
             3

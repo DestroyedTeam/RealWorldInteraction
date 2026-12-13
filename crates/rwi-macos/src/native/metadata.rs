@@ -167,7 +167,7 @@ impl NativeMac {
         unsafe {
             ffi::AXUIElementSetMessagingTimeout(application.0, 0.05);
         }
-        chromium_ax::ensure_enabled_once(self.pid, &self.process, &application, self.window);
+        chromium_ax::ensure_enabled_once(self.pid, &self.process, &application, &window);
         let mut window_recovery = None;
         let focused =
             self.resolve_window_element_traced(&application, window.rect, &mut window_recovery)?;

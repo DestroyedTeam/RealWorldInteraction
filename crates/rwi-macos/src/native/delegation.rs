@@ -71,21 +71,61 @@ pub(super) fn validate_hosted_descendant(bound_pid: u32, actual_pid: u32) -> Res
 
 /// Host-side AX roles that legitimately represent an `NSRemoteView` or sheet
 /// container hosting an Apple-signed `openAndSavePanelService` XPC view
-/// (`RWI-TICKET-20261214-002` BUG-2). Rejects unrelated interactive host controls
-/// (`AXButton`, `AXTextField`, `AXSecureTextField`, etc.).
-fn host_remote_view_role_allowed(role: Option<&str>) -> bool {
-    matches!(
-        role,
-        Some("AXGroup" | "AXUnknown" | "AXScrollArea" | "AXSheet" | "AXDialog" | "AXWindow")
-    )
+/// (`RWI-TICKET-20261214-002` BUG-2, tightened by `AUDIT-20261214-001` P1-5).
+/// Bare `AXWindow` is ONLY allowed when the bound window itself is a dialog/sheet;
+/// unrelated interactive host controls (`AXButton`, `AXTextField`, etc.) are rejected.
+fn host_remote_view_role_allowed(role: Option<&str>, window_is_dialog_or_sheet: bool) -> bool {
+    match role {
+        Some("AXGroup" | "AXUnknown" | "AXScrollArea" | "AXSheet" | "AXDialog") => true,
+        Some("AXWindow") => window_is_dialog_or_sheet,
+        _ => false,
+    }
+}
+
+/// Strictly require `xpc_rect` to be valid, contain `point`, and lie geometrically within
+/// both `host_rect` and `window_rect` (within 1 pt compositor rounding tolerance;
+/// `AUDIT-20261214-001` P1-5).
+fn hosted_panel_geometry_enclosed(
+    window_rect: Rect,
+    host_rect: Rect,
+    xpc_rect: Rect,
+    point: [f64; 2],
+) -> bool {
+    if !window_rect.valid() || !host_rect.valid() || !xpc_rect.valid() {
+        return false;
+    }
+    if !window_rect.contains(point) || !host_rect.contains(point) || !xpc_rect.contains(point) {
+        return false;
+    }
+    let enclosed_in = |inner: Rect, outer: Rect| {
+        inner.x >= outer.x - 1.0
+            && inner.y >= outer.y - 1.0
+            && (inner.x + inner.w) <= (outer.x + outer.w) + 1.0
+            && (inner.y + inner.h) <= (outer.y + outer.h) + 1.0
+    };
+    enclosed_in(xpc_rect, host_rect) && enclosed_in(xpc_rect, window_rect)
+}
+
+/// Bound XPC AX messaging timeout strictly to remaining budget without inflating
+/// (`AUDIT-20261214-001` P2-3): fails closed when `< 1ms` remains instead of `.max(0.005)`.
+fn checked_xpc_timeout_secs(timeout: std::time::Duration) -> Result<f32> {
+    let clamped = timeout.min(std::time::Duration::from_millis(50));
+    if clamped < std::time::Duration::from_millis(1) {
+        return Err(fault(
+            "ax_hit_settle_deadline",
+            "Insufficient remaining budget for hosted panel XPC hit test; no input.",
+        ));
+    }
+    Ok(clamped.as_secs_f32())
 }
 
 /// When `node` is an exact descendant hosted inside an Apple-signed
 /// `com.apple.appkit.xpc.openAndSavePanelService` XPC process (`node_pid != bound_pid`),
 /// host-side `AXUIElementCopyElementAtPosition(application, point)` stops at `NSRemoteView`.
-/// This helper first verifies the host window is unoccluded at `point` (and hits a passive
-/// host container/remote-view role on exact `window`), then performs a bounded hit test on
-/// the validated XPC process so exact XPC controls resolve cleanly (`BUG-2`).
+/// This helper verifies the host window is unoccluded at `point` (matching a tight
+/// remote-view/sheet host container), bounds and checks the XPC messaging timeout, and
+/// confirms `xpc_hit` is geometrically valid, contains `point`, and is enclosed within
+/// both `host_hit` and `window` (`BUG-2`, `AUDIT-20261214-001` P1-5 & P2-3).
 /// Returns `None` for normal same-PID elements or unvalidated foreign PIDs.
 pub(super) fn hosted_panel_hit_test(
     application: &Cf,
@@ -104,23 +144,35 @@ pub(super) fn hosted_panel_hit_test(
         Ok(h) => h,
         Err(err) => return Some(Err(err)),
     };
+    let Ok(window_rect) = ax_rect(window) else {
+        return Some(Ok((host_hit, false)));
+    };
+    let Ok(host_rect) = ax_rect(&host_hit) else {
+        return Some(Ok((host_hit, false)));
+    };
     let host_same_window = host_hit.pid().ok() == Some(bound_pid)
         && metadata::same_owning_window(&host_hit, window, bound_pid) == Some(true)
-        && ax_rect(&host_hit).ok().is_some_and(|r| r.contains(point));
+        && host_rect.valid()
+        && host_rect.contains(point);
     let host_role = host_hit.attr("AXRole").ok().and_then(|v| v.string().ok());
-    if !host_same_window || !host_remote_view_role_allowed(host_role.as_deref()) {
+    let window_is_dialog = metadata::dialog_subrole(window);
+    if !host_same_window || !host_remote_view_role_allowed(host_role.as_deref(), window_is_dialog) {
         return Some(Ok((host_hit, false)));
     }
+    let timeout_secs = match checked_xpc_timeout_secs(timeout) {
+        Ok(secs) => secs,
+        Err(err) => return Some(Err(err)),
+    };
     let xpc_app = match unsafe { Cf::owned(ffi::AXUIElementCreateApplication(node_pid as i32)) } {
         Ok(app) => app,
         Err(err) => return Some(Err(err)),
     };
-    let timeout_secs = timeout
-        .min(std::time::Duration::from_millis(50))
-        .as_secs_f32()
-        .max(0.005);
-    unsafe {
-        ffi::AXUIElementSetMessagingTimeout(xpc_app.0, timeout_secs);
+    let timeout_code = unsafe { ffi::AXUIElementSetMessagingTimeout(xpc_app.0, timeout_secs) };
+    if timeout_code != 0 {
+        return Some(Err(fault(
+            "ax_hit_probe_timeout_configuration",
+            "Cannot bound hosted panel XPC hit read; no input.",
+        )));
     }
     let xpc_hit = match hit_test(&xpc_app, point) {
         Ok(h) => h,
@@ -133,6 +185,12 @@ pub(super) fn hosted_panel_hit_test(
             "delegate_process_changed",
             "Hosted panel XPC provider changed during hit test; no input.",
         )));
+    }
+    let Ok(xpc_rect) = ax_rect(&xpc_hit) else {
+        return Some(Ok((host_hit, false)));
+    };
+    if !hosted_panel_geometry_enclosed(window_rect, host_rect, xpc_rect, point) {
+        return Some(Ok((host_hit, false)));
     }
     Some(Ok((xpc_hit, true)))
 }
@@ -166,20 +224,23 @@ mod tests {
     }
 
     #[test]
-    fn host_remote_view_role_gate_accepts_remote_containers_and_rejects_interactive_controls() {
+    fn host_remote_view_role_gate_and_geometry_enclosure_fail_closed() {
         for allowed in [
             Some("AXGroup"),
             Some("AXUnknown"),
             Some("AXScrollArea"),
             Some("AXSheet"),
             Some("AXDialog"),
-            Some("AXWindow"),
         ] {
             assert!(
-                host_remote_view_role_allowed(allowed),
+                host_remote_view_role_allowed(allowed, false),
                 "expected allowed host remote-view role {allowed:?}"
             );
         }
+        // Bare AXWindow requires bound window to be a sheet/dialog (`AUDIT-20261214-001` P1-5).
+        assert!(!host_remote_view_role_allowed(Some("AXWindow"), false));
+        assert!(host_remote_view_role_allowed(Some("AXWindow"), true));
+
         for rejected in [
             None,
             Some("AXButton"),
@@ -189,9 +250,73 @@ mod tests {
             Some("AXMenuItem"),
         ] {
             assert!(
-                !host_remote_view_role_allowed(rejected),
+                !host_remote_view_role_allowed(rejected, true),
                 "interactive/unknown host role {rejected:?} must not bridge to XPC hit test"
             );
         }
+
+        // Geometry enclosure positive & negative cases (`AUDIT-20261214-001` P1-5).
+        let window_rect = Rect {
+            x: 100.0,
+            y: 100.0,
+            w: 600.0,
+            h: 400.0,
+        };
+        let host_rect = Rect {
+            x: 110.0,
+            y: 140.0,
+            w: 580.0,
+            h: 350.0,
+        };
+        let xpc_inside = Rect {
+            x: 500.0,
+            y: 440.0,
+            w: 90.0,
+            h: 28.0,
+        };
+        assert!(hosted_panel_geometry_enclosed(
+            window_rect,
+            host_rect,
+            xpc_inside,
+            [540.0, 452.0]
+        ));
+        // Point outside xpc_rect -> false.
+        assert!(!hosted_panel_geometry_enclosed(
+            window_rect,
+            host_rect,
+            xpc_inside,
+            [200.0, 200.0]
+        ));
+        // XPC hit extending outside host_rect (unrelated floating XPC panel) -> false.
+        let xpc_outside = Rect {
+            x: 650.0,
+            y: 440.0,
+            w: 90.0,
+            h: 28.0,
+        };
+        assert!(!hosted_panel_geometry_enclosed(
+            window_rect,
+            host_rect,
+            xpc_outside,
+            [680.0, 452.0]
+        ));
+
+        // Checked timeout rejects zero / sub-ms remaining budget without 5ms inflation (`P2-3`).
+        assert_eq!(
+            checked_xpc_timeout_secs(std::time::Duration::ZERO)
+                .unwrap_err()
+                .code,
+            "ax_hit_settle_deadline"
+        );
+        assert_eq!(
+            checked_xpc_timeout_secs(std::time::Duration::from_micros(500))
+                .unwrap_err()
+                .code,
+            "ax_hit_settle_deadline"
+        );
+        let secs = checked_xpc_timeout_secs(std::time::Duration::from_millis(3)).unwrap();
+        assert!((secs - 0.003).abs() < 1e-6);
+        let capped = checked_xpc_timeout_secs(std::time::Duration::from_millis(200)).unwrap();
+        assert!((capped - 0.050).abs() < 1e-6);
     }
 }

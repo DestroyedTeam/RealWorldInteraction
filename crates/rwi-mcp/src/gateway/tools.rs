@@ -143,7 +143,7 @@ pub(super) fn advertised_tools_for_surface(ui_supported: bool, mode: ToolSurface
             }
             if d.name == "computer.image" {
                 image_delivery::advertise_image_schema(&mut d.input_schema);
-                d.description = "Return a mapped preview (JPEG q70) or full-resolution PNG crop ([x,y,width,height], max_edge 64..2048) from an existing visual artifact. Device read-only; optional include_image=false and save_path write an atomic image file on the Host only. Does not activate or mutate the target window.";
+                d.description = "Return a mapped preview (JPEG q70) or full-resolution PNG crop ([x,y,width,height], max_edge 64..2048) from an existing visual artifact. Device read-only; optional include_image=false omits the inline image, and optional save_path writes an atomic image file on the Host only. Does not activate or mutate the target window.";
             }
             if d.name == "computer.attach_window" {
                 d.description = "Attach a NEW independent window target from the original desktop and exact discover selection (window/PID/native_epoch, relation initial). An expired catalog may be refreshed once after proven clean pre-dispatch rejection; only the identical selection in a complete bounded PID catalog is eligible. No activation, input, context/epoch substitution or uncertain retry. Other bindings remain unchanged; input leases remain shared. Inspect selection_preparation/details_ref if present.";

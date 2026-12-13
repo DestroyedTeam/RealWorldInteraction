@@ -3,6 +3,25 @@
 use super::*;
 use crate::native::hit_settle::{self, Sample, Verdict};
 
+/// Determine `same_window` for an exact-target hit sample (`AUDIT-20261214-001` P1-5):
+/// when `hosted_panel_window_verified` attested host-window enclosure for an Apple-signed
+/// `openAndSavePanelService` XPC hit, BOTH exact XPC controls (`exact == true`) AND their
+/// passive `AXStaticText` button labels (`equivalent && !exact`) with `hit_owner == Some(expected_owner)`
+/// resolve to `Some(true)` instead of falling through to host-window `CFEqual` (`ForeignWindow`).
+fn resolve_settled_same_window(
+    hosted_panel_window_verified: bool,
+    equivalent: bool,
+    hit_owner: Option<u32>,
+    expected_owner: u32,
+    fallback: impl FnOnce() -> Option<bool>,
+) -> Option<bool> {
+    if hosted_panel_window_verified && equivalent && hit_owner == Some(expected_owner) {
+        Some(true)
+    } else {
+        fallback()
+    }
+}
+
 pub(super) fn observed(
     native: &NativeMac,
     node: &Cf,
@@ -87,11 +106,13 @@ pub(super) fn observed(
                 element.element.role.as_deref(),
                 hit_settle::BUDGET.saturating_sub(started.elapsed()),
             )?;
-            let same_window = if hosted_panel_window_verified && exact {
-                Some(true)
-            } else {
-                super::same_owning_window(&hit, window, expected_owner)
-            };
+            let same_window = resolve_settled_same_window(
+                hosted_panel_window_verified,
+                equivalent,
+                hit_owner,
+                expected_owner,
+                || super::same_owning_window(&hit, window, expected_owner),
+            );
             let rect = ax_rect(&hit).ok();
             let geometry = rect.is_some_and(|rect| rect.contains(same_point));
             let hit_window = super::owning_window(&hit, expected_owner)
@@ -173,5 +194,34 @@ pub(super) fn observed(
             })));
             Err(error)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosted_panel_accepts_both_exact_and_label_equivalent_xpc_hits_for_same_owner() {
+        // Exact or passive-label-equivalent XPC hit on verified host window -> Some(true).
+        assert_eq!(
+            resolve_settled_same_window(true, true, Some(500), 500, || Some(false)),
+            Some(true)
+        );
+        // Foreign PID hit MUST NOT be promoted to Some(true).
+        assert_eq!(
+            resolve_settled_same_window(true, true, Some(600), 500, || Some(false)),
+            Some(false)
+        );
+        // Non-equivalent hit falls back to owning-window check.
+        assert_eq!(
+            resolve_settled_same_window(true, false, Some(500), 500, || Some(false)),
+            Some(false)
+        );
+        // Non-hosted ordinary hit always uses owning-window check.
+        assert_eq!(
+            resolve_settled_same_window(false, true, Some(500), 500, || Some(false)),
+            Some(false)
+        );
     }
 }
