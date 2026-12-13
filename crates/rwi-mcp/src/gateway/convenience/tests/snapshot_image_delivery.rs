@@ -132,9 +132,14 @@ async fn snapshot_include_image_false_with_save_path_writes_atomic_file_and_omit
 async fn snapshot_save_path_fails_closed_pre_rpc_on_bad_path_and_on_semantic_only_window() {
     let gw = gateway();
     let seen = RefCell::new(Vec::<&'static str>::new());
+    let forbidden = if cfg!(windows) {
+        r"C:\Windows\rwi-forbidden.jpg"
+    } else {
+        "/etc/rwi-forbidden.jpg"
+    };
     let bad = execute_snapshot(
         &gw.presentation,
-        json!({"target": "mac-host:w1", "save_path": "/etc/rwi-forbidden.jpg"}),
+        json!({"target": "mac-host:w1", "save_path": forbidden}),
         |tool, _, _| {
             seen.borrow_mut().push(tool);
             std::future::ready(normal_observe(false))

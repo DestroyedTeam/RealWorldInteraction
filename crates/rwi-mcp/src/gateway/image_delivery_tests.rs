@@ -165,12 +165,20 @@ fn save_path_fails_closed_on_relative_traversal_control_missing_parent_and_sensi
         assert_eq!(err.data["code"], json!("invalid_save_path"), "input={bad}");
     }
 
-    for sensitive in [
+    #[cfg(unix)]
+    let sensitive_cases: &[&str] = &[
         "/etc/rwi-test.png",
         "/System/rwi-test.png",
         "/dev/null",
         r"\\.\PhysicalDrive0",
-    ] {
+    ];
+    #[cfg(windows)]
+    let sensitive_cases: &[&str] = &[
+        r"C:\Windows\rwi-test.png",
+        r"C:\ProgramData\rwi-test.png",
+        r"\\.\PhysicalDrive0",
+    ];
+    for sensitive in sensitive_cases {
         let err = ImageDeliveryRequest::from_fields(Some(false), Some(sensitive)).unwrap_err();
         assert_eq!(
             err.data["code"],
@@ -179,7 +187,7 @@ fn save_path_fails_closed_on_relative_traversal_control_missing_parent_and_sensi
         );
     }
 
-    if let Some(home) = std::env::var_os("HOME") {
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
         let ssh_target = std::path::PathBuf::from(home)
             .join(".ssh")
             .join("rwi-test.png");

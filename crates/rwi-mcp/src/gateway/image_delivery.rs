@@ -374,11 +374,12 @@ fn is_windows_device_path(raw: &str) -> bool {
 }
 
 fn normalize_for_prefix_match(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let stripped = raw.strip_prefix("//?/").unwrap_or(&raw);
     if cfg!(any(target_os = "macos", target_os = "windows")) {
-        text.to_ascii_lowercase()
+        stripped.to_ascii_lowercase()
     } else {
-        text
+        stripped.to_owned()
     }
 }
 
