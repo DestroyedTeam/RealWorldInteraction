@@ -83,3 +83,104 @@ pub(super) fn compact_ready_tool_lists(data: &mut Value, known_native_devs: &[St
     }
     compacted
 }
+
+const POINTER_CLICK_BRANCHES: &[&str] = &[
+    "background_skylight_experimental",
+    "background_skylight_appkit_experimental",
+    "background_public_appkit_experimental",
+    "background_public_appkit_zero_number_experimental",
+];
+
+/// Scoped fault check for `pointer_click` (`RWI-TICKET-20261213-021`,
+/// `AUDIT-20261213-020` P1-3): experimental macOS `pointer_click` routes emit
+/// informational `"reason"` strings when healthy (`available: true`), whereas
+/// real SPI/factory/input degradation is expressed ONLY via `available: false`
+/// plus `"reason"`. Ignore `"reason"` ONLY when `available == Some(true)` on
+/// the same object; preserve every degraded branch (`available != Some(true)`)
+/// and real fault key fail-closed.
+pub(super) fn pointer_click_has_fault(
+    v: &Value,
+    is_fault_key: &impl Fn(&str) -> bool,
+    is_truthy: &impl Fn(&Value) -> bool,
+) -> bool {
+    match v {
+        Value::Object(map) => {
+            let branch_healthy = map.get("available").and_then(Value::as_bool) == Some(true);
+            map.iter().any(|(k, val)| {
+                if k == "reason" && val.is_string() && branch_healthy {
+                    return false;
+                }
+                (is_fault_key(k) && is_truthy(val))
+                    || (k == "outcome" && val.as_str() == Some("failed"))
+                    || pointer_click_has_fault(val, is_fault_key, is_truthy)
+            })
+        }
+        Value::Array(arr) => arr
+            .iter()
+            .any(|item| pointer_click_has_fault(item, is_fault_key, is_truthy)),
+        _ => false,
+    }
+}
+
+/// Tier-1 compaction for `targets[*].capabilities.pointer_click` (`RWI-TICKET-20261213-021`,
+/// `AUDIT-20261213-020` P1-3): preserves capability flags (`implemented`, `available`,
+/// `mouse_subtypes`, `event_sources`) and any real fault fields; strips `"reason"`
+/// ONLY when `available == Some(true)` so degraded branches retain their exact
+/// `"reason"` diagnostic verbatim.
+pub(super) fn compact_pointer_click(
+    caps: &mut Map<String, Value>,
+    target_idx: usize,
+    is_fault_key: &impl Fn(&str) -> bool,
+    is_truthy: &impl Fn(&Value) -> bool,
+) -> bool {
+    let Some(pc) = caps.get_mut("pointer_click").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let mut compacted = false;
+    for branch in POINTER_CLICK_BRANCHES {
+        let Some(entry) = pc.get_mut(*branch) else {
+            continue;
+        };
+        let Some(obj) = entry.as_object() else {
+            continue;
+        };
+        let branch_healthy = obj.get("available").and_then(Value::as_bool) == Some(true);
+        let mut next = Map::new();
+        for (k, v) in obj {
+            let keep_reason = k == "reason" && !branch_healthy && is_truthy(v);
+            if matches!(
+                k.as_str(),
+                "implemented" | "available" | "mouse_subtypes" | "event_sources"
+            ) || keep_reason
+                || (k != "reason"
+                    && ((is_fault_key(k) && is_truthy(v))
+                        || (k == "outcome" && v.as_str() == Some("failed"))
+                        || pointer_click_has_fault(v, is_fault_key, is_truthy)))
+            {
+                next.insert(k.clone(), v.clone());
+            }
+        }
+        next.insert(
+            "details_pointer".into(),
+            Value::String(format!(
+                "/targets/{target_idx}/capabilities/pointer_click/{branch}"
+            )),
+        );
+        *entry = Value::Object(next);
+        compacted = true;
+    }
+    compacted
+}
+
+pub(super) fn target_cap_has_active_fault(
+    k: &str,
+    v: &Value,
+    is_fault_key: &impl Fn(&str) -> bool,
+    is_truthy: &impl Fn(&Value) -> bool,
+    is_active_fault: &impl Fn(&str, &Value) -> bool,
+) -> bool {
+    if k == "pointer_click" {
+        return pointer_click_has_fault(v, is_fault_key, is_truthy);
+    }
+    is_active_fault(k, v)
+}

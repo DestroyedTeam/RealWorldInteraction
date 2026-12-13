@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Operator-only atomic macOS production deploy & multi-harness RWI Skills lockstep sync.
+"""Operator-only atomic macOS production deploy & source-skills integrity check.
 
-Keeps local `rwi-mcp`, signed `RWI Agent.app`, and all installed AI harness RWI Skills
-(Claude Code, Codex, Gemini CLI, T3 Code, Antigravity, Magpie Library) aligned from the
-same commit with SHA-256 and `--version` closed-loop verification.
+Keeps local `rwi-mcp` and signed `RWI Agent.app` (plus launchd agent) aligned from the
+same commit with SHA-256, codesign, and `--version` closed-loop verification, and
+performs a read-only integrity check on the repo's canonical source RWI Skills.
 
+Cross-harness Skills & MCP registration/distribution is managed exclusively by Magpie
+(never written directly to ~/.config/magpie/ or external harness skill directories).
 Not product runtime and never an OS automation bridge; never alters TCC permissions,
 never touches unrelated skills/plugins/credentials, never wakes VMs, never touches WeChat.
 """
@@ -61,134 +63,6 @@ def collect_skill_tree_hashes(skill_dir: Path) -> dict[str, str]:
 
 def canonical_skills_root(repo_root: Path) -> Path:
     return repo_root / "integrations" / "codex" / "plugin" / "real-world-interaction" / "skills"
-
-
-def _is_strictly_inside(path: Path, root: Path) -> bool:
-    return path != root and path.is_relative_to(root)
-
-
-def discover_harness_skill_roots(home: Path) -> list[dict[str, str]]:
-    """Discover all installed harness skill roots under `home` without touching unrelated dirs."""
-    targets: list[dict[str, str]] = []
-    seen: set[Path] = set()
-    home_resolved = home.expanduser().resolve(strict=False)
-
-    def add(harness: str, path: Path) -> None:
-        expanded = path.expanduser()
-        resolved = expanded.resolve(strict=False)
-        # Allow legitimate in-home symlinks (e.g., Antigravity `config/skills -> ~/.gemini/config/skills`)
-        # while strictly rejecting any symlink or traversal that escapes outside `home_resolved`.
-        if not _is_strictly_inside(resolved, home_resolved):
-            return
-        if resolved not in seen:
-            seen.add(resolved)
-            targets.append({"harness": harness, "skills_root": str(resolved)})
-
-    # 1. Claude Code installed plugin cache (authoritative installed_plugins.json,
-    # strictly confined as a proper child under ~/.claude/plugins/ to reject root/traversal)
-    claude_plugins_root = (home / ".claude" / "plugins").resolve(strict=False)
-    claude_installed = claude_plugins_root / "installed_plugins.json"
-    if _is_strictly_inside(claude_plugins_root, home_resolved) and claude_installed.is_file():
-        try:
-            data = json.loads(claude_installed.read_text(encoding="utf-8"))
-            plugins = data.get("plugins", {}) if isinstance(data, dict) else {}
-            if isinstance(plugins, dict):
-                for key, entries in plugins.items():
-                    if not isinstance(key, str) or not key.startswith("real-world-interaction@"):
-                        continue
-                    if isinstance(entries, list):
-                        for entry in entries:
-                            raw_path = entry.get("installPath") if isinstance(entry, dict) else None
-                            if not isinstance(raw_path, str) or not raw_path.strip():
-                                continue
-                            candidate = Path(raw_path).expanduser().resolve(strict=False)
-                            if _is_strictly_inside(candidate, claude_plugins_root):
-                                add("claude-plugin-cache", candidate / "skills")
-        except (OSError, ValueError):
-            pass
-
-    # 2. Claude Code local marketplace copy
-    claude_mkt = (
-        home
-        / ".claude"
-        / "local-marketplaces"
-        / "destruction-era"
-        / "plugins"
-        / "real-world-interaction"
-    )
-    if claude_mkt.is_dir():
-        add("claude-local-marketplace", claude_mkt / "skills")
-
-    # 3. Codex plugin cache (active non-backup version directories)
-    codex_cache = home / ".codex" / "plugins" / "cache" / "personal" / "real-world-interaction"
-    if codex_cache.is_dir():
-        for child in sorted(codex_cache.iterdir()):
-            if child.is_dir() and not child.name.startswith(".") and "backup" not in child.name:
-                add(f"codex-plugin-cache:{child.name}", child / "skills")
-
-    # 4. Gemini CLI migrated plugin skills
-    gemini_plugin = home / ".gemini" / "config" / "plugins" / "migrated-codex-settings"
-    if gemini_plugin.is_dir():
-        add("gemini-cli", gemini_plugin / "skills")
-
-    # 5. T3 Code shared skills
-    t3_dir = home / ".t3"
-    if t3_dir.is_dir():
-        add("t3-code", t3_dir / "skills")
-
-    # 6. Antigravity provider instances under T3 Code
-    ag_root = home / ".t3" / "userdata" / "providers" / "antigravity"
-    if ag_root.is_dir():
-        for inst in sorted(ag_root.iterdir()):
-            cfg = inst / "config"
-            if inst.is_dir() and cfg.is_dir():
-                add(f"antigravity:{inst.name[:12]}", cfg / "skills")
-
-    # 7. Magpie Library skills
-    magpie_lib = home / ".config" / "magpie" / "library"
-    if magpie_lib.is_dir():
-        add("magpie-library", magpie_lib / "skills")
-
-    return targets
-
-
-def atomic_replace_dir(src_dir: Path, dst_dir: Path) -> None:
-    """Atomically replace `dst_dir` with a fresh copy of `src_dir` inside `dst_dir.parent`."""
-    dst_dir.parent.mkdir(parents=True, exist_ok=True)
-    nonce = uuid.uuid4().hex[:10]
-    staged = dst_dir.parent / f".rwi-sync-{dst_dir.name}-{nonce}"
-    backup = dst_dir.parent / f".rwi-old-{dst_dir.name}-{nonce}"
-    try:
-        shutil.copytree(src_dir, staged, symlinks=False)
-        if dst_dir.is_symlink():
-            dst_dir.unlink()
-        elif dst_dir.exists():
-            dst_dir.rename(backup)
-        try:
-            staged.rename(dst_dir)
-        except BaseException:
-            if backup.exists() and not dst_dir.exists():
-                backup.rename(dst_dir)
-            raise
-        if backup.exists():
-            shutil.rmtree(backup)
-    finally:
-        if staged.exists():
-            shutil.rmtree(staged, ignore_errors=True)
-
-
-def atomic_replace_file(src_file: Path, dst_file: Path, mode: int = 0o755) -> None:
-    dst_file.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst_file.name}.tmp.", dir=dst_file.parent)
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as out_fh, src_file.open("rb") as in_fh:
-            shutil.copyfileobj(in_fh, out_fh, 65536)
-        os.chmod(tmp_path, mode)
-        os.replace(tmp_path, dst_file)
-    finally:
-        if tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
 
 
 def atomic_swap_mcp_and_app(
@@ -427,83 +301,9 @@ def deploy_macos_binaries(
     }
 
 
-def _is_preserved_in_home_skill_symlink(
-    dst_skill: Path,
-    skill_name: str,
-    home_resolved: Path,
-    discovered_roots: set[Path],
-) -> bool:
-    """Return True iff `dst_skill` is a symlink strictly inside `home_resolved` pointing to
-    the same skill under another discovered harness root (e.g. Magpie-managed
-    `~/.gemini/config/skills/<skill> -> ~/.config/magpie/library/skills/<skill>`)."""
-    if not dst_skill.is_symlink():
-        return False
-    resolved = dst_skill.resolve(strict=False)
-    return (
-        _is_strictly_inside(resolved, home_resolved)
-        and resolved.name == skill_name
-        and resolved.parent in discovered_roots
-    )
-
-
-def sync_skills(
-    repo_root: Path,
-    home: Path,
-    *,
-    dry_run: bool = False,
-) -> list[dict[str, object]]:
-    src_root = canonical_skills_root(repo_root)
-    for name in SKILL_NAMES:
-        if not (src_root / name / "SKILL.md").is_file():
-            raise FileNotFoundError(f"Canonical skill missing: {src_root / name / 'SKILL.md'}")
-    targets = discover_harness_skill_roots(home)
-    home_resolved = home.expanduser().resolve(strict=False)
-    discovered_roots = {Path(t["skills_root"]).resolve(strict=False) for t in targets}
-    written_resolved_skills: set[Path] = set()
-    results: list[dict[str, object]] = []
-    for target in targets:
-        dst_root = Path(target["skills_root"])
-        synced = []
-        preserved_symlinks = []
-        for name in SKILL_NAMES:
-            src_skill = src_root / name
-            dst_skill = dst_root / name
-            if _is_preserved_in_home_skill_symlink(
-                dst_skill, name, home_resolved, discovered_roots
-            ):
-                preserved_symlinks.append(name)
-                synced.append(name)
-                continue
-            if dst_skill.is_symlink():
-                resolved_link = dst_skill.resolve(strict=False)
-                if not _is_strictly_inside(resolved_link, home_resolved):
-                    raise ValueError(
-                        f"Refusing symlinked skill dir escaping home: {dst_skill} -> {resolved_link}"
-                    )
-            resolved_dst = dst_skill.resolve(strict=False)
-            if resolved_dst in written_resolved_skills:
-                synced.append(name)
-                continue
-            if not dry_run:
-                atomic_replace_dir(src_skill, dst_skill)
-            written_resolved_skills.add(resolved_dst)
-            synced.append(name)
-        entry: dict[str, object] = {
-            "harness": target["harness"],
-            "skills_root": str(dst_root),
-            "skills": synced,
-            "written": not dry_run,
-        }
-        if preserved_symlinks:
-            entry["preserved_symlinks"] = preserved_symlinks
-        results.append(entry)
-    return results
-
-
 def verify_lockstep(
     repo_root: Path,
     prefix: Path,
-    home: Path,
     *,
     check_codesign: bool = True,
     check_binaries: bool = True,
@@ -514,73 +314,25 @@ def verify_lockstep(
     src_root = canonical_skills_root(repo_root)
     canonical_hashes: dict[str, dict[str, str]] = {}
     for name in SKILL_NAMES:
-        canonical_hashes[name] = collect_skill_tree_hashes(src_root / name)
+        try:
+            canonical_hashes[name] = collect_skill_tree_hashes(src_root / name)
+        except ValueError as err:
+            canonical_hashes[name] = {}
+            drifts.append(
+                {
+                    "kind": "canonical_skill_symlink_rejected",
+                    "skill": name,
+                    "error": str(err),
+                }
+            )
+            continue
         if "SKILL.md" not in canonical_hashes[name]:
             drifts.append({"kind": "canonical_skill_missing", "skill": name})
 
-    # Verify standalone codex skill mirror exists & carries bilingual frontmatter
+    # Read-only check that standalone codex skill mirror exists in the repo.
     standalone_skill = repo_root / "integrations" / "codex" / "skills" / "real-world-interaction" / "SKILL.md"
     if not standalone_skill.is_file():
         drifts.append({"kind": "standalone_skill_missing", "path": str(standalone_skill)})
-
-    # Verify every harness skill root
-    harness_reports = []
-    home_resolved = home.expanduser().resolve(strict=False)
-    discovered_targets = discover_harness_skill_roots(home)
-    for target in discovered_targets:
-        dst_root = Path(target["skills_root"])
-        skill_statuses = {}
-        for name in SKILL_NAMES:
-            dst_skill = dst_root / name
-            if dst_skill.is_symlink() and not _is_strictly_inside(
-                dst_skill.resolve(strict=False), home_resolved
-            ):
-                actual = {}
-                drifts.append(
-                    {
-                        "kind": "skill_symlink_rejected",
-                        "harness": target["harness"],
-                        "skill": name,
-                        "error": f"Skill dir symlink escapes home: {dst_skill}",
-                    }
-                )
-            else:
-                try:
-                    actual = collect_skill_tree_hashes(dst_skill)
-                except ValueError as err:
-                    actual = {}
-                    drifts.append(
-                        {
-                            "kind": "skill_symlink_rejected",
-                            "harness": target["harness"],
-                            "skill": name,
-                            "error": str(err),
-                        }
-                    )
-            expected = canonical_hashes[name]
-            matched = actual == expected
-            if not matched:
-                drifts.append(
-                    {
-                        "kind": "skill_sha256_drift",
-                        "harness": target["harness"],
-                        "skills_root": str(dst_root),
-                        "skill": name,
-                        "expected_skill_md": expected.get("SKILL.md"),
-                        "actual_skill_md": actual.get("SKILL.md"),
-                    }
-                )
-            skill_statuses[name] = {
-                "matched": matched,
-                "skill_md_sha256": actual.get("SKILL.md"),
-            }
-        harness_reports.append(
-            {
-                "harness": target["harness"],
-                "skills_root": str(dst_root),
-                "skills": skill_statuses,
-            }
-        )
 
     binaries_report: dict[str, object] = {}
     if check_binaries:
@@ -658,8 +410,16 @@ def verify_lockstep(
         "canonical_skill_md_sha256": {
             name: canonical_hashes[name].get("SKILL.md") for name in SKILL_NAMES
         },
+        "skills_distribution": {
+            "owner": "magpie",
+            "source_root": str(src_root),
+            "note": (
+                "Cross-harness Skills & MCP distribution is managed exclusively by Magpie. "
+                "After merging skill updates to main, notify Magpie or run "
+                "~/.local/bin/magpie-import-rwi-skills."
+            ),
+        },
         "binaries": binaries_report,
-        "harnesses": harness_reports,
         "drifts": drifts,
     }
 
@@ -678,36 +438,28 @@ def main(argv: list[str] | None = None) -> int:
         default=Path.home() / "Library" / "Application Support" / "RealWorldInteraction",
         help="macOS production install root.",
     )
-    parser.add_argument(
-        "--home",
-        type=Path,
-        default=Path.home(),
-        help="User home directory containing AI harness skill roots.",
-    )
     parser.add_argument("--cert", type=str, default=None, help="40-hex macOS codesign SHA-1.")
     parser.add_argument("--skip-build", action="store_true", help="Use existing target/release binaries.")
-    parser.add_argument("--skills-only", action="store_true", help="Sync and verify Skills only.")
     parser.add_argument("--verify-only", action="store_true", help="Read-only lockstep audit.")
-    parser.add_argument("--dry-run", action="store_true", help="Show plan without writing.")
+    parser.add_argument("--dry-run", action="store_true", help="Read-only source-skills & binary preflight without writing.")
     parser.add_argument("--no-restart", action="store_true", help="Do not restart launchd agent.")
     args = parser.parse_args(argv)
 
     repo_root = args.repo_root.resolve()
     prefix = args.prefix.expanduser()
-    home = args.home.expanduser()
 
     report: dict[str, object] = {
         "mode": (
             "verify_only"
             if args.verify_only
-            else ("dry_run" if args.dry_run else ("skills_only" if args.skills_only else "full_sync"))
+            else ("dry_run" if args.dry_run else "full_sync")
         )
     }
 
-    if args.verify_only:
+    if args.verify_only or args.dry_run:
         expected_cert = None
         cert_resolve_error = None
-        if sys.platform == "darwin" and not args.skills_only:
+        if sys.platform == "darwin":
             try:
                 expected_cert = resolve_signing_cert(args.cert)
             except (RuntimeError, ValueError, subprocess.SubprocessError) as err:
@@ -715,39 +467,44 @@ def main(argv: list[str] | None = None) -> int:
         verification = verify_lockstep(
             repo_root,
             prefix,
-            home,
-            check_binaries=not args.skills_only,
-            check_codesign=(sys.platform == "darwin" and not args.skills_only),
+            check_binaries=True,
+            check_codesign=(sys.platform == "darwin"),
             expected_cert=expected_cert,
             cert_resolve_error=cert_resolve_error,
         )
         report["verification"] = verification
         print(json.dumps(report, ensure_ascii=False, indent=2))
+        if args.dry_run:
+            source_skill_error = any(
+                d.get("kind")
+                in {
+                    "canonical_skill_missing",
+                    "canonical_skill_symlink_rejected",
+                    "standalone_skill_missing",
+                }
+                for d in verification["drifts"]
+            )
+            return 1 if source_skill_error else 0
         return 0 if verification["ok"] else 1
 
-    resolved_cert = None
-    if not args.skills_only and not args.dry_run:
-        resolved_cert = resolve_signing_cert(args.cert)
-        report["deploy"] = deploy_macos_binaries(
-            repo_root,
-            prefix,
-            cert=resolved_cert,
-            skip_build=args.skip_build,
-            restart_launchd=not args.no_restart,
-        )
-
-    report["skills_sync"] = sync_skills(repo_root, home, dry_run=args.dry_run)
+    resolved_cert = resolve_signing_cert(args.cert)
+    report["deploy"] = deploy_macos_binaries(
+        repo_root,
+        prefix,
+        cert=resolved_cert,
+        skip_build=args.skip_build,
+        restart_launchd=not args.no_restart,
+    )
     verification = verify_lockstep(
         repo_root,
         prefix,
-        home,
-        check_binaries=not args.skills_only and not args.dry_run,
-        check_codesign=(sys.platform == "darwin" and not args.skills_only and not args.dry_run),
+        check_binaries=True,
+        check_codesign=(sys.platform == "darwin"),
         expected_cert=resolved_cert,
     )
     report["verification"] = verification
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0 if (args.dry_run or verification["ok"]) else 1
+    return 0 if verification["ok"] else 1
 
 
 if __name__ == "__main__":

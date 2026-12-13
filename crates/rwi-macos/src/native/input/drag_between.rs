@@ -46,7 +46,7 @@ impl NativeMac {
             self.drag_anchor_facts(&endpoint.resolved)?.validate(
                 &endpoint.binding,
                 &endpoint.resolved,
-                Kind::Pointer,
+                Kind::Drag,
             )?;
         }
         let meta = self.capture_guard_metadata()?;

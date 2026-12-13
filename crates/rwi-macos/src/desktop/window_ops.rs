@@ -38,6 +38,11 @@ impl NativeMacDesktop {
             &target,
             requested_origin,
         )?;
+        if let Some(confirmed_id) = confirmed_moved_display_id(&readback, target.id)
+            && let Ok(native) = self.selected()
+        {
+            native.set_bound_display_id(Some(confirmed_id));
+        }
         readback["requested"] = json!(display);
         Ok(readback)
     }
@@ -55,5 +60,29 @@ impl NativeMacDesktop {
         self.check_identity()?;
         let native = self.selected()?;
         native.apply_window_state(state)
+    }
+}
+
+/// Update `bound_display_id` ONLY when `settle_window_placement` explicitly
+/// confirmed placement on `target_id` (`AUDIT-20261213-020` P1-4).
+fn confirmed_moved_display_id(readback: &Value, target_id: u32) -> Option<u32> {
+    (readback["placement_confirmed"] == true).then_some(target_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bound_display_id_updates_only_when_placement_confirmed_is_true() {
+        assert_eq!(
+            confirmed_moved_display_id(&json!({"placement_confirmed": true}), 2),
+            Some(2)
+        );
+        assert_eq!(
+            confirmed_moved_display_id(&json!({"placement_confirmed": false}), 2),
+            None
+        );
+        assert_eq!(confirmed_moved_display_id(&json!({}), 2), None);
     }
 }

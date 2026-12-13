@@ -499,3 +499,7 @@ mod tests;
 
 #[cfg(test)]
 mod webkit_guard_tests;
+
+#[cfg(test)]
+#[path = "element_facts_tests.rs"]
+mod element_facts_tests;
