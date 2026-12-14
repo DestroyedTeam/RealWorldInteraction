@@ -18,6 +18,16 @@ use super::*;
 
 const MAX_ANCESTOR_HOPS: usize = 6;
 
+/// Outcome of one bounded `AXParent` read. A genuine tree top is distinct from
+/// a failed read: collapsing IPC/timeout errors to `None` would silently stop the
+/// ancestor guard and fail open on an enclosing `AXDialog`/interactive container.
+#[derive(Debug)]
+pub(super) enum ParentStep<K> {
+    Parent(K),
+    RootEnd,
+    Unavailable,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OverlayRole {
     TextArea,
@@ -76,7 +86,7 @@ pub(super) fn layered_text_overlay_allowed<K: Clone + PartialEq>(
     original: &K,
     hit: &K,
     mut inspect: impl FnMut(&K) -> Result<LayeredTextFacts>,
-    mut parent: impl FnMut(&K) -> Result<Option<K>>,
+    mut parent: impl FnMut(&K) -> Result<ParentStep<K>>,
     mut is_window: impl FnMut(&K) -> bool,
     mut checkpoint: impl FnMut() -> Result<()>,
 ) -> Result<bool> {
@@ -106,8 +116,12 @@ pub(super) fn layered_text_overlay_allowed<K: Clone + PartialEq>(
     let mut cur = original.clone();
     for _ in 0..MAX_ANCESTOR_HOPS {
         checkpoint()?;
-        let Some(p) = parent(&cur)? else {
-            break;
+        let p = match parent(&cur)? {
+            ParentStep::Parent(p) => p,
+            ParentStep::RootEnd => break,
+            // AUDIT-20261214-013 P1-1: an unreadable `AXParent` on `original`'s chain could
+            // hide an enclosing `AXDialog`/interactive ancestor; never treat it as a tree top.
+            ParentStep::Unavailable => return Ok(false),
         };
         if is_window(&p) || original_ancestors.contains(&p) {
             break;
@@ -138,8 +152,12 @@ pub(super) fn layered_text_overlay_allowed<K: Clone + PartialEq>(
     let mut cur = hit.clone();
     for _ in 0..MAX_ANCESTOR_HOPS {
         checkpoint()?;
-        let Some(p) = parent(&cur)? else {
-            break;
+        let p = match parent(&cur)? {
+            ParentStep::Parent(p) => p,
+            ParentStep::RootEnd => break,
+            // An unreadable `AXParent` on `hit`'s chain proves nothing about the shared
+            // container; fail closed instead of returning `Ok(false)` only by accident.
+            ParentStep::Unavailable => return Ok(false),
         };
         if is_window(&p) || seen_hit.contains(&p) {
             break;
@@ -162,6 +180,21 @@ pub(super) fn layered_text_overlay_allowed<K: Clone + PartialEq>(
         cur = p;
     }
     Ok(false)
+}
+
+/// Cancellation, deadline and provider-epoch failures must abort the whole
+/// equivalence proof rather than degrade into a closed negative. Other
+/// `AXParent` read failures degrade to `ParentStep::Unavailable` and fail closed.
+fn parent_error_must_propagate(error: &rwi_core::Fault) -> bool {
+    matches!(
+        error.code.as_str(),
+        "operation_cancelled"
+            | "operation_deadline"
+            | "operation_finishing"
+            | "lease_expired_during_dispatch"
+            | "label_ancestry_deadline"
+            | "label_provider_changed"
+    )
 }
 
 fn read_subrole_or_empty(node: &Cf) -> Result<String> {
@@ -265,8 +298,10 @@ pub(super) fn equivalent_layered_text_overlay(
             })
         },
         |node| match bounded_read(&node.0, started, budget, |n| n.attr("AXParent")) {
-            Ok(parent) => Ok(Some(Node(parent))),
-            Err(_) => Ok(None),
+            Ok(parent) => Ok(ParentStep::Parent(Node(parent))),
+            Err(err) if ffi::attribute_is_absent(&err, "AXParent") => Ok(ParentStep::RootEnd),
+            Err(err) if parent_error_must_propagate(&err) => Err(err),
+            Err(_) => Ok(ParentStep::Unavailable),
         },
         |node| unsafe { ffi::CFEqual(node.0.0, window.0) != 0 },
         checkpoint,

@@ -39,7 +39,13 @@ fn eval(
                 .map(|(_, f)| *f)
                 .unwrap_or_else(|| base(OverlayRole::Other)))
         },
-        |id| Ok(parents.iter().find(|(n, _)| n == id).map(|(_, p)| *p)),
+        |id| {
+            Ok(parents
+                .iter()
+                .find(|(n, _)| n == id)
+                .map(|(_, p)| ParentStep::Parent(*p))
+                .unwrap_or(ParentStep::RootEnd))
+        },
         |id| *id == window_id,
         || Ok(()),
     )
@@ -406,4 +412,150 @@ fn layered_text_overlay_rejects_secure_disabled_interactive_foreign_and_dialog_c
         1,
         3
     ));
+}
+
+fn facts_table(ids: &[u8]) -> impl FnMut(&u8) -> Result<LayeredTextFacts> {
+    let facts: Vec<(u8, LayeredTextFacts)> = ids
+        .iter()
+        .map(|id| {
+            let f = match *id {
+                1 => base(OverlayRole::TextArea),
+                2 | 20 => base(OverlayRole::Group),
+                3 => base(OverlayRole::StaticText),
+                _ => base(OverlayRole::Other),
+            };
+            (*id, f)
+        })
+        .collect();
+    move |id| {
+        Ok(facts
+            .iter()
+            .find(|(n, _)| n == id)
+            .map(|(_, f)| *f)
+            .unwrap_or_else(|| base(OverlayRole::Other)))
+    }
+}
+
+fn run_with_parents(
+    originals: &[u8],
+    parents: &[(u8, Result<ParentStep<u8>>)],
+    original: u8,
+    hit: u8,
+) -> Result<bool> {
+    let mut ids = originals.to_vec();
+    ids.extend([original, hit]);
+    layered_text_overlay_allowed(
+        &original,
+        &hit,
+        facts_table(&ids),
+        |id| {
+            parents
+                .iter()
+                .find(|(n, _)| n == id)
+                .map(|(_, step)| match step {
+                    Ok(ParentStep::Parent(p)) => Ok(ParentStep::Parent(*p)),
+                    Ok(ParentStep::RootEnd) => Ok(ParentStep::RootEnd),
+                    Ok(ParentStep::Unavailable) => Ok(ParentStep::Unavailable),
+                    Err(err) => Err(err.clone()),
+                })
+                .unwrap_or(Ok(ParentStep::RootEnd))
+        },
+        |id| *id == 99,
+        || Ok(()),
+    )
+}
+
+#[test]
+fn layered_text_unreadable_parent_fails_closed_instead_of_breaking_to_root() {
+    // AUDIT-20261214-013 P1-1: `Dialog -> G -> original -> hit`; parent(G) unreadable.
+    // Previous `Err(_) => Ok(None)` broke Step 1 as if G were a root, then Step 2 saw
+    // `hit -> original` and returned Ok(true) despite the enclosing AXDialog.
+    let tree: Vec<u8> = vec![1, 2, 3, 20, 30, 40];
+    // parent(original=1) itself unreadable: Step 1 must fail closed.
+    let r = run_with_parents(&tree, &[(2, Ok(ParentStep::Parent(3)))], 1, 3);
+    assert!(!r.unwrap());
+    // `Dialog(30) -> G(2) -> original(1) -> hit(3)`: parent(2) unreadable.
+    let parents: Vec<(u8, Result<ParentStep<u8>>)> = vec![
+        (1, Ok(ParentStep::Parent(2))),
+        (2, Ok(ParentStep::Unavailable)),
+        (3, Ok(ParentStep::Parent(1))),
+    ];
+    assert!(
+        !layered_text_overlay_allowed(
+            &1u8,
+            &3u8,
+            facts_table(&tree),
+            |id| {
+                parents
+                    .iter()
+                    .find(|(n, _)| n == id)
+                    .map(|(_, step)| match step {
+                        Ok(ParentStep::Parent(p)) => Ok(ParentStep::Parent(*p)),
+                        Ok(ParentStep::RootEnd) => Ok(ParentStep::RootEnd),
+                        Ok(ParentStep::Unavailable) => Ok(ParentStep::Unavailable),
+                        Err(err) => Err(err.clone()),
+                    })
+                    .unwrap_or(Ok(ParentStep::RootEnd))
+            },
+            |id| *id == 99,
+            || Ok(()),
+        )
+        .unwrap()
+    );
+
+    // Hit chain unreadable also fails closed even when original is directly under a container.
+    let parents: Vec<(u8, Result<ParentStep<u8>>)> = vec![
+        (1, Ok(ParentStep::Parent(20))),
+        (20, Ok(ParentStep::Parent(99))),
+        (3, Ok(ParentStep::Unavailable)),
+    ];
+    assert!(
+        !layered_text_overlay_allowed(
+            &1u8,
+            &3u8,
+            facts_table(&tree),
+            |id| {
+                parents
+                    .iter()
+                    .find(|(n, _)| n == id)
+                    .map(|(_, step)| match step {
+                        Ok(ParentStep::Parent(p)) => Ok(ParentStep::Parent(*p)),
+                        Ok(ParentStep::RootEnd) => Ok(ParentStep::RootEnd),
+                        Ok(ParentStep::Unavailable) => Ok(ParentStep::Unavailable),
+                        Err(err) => Err(err.clone()),
+                    })
+                    .unwrap_or(Ok(ParentStep::RootEnd))
+            },
+            |id| *id == 99,
+            || Ok(()),
+        )
+        .unwrap()
+    );
+}
+
+#[test]
+fn layered_text_propagates_cancellation_deadline_and_provider_change_errors() {
+    let tree: Vec<u8> = vec![1, 2, 3, 20, 99];
+    for code in [
+        "operation_cancelled",
+        "operation_deadline",
+        "operation_finishing",
+        "lease_expired_during_dispatch",
+        "label_ancestry_deadline",
+        "label_provider_changed",
+    ] {
+        let err = rwi_core::fault(code, "fatal parent read");
+        let parents: Vec<(u8, Result<ParentStep<u8>>)> =
+            vec![(1, Ok(ParentStep::Parent(20))), (20, Err(err.clone()))];
+        let result = run_with_parents(&tree, &parents, 1, 3);
+        let got = result.expect_err("fatal parent error must propagate");
+        assert_eq!(got.code, code);
+    }
+    // A genuine tree top still allows the Monaco positive path.
+    let parents: Vec<(u8, Result<ParentStep<u8>>)> = vec![
+        (1, Ok(ParentStep::Parent(20))),
+        (3, Ok(ParentStep::Parent(20))),
+        (20, Ok(ParentStep::RootEnd)),
+    ];
+    assert!(run_with_parents(&tree, &parents, 1, 3).unwrap());
 }

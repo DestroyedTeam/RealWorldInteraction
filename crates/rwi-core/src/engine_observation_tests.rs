@@ -517,6 +517,28 @@ fn visual_only_fallback_frame_preserves_underlying_ax_error_instead_of_target_bi
         "operation_deadline",
         "operation_finishing",
         "cancelled",
+        // AUDIT-20261214-013 P1-2: classified FaultClass and batch hard-abort codes.
+        "user_active",
+        "drag_interrupted_user_active",
+        "native_input_resources_held",
+        "physical_input_active",
+        "input_domain_fenced",
+        "desktop_locked",
+        "screen_locked",
+        "secure_event_input_active",
+        "secure_event_input_enabled",
+        "target_blocked",
+        "window_blocked_by_modal",
+        "window_disabled_or_modal_blocked",
+        "blocked_by_modal_window",
+        "blocked_by_owned_popup",
+        "screen_capture_permission_missing",
+        "target_excluded",
+        "excluded_application",
+        "window_epoch_changed",
+        "session_mismatch",
+        "session_or_process_changed",
+        "batch_window_geometry_changed",
     ] {
         let mut isolated = Engine::new(directory.path().into()).unwrap();
         isolated

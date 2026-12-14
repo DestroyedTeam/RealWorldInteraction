@@ -27,6 +27,7 @@ mod live;
 pub mod live_image;
 mod pixel_anchor;
 mod visual;
+mod visual_fallback_code;
 pub use checked_action::CheckedAction;
 pub use live::*;
 pub use pixel_anchor::{PixelAnchor, RedMarkerAnchor};
