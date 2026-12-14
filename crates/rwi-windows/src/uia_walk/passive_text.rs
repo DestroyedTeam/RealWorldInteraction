@@ -16,7 +16,13 @@ pub(crate) const MAX_UNNAMED_ROW_LABELS_PER_CONTAINER: usize = 2;
 /// `UIADocument` subtree so sidebar/backlink listings stay discoverable after
 /// prose exhausts `UIA_DOCUMENT_MAX_PASSIVE_TEXT_NODES`, without starving
 /// interactive controls in huge DOMs.
-pub(crate) const UIA_DOCUMENT_MAX_ROW_LABEL_TEXT_NODES: usize = 128;
+pub(crate) const UIA_DOCUMENT_MAX_ROW_LABEL_TEXT_NODES: usize = 64;
+
+/// Minimum element/node headroom reserved for interactive controls (and their
+/// enclosing named footer/dialog wrappers) before `UIA_TREE_MAX_ELEMENTS` /
+/// `UIA_TREE_MAX_NODES` so protected unnamed-row labels never crowd out
+/// trailing footer toolbars or dialogs.
+pub(crate) const UIA_TREE_ROW_LABEL_ELEMENT_RESERVE: usize = 80;
 
 /// Hard cap on consecutive passive `UIAText` leaves scanned and pruned within a
 /// single parent container so pathological text-only DOMs cannot exhaust the
@@ -63,6 +69,7 @@ pub(crate) enum PassiveTextDecision {
 pub(crate) struct PassiveTextContext<'a> {
     pub interactive_parent_name: Option<&'a str>,
     pub unnamed_row_container: bool,
+    pub row_label_headroom_available: bool,
     pub child_offscreen: Option<bool>,
     pub doc_passive_text_kept: usize,
     pub parent_row_labels_kept: usize,
@@ -247,6 +254,7 @@ pub(crate) fn classify_document_passive_text_leaf(
         return PassiveTextDecision::PruneIfLeaf;
     }
     if ctx.unnamed_row_container
+        && ctx.row_label_headroom_available
         && ctx.child_offscreen == Some(false)
         && ctx.parent_row_labels_kept < MAX_UNNAMED_ROW_LABELS_PER_CONTAINER
         && ctx.doc_row_labels_kept < UIA_DOCUMENT_MAX_ROW_LABEL_TEXT_NODES

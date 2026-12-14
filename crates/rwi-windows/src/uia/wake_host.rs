@@ -81,6 +81,23 @@ impl ChromiumWakeHost for NativeWakeHost {
         Some(String::from_utf16_lossy(&buf[..len]))
     }
 
+    fn is_entry_alive(&self, hwnd_raw: usize, pid: u32) -> bool {
+        if hwnd_raw == 0 || pid == 0 {
+            return false;
+        }
+        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            return false;
+        }
+        let mut live_pid = 0u32;
+        let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut live_pid)) };
+        if tid == 0 || live_pid == 0 {
+            // Query failed / uncertain on a still-valid HWND: fail closed and retain entry.
+            return true;
+        }
+        live_pid == pid
+    }
+
     fn send_wm_getobject(&mut self) -> bool {
         if self.pinned_process.is_none() {
             return false;

@@ -29,6 +29,7 @@ struct MockWakeHost {
     process_identity: Option<String>,
     window_class: Option<String>,
     window_title: Option<String>,
+    dead_entries: HashSet<(usize, u32)>,
     send_result: bool,
     window_class_calls: Cell<usize>,
     send_calls: usize,
@@ -42,11 +43,17 @@ impl MockWakeHost {
             process_identity: process_identity.map(ToOwned::to_owned),
             window_class: window_class.map(ToOwned::to_owned),
             window_title: Some(String::new()),
+            dead_entries: HashSet::new(),
             send_result,
             window_class_calls: Cell::new(0),
             send_calls: 0,
             sleep_durations: Vec::new(),
         }
+    }
+
+    fn with_dead_entry(mut self, hwnd_raw: usize, pid: u32) -> Self {
+        self.dead_entries.insert((hwnd_raw, pid));
+        self
     }
 
     fn with_title(mut self, title: &str) -> Self {
@@ -77,6 +84,10 @@ impl ChromiumWakeHost for MockWakeHost {
 
     fn window_title(&self) -> Option<String> {
         self.window_title.clone()
+    }
+
+    fn is_entry_alive(&self, hwnd_raw: usize, pid: u32) -> bool {
+        !self.dead_entries.contains(&(hwnd_raw, pid))
     }
 
     fn send_wm_getobject(&mut self) -> bool {
@@ -261,40 +272,80 @@ fn chromium_wake_handles_invalid_handles_nested_wechat_helpers_and_probe_cap() {
     assert_eq!(helper.window_class_calls.get(), 0);
     assert_eq!(helper.send_calls, 0);
 
-    // Fill cache beyond MAX_WAKE_PROBES (256) and confirm bounded size.
-    for i in 0..(MAX_WAKE_PROBES + 8) {
-        let mut h = MockWakeHost::new(Some("chrome.exe"), Some("Chrome_WidgetWin_1"), false);
-        assert!(!run_chromium_uia_wake(
+    // Fill cache to MAX_WAKE_PROBES (256) with live windows, then verify AUDIT-20261214-010 P2-2:
+    // 1. Saturated cache fails closed for new windows (zero WM_GETOBJECT sends, zero live eviction).
+    // 2. Every existing live (hwnd, pid, epoch) identity stays cached and is NEVER re-probed.
+    // 3. Reclaiming a dead window lets a new live window probe while keeping all other live entries.
+    for i in 0..MAX_WAKE_PROBES {
+        let mut h = MockWakeHost::new(Some("chrome.exe"), Some("Chrome_WidgetWin_1"), true);
+        assert!(run_chromium_uia_wake(
             &probes,
             0x6000 + i,
             9000 + i as u32,
             "ep1",
             &mut h
         ));
+        assert_eq!(h.send_calls, 1);
     }
     assert_eq!(probes.lock().unwrap().len(), MAX_WAKE_PROBES);
+
+    for extra in 0..8 {
+        let mut overflow = MockWakeHost::new(Some("chrome.exe"), Some("Chrome_WidgetWin_1"), true);
+        assert!(!run_chromium_uia_wake(
+            &probes,
+            0x7000 + extra,
+            19000 + extra as u32,
+            "ep1",
+            &mut overflow
+        ));
+        assert_eq!(
+            overflow.send_calls, 0,
+            "saturated live cache must fail closed without sending WM_GETOBJECT"
+        );
+    }
+    assert_eq!(probes.lock().unwrap().len(), MAX_WAKE_PROBES);
+
+    for i in 0..MAX_WAKE_PROBES {
+        let mut retry = MockWakeHost::new(Some("chrome.exe"), Some("Chrome_WidgetWin_1"), true);
+        assert!(!run_chromium_uia_wake(
+            &probes,
+            0x6000 + i,
+            9000 + i as u32,
+            "ep1",
+            &mut retry
+        ));
+        assert_eq!(
+            retry.send_calls, 0,
+            "live identity #{i} must never be evicted or re-probed in same epoch"
+        );
+    }
+
+    let mut after_close = MockWakeHost::new(Some("chrome.exe"), Some("Chrome_WidgetWin_1"), true)
+        .with_dead_entry(0x6000, 9000);
+    assert!(run_chromium_uia_wake(
+        &probes,
+        0x7100,
+        19100,
+        "ep1",
+        &mut after_close
+    ));
+    assert_eq!(after_close.send_calls, 1);
+    assert_eq!(probes.lock().unwrap().len(), MAX_WAKE_PROBES);
+    let mut live_still_cached =
+        MockWakeHost::new(Some("chrome.exe"), Some("Chrome_WidgetWin_1"), true);
+    assert!(!run_chromium_uia_wake(
+        &probes,
+        0x6001,
+        9001,
+        "ep1",
+        &mut live_still_cached
+    ));
+    assert_eq!(live_still_cached.send_calls, 0);
 }
 
 #[test]
 fn needs_chromium_uia_wake_detects_missing_document_even_with_browser_chrome_controls() {
-    let make_el = |role: &str| rwi_core::Element {
-        id: format!("id-{role}"),
-        name: role.into(),
-        role: Some(role.into()),
-        enabled: Some(true),
-        actions: vec![],
-        point: [10.0, 10.0],
-        visible: Some(true),
-        occluded: Some(false),
-        state_revision: None,
-        selected: None,
-        expanded: None,
-        focused: None,
-        value: None,
-        value_truncated: false,
-        children_truncated: false,
-        description: None,
-    };
+    let make_el = |role: &str| make_wake_el(&format!("id-{role}"), role);
     // Empty or <= 2 elements -> needs wake.
     assert!(needs_chromium_uia_wake(&[]));
     assert!(needs_chromium_uia_wake(&[
@@ -312,24 +363,7 @@ fn needs_chromium_uia_wake_detects_missing_document_even_with_browser_chrome_con
 
 #[test]
 fn should_adopt_wake_retry_preserves_richer_initial_walk_during_uia_rebuild() {
-    let make_el = |id: &str, role: &str| rwi_core::Element {
-        id: id.into(),
-        name: role.into(),
-        role: Some(role.into()),
-        enabled: Some(true),
-        actions: vec![],
-        point: [10.0, 10.0],
-        visible: Some(true),
-        occluded: Some(false),
-        state_revision: None,
-        selected: None,
-        expanded: None,
-        focused: None,
-        value: None,
-        value_truncated: false,
-        children_truncated: false,
-        description: None,
-    };
+    let make_el = make_wake_el;
     let initial_chrome: Vec<_> = (0..6)
         .map(|i| make_el(&format!("init-{i}"), "UIAButton"))
         .collect();
@@ -351,24 +385,15 @@ fn should_adopt_wake_retry_preserves_richer_initial_walk_during_uia_rebuild() {
     let pruned_42 = mk_outcome(42, Some("offscreen_rows_omitted"));
     let timed_out = mk_outcome(0, Some(&budget_message()));
 
+    let adopt = should_adopt_wake_retry;
     // AUDIT-20261207-008 C2 exact regression: initial Chromium walk collected outer chrome
     // plus offscreen_rows_omitted > 0; post-wake retry hit UIA tree rebuild returning only
     // 1 root node without UIADocument -> MUST NOT overwrite initial walk or flip complete=true.
-    assert!(!should_adopt_wake_retry(
-        &initial_chrome,
-        &pruned_42,
-        &transient_root,
-        &clean
-    ));
+    assert!(!adopt(&initial_chrome, &pruned_42, &transient_root, &clean));
     // Equal element count without UIADocument that silently drops offscreen_rows_omitted -> reject.
-    assert!(!should_adopt_wake_retry(
-        &initial_chrome,
-        &pruned_42,
-        &initial_chrome,
-        &clean
-    ));
+    assert!(!adopt(&initial_chrome, &pruned_42, &initial_chrome, &clean));
     // Materializing UIADocument without budget timeout wins over a doc-less initial walk.
-    assert!(should_adopt_wake_retry(
+    assert!(adopt(
         &initial_chrome,
         &pruned_42,
         &materialized_doc,
@@ -376,7 +401,7 @@ fn should_adopt_wake_retry_preserves_richer_initial_walk_during_uia_rebuild() {
     ));
     // AUDIT-20261207-009 P3: shared-budget timeout truncation returning fewer nodes than
     // an untruncated initial walk MUST NOT overwrite initial even if retry saw a bare UIADocument.
-    assert!(!should_adopt_wake_retry(
+    assert!(!adopt(
         &initial_chrome,
         &clean,
         &materialized_doc,
@@ -384,16 +409,11 @@ fn should_adopt_wake_retry_preserves_richer_initial_walk_during_uia_rebuild() {
     ));
     // Equal-length or even larger doc-less retry degraded by budget timeout MUST NOT replace
     // an untruncated initial walk.
-    assert!(!should_adopt_wake_retry(
-        &initial_chrome,
-        &clean,
-        &initial_chrome,
-        &timed_out
-    ));
+    assert!(!adopt(&initial_chrome, &clean, &initial_chrome, &timed_out));
     let timed_out_more_chrome: Vec<_> = (0..8)
         .map(|i| make_el(&format!("to-exp-{i}"), "UIAButton"))
         .collect();
-    assert!(!should_adopt_wake_retry(
+    assert!(!adopt(
         &initial_chrome,
         &clean,
         &timed_out_more_chrome,
@@ -404,63 +424,28 @@ fn should_adopt_wake_retry_preserves_richer_initial_walk_during_uia_rebuild() {
         .map(|i| make_el(&format!("web-{i}"), "UIAButton"))
         .collect();
     big_doc_page.push(make_el("web-doc", "UIADocument"));
-    assert!(should_adopt_wake_retry(
-        &initial_chrome,
-        &clean,
-        &big_doc_page,
-        &timed_out
-    ));
+    assert!(adopt(&initial_chrome, &clean, &big_doc_page, &timed_out));
     // Strictly richer non-doc retry or equal count preserving offscreen coverage is accepted.
     let expanded_chrome: Vec<_> = (0..8)
         .map(|i| make_el(&format!("exp-{i}"), "UIAButton"))
         .collect();
-    assert!(should_adopt_wake_retry(
-        &initial_chrome,
-        &pruned_42,
-        &expanded_chrome,
-        &clean
-    ));
-    assert!(should_adopt_wake_retry(
+    assert!(adopt(&initial_chrome, &pruned_42, &expanded_chrome, &clean));
+    assert!(adopt(
         &initial_chrome,
         &pruned_42,
         &initial_chrome,
         &pruned_42
     ));
     // Empty initial recovers on non-empty retry; empty retry never replaces initial.
-    assert!(should_adopt_wake_retry(
-        &[],
-        &clean,
-        &transient_root,
-        &clean
-    ));
-    assert!(!should_adopt_wake_retry(
-        &initial_chrome,
-        &clean,
-        &[],
-        &clean
-    ));
-    assert!(!should_adopt_wake_retry(&[], &clean, &[], &clean));
+    assert!(adopt(&[], &clean, &transient_root, &clean));
+    assert!(!adopt(&initial_chrome, &clean, &[], &clean));
+    assert!(!adopt(&[], &clean, &[], &clean));
     // If initial already had UIADocument (<=2 elements), never regress to doc-less or fewer nodes.
     let small_with_doc = vec![make_el("w0", "UIAWindow"), make_el("d0", "UIADocument")];
     let doc_only = vec![make_el("d1", "UIADocument")];
-    assert!(!should_adopt_wake_retry(
-        &small_with_doc,
-        &clean,
-        &expanded_chrome,
-        &clean
-    ));
-    assert!(!should_adopt_wake_retry(
-        &small_with_doc,
-        &clean,
-        &doc_only,
-        &clean
-    ));
-    assert!(should_adopt_wake_retry(
-        &small_with_doc,
-        &clean,
-        &materialized_doc,
-        &clean
-    ));
+    assert!(!adopt(&small_with_doc, &clean, &expanded_chrome, &clean));
+    assert!(!adopt(&small_with_doc, &clean, &doc_only, &clean));
+    assert!(adopt(&small_with_doc, &clean, &materialized_doc, &clean));
 }
 
 #[test]

@@ -3,7 +3,8 @@
 //! `.view-lines` `UIAText`/`UIAGroup`).
 use super::*;
 use crate::uia_layered_text::{
-    LayeredTextFacts, OverlayRole, classify_uia_overlay_role, layered_text_overlay_allowed,
+    LayeredTextFacts, OverlayRole, ParentStep, classify_uia_overlay_role,
+    layered_text_overlay_allowed,
 };
 use crate::uia_semantics::control_type_role;
 use crate::uia_walk::is_abort_fault;
@@ -219,9 +220,10 @@ pub(super) fn equivalent_layered_text_overlay(
         |node| {
             let _call = native_call("uia_layered_text_parent")?;
             match id_client.related(node, 2) {
-                Ok(next) => Ok(next),
+                Ok(Some(next)) => Ok(ParentStep::Parent(next)),
+                Ok(None) => Ok(ParentStep::RootEnd),
                 Err(err) if is_abort_fault(&err) => Err(err),
-                Err(_) => Ok(None),
+                Err(_) => Ok(ParentStep::Unavailable),
             }
         },
         |node| {

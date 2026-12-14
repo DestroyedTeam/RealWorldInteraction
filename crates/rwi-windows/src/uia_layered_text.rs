@@ -24,6 +24,24 @@ use std::hash::Hash;
 
 pub(crate) const LAYERED_TEXT_MAX_ANCESTOR_HOPS: usize = 6;
 
+/// Returns `true` when `hit_matches` should evaluate `equivalent_layered_text_overlay`.
+/// Both `HitMatch::OtherElement` (shallow sibling overlay) and `HitMatch::Unknown`
+/// (deep Electron/VS Code `.view-line` > `HIT_DESCENDANT_MAX_STEPS` hops below Desktop)
+/// qualify because `equivalent_layered_text_overlay` independently proves 3-node
+/// window ancestry (`under_root_until` up to `UIA_TREE_RAW_MAX_DEPTH`), same PID,
+/// on-screen non-password writable `UIAEdit`, and a 6-hop shared passive container.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn should_check_layered_text_overlay(
+    hit_match: crate::uia_semantics::HitMatch,
+    check_layered_text: bool,
+) -> bool {
+    check_layered_text
+        && matches!(
+            hit_match,
+            crate::uia_semantics::HitMatch::OtherElement | crate::uia_semantics::HitMatch::Unknown
+        )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) enum OverlayRole {
@@ -34,6 +52,18 @@ pub(crate) enum OverlayRole {
     Document,
     DialogOrPopup,
     Other,
+}
+
+/// Result of one upward `parent_of` step during layered-text ancestry checking.
+/// Distinguishes a legitimate end-of-tree (`RootEnd`, e.g. `S_OK + null`) from a
+/// COM/provider failure (`Unavailable`) so Chain 1 never silently keeps partial
+/// ancestors when an enclosing dialog/button above a passive group fails to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) enum ParentStep<N> {
+    Parent(N),
+    RootEnd,
+    Unavailable,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -147,7 +177,7 @@ pub(crate) fn layered_text_overlay_allowed<N: Clone, K: Eq + Hash + Clone>(
     mut checkpoint_step: impl FnMut() -> Result<()>,
     mut node_key: impl FnMut(&N) -> Result<Option<K>>,
     mut inspect: impl FnMut(&N, bool, bool) -> Result<LayeredTextFacts>,
-    mut parent_of: impl FnMut(&N) -> Result<Option<N>>,
+    mut parent_of: impl FnMut(&N) -> Result<ParentStep<N>>,
     mut is_window_root: impl FnMut(&N) -> Result<bool>,
     mut verify_under_window: impl FnMut(&N) -> Result<bool>,
     mut same_element: impl FnMut(&N, &N) -> Result<bool>,
@@ -200,8 +230,10 @@ pub(crate) fn layered_text_overlay_allowed<N: Clone, K: Eq + Hash + Clone>(
         if deadline_exceeded() {
             return Ok(false);
         }
-        let Some(p) = parent_of(&cur)? else {
-            break;
+        let p = match parent_of(&cur)? {
+            ParentStep::Parent(p) => p,
+            ParentStep::RootEnd => break,
+            ParentStep::Unavailable => return Ok(false),
         };
         if is_window_root(&p)? {
             break;
@@ -241,8 +273,10 @@ pub(crate) fn layered_text_overlay_allowed<N: Clone, K: Eq + Hash + Clone>(
         if deadline_exceeded() {
             return Ok(false);
         }
-        let Some(p) = parent_of(&cur)? else {
-            break;
+        let p = match parent_of(&cur)? {
+            ParentStep::Parent(p) => p,
+            ParentStep::RootEnd => break,
+            ParentStep::Unavailable => return Ok(false),
         };
         if is_window_root(&p)? {
             break;

@@ -333,7 +333,8 @@ impl Client {
                 self.related(node, 2)
             },
         )?;
-        if hit_match == HitMatch::OtherElement && check_layered_text {
+        if crate::uia_layered_text::should_check_layered_text_overlay(hit_match, check_layered_text)
+        {
             let deadline = (start + Duration::from_millis(UIA_TREE_MAX_DURATION_MS))
                 .min(hit_start + Duration::from_millis(400));
             if layered_text_native::equivalent_layered_text_overlay(

@@ -19,6 +19,59 @@ impl InputScope {
     pub(crate) fn set_point(&mut self, point: [f64; 2]) {
         self.point = point;
     }
+    const POINTER_ANCESTRY_BUDGET: Duration = Duration::from_millis(1500);
+
+    fn try_layered_text_fallback(
+        &self,
+        leaf: &IUIAutomationElement,
+        start: Instant,
+    ) -> Result<Option<IUIAutomationElement>> {
+        let Some(wanted) = self.wanted.as_deref() else {
+            return Ok(None);
+        };
+        if start.elapsed() >= Self::POINTER_ANCESTRY_BUDGET {
+            return Ok(None);
+        }
+        if !layered_text_native::is_layered_text_overlay_candidate(leaf)? {
+            return Ok(None);
+        }
+        let lookup_client = self.client.with_full_cache()?;
+        let lookup_root = api("uia_window_unavailable", unsafe {
+            self.root.BuildUpdatedCache(&lookup_client.cache)
+        })?;
+        match actions::locate_exact_element_within(
+            &lookup_client,
+            &lookup_root,
+            self.window,
+            self.pid,
+            &self.epoch,
+            wanted,
+            self.point,
+            start,
+            Self::POINTER_ANCESTRY_BUDGET,
+        ) {
+            Ok((target, _, _)) => {
+                if layered_text_native::equivalent_layered_text_overlay(
+                    &lookup_client,
+                    &self.root,
+                    &target,
+                    leaf,
+                    self.pid,
+                    self.point,
+                    start + Self::POINTER_ANCESTRY_BUDGET,
+                )? {
+                    return Ok(Some(target));
+                }
+                checkpoint("uia_pointer_layered_settled")?;
+                Ok(None)
+            }
+            Err(loc_err) if crate::uia_walk::is_abort_fault(&loc_err) => Err(loc_err),
+            Err(_) => {
+                checkpoint("uia_pointer_layered_settled")?;
+                Ok(None)
+            }
+        }
+    }
     pub fn new(
         w: HWND,
         pid: u32,
@@ -145,49 +198,12 @@ impl InputScope {
                             && root
                             && self.wanted.is_some() =>
                     {
-                        let wanted = self.wanted.as_deref().expect("checked");
-                        if !layered_text_native::is_layered_text_overlay_candidate(&leaf)? {
-                            return Err(err);
+                        if let Some(target) = self.try_layered_text_fallback(&leaf, start)? {
+                            layered_target = Some(target);
+                            root_proven = true;
+                            break;
                         }
-                        let lookup_client = self.client.with_full_cache()?;
-                        let lookup_root = api("uia_window_unavailable", unsafe {
-                            self.root.BuildUpdatedCache(&lookup_client.cache)
-                        })?;
-                        match actions::locate_exact_element(
-                            &lookup_client,
-                            &lookup_root,
-                            self.window,
-                            self.pid,
-                            &self.epoch,
-                            wanted,
-                            self.point,
-                            start,
-                        ) {
-                            Ok((target, _, _)) => {
-                                if layered_text_native::equivalent_layered_text_overlay(
-                                    &lookup_client,
-                                    &self.root,
-                                    &target,
-                                    &leaf,
-                                    self.pid,
-                                    self.point,
-                                    start + Duration::from_millis(1500),
-                                )? {
-                                    layered_target = Some(target);
-                                    root_proven = true;
-                                    break;
-                                }
-                                checkpoint("uia_pointer_layered_settled")?;
-                                return Err(err);
-                            }
-                            Err(loc_err) if crate::uia_walk::is_abort_fault(&loc_err) => {
-                                return Err(loc_err);
-                            }
-                            Err(_) => {
-                                checkpoint("uia_pointer_layered_settled")?;
-                                return Err(err);
-                            }
-                        }
+                        return Err(err);
                     }
                     Err(err) => return Err(err),
                 }
@@ -200,6 +216,14 @@ impl InputScope {
                         ));
                     }
                 }
+            }
+            if !root_proven
+                && proof.should_try_layered_text_on_incomplete()
+                && start.elapsed() < Self::POINTER_ANCESTRY_BUDGET
+                && let Some(target) = self.try_layered_text_fallback(&leaf, start)?
+            {
+                layered_target = Some(target);
+                root_proven = true;
             }
             if !root_proven {
                 return Err(fault(

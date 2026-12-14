@@ -106,6 +106,13 @@ pub(crate) trait ChromiumWakeHost {
     fn window_title(&self) -> Option<String> {
         Some(String::new())
     }
+    /// Read-only liveness check for cached wake entries when the 256-entry probe
+    /// cache is full. Returning `false` reclaims entries whose HWND no longer
+    /// exists or no longer belongs to `pid`; the default fails closed (`true`) so
+    /// live entries are never arbitrarily evicted.
+    fn is_entry_alive(&self, _hwnd_raw: usize, _pid: u32) -> bool {
+        true
+    }
     /// Sends `SendMessageTimeoutW(WM_GETOBJECT, 0, OBJID_CLIENT)` and returns
     /// `true` strictly when the Win32 call returned a non-zero status.
     fn send_wm_getobject(&mut self) -> bool;
@@ -155,9 +162,11 @@ pub(crate) fn run_chromium_uia_wake(
         return false;
     }
     if guard.len() >= MAX_WAKE_PROBES {
-        if let Some(evicted) = guard.iter().next().cloned() {
-            guard.remove(&evicted);
-        } else {
+        // Reclaim only entries whose HWND has closed or changed PID; if all
+        // `MAX_WAKE_PROBES` entries remain alive, fail closed without evicting
+        // any live identity so no live window is ever re-probed in the same epoch.
+        guard.retain(|&(cached_hwnd, cached_pid, _)| host.is_entry_alive(cached_hwnd, cached_pid));
+        if guard.len() >= MAX_WAKE_PROBES {
             return false;
         }
     }

@@ -146,6 +146,7 @@ struct NativeScopedRootHost<'a> {
     pid: u32,
     epoch: &'a str,
     start: Instant,
+    budget: Duration,
 }
 
 impl ScopedRootHost for NativeScopedRootHost<'_> {
@@ -159,8 +160,12 @@ impl ScopedRootHost for NativeScopedRootHost<'_> {
         self.start.elapsed()
     }
 
+    fn budget(&self) -> Duration {
+        self.budget
+    }
+
     fn focused_if_matches(&mut self, wanted: &str) -> Result<Option<Self::Node>> {
-        match focus::read(self.client, self.window_root) {
+        match focus::read_until(self.client, self.window_root, self.start + self.budget) {
             Ok(sample) => {
                 if actions::element_id(self.w, self.pid, self.epoch, &sample.runtime) == wanted {
                     Ok(Some(sample.element))
@@ -202,7 +207,8 @@ impl ScopedRootHost for NativeScopedRootHost<'_> {
     }
 
     fn verify_under_root(&mut self, node: &Self::Node) -> Result<()> {
-        self.client.under_root(self.window_root, node)
+        self.client
+            .under_root_until(self.window_root, node, self.start + self.budget)
     }
 
     fn first_child(&mut self, node: &Self::Node) -> Result<Option<Self::Node>> {
@@ -357,6 +363,29 @@ pub(super) fn resolve_element_under_root(
     wanted: &str,
     start: Instant,
 ) -> Result<IUIAutomationElement> {
+    resolve_element_under_root_within(
+        client,
+        window_root,
+        w,
+        pid,
+        epoch,
+        wanted,
+        start,
+        Duration::from_millis(UIA_TREE_MAX_DURATION_MS),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve_element_under_root_within(
+    client: &Client,
+    window_root: &IUIAutomationElement,
+    w: HWND,
+    pid: u32,
+    epoch: &str,
+    wanted: &str,
+    start: Instant,
+    budget: Duration,
+) -> Result<IUIAutomationElement> {
     let mut host = NativeScopedRootHost {
         client,
         window_root,
@@ -364,6 +393,7 @@ pub(super) fn resolve_element_under_root(
         pid,
         epoch,
         start,
+        budget,
     };
     resolve_scoped_root_bfs(window_root.clone(), wanted, &mut host)
 }
