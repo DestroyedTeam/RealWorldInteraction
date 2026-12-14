@@ -1,3 +1,16 @@
+<!-- RWI_TICKET_20261215_003_FOREGROUND_HID_CANVAS_PROOF -->
+## [RWI-TICKET-20261215-003（Issue #72，P1 / macOS）：显式 `foreground_system` 点击不再被默认后台 `local_pixel_canvas` 画布证明误拦，精确前景 HID 守卫保持前置且默认后台仍严格 fail-closed]（2026-12-15）
+
+- **状态与职责边界（离线门禁 10/10 通过；未部署、未合并）**：独立分支 `fix/rwi-ticket-20261215-003-foreground-click` 基于 `origin/main @ dadad55`，零修改 `crates/rwi-windows/`、`integrations/`、`Cargo.*`，不混入 PR #66。
+- **根因**：真实外部会话在 ColorOS 自绘 `AXWindow`（12 children）上执行 `computer.click` 时，显式 `delivery=foreground_system` 请求在 `dispatch_input` 初始预检（`input.rs`）与 `Sequence::pair_with_final_guard` 批内 `read_input_batch_for_kind` 中仍走默认后台 `input_anchor_facts` → `anchor_native::hit_evidence::require_canvas`，因 `children_count=12` 且 `system_window_hit=false` 返回 `local_pixel_surface_changed`，使已有的 `foreground_move::guard`（精确前景点命中、`expected_foreground`、同窗/同 PID/几何、TCC、空闲 HID）不可达，导致外部 Agent 逃逸到 Python Quartz HID。
+- **修复 [`rwi-macos/src/native/input/{anchor_native.rs, anchor_native/tests.rs, foreground_click.rs, input.rs, read_batch.rs（从 input.rs 按职责拆出）}`]**：
+  - 新增 `CanvasProofMode::{Background, ExplicitForegroundHid}` 与纯函数 `requires_local_canvas_proof(pixel_anchor_used, mode)`；`input_anchor_facts_in_sequence` 仅在 `Background` 且 `pixel_anchor_used` 时执行 `hit_evidence::require_canvas` 与 `system_window_hit` 读取；
+  - `dispatch_input` 初始预检改走 `precheck_pixel_anchor(..., foreground_hid)`，当且仅当 `click_options` 为 `ClickDeliveryOptions::ForegroundSystem` 时使用 `ExplicitForegroundHid`；`foreground_click.rs` 的 `pair_with_final_guard` 读闭包固定传 `ExplicitForegroundHid`；`read_input_batch_for_kind` 新增 `canvas_mode` 参数，其他所有调用方（默认后台点击、拖拽、指针移动、文字、滚动等）仍传 `Background`，默认后台行为与 `replay_allowed:false` 保证不变；
+  - 显式前景点击仍完整执行 `expected_foreground.validate()`、`input_anchor_facts` 的权限/身份/窗口边界/非安全字段检查、`Facts::validate`，以及派发前 `foreground_move::guard` 的精确前景点命中（`require_foreground_pointer_hit`）与前台/HID 检查；绝不自动激活、回退后台或重放；
+  - 将 `read_input_batch` / `read_input_batch_for_kind` 从 `input.rs` 拆至 `read_batch.rs`（保持 `input.rs` 582 行，全部非债务文件 `<= 600` 行，0 架构违规）。
+- **离线回归**：新增 `explicit_foreground_hid_skips_only_background_local_canvas_proof`（AXWindow `children_count=12` + `system_window_hit=Some(false)` 经 `require_canvas` 仍返回 `local_pixel_surface_changed`；`requires_local_canvas_proof` 仅对 `Background && pixel_anchor_used` 为真）与 `explicit_foreground_click_uses_foreground_hid_proof_not_background_canvas_proof`（校验 foreground 路径显式传入 `ExplicitForegroundHid`、默认批处理仍用 `Background`、初始预检识别 `ForegroundSystem`）。
+- **门禁（10/10 全绿）**：fmt；`check_architecture.py` 0 违规；`unittest` 34/34；Live UI 69/69；4 路 Clippy 0 告警；`T3CODE_THREAD_ID="thread:delegated-task:test" RWI_COMPANION_LIVE=off cargo test --workspace --locked --offline` **2,705 passed, 0 failed, 11 ignored**（70 suites）；`catalog_budget` 7/7（跳过 1 项需预编 worker 的测试，同 Track C 口径）。
+
 <!-- RWI_TICKET_20261214_007_WIN_WAVE_C1 -->
 ## [Track C `RWI-TICKET-20261214-007` PR #65 R2（`AUDIT-20261214-010` 2 P1 + 2 P2 全量闭环）：Layer B 实机 QA Wave C1 三项 Windows 缺陷包（`BUG-C1-04` + `BUG-C1-02` + `BUG-C1-03`；`BUG-C1-01` 已于 PR #64 独立收口）· 双端离线门禁通过，待终审与锁步部署复验] LibreOffice `SALFRAME` 懒加载 UIA 唤醒与饱和不误汰、VS Code 深层 Monaco 同窗被动叠层文本等价（观测+前台点击双路径对齐）、Obsidian 透明包装无名行容器 `UIAText` 保护与尾部交互控件配额预留（2026-12-14，PR #65，branch `fix/rwi-ticket-20261214-007-win-wave-c1`）
 
