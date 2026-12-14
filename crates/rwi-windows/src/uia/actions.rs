@@ -9,7 +9,9 @@ pub(in crate::uia) use text_focus::classify_editable_and_writable;
 pub(crate) use text_focus::{
     focus_element_execute, focus_element_preflight, set_text_execute, set_text_preflight,
 };
-pub(in crate::uia) use win32_text::is_win32_password_edit_hwnd;
+pub(in crate::uia) use win32_text::{
+    is_win32_password_edit_hwnd, is_win32_password_edit_hwnd_within,
+};
 pub(crate) use window_local::{select_window_local_execute, select_window_local_preflight};
 
 use super::*;
@@ -29,7 +31,8 @@ pub(super) fn element_id(w: HWND, pid: u32, epoch: &str, runtime: &[i32]) -> Str
     digest(format!("{}:{pid}:{epoch}:{runtime:?}", window_id(w)).as_bytes())
 }
 
-fn find_by_bfs(
+#[allow(clippy::too_many_arguments)]
+fn find_by_bfs_within(
     client: &Client,
     root: &IUIAutomationElement,
     w: HWND,
@@ -37,9 +40,10 @@ fn find_by_bfs(
     epoch: &str,
     wanted: &str,
     start: Instant,
+    budget: Duration,
 ) -> Result<IUIAutomationElement> {
-    walk_ext::resolve_element_under_root(client, root, w, pid, epoch, wanted, start).map_err(
-        |error| {
+    walk_ext::resolve_element_under_root_within(client, root, w, pid, epoch, wanted, start, budget)
+        .map_err(|error| {
             if crate::uia_walk::is_abort_fault(&error) {
                 error
             } else {
@@ -48,8 +52,7 @@ fn find_by_bfs(
                     "Exact UIA runtime ID no longer exists under the bound window; reobserve.",
                 )
             }
-        },
-    )
+        })
 }
 
 /// Locate one exact UIA element under `root`, working on both foreground and
@@ -65,10 +68,48 @@ pub(super) fn locate_exact_element(
     point_hint: [f64; 2],
     start: Instant,
 ) -> Result<(IUIAutomationElement, Option<Vec<i32>>, Option<String>)> {
-    let (focused, focus_unavailable) = match focus::read(client, root) {
+    locate_exact_element_within(
+        client,
+        root,
+        w,
+        pid,
+        epoch,
+        wanted,
+        point_hint,
+        start,
+        Duration::from_millis(UIA_TREE_MAX_DURATION_MS),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn locate_exact_element_within(
+    client: &Client,
+    root: &IUIAutomationElement,
+    w: HWND,
+    pid: u32,
+    epoch: &str,
+    wanted: &str,
+    point_hint: [f64; 2],
+    start: Instant,
+    budget: Duration,
+) -> Result<(IUIAutomationElement, Option<Vec<i32>>, Option<String>)> {
+    let deadline = start + budget;
+    if Instant::now() >= deadline {
+        return Err(fault(
+            "uia_target_changed",
+            "Exact UIA target lookup exceeded its bounded deadline; reobserve.",
+        ));
+    }
+    let (focused, focus_unavailable) = match focus::read_until(client, root, deadline) {
         Ok(sample) => (Some(sample), None),
-        Err(e) if e.code == "operation_cancelled" || e.code == "operation_deadline" => {
+        Err(e) if crate::uia_walk::is_abort_fault(&e) => {
             return Err(e);
+        }
+        Err(e) if e.code == "uia_ancestry_budget_expired" => {
+            return Err(fault(
+                "uia_target_changed",
+                "Exact UIA target lookup exceeded its bounded deadline; reobserve.",
+            ));
         }
         Err(e) => (None, Some(e.code)),
     };
@@ -76,7 +117,19 @@ pub(super) fn locate_exact_element(
     if let Some(sample) = focused
         && element_id(w, pid, epoch, &sample.runtime) == wanted
     {
+        if Instant::now() >= deadline {
+            return Err(fault(
+                "uia_target_changed",
+                "Exact UIA target lookup exceeded its bounded deadline; reobserve.",
+            ));
+        }
         return Ok((sample.element, focused_runtime, focus_unavailable));
+    }
+    if Instant::now() >= deadline {
+        return Err(fault(
+            "uia_target_changed",
+            "Exact UIA target lookup exceeded its bounded deadline; reobserve.",
+        ));
     }
     if hit_window(point_hint).as_deref() == Some(window_id(w).as_str())
         && let Ok(mut e) = unsafe {
@@ -91,14 +144,17 @@ pub(super) fn locate_exact_element(
     {
         for _ in 0..=UIA_TREE_RAW_MAX_DEPTH {
             checkpoint("uia_point_hint_ancestry")?;
-            if start.elapsed() > Duration::from_millis(UIA_TREE_MAX_DURATION_MS) {
+            if start.elapsed() > budget {
                 break;
             }
             if let Ok(rid) = runtime_id(&e)
                 && element_id(w, pid, epoch, &rid) == wanted
-                && client.under_root(root, &e).is_ok()
             {
-                return Ok((e, focused_runtime, focus_unavailable));
+                match client.under_root_until(root, &e, start + budget) {
+                    Ok(()) => return Ok((e, focused_runtime, focus_unavailable)),
+                    Err(err) if crate::uia_walk::is_abort_fault(&err) => return Err(err),
+                    Err(_) => {}
+                }
             }
             let is_root = unsafe { client.automation.CompareElements(root, &e) }
                 .ok()
@@ -108,11 +164,12 @@ pub(super) fn locate_exact_element(
             }
             match client.related(&e, 2) {
                 Ok(Some(parent)) => e = parent,
+                Err(err) if crate::uia_walk::is_abort_fault(&err) => return Err(err),
                 _ => break,
             }
         }
     }
-    let e = find_by_bfs(client, root, w, pid, epoch, wanted, start)?;
+    let e = find_by_bfs_within(client, root, w, pid, epoch, wanted, start, budget)?;
     Ok((e, focused_runtime, focus_unavailable))
 }
 

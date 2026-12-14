@@ -58,6 +58,8 @@ mod uia;
 #[cfg(any(windows, test))]
 mod uia_ancestry;
 #[cfg(any(windows, test))]
+mod uia_layered_text;
+#[cfg(any(windows, test))]
 mod uia_scroll_policy;
 #[cfg(any(windows, test))]
 mod uia_semantics;

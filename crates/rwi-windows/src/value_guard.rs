@@ -37,10 +37,7 @@ pub(crate) fn read<T>(
     let mut checked = || {
         classify()
             .map_err(|e| {
-                if matches!(
-                    e.code.as_str(),
-                    "operation_cancelled" | "operation_deadline"
-                ) {
+                if crate::uia_walk::is_abort_fault(&e) {
                     e
                 } else {
                     fault(
@@ -56,12 +53,11 @@ pub(crate) fn read<T>(
     };
     let before = checked()?;
     let value = value();
-    if value.as_ref().err().is_some_and(|e| {
-        matches!(
-            e.code.as_str(),
-            "operation_cancelled" | "operation_deadline"
-        )
-    }) {
+    if value
+        .as_ref()
+        .err()
+        .is_some_and(crate::uia_walk::is_abort_fault)
+    {
         return value;
     }
     if checked()? != before {
@@ -135,5 +131,32 @@ mod tests {
         )
         .unwrap_err();
         assert!(blocks_input(&e.code));
+    }
+    #[test]
+    fn abort_and_lease_expiry_faults_propagate_without_rewriting() {
+        for code in [
+            "operation_cancelled",
+            "operation_deadline",
+            "operation_finishing",
+            "lease_expired_during_dispatch",
+        ] {
+            let e_before = read(
+                || Err(fault(code, "pre-read")),
+                || -> Result<String> { panic!("must not read after abort") },
+            )
+            .unwrap_err();
+            assert_eq!(e_before.code, code);
+
+            let e_value = read(
+                || Ok(class()),
+                || -> Result<String> { Err(fault(code, "during-read")) },
+            )
+            .unwrap_err();
+            assert_eq!(e_value.code, code);
+
+            let mut samples = [Ok(class()), Err(fault(code, "post-read"))].into_iter();
+            let e_after = read(|| samples.next().unwrap(), || Ok("value")).unwrap_err();
+            assert_eq!(e_after.code, code);
+        }
     }
 }

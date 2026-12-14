@@ -252,6 +252,10 @@ pub(crate) enum HitMatch {
     /// (for example JavaFX `GlassWndClass` `UIAWindow` or Avalonia parent
     /// containers whose `ElementProviderFromPoint` does not drill into `e`).
     AncestorContainer,
+    /// `ElementFromPoint` returned a same-window passive sibling `UIAText`/`UIAGroup`
+    /// overlay sharing a passive editor-local container with a plain writable `UIAEdit`
+    /// (e.g. VS Code Monaco `<textarea>` under `.view-lines`).
+    LayeredTextOverlay,
     /// `ElementFromPoint` returned an unrelated element (e.g. sibling overlay/modal).
     OtherElement,
     /// Hit-testing was unavailable or timed out before proof completed.
@@ -274,13 +278,17 @@ pub(crate) fn resolve_same_window_occlusion(
     let on_screen_unblocked = !window_blocked && offscreen == Some(false) && inside_window;
     match hit_match {
         HitMatch::Matched => Some(false),
-        HitMatch::AncestorContainer if on_screen_unblocked => Some(false),
+        HitMatch::AncestorContainer | HitMatch::LayeredTextOverlay if on_screen_unblocked => {
+            Some(false)
+        }
         HitMatch::OtherElement | HitMatch::Unknown
             if xaml_island_fallthrough && on_screen_unblocked =>
         {
             Some(false)
         }
-        HitMatch::AncestorContainer | HitMatch::OtherElement => Some(true),
+        HitMatch::AncestorContainer | HitMatch::LayeredTextOverlay | HitMatch::OtherElement => {
+            Some(true)
+        }
         HitMatch::Unknown => None,
     }
 }

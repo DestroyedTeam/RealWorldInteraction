@@ -1,11 +1,37 @@
-//! Fail-closed, bounded, at-most-once Chromium/Electron/WebView2 lazy UIA
-//! wake-up and post-wake adoption policy.
+//! Fail-closed, bounded, at-most-once Chromium/Electron/WebView2 and
+//! LibreOffice VCL (`SALFRAME`) lazy UIA wake-up and post-wake adoption policy.
 use super::{WalkOutcome, is_pruning_only_truncation};
 use crate::uia_semantics::{is_chromium_uia_window_class, is_excluded_wechat_process};
 use std::{collections::HashSet, sync::Mutex, time::Duration};
 
 pub(crate) const MAX_WAKE_PROBES: usize = 256;
 pub(crate) const CHROMIUM_WAKE_SETTLE_MS: u64 = 200;
+
+/// Fail-closed LibreOffice / OpenOffice VCL top-level frame check (`BUG-C1-04`):
+/// requires BOTH exact window class `"SALFRAME"` AND a known LibreOffice/OpenOffice
+/// executable basename (case-insensitive) so unrelated processes are never probed.
+pub(crate) fn is_libreoffice_vcl_wake_target(class_name: &str, process_identity: &str) -> bool {
+    if class_name != "SALFRAME" {
+        return false;
+    }
+    let basename = process_identity
+        .trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        basename.as_str(),
+        "soffice.bin"
+            | "soffice.exe"
+            | "swriter.exe"
+            | "scalc.exe"
+            | "simpress.exe"
+            | "sdraw.exe"
+            | "smath.exe"
+            | "sbase.exe"
+    )
+}
 
 fn has_uia_document(elements: &[rwi_core::Element]) -> bool {
     elements
@@ -74,13 +100,27 @@ pub(crate) trait ChromiumWakeHost {
     /// Implementations may retain a read-only kernel process handle across the wake call.
     fn process_identity(&mut self) -> Option<String>;
     fn window_class(&self) -> Option<String>;
+    /// Read-only top-level window title for defense-in-depth WeChat exclusion
+    /// before sending `WM_GETOBJECT`. `Some("")` denotes a genuinely untitled
+    /// window; `None` denotes an unreadable/truncated title and MUST fail closed.
+    fn window_title(&self) -> Option<String> {
+        Some(String::new())
+    }
+    /// Read-only liveness check for cached wake entries when the 256-entry probe
+    /// cache is full. Returning `false` reclaims entries whose HWND no longer
+    /// exists or no longer belongs to `pid`; the default fails closed (`true`) so
+    /// live entries are never arbitrarily evicted.
+    fn is_entry_alive(&self, _hwnd_raw: usize, _pid: u32) -> bool {
+        true
+    }
     /// Sends `SendMessageTimeoutW(WM_GETOBJECT, 0, OBJID_CLIENT)` and returns
     /// `true` strictly when the Win32 call returned a non-zero status.
     fn send_wm_getobject(&mut self) -> bool;
     fn sleep(&mut self, duration: Duration);
 }
 
-/// Fail-closed, bounded, at-most-once Chromium/Electron/WebView2 UIA wake-up.
+/// Fail-closed, bounded, at-most-once Chromium/Electron/WebView2 & LibreOffice
+/// VCL (`SALFRAME`) lazy UIA wake-up.
 pub(crate) fn run_chromium_uia_wake(
     probes: &Mutex<HashSet<(usize, u32, String)>>,
     hwnd_raw: usize,
@@ -103,7 +143,15 @@ pub(crate) fn run_chromium_uia_wake(
     let Some(class_name) = host.window_class() else {
         return false;
     };
-    if !is_chromium_uia_window_class(&class_name) {
+    let Some(title) = host.window_title() else {
+        return false;
+    };
+    if is_excluded_wechat_process(&class_name) || is_excluded_wechat_process(&title) {
+        return false;
+    }
+    if !is_chromium_uia_window_class(&class_name)
+        && !is_libreoffice_vcl_wake_target(&class_name, &process_identity)
+    {
         return false;
     }
     let key = (hwnd_raw, pid, epoch.to_owned());
@@ -114,9 +162,11 @@ pub(crate) fn run_chromium_uia_wake(
         return false;
     }
     if guard.len() >= MAX_WAKE_PROBES {
-        if let Some(evicted) = guard.iter().next().cloned() {
-            guard.remove(&evicted);
-        } else {
+        // Reclaim only entries whose HWND has closed or changed PID; if all
+        // `MAX_WAKE_PROBES` entries remain alive, fail closed without evicting
+        // any live identity so no live window is ever re-probed in the same epoch.
+        guard.retain(|&(cached_hwnd, cached_pid, _)| host.is_entry_alive(cached_hwnd, cached_pid));
+        if guard.len() >= MAX_WAKE_PROBES {
             return false;
         }
     }

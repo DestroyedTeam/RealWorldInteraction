@@ -2,6 +2,7 @@
 pub(crate) mod actions;
 mod focus;
 mod input;
+mod layered_text_native;
 mod observation;
 mod target;
 pub(crate) mod text_effect;
@@ -103,38 +104,10 @@ struct Client {
     automation: IUIAutomation,
     cache: IUIAutomationCacheRequest,
     walker: IUIAutomationTreeWalker,
-    _apartment: Apartment,
+    _apartment: Option<Apartment>,
 }
 impl Client {
-    fn input() -> Result<Self> {
-        let mut client = Self::new()?;
-        // Ancestry needs live element identities, not names, rectangles or text
-        // for every intermediate parent. Keep Full element mode: final leaf
-        // enabled/password properties are still read fresh after ancestry.
-        client.cache = api("uia_cache_unavailable", unsafe {
-            client.automation.CreateCacheRequest()
-        })?;
-        api("uia_cache_unavailable", unsafe {
-            client.cache.SetTreeScope(TreeScope_Element)
-        })?;
-        Ok(client)
-    }
-    fn new() -> Result<Self> {
-        let _call = native_call("uia_initialize")?;
-        let apartment = Apartment::new()?;
-        let automation: IUIAutomation = api("uia_unavailable", unsafe {
-            CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
-        })?;
-        let v2: IUIAutomation2 = api("uia_timeout_control_unavailable", automation.cast())?;
-        api("uia_timeout_control_unavailable", unsafe {
-            v2.SetAutoSetFocus(false)
-        })?;
-        api("uia_timeout_control_unavailable", unsafe {
-            v2.SetConnectionTimeout(250)
-        })?;
-        api("uia_timeout_control_unavailable", unsafe {
-            v2.SetTransactionTimeout(250)
-        })?;
+    fn full_cache_request(automation: &IUIAutomation) -> Result<IUIAutomationCacheRequest> {
         let cache = api("uia_cache_unavailable", unsafe {
             automation.CreateCacheRequest()
         })?;
@@ -166,6 +139,60 @@ impl Client {
         ] {
             api("uia_cache_unavailable", unsafe { cache.AddProperty(p) })?;
         }
+        Ok(cache)
+    }
+    fn with_full_cache(&self) -> Result<Self> {
+        Ok(Self {
+            automation: self.automation.clone(),
+            cache: Self::full_cache_request(&self.automation)?,
+            walker: self.walker.clone(),
+            _apartment: None,
+        })
+    }
+    fn with_identity_cache(&self) -> Result<Self> {
+        let cache = api("uia_cache_unavailable", unsafe {
+            self.automation.CreateCacheRequest()
+        })?;
+        api("uia_cache_unavailable", unsafe {
+            cache.SetTreeScope(TreeScope_Element)
+        })?;
+        Ok(Self {
+            automation: self.automation.clone(),
+            cache,
+            walker: self.walker.clone(),
+            _apartment: None,
+        })
+    }
+    fn input() -> Result<Self> {
+        let mut client = Self::new()?;
+        // Ancestry needs live element identities, not names, rectangles or text
+        // for every intermediate parent. Keep Full element mode: final leaf
+        // enabled/password properties are still read fresh after ancestry.
+        client.cache = api("uia_cache_unavailable", unsafe {
+            client.automation.CreateCacheRequest()
+        })?;
+        api("uia_cache_unavailable", unsafe {
+            client.cache.SetTreeScope(TreeScope_Element)
+        })?;
+        Ok(client)
+    }
+    fn new() -> Result<Self> {
+        let _call = native_call("uia_initialize")?;
+        let apartment = Apartment::new()?;
+        let automation: IUIAutomation = api("uia_unavailable", unsafe {
+            CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+        })?;
+        let v2: IUIAutomation2 = api("uia_timeout_control_unavailable", automation.cast())?;
+        api("uia_timeout_control_unavailable", unsafe {
+            v2.SetAutoSetFocus(false)
+        })?;
+        api("uia_timeout_control_unavailable", unsafe {
+            v2.SetConnectionTimeout(250)
+        })?;
+        api("uia_timeout_control_unavailable", unsafe {
+            v2.SetTransactionTimeout(250)
+        })?;
+        let cache = Self::full_cache_request(&automation)?;
         let walker = api("uia_walker_unavailable", unsafe {
             automation.ControlViewWalker()
         })?;
@@ -173,7 +200,7 @@ impl Client {
             automation,
             cache,
             walker,
-            _apartment: apartment,
+            _apartment: Some(apartment),
         })
     }
     /// Minimum transaction timeout accepted by Windows `IUIAutomation2::SetTransactionTimeout`
@@ -258,9 +285,12 @@ impl Client {
     }
     fn hit_matches(
         &self,
+        window_root: &IUIAutomationElement,
         e: &IUIAutomationElement,
+        pid: u32,
         point: [f64; 2],
         start: Instant,
+        check_layered_text: bool,
     ) -> Result<crate::uia_semantics::HitMatch> {
         use crate::uia_ancestry::{
             HIT_ANCESTOR_MAX_STEPS, HIT_DESCENDANT_MAX_STEPS, classify_hit_match,
@@ -278,9 +308,9 @@ impl Client {
         let Ok(hit_root) = hit else {
             return Ok(HitMatch::Unknown);
         };
-        classify_hit_match(
+        let hit_match = classify_hit_match(
             e,
-            hit_root,
+            hit_root.clone(),
             HIT_DESCENDANT_MAX_STEPS,
             HIT_ANCESTOR_MAX_STEPS,
             || {
@@ -302,7 +332,24 @@ impl Client {
                 let _call = native_call("uia_hit_parent")?;
                 self.related(node, 2)
             },
-        )
+        )?;
+        if crate::uia_layered_text::should_check_layered_text_overlay(hit_match, check_layered_text)
+        {
+            let deadline = (start + Duration::from_millis(UIA_TREE_MAX_DURATION_MS))
+                .min(hit_start + Duration::from_millis(400));
+            if layered_text_native::equivalent_layered_text_overlay(
+                self,
+                window_root,
+                e,
+                &hit_root,
+                pid,
+                point,
+                deadline,
+            )? {
+                return Ok(HitMatch::LayeredTextOverlay);
+            }
+        }
+        Ok(hit_match)
     }
 }
 #[derive(Debug, Clone, Serialize)]

@@ -7,9 +7,12 @@ use std::{
     time::Duration,
 };
 use windows::{
-    Win32::UI::WindowsAndMessaging::{
-        EnumChildWindows, GetClassNameW, GetWindowThreadProcessId, IsWindow, OBJID_CLIENT,
-        SMTO_ABORTIFHUNG, SMTO_NORMAL, SendMessageTimeoutW, WM_GETOBJECT,
+    Win32::{
+        Foundation::{GetLastError, SetLastError, WIN32_ERROR},
+        UI::WindowsAndMessaging::{
+            EnumChildWindows, GetClassNameW, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
+            OBJID_CLIENT, SMTO_ABORTIFHUNG, SMTO_NORMAL, SendMessageTimeoutW, WM_GETOBJECT,
+        },
     },
     core::BOOL,
 };
@@ -57,6 +60,42 @@ impl ChromiumWakeHost for NativeWakeHost {
             return None;
         }
         Some(String::from_utf16_lossy(&class_buf[..class_len]))
+    }
+
+    fn window_title(&self) -> Option<String> {
+        let mut buf = [0u16; 4096];
+        unsafe { SetLastError(WIN32_ERROR(0)) };
+        let raw_len = unsafe { GetWindowTextW(self.w, &mut buf) };
+        if raw_len < 0 {
+            return None;
+        }
+        let len = raw_len as usize;
+        if len == 0 {
+            return (unsafe { GetLastError() }.0 == 0).then(String::new);
+        }
+        // Fail closed when truncated at buffer capacity so a suffix WeChat/WeCom
+        // token past index 4094 can never evade exclusion.
+        if len >= buf.len() - 1 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buf[..len]))
+    }
+
+    fn is_entry_alive(&self, hwnd_raw: usize, pid: u32) -> bool {
+        if hwnd_raw == 0 || pid == 0 {
+            return false;
+        }
+        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            return false;
+        }
+        let mut live_pid = 0u32;
+        let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut live_pid)) };
+        if tid == 0 || live_pid == 0 {
+            // Query failed / uncertain on a still-valid HWND: fail closed and retain entry.
+            return true;
+        }
+        live_pid == pid
     }
 
     fn send_wm_getobject(&mut self) -> bool {
@@ -136,7 +175,7 @@ fn collect_same_pid_chromium_render_children(parent: HWND, expected_pid: u32, ou
                 let cls = String::from_utf16_lossy(&buf[..len]);
                 if matches!(
                     cls.as_str(),
-                    "Chrome_RenderWidgetHostHWND" | "LegacyRenderWidgetHostHWND"
+                    "Chrome_RenderWidgetHostHWND" | "LegacyRenderWidgetHostHWND" | "SALSUBFRAME"
                 ) {
                     state.out.push(hwnd);
                 }

@@ -13,18 +13,22 @@ use crate::uia_semantics::{
 };
 use rwi_core::{Fault, Result, fault};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     time::Duration,
 };
 
 #[cfg(test)]
-pub(crate) use passive_text::UIA_DOCUMENT_MAX_PASSIVE_TEXT_NODES;
+pub(crate) use passive_text::{
+    MAX_UNNAMED_ROW_LABELS_PER_CONTAINER, UIA_DOCUMENT_MAX_PASSIVE_TEXT_NODES,
+    UIA_DOCUMENT_MAX_ROW_LABEL_TEXT_NODES,
+};
 #[cfg_attr(not(windows), allow(unused_imports))]
 pub(crate) use passive_text::{
-    PassiveTextDecision, PassiveTextNodeFacts, UIA_TREE_MAX_PASSIVE_TEXT_SCANNED,
+    PassiveTextContext, PassiveTextDecision, PassiveTextNodeFacts,
+    UIA_TREE_MAX_PASSIVE_TEXT_SCANNED, UIA_TREE_ROW_LABEL_ELEMENT_RESERVE,
     classify_document_passive_text_leaf, interactive_parent_label, is_pruning_only_truncation,
-    omission_truncation_reason, passive_text_occluded, passive_text_scan_budget_message,
-    skip_hit_test_for_passive_text,
+    is_unnamed_row_label_container, omission_truncation_reason, passive_text_occluded,
+    passive_text_scan_budget_message, skip_hit_test_for_passive_text,
 };
 #[cfg_attr(not(windows), allow(unused_imports))]
 pub(crate) use scoped_root::{ScopedRootHost, resolve_scoped_root_bfs};
@@ -39,11 +43,18 @@ pub(crate) const UIA_TREE_MAX_ELEMENTS: usize = 384;
 pub(crate) const UIA_TREE_MAX_SIBLINGS_PER_NODE: usize = 256;
 pub(crate) const UIA_TREE_QUEUE_HEADROOM: usize = UIA_TREE_MAX_NODES + 64;
 
-pub(crate) fn is_abort_fault(error: &Fault) -> bool {
+pub(crate) fn is_abort_fault_code(code: &str) -> bool {
     matches!(
-        error.code.as_str(),
-        "operation_cancelled" | "operation_deadline"
+        code,
+        "operation_cancelled"
+            | "operation_deadline"
+            | "operation_finishing"
+            | "lease_expired_during_dispatch"
     )
+}
+
+pub(crate) fn is_abort_fault(error: &Fault) -> bool {
+    is_abort_fault_code(error.code.as_str())
 }
 
 pub(crate) fn stale_root_fault() -> Fault {
@@ -124,12 +135,58 @@ struct WalkQueueItem<N> {
     row_scope: Option<RowContainerScope>,
     in_document: bool,
     interactive_parent: Option<String>,
+    unnamed_row_container_id: Option<usize>,
+    counts_toward_emitted: bool,
 }
 
 struct WalkCounters {
     offscreen_rows_omitted: usize,
     passive_text_nodes_omitted: usize,
     doc_passive_text_kept: usize,
+    doc_row_labels_kept: usize,
+    queued_emitted_nodes: usize,
+    row_labels_by_container: HashMap<usize, usize>,
+    next_unnamed_row_container_id: usize,
+}
+
+/// Resolve the unnamed row-label container ID passed to children of a node.
+/// Emitted semantic row containers (`is_transparent_wrapper == false`, e.g.
+/// `UIATreeItem` children nested inside an expanded folder row) always receive
+/// an independent container ID. Transparent wrappers (`is_transparent_wrapper == true`)
+/// also receive a fresh ID unless an enclosing unnamed row container already
+/// emitted at least one protected `UIAText` label — so outer unnamed list
+/// wrappers (`.nav-files-container`) do not collapse sibling rows, while nested
+/// transparent divs inside a row that already emitted a direct label still share
+/// its `MAX_UNNAMED_ROW_LABELS_PER_CONTAINER` cap.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve_unnamed_row_container_id(
+    parent_row_id: Option<usize>,
+    in_document: bool,
+    interactive_parent_present: bool,
+    role: Option<&str>,
+    name: Option<&str>,
+    is_transparent_wrapper: bool,
+    row_labels_by_container: &HashMap<usize, usize>,
+    next_id: &mut usize,
+) -> Option<usize> {
+    if !in_document || interactive_parent_present {
+        return None;
+    }
+    if is_unnamed_row_label_container(role, name) {
+        if is_transparent_wrapper
+            && let Some(id) = parent_row_id
+            && row_labels_by_container.get(&id).copied().unwrap_or(0) > 0
+        {
+            return Some(id);
+        }
+        let id = *next_id;
+        *next_id += 1;
+        Some(id)
+    } else if is_transparent_wrapper {
+        parent_row_id
+    } else {
+        None
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -144,6 +201,7 @@ fn enqueue_walk_children<H: UiaWalkHost>(
     scoped: bool,
     in_document: bool,
     interactive_parent: Option<&str>,
+    unnamed_row_container_id: Option<usize>,
     counters: &mut WalkCounters,
     budget: Duration,
 ) -> Result<EnqueueOutcome> {
@@ -165,6 +223,8 @@ fn enqueue_walk_children<H: UiaWalkHost>(
         let child_role = host.node_role(&cursor);
         let child_offscreen = host.node_offscreen(&cursor);
         let mut pruned = false;
+        let mut queued_row_label = false;
+        let mut queued_standalone_text = false;
         if is_prunable_offscreen_row(row_scope, child_role.as_deref(), child_offscreen) {
             counters.offscreen_rows_omitted += 1;
             offscreen_scanned += 1;
@@ -179,14 +239,37 @@ fn enqueue_walk_children<H: UiaWalkHost>(
             }
         } else if !scoped && in_document && child_role.as_deref() == Some("UIAText") {
             let facts = host.node_passive_text_facts(&cursor);
+            let parent_row_labels_kept = unnamed_row_container_id
+                .and_then(|id| counters.row_labels_by_container.get(&id).copied())
+                .unwrap_or(0);
+            let projected_elements = host
+                .elements_len()
+                .saturating_add(counters.queued_emitted_nodes);
+            let projected_details = host
+                .details_len()
+                .saturating_add(counters.queued_emitted_nodes);
+            let row_label_headroom_available = projected_elements
+                < UIA_TREE_MAX_ELEMENTS.saturating_sub(UIA_TREE_ROW_LABEL_ELEMENT_RESERVE)
+                && projected_details
+                    < UIA_TREE_MAX_NODES.saturating_sub(UIA_TREE_ROW_LABEL_ELEMENT_RESERVE);
             match classify_document_passive_text_leaf(
                 &facts,
-                interactive_parent,
-                counters.doc_passive_text_kept,
+                PassiveTextContext {
+                    interactive_parent_name: interactive_parent,
+                    unnamed_row_container: unnamed_row_container_id.is_some(),
+                    row_label_headroom_available,
+                    child_offscreen,
+                    doc_passive_text_kept: counters.doc_passive_text_kept,
+                    parent_row_labels_kept,
+                    doc_row_labels_kept: counters.doc_row_labels_kept,
+                },
             ) {
                 PassiveTextDecision::KeepNormal => {}
+                PassiveTextDecision::KeepUnnamedRowLabel => {
+                    queued_row_label = true;
+                }
                 PassiveTextDecision::KeepStandaloneWithinBudget => {
-                    counters.doc_passive_text_kept += 1;
+                    queued_standalone_text = true;
                 }
                 PassiveTextDecision::PruneIfLeaf => match host.first_child(&cursor) {
                     Ok(None) => {
@@ -217,6 +300,18 @@ fn enqueue_walk_children<H: UiaWalkHost>(
                 }
                 return Ok(EnqueueOutcome::NodeTruncated(budget_message()));
             }
+            if queued_row_label {
+                counters.doc_row_labels_kept += 1;
+                if let Some(id) = unnamed_row_container_id {
+                    *counters.row_labels_by_container.entry(id).or_insert(0) += 1;
+                }
+            } else if queued_standalone_text {
+                counters.doc_passive_text_kept += 1;
+            }
+            let counts_toward_emitted = !(logical_depth > 0 && host.is_transparent(&cursor));
+            if counts_toward_emitted {
+                counters.queued_emitted_nodes += 1;
+            }
             queue.push_back(WalkQueueItem {
                 node: cursor.clone(),
                 logical_depth,
@@ -225,6 +320,8 @@ fn enqueue_walk_children<H: UiaWalkHost>(
                 row_scope,
                 in_document,
                 interactive_parent: interactive_parent.map(str::to_owned),
+                unnamed_row_container_id,
+                counts_toward_emitted,
             });
             siblings_enqueued += 1;
         }
@@ -277,6 +374,8 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
         row_scope: None,
         in_document: false,
         interactive_parent: None,
+        unnamed_row_container_id: None,
+        counts_toward_emitted: true,
     }]);
     let mut truncation = None;
     let mut skipped_transparent_wrappers = 0usize;
@@ -284,9 +383,16 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
         offscreen_rows_omitted: 0,
         passive_text_nodes_omitted: 0,
         doc_passive_text_kept: 0,
+        doc_row_labels_kept: 0,
+        queued_emitted_nodes: 1,
+        row_labels_by_container: HashMap::new(),
+        next_unnamed_row_container_id: 0,
     };
     let budget = Duration::from_millis(UIA_TREE_MAX_DURATION_MS);
     while let Some(item) = queue.pop_front() {
+        if item.counts_toward_emitted {
+            counters.queued_emitted_nodes = counters.queued_emitted_nodes.saturating_sub(1);
+        }
         host.checkpoint("uia_walk_node")?;
         if host.details_len() >= UIA_TREE_MAX_NODES
             || host.elements_len() >= UIA_TREE_MAX_ELEMENTS
@@ -310,6 +416,23 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
                 ));
                 continue;
             }
+            let transparent_unnamed_row_id =
+                if item.in_document && item.interactive_parent.is_none() {
+                    let role = host.node_role(&item.node);
+                    let name = host.node_name(&item.node);
+                    resolve_unnamed_row_container_id(
+                        item.unnamed_row_container_id,
+                        true,
+                        false,
+                        role.as_deref(),
+                        name.as_deref(),
+                        true,
+                        &counters.row_labels_by_container,
+                        &mut counters.next_unnamed_row_container_id,
+                    )
+                } else {
+                    None
+                };
             match enqueue_walk_children(
                 host,
                 &item.node,
@@ -321,6 +444,7 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
                 scoped,
                 item.in_document,
                 item.interactive_parent.as_deref(),
+                transparent_unnamed_row_id,
                 &mut counters,
                 budget,
             )? {
@@ -359,11 +483,22 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
         let role = host.node_role(&item.node);
         let child_row_scope = row_container_scope(role.as_deref());
         let child_in_document = item.in_document || role.as_deref() == Some("UIADocument");
-        let child_interactive_parent = if child_in_document {
+        let (child_interactive_parent, child_unnamed_row_container_id) = if child_in_document {
             let name = host.node_name(&item.node);
-            interactive_parent_label(role.as_deref(), name.as_deref())
+            let interactive = interactive_parent_label(role.as_deref(), name.as_deref());
+            let unnamed_row = resolve_unnamed_row_container_id(
+                item.unnamed_row_container_id,
+                true,
+                interactive.is_some(),
+                role.as_deref(),
+                name.as_deref(),
+                false,
+                &counters.row_labels_by_container,
+                &mut counters.next_unnamed_row_container_id,
+            );
+            (interactive, unnamed_row)
         } else {
-            None
+            (None, None)
         };
         match enqueue_walk_children(
             host,
@@ -376,6 +511,7 @@ pub(crate) fn run_bounded_uia_walk<H: UiaWalkHost>(
             scoped,
             child_in_document,
             child_interactive_parent.as_deref(),
+            child_unnamed_row_container_id,
             &mut counters,
             budget,
         )? {
@@ -436,6 +572,8 @@ mod edge_tests;
 mod offscreen_tests;
 #[cfg(test)]
 mod passive_text_tests;
+#[cfg(test)]
+mod row_label_tests;
 #[cfg(test)]
 mod wake_tests;
 #[cfg(test)]
