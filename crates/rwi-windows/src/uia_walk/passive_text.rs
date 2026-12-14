@@ -7,6 +7,23 @@ use crate::uia_semantics::{UIA_ACTION_SCROLL, UIA_ACTION_SCROLL_INTO_VIEW};
 /// runs never starve real interactive buttons/links/inputs down the page.
 pub(crate) const UIA_DOCUMENT_MAX_PASSIVE_TEXT_NODES: usize = 48;
 
+/// Maximum visible non-blank passive `UIAText` labels protected per emitted
+/// unnamed row container (e.g., Obsidian File Explorer / Backlinks unnamed
+/// `UIAGroup` rows whose accessible name lives only on child `UIAText` leaves).
+pub(crate) const MAX_UNNAMED_ROW_LABELS_PER_CONTAINER: usize = 2;
+
+/// Global cap on protected unnamed-row `UIAText` labels inside an unscoped
+/// `UIADocument` subtree so sidebar/backlink listings stay discoverable after
+/// prose exhausts `UIA_DOCUMENT_MAX_PASSIVE_TEXT_NODES`, without starving
+/// interactive controls in huge DOMs.
+pub(crate) const UIA_DOCUMENT_MAX_ROW_LABEL_TEXT_NODES: usize = 64;
+
+/// Minimum element/node headroom reserved for interactive controls (and their
+/// enclosing named footer/dialog wrappers) before `UIA_TREE_MAX_ELEMENTS` /
+/// `UIA_TREE_MAX_NODES` so protected unnamed-row labels never crowd out
+/// trailing footer toolbars or dialogs.
+pub(crate) const UIA_TREE_ROW_LABEL_ELEMENT_RESERVE: usize = 80;
+
 /// Hard cap on consecutive passive `UIAText` leaves scanned and pruned within a
 /// single parent container so pathological text-only DOMs cannot exhaust the
 /// 2.5 s cooperative traversal budget.
@@ -35,6 +52,10 @@ pub(crate) enum PassiveTextDecision {
     /// Focused, password/unknown-password, interactive, or non-`UIAText` node:
     /// always keep without consuming the standalone passive-text budget.
     KeepNormal,
+    /// Visible non-blank `UIAText` label inside an emitted unnamed row
+    /// container within per-container and global row-label caps: keep without
+    /// consuming or being blocked by the 48-node standalone prose budget.
+    KeepUnnamedRowLabel,
     /// Standalone non-blank passive `UIAText` inside `UIADocument` within budget:
     /// keep and count toward `UIA_DOCUMENT_MAX_PASSIVE_TEXT_NODES`.
     KeepStandaloneWithinBudget,
@@ -42,6 +63,39 @@ pub(crate) enum PassiveTextDecision {
     /// whitespace-only `UIAText`, or over-budget passive `UIAText` inside
     /// `UIADocument`: prune strictly if proven to be a leaf (`first_child == None`).
     PruneIfLeaf,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PassiveTextContext<'a> {
+    pub interactive_parent_name: Option<&'a str>,
+    pub unnamed_row_container: bool,
+    pub row_label_headroom_available: bool,
+    pub child_offscreen: Option<bool>,
+    pub doc_passive_text_kept: usize,
+    pub parent_row_labels_kept: usize,
+    pub doc_row_labels_kept: usize,
+}
+
+/// Returns `true` when an emitted container inside `UIADocument` has no
+/// accessible name of its own and can wrap a visible row/list/tree item label
+/// (e.g., Obsidian File Explorer / Backlinks unnamed `UIAGroup` rows).
+/// `UIADocument` and named containers always return `false`.
+pub(crate) fn is_unnamed_row_label_container(role: Option<&str>, name: Option<&str>) -> bool {
+    name.is_none_or(|s| s.trim().is_empty())
+        && matches!(
+            role,
+            Some(
+                "UIAGroup"
+                    | "UIATreeItem"
+                    | "UIAListItem"
+                    | "UIADataItem"
+                    | "UIAMenuItem"
+                    | "UIAButton"
+                    | "UIAHyperlink"
+                    | "UIATabItem"
+                    | "UIACustom"
+            )
+        )
 }
 
 /// Interactive parent roles whose accessible name already represents redundant
@@ -168,8 +222,7 @@ pub(crate) fn passive_text_covered_by_parent(
 /// Classify a child node inside an unscoped `UIADocument` subtree.
 pub(crate) fn classify_document_passive_text_leaf(
     facts: &PassiveTextNodeFacts,
-    interactive_parent_name: Option<&str>,
-    doc_passive_text_kept: usize,
+    ctx: PassiveTextContext<'_>,
 ) -> PassiveTextDecision {
     if facts.role.as_deref() != Some("UIAText")
         || facts.focused
@@ -179,7 +232,7 @@ pub(crate) fn classify_document_passive_text_leaf(
     {
         return PassiveTextDecision::KeepNormal;
     }
-    if let Some(parent_name) = interactive_parent_name
+    if let Some(parent_name) = ctx.interactive_parent_name
         && passive_text_covered_by_parent(
             parent_name,
             facts.name.as_deref(),
@@ -200,7 +253,15 @@ pub(crate) fn classify_document_passive_text_leaf(
     if !has_text_signal {
         return PassiveTextDecision::PruneIfLeaf;
     }
-    if doc_passive_text_kept >= UIA_DOCUMENT_MAX_PASSIVE_TEXT_NODES {
+    if ctx.unnamed_row_container
+        && ctx.row_label_headroom_available
+        && ctx.child_offscreen == Some(false)
+        && ctx.parent_row_labels_kept < MAX_UNNAMED_ROW_LABELS_PER_CONTAINER
+        && ctx.doc_row_labels_kept < UIA_DOCUMENT_MAX_ROW_LABEL_TEXT_NODES
+    {
+        return PassiveTextDecision::KeepUnnamedRowLabel;
+    }
+    if ctx.doc_passive_text_kept >= UIA_DOCUMENT_MAX_PASSIVE_TEXT_NODES {
         PassiveTextDecision::PruneIfLeaf
     } else {
         PassiveTextDecision::KeepStandaloneWithinBudget

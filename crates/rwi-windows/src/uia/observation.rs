@@ -73,6 +73,7 @@ fn cached_actions_checked(e: &IUIAutomationElement) -> (Vec<String>, bool) {
 
 pub(super) struct Reader<'a> {
     client: &'a Client,
+    window_root: &'a IUIAutomationElement,
     w: HWND,
     pid: u32,
     epoch: &'a str,
@@ -88,6 +89,7 @@ impl<'a> Reader<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         client: &'a Client,
+        window_root: &'a IUIAutomationElement,
         w: HWND,
         pid: u32,
         epoch: &'a str,
@@ -98,6 +100,7 @@ impl<'a> Reader<'a> {
     ) -> Self {
         Self {
             client,
+            window_root,
             w,
             pid,
             epoch,
@@ -208,12 +211,7 @@ impl<'a> Reader<'a> {
                                     value_truncated = trunc;
                                 }
                             }
-                            Err(error)
-                                if matches!(
-                                    error.code.as_str(),
-                                    "operation_cancelled" | "operation_deadline"
-                                ) =>
-                            {
+                            Err(error) if crate::uia_walk::is_abort_fault(&error) => {
                                 return Err(error);
                             }
                             Err(error) => {
@@ -273,7 +271,14 @@ impl<'a> Reader<'a> {
                             }
                         }
                         Some(_) => {
-                            let hit_match = client.hit_matches(e, point, start)?;
+                            let hit_match = client.hit_matches(
+                                self.window_root,
+                                e,
+                                self.pid,
+                                point,
+                                start,
+                                control == Some(50004),
+                            )?;
                             let xaml_island_fallthrough = if matches!(
                                 hit_match,
                                 HitMatch::OtherElement | HitMatch::Unknown

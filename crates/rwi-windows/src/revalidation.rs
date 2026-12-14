@@ -47,8 +47,7 @@ impl Scope {
     /// on cross-window hijack or expired ID) rather than silently returning an
     /// empty `elements: []` scene. Cancellation and deadline always propagate.
     pub fn propagates_semantic_fault(&self, code: &str) -> bool {
-        matches!(code, "operation_cancelled" | "operation_deadline")
-            || matches!(self, Self::RootElement(_))
+        crate::uia_walk::is_abort_fault_code(code) || matches!(self, Self::RootElement(_))
     }
 }
 
@@ -98,6 +97,9 @@ mod tests {
         assert!(!Scope::FullTree.propagates_semantic_fault("uia_unavailable"));
         assert!(Scope::FullTree.propagates_semantic_fault("operation_cancelled"));
         assert!(Scope::FullTree.propagates_semantic_fault("operation_deadline"));
+        assert!(Scope::FullTree.propagates_semantic_fault("operation_finishing"));
+        assert!(Scope::FullTree.propagates_semantic_fault("lease_expired_during_dispatch"));
+        assert!(Scope::TargetElement.propagates_semantic_fault("lease_expired_during_dispatch"));
     }
     #[test]
     fn same_roi_pixels_do_not_hide_outer_window_resize_dpi_or_display_change() {

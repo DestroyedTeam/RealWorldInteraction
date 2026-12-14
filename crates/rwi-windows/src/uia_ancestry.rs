@@ -31,6 +31,14 @@ impl PointerAncestry {
     pub fn needs_target(&self) -> bool {
         self.wanted && !self.target_seen && self.visited < 8
     }
+    /// Returns `true` when a wanted element was never observed along the 32-hop
+    /// direct pointer ancestry chain, allowing a deep (`33..=UIA_TREE_RAW_MAX_DEPTH`)
+    /// layered-text sibling overlay (e.g. VS Code Monaco `.view-line`) to be verified
+    /// via `equivalent_layered_text_overlay` without loosening ordinary pointer bounds.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn should_try_layered_text_on_incomplete(&self) -> bool {
+        self.wanted && !self.target_seen
+    }
     pub fn visit(&mut self, root: bool, target: bool) -> Result<bool> {
         if self.visited >= 32 {
             return Err(fault(

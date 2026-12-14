@@ -34,6 +34,7 @@ pub(crate) fn read(w: HWND, pid: u32, epoch: &str, target: &rwi_core::Resolved) 
     let (window_bounds, window_blocked) = root_window_context(w, blocked_by_modal);
     let mut reader = observation::Reader::new(
         &client,
+        &root,
         w,
         pid,
         epoch,
