@@ -150,6 +150,7 @@ impl NativeMac {
                         target,
                         intent,
                         input_kind,
+                        anchor_native::CanvasProofMode::ExplicitForegroundHid,
                     )
                 },
                 |native, completed_pairs| {
@@ -270,4 +271,22 @@ mod tests {
             "foreground_changed"
         );
     }
+}
+
+#[test]
+fn explicit_foreground_click_uses_foreground_hid_proof_not_background_canvas_proof() {
+    let click_src = include_str!("foreground_click.rs");
+    let production = click_src.split("#[cfg(test)]").next().unwrap();
+    assert!(production.contains("anchor_native::CanvasProofMode::ExplicitForegroundHid"));
+    assert!(
+        production.contains("foreground_move::guard(native, expected_foreground, target.point)")
+    );
+
+    let batch_src = include_str!("read_batch.rs");
+    assert!(batch_src.contains("CanvasProofMode::Background"));
+    assert!(batch_src.contains("canvas_mode"));
+
+    let input_src = include_str!("../input.rs");
+    assert!(input_src.contains("self.precheck_pixel_anchor("));
+    assert!(input_src.contains("ClickDeliveryOptions::ForegroundSystem"));
 }
