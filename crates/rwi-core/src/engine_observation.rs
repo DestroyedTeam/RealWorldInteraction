@@ -1,14 +1,85 @@
 //! Exact engine observation methods, separated by responsibility.
 use super::*;
 
+fn is_valid_snake_case_error_code(code: &str) -> bool {
+    let bytes = code.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_lowercase() {
+        return false;
+    }
+    let last = bytes[bytes.len() - 1];
+    if !(last.is_ascii_lowercase() || last.is_ascii_digit()) {
+        return false;
+    }
+    let mut prev_underscore = false;
+    for &b in bytes {
+        match b {
+            b'a'..=b'z' | b'0'..=b'9' => prev_underscore = false,
+            b'_' if !prev_underscore => prev_underscore = true,
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn is_reserved_visual_fallback_code(code: &str) -> bool {
+    crate::fault_class::class_for_code(code) == Some(crate::fault_class::FaultClass::PolicyDenied)
+        || matches!(
+            code,
+            "unauthorized"
+                | "unauthenticated"
+                | "authentication_required"
+                | "authentication_failed"
+                | "forbidden"
+                | "access_denied"
+                | "policy_denied"
+                | "lease_required"
+                | "lease_error"
+                | "lease_expired"
+                | "lease_expired_during_dispatch"
+                | "lease_conflict"
+                | "desktop_busy"
+                | "target_leased"
+                | "invalid_lease_ttl"
+                | "uncertain_journal"
+                | "idempotency_conflict"
+                | "receipt_error"
+                | "journal_error"
+                | "journal_corrupt"
+                | "cancelled"
+                | "canceled"
+                | "operation_cancelled"
+                | "operation_deadline"
+                | "operation_finishing"
+                | "operation_id_reused"
+                | "operation_registry_unavailable"
+                | "unknown_operation"
+                | "invalid_operation_id"
+                | "resource_release_uncertain"
+        )
+        || code.starts_with("auth_")
+        || code.starts_with("authorization_")
+        || code.starts_with("permission_")
+        || code.starts_with("principal_")
+        || code.starts_with("lease_")
+        || code.starts_with("journal_")
+        || code.starts_with("receipt_")
+        || code.starts_with("idempotency_")
+        || code.starts_with("operation_")
+        || code.ends_with("_journal")
+}
+
+fn sanitize_visual_fallback_code(raw: Option<&str>) -> &str {
+    raw.filter(|code| {
+        is_valid_snake_case_error_code(code) && !is_reserved_visual_fallback_code(code)
+    })
+    .unwrap_or("ax_binding_unavailable")
+}
+
 pub(super) fn missing_binding_fault(snapshot: &Snapshot) -> Fault {
     if let Some(ctx) = &snapshot.visual_fallback {
-        let code = ctx
-            .ax_error
-            .get("code")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("ax_binding_unavailable");
+        let code = sanitize_visual_fallback_code(
+            ctx.ax_error.get("code").and_then(serde_json::Value::as_str),
+        );
         let ax_code = ctx
             .ax_error
             .get("diagnostic")
@@ -28,6 +99,7 @@ pub(super) fn missing_binding_fault(snapshot: &Snapshot) -> Fault {
             "reason": "visual_only_frame_missing_ax_binding",
             "visual_only": true,
             "fixed_binding": ctx.fixed_binding,
+            "window_selected": ctx.window_selected,
             "ax_error": ctx.ax_error,
             "input_authority": false,
             "replay_allowed": false,
@@ -61,15 +133,17 @@ fn extract_visual_fallback_ax_error(
     let fixed_binding = adapter_status
         .get("window_attachment")
         .and_then(|w| w.get("fixed_binding"))
-        .and_then(serde_json::Value::as_bool)
-        .or_else(|| {
-            adapter_status
-                .get("window_selected")
-                .and_then(serde_json::Value::as_bool)
-        });
+        .and_then(serde_json::Value::as_bool);
+    let window_selected = adapter_status
+        .get("window_selected")
+        .and_then(serde_json::Value::as_bool);
+    if fixed_binding != Some(true) && window_selected != Some(true) {
+        return None;
+    }
     Some(VisualFallbackContext {
         ax_error,
         fixed_binding,
+        window_selected,
     })
 }
 

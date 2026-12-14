@@ -16,6 +16,12 @@ fn base(role: OverlayRole) -> LayeredTextFacts {
     }
 }
 
+fn web_area() -> LayeredTextFacts {
+    let mut f = base(OverlayRole::Other);
+    f.passive_overlay = true;
+    f
+}
+
 fn eval(
     facts: &[(u8, LayeredTextFacts)],
     parents: &[(u8, u8)],
@@ -42,14 +48,14 @@ fn eval(
 
 #[test]
 fn monaco_hidden_textarea_covered_by_same_window_view_lines_passes() {
-    // Tree: Window(99) -> WebArea(10) -> MonacoGroup(20) -> { TextArea(1), LinesGroup(2) -> StaticText(3) }
+    // Tree: Window(99) -> WebArea(10, real OverlayRole::Other) -> MonacoGroup(20) -> { TextArea(1), LinesGroup(2) -> StaticText(3) }
     let parents = [(1, 20), (2, 20), (3, 2), (20, 10), (10, 99)];
     let facts = [
         (1, base(OverlayRole::TextArea)),
         (2, base(OverlayRole::Group)),
         (3, base(OverlayRole::StaticText)),
         (20, base(OverlayRole::Group)),
-        (10, base(OverlayRole::Container)),
+        (10, web_area()),
     ];
     assert!(eval(&facts, &parents, 99, 1, 3));
     assert!(eval(&facts, &parents, 99, 1, 2));
@@ -58,17 +64,42 @@ fn monaco_hidden_textarea_covered_by_same_window_view_lines_passes() {
 #[test]
 fn draftjs_passive_direct_and_nested_child_inside_writable_textarea_passes_and_invalid_descendants_fail()
  {
-    // Positive 1: Direct passive AXGroup child of AXTextArea (even directly under AXWebArea(10)).
+    // Positive 1: Direct passive AXGroup child of AXTextArea (even directly under passive AXWebArea(10)).
     // Tree: Window(99) -> WebArea(10) -> TextArea(1) -> PassiveGroup(2) -> PassiveStaticText(3)
     let parents = [(3, 2), (2, 1), (1, 10), (10, 99)];
     let facts = [
         (1, base(OverlayRole::TextArea)),
         (2, base(OverlayRole::Group)),
         (3, base(OverlayRole::StaticText)),
-        (10, base(OverlayRole::Other)), // AXWebArea
+        (10, web_area()), // real passive AXWebArea (OverlayRole::Other)
     ];
     assert!(eval(&facts, &parents, 99, 1, 2));
     assert!(eval(&facts, &parents, 99, 1, 3));
+
+    // Negative 0 (AUDIT-20261214-011 P1-1): Dialog or interactive ancestor ABOVE original TextArea
+    // MUST fail closed even when `hit` is a direct passive child `ChildGroup` of `TextArea`.
+    assert!(!eval(
+        &[
+            (1, base(OverlayRole::TextArea)),
+            (2, base(OverlayRole::Group)),
+            (30, base(OverlayRole::Dialog)),
+        ],
+        &[(2, 1), (1, 30), (30, 99)],
+        99,
+        1,
+        2
+    ));
+    assert!(!eval(
+        &[
+            (1, base(OverlayRole::TextArea)),
+            (2, base(OverlayRole::Group)),
+            (40, base(OverlayRole::Other)), // interactive AXButton/AXLink (`passive_overlay=false`)
+        ],
+        &[(2, 1), (1, 40), (40, 99)],
+        99,
+        1,
+        2
+    ));
 
     // Negative 1: Direct child AXGroup that is interactive (non-passive) fails closed.
     let mut interactive_group = base(OverlayRole::Group);
@@ -286,7 +317,7 @@ fn layered_text_overlay_rejects_secure_disabled_interactive_foreign_and_dialog_c
         3
     ));
 
-    // 7. AUDIT-20261214-001 P1-2: Page-wide AXWebArea is NOT an allowed common container.
+    // 7. AUDIT-20261214-001 P1-2: Page-wide AXWebArea (even when passive) is NOT an allowed common container.
     assert_eq!(classify_overlay_role("AXWebArea", None), OverlayRole::Other);
     assert_eq!(
         classify_overlay_role("AXScrollArea", None),
@@ -296,7 +327,7 @@ fn layered_text_overlay_rejects_secure_disabled_interactive_foreign_and_dialog_c
         &[
             (1, base(OverlayRole::TextArea)),
             (3, base(OverlayRole::StaticText)),
-            (10, base(OverlayRole::Other)), // AXWebArea
+            (10, web_area()), // passive AXWebArea
         ],
         &[(1, 10), (3, 10), (10, 99)],
         99,
@@ -344,6 +375,33 @@ fn layered_text_overlay_rejects_secure_disabled_interactive_foreign_and_dialog_c
             (20, base(OverlayRole::Group)),
         ],
         &[(1, 42), (42, 20), (3, 20), (20, 99)],
+        99,
+        1,
+        3
+    ));
+
+    // 11. AUDIT-20261214-011 P1-1: Interactive ancestor (AXButton/AXLink) or Dialog ABOVE a shared
+    // PassiveGroup (`InteractiveButton/Dialog -> PassiveGroup -> {original, hit}`) MUST fail closed.
+    assert!(!eval(
+        &[
+            (1, base(OverlayRole::TextArea)),
+            (3, base(OverlayRole::StaticText)),
+            (20, base(OverlayRole::Group)),
+            (40, base(OverlayRole::Other)), // InteractiveButton (`passive_overlay=false`)
+        ],
+        &[(1, 20), (3, 20), (20, 40), (40, 99)],
+        99,
+        1,
+        3
+    ));
+    assert!(!eval(
+        &[
+            (1, base(OverlayRole::TextArea)),
+            (3, base(OverlayRole::StaticText)),
+            (20, base(OverlayRole::Group)),
+            (30, base(OverlayRole::Dialog)),
+        ],
+        &[(1, 20), (3, 20), (20, 30), (30, 99)],
         99,
         1,
         3

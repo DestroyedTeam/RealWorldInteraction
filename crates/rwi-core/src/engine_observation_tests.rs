@@ -428,4 +428,122 @@ fn visual_only_fallback_frame_preserves_underlying_ax_error_instead_of_target_bi
         .unwrap_err();
     assert_eq!(err3.code, "target_binding_unknown");
     assert_eq!(err3.next_step, "Native window/PID binding is required.");
+
+    // 4. AUDIT-20261214-011 P2-1: `fixed_binding: false` MUST NOT mask `window_selected: true`.
+    engine
+        .register(
+            "selected-only".into(),
+            Box::new(VisualFallbackFixture {
+                fixture: Fixture::default(),
+                capabilities: serde_json::json!({
+                    "window_attachment": { "fixed_binding": false },
+                    "window_selected": true,
+                    "observation_consistency": {
+                        "visual_only": true,
+                        "ax_error": { "code": "ax_attribute_unavailable" }
+                    }
+                }),
+            }),
+        )
+        .unwrap();
+    let frame4 = engine.observe("selected-only").unwrap().frame;
+    let err4 = engine
+        .resolve("selected-only", &frame4, Locator::Window)
+        .unwrap_err();
+    assert_eq!(err4.code, "ax_attribute_unavailable");
+    let diag4 = err4.diagnostic.unwrap();
+    assert_eq!(diag4["fixed_binding"], false);
+    assert_eq!(diag4["window_selected"], true);
+
+    // 5. AUDIT-20261214-011 P2-1: When neither `fixed_binding` nor `window_selected` is true,
+    // visual_only+ax_error must NOT suppress `target_binding_unknown`.
+    for (name, caps) in [
+        (
+            "both-false",
+            serde_json::json!({
+                "window_attachment": { "fixed_binding": false },
+                "window_selected": false,
+                "observation_consistency": {
+                    "visual_only": true,
+                    "ax_error": { "code": "ax_attribute_unavailable" }
+                }
+            }),
+        ),
+        (
+            "both-absent",
+            serde_json::json!({
+                "observation_consistency": {
+                    "visual_only": true,
+                    "ax_error": { "code": "ax_attribute_unavailable" }
+                }
+            }),
+        ),
+    ] {
+        engine
+            .register(
+                name.into(),
+                Box::new(VisualFallbackFixture {
+                    fixture: Fixture::default(),
+                    capabilities: caps,
+                }),
+            )
+            .unwrap();
+        let f = engine.observe(name).unwrap().frame;
+        let e = engine.resolve(name, &f, Locator::Window).unwrap_err();
+        assert_eq!(e.code, "target_binding_unknown", "case {name}");
+    }
+
+    // 6. AUDIT-20261214-011 P2-1: Malformed or reserved auth/lease/journal/cancellation codes
+    // fall back to `ax_binding_unavailable` while preserving the raw `ax_error` in diagnostic.
+    let too_long = "a".repeat(65);
+    for bad_code in [
+        "",
+        "UPPER_CASE",
+        "bad-kebab",
+        "bad space",
+        "_leading",
+        "trailing_",
+        "double__underscore",
+        "中文_err",
+        too_long.as_str(),
+        "permission_denied",
+        "principal_denied",
+        "authorization_required",
+        "lease_required",
+        "lease_expired_during_dispatch",
+        "uncertain_journal",
+        "idempotency_conflict",
+        "operation_cancelled",
+        "operation_deadline",
+        "operation_finishing",
+        "cancelled",
+    ] {
+        let mut isolated = Engine::new(directory.path().into()).unwrap();
+        isolated
+            .register(
+                "bad-target".into(),
+                Box::new(VisualFallbackFixture {
+                    fixture: Fixture::default(),
+                    capabilities: serde_json::json!({
+                        "window_attachment": { "fixed_binding": true },
+                        "observation_consistency": {
+                            "visual_only": true,
+                            "ax_error": { "code": bad_code, "raw_marker": true }
+                        }
+                    }),
+                }),
+            )
+            .unwrap();
+        let f = isolated.observe("bad-target").unwrap().frame;
+        let e = isolated
+            .resolve("bad-target", &f, Locator::Window)
+            .unwrap_err();
+        assert_eq!(
+            e.code, "ax_binding_unavailable",
+            "invalid/reserved code `{bad_code}` must fall back"
+        );
+        let d = e.diagnostic.unwrap();
+        assert_eq!(d["ax_error"]["code"], bad_code);
+        assert_eq!(d["ax_error"]["raw_marker"], true);
+    }
 }

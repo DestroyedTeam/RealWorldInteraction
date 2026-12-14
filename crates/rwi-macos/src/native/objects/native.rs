@@ -179,6 +179,7 @@ pub(in crate::native) fn exact(
         && let Some(be) = before_identity.as_ref().and_then(|s| s.evidence.as_ref())
         && probe_evidence.pure_translation_from(be)
     {
+        check_ancestry_deadline(start)?;
         std::thread::sleep(Duration::from_millis(25));
         check_ancestry_deadline(start)?;
         let retried = element_description_observed(&element)?;

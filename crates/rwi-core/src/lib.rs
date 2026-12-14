@@ -615,6 +615,7 @@ pub enum WindowRelation {
 struct VisualFallbackContext {
     ax_error: serde_json::Value,
     fixed_binding: Option<bool>,
+    window_selected: Option<bool>,
 }
 struct Snapshot {
     target: String,

@@ -97,21 +97,51 @@ pub(super) fn layered_text_overlay_allowed<K: Clone + PartialEq>(
     {
         return Ok(false);
     }
-    // Step 1: Walk `hit`'s bounded `AXParent` chain (max 6 hops).
-    // - If `hit` descends directly or through strictly passive allowed containers from
-    //   `original` (`p == *original`), accept immediately (Draft.js / contenteditable
-    //   `AXTextArea` wrapping same-size child `AXGroup`/`AXStaticText`; `RWI-TICKET-20261214-008` C2-F01).
-    // - EVERY intermediate ancestor on `hit`'s chain MUST be an allowed passive container
-    //   (`passive_overlay == true`), rejecting nested `AXButton`/`AXLink`, interactive `AXGroup`,
-    //   dialogs/sheets/popovers/menus, foreign PID/window, or page-wide `AXWebArea` boundaries.
-    let mut hit_ancestors: Vec<K> = Vec::with_capacity(MAX_ANCESTOR_HOPS);
+    // Step 1: Collect bounded same-PID/same-window editor-local container ancestors of
+    // `original` strictly below `window` (`AUDIT-20261214-003` P1-R1 & `AUDIT-20261214-011` P1-1).
+    // Reject immediately if ANY ancestor within 6 hops is foreign, a Dialog/Sheet/Popover/Menu,
+    // or non-passive (e.g., interactive `AXButton`/`AXLink` or clickable `AXGroup`).
+    // Stop collecting (break) at passive non-container boundaries such as `AXWebArea` (`Other`).
+    let mut original_ancestors: Vec<K> = Vec::with_capacity(MAX_ANCESTOR_HOPS);
+    let mut cur = original.clone();
+    for _ in 0..MAX_ANCESTOR_HOPS {
+        checkpoint()?;
+        let Some(p) = parent(&cur)? else {
+            break;
+        };
+        if is_window(&p) || original_ancestors.contains(&p) {
+            break;
+        }
+        let pf = inspect(&p)?;
+        if !pf.same_provider
+            || !pf.same_window
+            || pf.role == OverlayRole::Dialog
+            || !pf.passive_overlay
+        {
+            return Ok(false);
+        }
+        if !is_allowed_common_container(pf.role) {
+            break;
+        }
+        original_ancestors.push(p.clone());
+        cur = p;
+    }
+    // Step 2: Walk `hit`'s bounded `AXParent` chain (max 6 hops) looking for either:
+    // - `original` itself (`p == *original`, Draft.js / contenteditable `AXTextArea`
+    //   wrapping same-size passive child `AXGroup`/`AXStaticText`; `RWI-TICKET-20261214-008` C2-F01),
+    //   even when `original_ancestors` is empty (e.g., `original` sits directly under `AXWebArea`), OR
+    // - a shared editor-local container ancestor collected in Step 1 (`BUG-A2-5`).
+    // EVERY intermediate ancestor on `hit`'s chain MUST be an allowed passive container
+    // (`passive_overlay == true`), rejecting nested `AXButton`/`AXLink`, interactive `AXGroup`,
+    // dialogs/sheets/popovers/menus, foreign PID/window, or page-wide `AXWebArea` boundaries.
+    let mut seen_hit: Vec<K> = Vec::with_capacity(MAX_ANCESTOR_HOPS);
     let mut cur = hit.clone();
     for _ in 0..MAX_ANCESTOR_HOPS {
         checkpoint()?;
         let Some(p) = parent(&cur)? else {
             break;
         };
-        if is_window(&p) || hit_ancestors.contains(&p) {
+        if is_window(&p) || seen_hit.contains(&p) {
             break;
         }
         if p == *original {
@@ -125,40 +155,10 @@ pub(super) fn layered_text_overlay_allowed<K: Clone + PartialEq>(
         {
             return Ok(false);
         }
-        hit_ancestors.push(p.clone());
-        cur = p;
-    }
-    if hit_ancestors.is_empty() {
-        return Ok(false);
-    }
-    // Step 2: Symmetric bounded sibling-container walk from `original` (max 6 hops)
-    // strictly below `window` (stop at any non-container boundary such as `AXWebArea`,
-    // and fail closed if `original` sits inside a dialog or non-passive interactive container;
-    // `AUDIT-20261214-003` P1-R1).
-    let mut seen_original: Vec<K> = Vec::with_capacity(MAX_ANCESTOR_HOPS);
-    let mut cur = original.clone();
-    for _ in 0..MAX_ANCESTOR_HOPS {
-        checkpoint()?;
-        let Some(p) = parent(&cur)? else {
-            break;
-        };
-        if is_window(&p) || seen_original.contains(&p) {
-            break;
-        }
-        let pf = inspect(&p)?;
-        if !pf.same_provider || !pf.same_window || pf.role == OverlayRole::Dialog {
-            return Ok(false);
-        }
-        if !is_allowed_common_container(pf.role) {
-            break;
-        }
-        if !pf.passive_overlay {
-            return Ok(false);
-        }
-        if hit_ancestors.contains(&p) {
+        if original_ancestors.contains(&p) {
             return Ok(true);
         }
-        seen_original.push(p.clone());
+        seen_hit.push(p.clone());
         cur = p;
     }
     Ok(false)
