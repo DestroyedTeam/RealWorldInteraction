@@ -228,3 +228,49 @@ fn continuing_text_revalidates_retained_anchor_without_initial_id_exact_lookup()
         "revalidate_retained_element must skip initial geometry-hash ID comparison so text_resized_in_place stays reachable"
     );
 }
+
+#[test]
+fn explicit_foreground_hid_skips_only_background_local_canvas_proof() {
+    // Ticket #72 / RWI-TICKET-20261215-003: an AXWindow with native children and no
+    // independent system-window hit must still fail closed for default/background clicks.
+    let with_children = WindowCanvasProof {
+        application_hit: true,
+        exact_window_object: true,
+        same_pid: true,
+        exact_window_number: true,
+        children_count: Some(12),
+        system_window_hit: Some(false),
+    };
+    let error = hit_evidence::require_canvas(
+        Some("AXWindow"),
+        with_children,
+        [10., 20.],
+        hit_evidence::PointHitEvidence::default(),
+        None,
+        false,
+        true,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "local_pixel_surface_changed");
+    assert_eq!(
+        error.diagnostic.unwrap()["reason"],
+        "local_pixel_canvas_unproven"
+    );
+
+    assert!(requires_local_canvas_proof(
+        true,
+        CanvasProofMode::Background
+    ));
+    assert!(!requires_local_canvas_proof(
+        true,
+        CanvasProofMode::ExplicitForegroundHid
+    ));
+    assert!(!requires_local_canvas_proof(
+        false,
+        CanvasProofMode::Background
+    ));
+    assert!(!requires_local_canvas_proof(
+        false,
+        CanvasProofMode::ExplicitForegroundHid
+    ));
+}

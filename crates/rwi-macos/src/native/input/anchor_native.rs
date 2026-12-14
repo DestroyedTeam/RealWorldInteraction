@@ -182,19 +182,52 @@ impl PartialEq for AxObject {
     }
 }
 
+/// Selects which point-hit proof applies to an animated local pixel anchor.
+/// `ExplicitForegroundHid` is valid only for the explicit `foreground_system`
+/// click route whose `foreground_move::guard` proves exact-window point hit,
+/// current foreground and idle HID immediately before `CGEventPost(HID)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CanvasProofMode {
+    Background,
+    ExplicitForegroundHid,
+}
+
+fn requires_local_canvas_proof(pixel_anchor_used: bool, mode: CanvasProofMode) -> bool {
+    pixel_anchor_used && matches!(mode, CanvasProofMode::Background)
+}
+
 impl NativeMac {
     pub(super) fn input_anchor_facts(
         &self,
         target: &Resolved,
         kind: Kind,
     ) -> Result<Facts<AxObject>> {
-        self.input_anchor_facts_in_sequence(target, kind, None)
+        self.input_anchor_facts_in_sequence(target, kind, None, CanvasProofMode::Background)
+    }
+    pub(super) fn precheck_pixel_anchor(
+        &self,
+        target: &Resolved,
+        kind: Kind,
+        expected: &Binding,
+        foreground_hid: bool,
+    ) -> Result<()> {
+        if !target.pixel_anchor_used {
+            return Ok(());
+        }
+        let mode = if foreground_hid {
+            CanvasProofMode::ExplicitForegroundHid
+        } else {
+            CanvasProofMode::Background
+        };
+        self.input_anchor_facts_in_sequence(target, kind, None, mode)?
+            .validate(expected, target, kind)
     }
     pub(super) fn input_anchor_facts_in_sequence(
         &self,
         target: &Resolved,
         kind: Kind,
         continuing_text_hit: Option<&AxObject>,
+        canvas_mode: CanvasProofMode,
     ) -> Result<Facts<AxObject>> {
         let _call = operation::native_call("macos_input_anchor_read")?;
         let permitted =
@@ -356,7 +389,7 @@ impl NativeMac {
         }
         let hit_description =
             super::super::objects::describe(&hit, &window_element, &self.objects)?;
-        if target.pixel_anchor_used {
+        if requires_local_canvas_proof(target.pixel_anchor_used, canvas_mode) {
             let role = hit_description.element.role.as_deref();
             let exact_window_number = ffi::window_number_for_ax_element(&hit) == Some(self.window)
                 && ffi::window_number_for_ax_element(&window_element) == Some(self.window);

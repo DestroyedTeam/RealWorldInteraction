@@ -4,6 +4,7 @@ mod anchor_native;
 pub(crate) mod drag;
 mod drag_between;
 pub(crate) mod foreground_click;
+mod read_batch;
 pub(crate) use drag::NATIVE_SAMPLE_INTERVAL_MS;
 mod continuation;
 mod dispatch;
@@ -186,10 +187,15 @@ impl NativeMac {
         // The local animated-pixel exception is valid only on a native bitmap
         // canvas. Confirm the exact AX hit before even a background AppKit
         // activation, then repeat the check at dispatch.
-        if target.pixel_anchor_used {
-            self.input_anchor_facts(target, input_kind)?
-                .validate(expected, target, input_kind)?;
-        }
+        self.precheck_pixel_anchor(
+            target,
+            input_kind,
+            expected,
+            matches!(
+                &click_options,
+                Some(rwi_core::ClickDeliveryOptions::ForegroundSystem { .. })
+            ),
+        )?;
         // Pointer input is exactly the requested addressed sequence. Do not
         // manufacture an AppKit application-activated notification first: it
         // changes receiving active/key/order state before even the first down.
@@ -351,7 +357,12 @@ impl NativeMac {
                                     pair,
                                     |hit| {
                                         self.read_input_batch_for_kind(
-                                            hit, expected, target, intent, input_kind,
+                                            hit,
+                                            expected,
+                                            target,
+                                            intent,
+                                            input_kind,
+                                            anchor_native::CanvasProofMode::Background,
                                         )
                                     },
                                     |prepared| prepared.post(),
@@ -367,7 +378,12 @@ impl NativeMac {
                                     (press, release),
                                     |hit| {
                                         self.read_input_batch_for_kind(
-                                            hit, expected, target, intent, input_kind,
+                                            hit,
+                                            expected,
+                                            target,
+                                            intent,
+                                            input_kind,
+                                            anchor_native::CanvasProofMode::Background,
                                         )
                                     },
                                     |e| {
@@ -556,38 +572,6 @@ impl NativeMac {
             return Err(native_action_failure(action_name, code));
         }
         Ok(None)
-    }
-    fn read_input_batch(
-        &mut self,
-        continuing_hit: Option<&AxObject>,
-        expected: &Binding,
-        target: &Resolved,
-        intent: &Intent,
-    ) -> Result<Facts<AxObject>> {
-        self.read_input_batch_for_kind(continuing_hit, expected, target, intent, Kind::of(intent))
-    }
-    fn read_input_batch_for_kind(
-        &mut self,
-        continuing_hit: Option<&AxObject>,
-        expected: &Binding,
-        target: &Resolved,
-        intent: &Intent,
-        kind: Kind,
-    ) -> Result<Facts<AxObject>> {
-        operation::checkpoint("macos_before_input_batch")?;
-        let mut scoped = target.clone();
-        if continuing_hit.is_none() {
-            let now = self.revalidate(target)?;
-            validate_batch_scene(&self.identity, expected, target, &now)?;
-            scoped.pixel_anchor_used |= (scoped.pixel_anchor.is_some()
-                || scoped.red_marker_anchor.is_some())
-                && now.binding.as_ref().map(|binding| &binding.content) != Some(&expected.content);
-        }
-        self.input_anchor_facts_in_sequence(
-            &scoped,
-            kind,
-            continuing_hit.filter(|_| matches!(intent, Intent::Text)),
-        )
     }
 }
 mod batch_guard;
