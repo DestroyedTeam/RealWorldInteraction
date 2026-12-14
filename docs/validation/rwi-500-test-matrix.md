@@ -2,10 +2,12 @@
 
 ## 验收结果
 
-- Layer A 新增独立可执行测试：**678**（21 个集成测试文件 579 + 6 个 macOS 私有策略文件 99；最低门槛 500，不设上限）。
+- Layer A 新增独立可执行测试：**680**（T5 原始交付 678 = 21 个集成测试文件 579 + 6 个 macOS 私有策略文件 99；后续修复 PR 在这 6 个 macOS 私有策略文件中追加 2 项回归后该文件组为 101，现合计 680；最低门槛 500，不设上限）。
 - Layer B 新增显式触发真实应用/跨机场景规格：**86**（按实际场景增长，不设上限）。
-- 矩阵总量：**764** 个独立验证项（678 + 86）；Layer B 不计入默认 `cargo test`，因此不改变离线门禁。
-- 全 workspace 通过：**2524 passed, 11 ignored**（70 suites）。基线运行结果为 1846 passed、11 ignored，因此本轮新增精确为 **678**。
+- 矩阵总量：**766** 个独立验证项（680 + 86）；Layer B 不计入默认 `cargo test`，因此不改变离线门禁。
+- 全 workspace 通过（2026-12-15 于 `origin/main @ dadad55` 重新冻结）：**2703 passed, 11 ignored**（70 suites）。PR #42 合入时为 2524 passed、11 ignored；基线运行结果为 1846 passed、11 ignored（原始新增 678；后续 179 个来自修复/演进 PR）。
+- **2026-12-15 台账刷新观察**：`cargo fmt --all -- --check` PASS；`check_architecture.py` `passed: true` / 0 违规；`live_ui.test.mjs` **69/69 PASS**；`python3 -m unittest discover -s tools -p "test_*.py"` **34/34 OK**；`cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` 0 告警。
+- **Layer B 实机进展（非全量完工）**：按独立 QA 会话维护的治理台账 `layer-b-86-coverage-tracker.json`（治理区 `work/governance/hub/`，不入 Git；2026-12-14 Wave A–D 收口）为 **45/86 `VERIFIED_FULL`**（macOS 15/20、Windows 16/18、CrossPlatform 14/48），另有 7 项 `FAIL_PRODUCT_BUG`、6 项 `BLOCKED_ENV`、28 项 `NOT_RUN`（多跳 Nexusoid 图）；专职 Layer B 实机 QA 会话继续推进后续波次。`X45–X48` 仅为本机回环 FRP 夹具，按 `ADR0005-CROSSNET-DEFERRED-FINAL` 锁为 `PARTIAL / EVIDENCE ONLY`，不等同公网/NAT 或生产 reverse-attach。
 - 运行环境：`T3CODE_THREAD_ID="thread:delegated-task:test" RWI_COMPANION_LIVE=off`。
 - Layer A 为全离线 Rust 单元/集成测试；默认不激活窗口、不截屏、不注入真实输入、不唤醒 VM。
 - Layer B 只通过 [`tools/validation/rwi_layer_b_scenarios.json`](../../tools/validation/rwi_layer_b_scenarios.json) 显式选择，并要求已分配目标与授权 driver；严禁 WeChat/Weixin/WXWork/WeCom/企业微信及其包标识。
@@ -13,7 +15,7 @@
 ### 本轮专项回归组成
 
 新增测试按零冲突策略分布在 21 个 `comprehensive_*.rs` 集成文件和 6 个 macOS 私有
-策略文件，共 678 个 `#[test]`。MCP 覆盖工具目录、16 KiB/分页/错误保真、无设备路由；
+策略文件，共 680 个 `#[test]` / `#[tokio::test]`（T5 原始交付 678；后续修复 PR 在 macOS 私有策略文件追加 2 项回归）。MCP 覆盖工具目录、16 KiB/分页/错误保真、无设备路由；
 macOS 覆盖几何、捕获、AX/WebKit、遮挡、recovery 与停止排空。每次门禁都以当前冻结树
 重新计数，不沿用历史 `cargo test` 数字。
 
@@ -31,7 +33,7 @@ macOS 覆盖几何、捕获、AX/WebKit、遮挡、recovery 与停止排空。�
 | rwi-link-trust | `crates/rwi-link-trust/tests/comprehensive_pinning_a.rs` | 59 | pin 正反匹配、固定 server name、peer digest |
 | rwi-link-trust | `crates/rwi-link-trust/tests/comprehensive_pinning_b.rs` | 13 | 私有身份布局、authenticated peer |
 | rwi-native-link | `crates/rwi-native-link/tests/comprehensive_transport_a.rs` | 35 | SHA/配置/endpoint/重复设备 |
-| rwi-native-link | `crates/rwi-native-link/tests/comprehensive_transport_b.rs` | 16 | framed JSON 正反例、截断/无换行 |
+| rwi-native-link | `crates/rwi-native-link/tests/comprehensive_transport_b.rs` | 16（`#[tokio::test]`） | framed JSON 正反例、截断/无换行 |
 | rwi-agent | `crates/rwi-agent/tests/comprehensive_config_a.rs` | 13 | principal、平台身份、配置字段 |
 | rwi-agent | `crates/rwi-agent/tests/comprehensive_config_b.rs` | 21 | observe/input 权限、容量、Windows/macOS 边界 |
 | rwi-imaging | `crates/rwi-imaging/tests/comprehensive_bounds_a.rs` | 45 | Rect、PNG encode/decode、损坏输入 |
@@ -43,12 +45,12 @@ macOS 覆盖几何、捕获、AX/WebKit、遮挡、recovery 与停止排空。�
 | rwi-mcp | `crates/rwi-mcp/tests/comprehensive_mcp_b.rs` | 45 | 参数拒绝、资源、compact surface、JS 不重放 |
 | rwi-mcp | `crates/rwi-mcp/tests/comprehensive_mcp_c.rs` | 21 | 工具目录 schema/title、对象输入边界 |
 | rwi-macos | `crates/rwi-macos/src/geometry_comprehensive_tests.rs` | 20 | 几何与 DPI/窗口边界 |
-| rwi-macos | `crates/rwi-macos/src/recovery_comprehensive_tests.rs` | 20 | recovery、held resource、停止排空 |
+| rwi-macos | `crates/rwi-macos/src/recovery_comprehensive_tests.rs` | 21 | recovery、held resource、停止排空 |
 | rwi-macos | `crates/rwi-macos/src/capture/sheet_filter_comprehensive_tests.rs` | 6 | sheet/filter 角色边界 |
 | rwi-macos | `crates/rwi-macos/src/native/ax_walk_comprehensive_tests.rs` | 13 | AX walk 缺失/截断/角色边界 |
-| rwi-macos | `crates/rwi-macos/src/native/occlusion_comprehensive_tests.rs` | 18 | 遮挡、minimized/cloaked、可见性策略 |
+| rwi-macos | `crates/rwi-macos/src/native/occlusion_comprehensive_tests.rs` | 19 | 遮挡、minimized/cloaked、可见性策略 |
 | rwi-macos | `crates/rwi-macos/src/native/semantic_focus/set_text/webkit_guard_comprehensive_tests.rs` | 22 | WebKit/semantic focus/set_text guard |
-| **合计** | 21 个新增集成测试文件 + 6 个 macOS 私有策略文件 | **678** | 正例、负例、边界、故障输入、嵌套身份 |
+| **合计** | 21 个新增集成测试文件 + 6 个 macOS 私有策略文件 | **680** | 正例、负例、边界、故障输入、嵌套身份 |
 
 ## Layer B：真实应用与具体功能验收（86 项）
 
@@ -111,11 +113,7 @@ cargo clippy --workspace --all-targets --all-features --locked --offline -- -D w
 node --test crates/rwi-mcp/tests/live_ui.test.mjs
 ```
 
-本次已观察到：fmt PASS、workspace Clippy PASS、`live_ui.test.mjs` **68/68 PASS**、
-`check_architecture.py` `passed: true` 且 `violations: []`。审计指定的精确 Windows xwin
-Clippy 命令已分别对 `aarch64-pc-windows-msvc` 与 `x86_64-pc-windows-msvc` 实测 PASS
-（均 0 告警）。workspace 离线测试数字只在最后一次冻结树门禁完成后登记；其余报告的
-`existing_debt` 均为既有生产源码热点，不是本次新增测试文件违规。
+2026-12-15 刷新实测：fmt PASS、workspace Clippy PASS（0 告警）、`live_ui.test.mjs` **69/69 PASS**、`tools` unittest **34/34 OK**、`check_architecture.py` `passed: true` 且 `violations: []`、`cargo test --workspace --locked --offline` **2703 passed, 11 ignored**（70 suites，`origin/main @ dadad55`）。审计指定的精确 Windows xwin Clippy 命令已分别对 `aarch64-pc-windows-msvc` 与 `x86_64-pc-windows-msvc` 实测 PASS（均 0 告警）。workspace 离线测试数字只在最后一次冻结树门禁完成后登记；其余报告的 `existing_debt` 均为既有生产源码热点，不是本次新增测试文件违规。
 
 ## 质量说明
 
