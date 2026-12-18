@@ -93,7 +93,7 @@ impl Engine {
         let expected = before
             .binding
             .as_ref()
-            .ok_or_else(|| fault("target_binding_unknown", "Exact native binding required."))?;
+            .ok_or_else(|| super::engine_observation::missing_binding_fault(snapshot))?;
         if (!element_policy
             && expected
                 .mutation_context
@@ -214,6 +214,7 @@ impl Engine {
                 artifact_id: None,
                 source_region: old.source_region,
                 sensitive_element_ids,
+                visual_fallback: None,
             },
         ));
         while self.snapshots.len() > SNAPSHOT_LIMIT {

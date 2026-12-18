@@ -63,6 +63,17 @@ fn describe_observed(
     Ok((description, snapshot))
 }
 
+fn check_ancestry_deadline(start: Instant) -> Result<()> {
+    operation::checkpoint("macos_semantic_target_ancestry")?;
+    if start.elapsed() >= Duration::from_millis(500) {
+        return Err(fault(
+            "semantic_ancestry_deadline",
+            "Target ancestry validation exceeded its bounded read budget; no input.",
+        ));
+    }
+    Ok(())
+}
+
 /// Revalidate an already-retained native `AXUIElement` handle for real-time
 /// safety (bounded timeout, Apple-signed hosted descendant check, non-hidden,
 /// exact window/ancestry membership, and unchanged provider process epoch)
@@ -74,6 +85,15 @@ pub(in crate::native) fn revalidate_retained_element(
     root: &Cf,
     pid: u32,
     retained: &Cf,
+) -> Result<Cf> {
+    revalidate_retained_element_with_start(root, pid, retained, Instant::now())
+}
+
+fn revalidate_retained_element_with_start(
+    root: &Cf,
+    pid: u32,
+    retained: &Cf,
+    start: Instant,
 ) -> Result<Cf> {
     operation::checkpoint("macos_semantic_object_lookup")?;
     let element = Ax::copy(retained)?.0;
@@ -94,17 +114,7 @@ pub(in crate::native) fn revalidate_retained_element(
             "The retained native target is explicitly hidden; no action dispatched.",
         ));
     }
-    let start = Instant::now();
-    let checkpoint = || {
-        operation::checkpoint("macos_semantic_target_ancestry")?;
-        if start.elapsed() >= Duration::from_millis(500) {
-            return Err(fault(
-                "semantic_ancestry_deadline",
-                "Target ancestry validation exceeded its bounded read budget; no input.",
-            ));
-        }
-        Ok(())
-    };
+    let checkpoint = || check_ancestry_deadline(start);
     // AXWindow is an authoritative native relationship for standard windows,
     // not a geometry/PID guess. Sheets/popovers require their own parent chain.
     let same_window = element
@@ -150,7 +160,8 @@ pub(in crate::native) fn exact(
         let original = registry.get(&Ax::copy(root)?, id)?;
         (original.0.retained(), registry.snapshot(id))
     };
-    let element = revalidate_retained_element(root, pid, &retained)?;
+    let start = Instant::now();
+    let element = revalidate_retained_element_with_start(root, pid, &retained, start)?;
     // Read-only re-check before mutating the object registry: if Chromium/Vivaldi
     // reports a transient pure-translation AXPosition glitch, one bounded 25ms settle
     // re-read can recover without bumping `entry.serial` or relaxing bounds safety.
@@ -168,8 +179,9 @@ pub(in crate::native) fn exact(
         && let Some(be) = before_identity.as_ref().and_then(|s| s.evidence.as_ref())
         && probe_evidence.pure_translation_from(be)
     {
+        check_ancestry_deadline(start)?;
         std::thread::sleep(Duration::from_millis(25));
-        operation::checkpoint("macos_semantic_target_ancestry")?;
+        check_ancestry_deadline(start)?;
         let retried = element_description_observed(&element)?;
         probe_desc = retried.0;
         probe_evidence = retried.1;
@@ -262,4 +274,19 @@ pub(in crate::native) fn exact_container(
         return Err(stale("provider process epoch changed"));
     }
     Ok(element)
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn ancestry_deadline_enforces_500ms_budget_across_translation_retry() {
+        assert!(check_ancestry_deadline(Instant::now()).is_ok());
+        let expired = Instant::now() - Duration::from_millis(505);
+        assert_eq!(
+            check_ancestry_deadline(expired).unwrap_err().code,
+            "semantic_ancestry_deadline"
+        );
+    }
 }

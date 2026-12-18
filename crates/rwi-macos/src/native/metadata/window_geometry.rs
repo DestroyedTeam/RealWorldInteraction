@@ -207,7 +207,7 @@ impl NativeMac {
 
     fn require_process_not_excluded(&self, owner_name: Option<&str>) -> Result<()> {
         let exec_path = chromium_ax::process_executable_path(self.pid);
-        let (bundle_id, localized_name) =
+        let (localized_name, bundle_id) =
             crate::native::app_icon::process_identity_for_pid(self.pid);
         check_process_allowed_for_geometry(
             exec_path.as_deref(),
@@ -261,9 +261,21 @@ impl NativeMac {
     }
 
     /// Strict exact-window AX lookup via `_AXUIElementGetWindow == Some(self.window)`.
-    /// Never uses geometric single-candidate fallback before writes.
+    /// Never uses geometric single-candidate fallback before writes. When `AXWindows`
+    /// fails with a transient messaging error (`-25204`), falls back to the bounded,
+    /// fail-closed `application.AXChildren` exact window relay (`AUDIT-20261214-011` P1-2).
     fn resolve_exact_ax_window(&self, application: &Cf) -> Result<Cf> {
-        let windows_val = application.attr("AXWindows")?;
+        let windows_val = match application.attr("AXWindows") {
+            Ok(val) => val,
+            Err(err) if ffi::observation_read_can_settle(&err) => {
+                let window = self.exact_app_children_window_relay()?;
+                unsafe {
+                    ffi::AXUIElementSetMessagingTimeout(window.0, 1.0);
+                }
+                return Ok(window);
+            }
+            Err(err) => return Err(err),
+        };
         let ax_windows = unsafe { ffi::array(windows_val.0, MAX_AX_WINDOWS_SCAN)? };
         let mut matched: Option<Cf> = None;
         for candidate in ax_windows {

@@ -413,7 +413,16 @@ impl NativeMac {
                             return Ok(candidate);
                         }
                         Err(relay_error) => {
-                            note["inventory_retry_error"] = serde_json::json!(relay_error)
+                            if exact_relay::relay_error_must_propagate(&relay_error) {
+                                return Err(relay_error);
+                            }
+                            note["inventory_retry_error"] = serde_json::json!(relay_error);
+                            if let Some(c) =
+                                self.try_app_children_relay_with_note(expected, &mut note)?
+                            {
+                                *recovery = Some(note);
+                                return Ok(c);
+                            }
                         }
                     }
                 }
