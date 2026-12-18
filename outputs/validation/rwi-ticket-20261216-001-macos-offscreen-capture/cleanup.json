@@ -1,0 +1,10 @@
+{
+  "schema": "rwi.cleanup_evidence.v1",
+  "fixture_or_probe_processes": [],
+  "fixture_exit_code": 0,
+  "probe_exit_code": 0,
+  "sandbox_evidence_dir": "/Volumes/NexusHub/Real World Interaction/outputs/validation/rwi-ticket-20261216-001-macos-offscreen-capture/evidence",
+  "wechat_contacted": false,
+  "finder_modified_or_restarted": false,
+  "rwi_hot_deploy_performed": false
+}

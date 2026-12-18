@@ -194,8 +194,9 @@ impl NativeMac {
             .and_then(|v| v.string().ok())
             .or_else(|| window.title.clone())
             .unwrap_or_default();
-        let is_sheet = window_geometry::ax_element_is_sheet_strict(&focused)?;
-        self.record_sheet_surface(is_sheet);
+        let window_surface = window_geometry::ax_element_window_surface(&focused)?;
+        self.record_window_surface(window_surface);
+        let is_sheet = window_surface.is_sheet();
         let modal = focused.attr("AXModal").ok().and_then(|v| v.boolean());
         let blocked = self.modal_state(&application, &focused);
         let (layout, mapping_ready) = display_layout(window.rect)?;

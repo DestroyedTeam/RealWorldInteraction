@@ -16,6 +16,7 @@ use super::window_geometry_policy::{
     validate_resize_window_state, validate_resize_within_bounds, visible_frame_to_cg_top_left,
 };
 use super::*;
+use crate::capture::offscreen_policy::AxWindowSurface;
 use core_foundation::{base::TCFType, boolean::CFBoolean, string::CFString};
 use core_graphics::{
     display::CGDisplay,
@@ -36,11 +37,12 @@ const MAX_AX_WINDOWS_SCAN: usize = 128;
 pub(in crate::native) struct WindowGeometryState {
     pub(super) pre_maximize_rect: Option<Rect>,
     pub(super) sheet_surface: Option<bool>,
+    pub(super) window_surface: Option<AxWindowSurface>,
     pub(super) authorized_display: Option<crate::catalog::AuthorizedDisplay>,
     pub(super) bound_display_id: Option<u32>,
 }
 
-pub(super) fn ax_element_is_sheet_strict(element: &Cf) -> Result<bool> {
+pub(super) fn ax_element_window_surface(element: &Cf) -> Result<AxWindowSurface> {
     let read_opt = |attr: &str| -> Result<Option<String>> {
         classify_sheet_attr_read(
             attr,
@@ -49,9 +51,17 @@ pub(super) fn ax_element_is_sheet_strict(element: &Cf) -> Result<bool> {
     };
     let role = read_opt("AXRole")?;
     let subrole = read_opt("AXSubrole")?;
-    Ok(crate::capture::sheet_filter::is_sheet_role(
+    Ok(AxWindowSurface::classify(
         role.as_deref(),
         subrole.as_deref(),
+    ))
+}
+
+#[cfg(test)]
+pub(super) fn ax_element_is_sheet_strict(element: &Cf) -> Result<bool> {
+    Ok(matches!(
+        ax_element_window_surface(element)?,
+        AxWindowSurface::Sheet
     ))
 }
 
@@ -191,17 +201,35 @@ impl NativeMac {
     pub(in crate::native) fn record_sheet_surface(&self, is_sheet: bool) {
         if let Ok(mut state) = self.window_geometry.lock() {
             state.sheet_surface = Some(is_sheet);
+            if is_sheet {
+                state.window_surface = Some(AxWindowSurface::Sheet);
+            }
+        }
+    }
+
+    pub(in crate::native) fn record_window_surface(&self, surface: AxWindowSurface) {
+        if let Ok(mut state) = self.window_geometry.lock() {
+            state.window_surface = Some(surface);
+            state.sheet_surface = Some(matches!(surface, AxWindowSurface::Sheet));
         }
     }
 
     pub(in crate::native) fn copy_sheet_surface_from(&self, other: &NativeMac) {
-        let cached = other
+        let (sheet, surface) = other
             .window_geometry
             .lock()
             .ok()
-            .and_then(|s| s.sheet_surface);
-        if let Some(is_sheet) = cached {
-            self.record_sheet_surface(is_sheet);
+            .map(|s| (s.sheet_surface, s.window_surface))
+            .unwrap_or((None, None));
+        if let Some(is_sheet) = sheet
+            && let Ok(mut state) = self.window_geometry.lock()
+        {
+            state.sheet_surface = Some(is_sheet);
+        }
+        if let Some(surface) = surface
+            && let Ok(mut state) = self.window_geometry.lock()
+        {
+            state.window_surface = Some(surface);
         }
     }
 
@@ -312,17 +340,61 @@ impl NativeMac {
             unsafe {
                 ffi::AXUIElementSetMessagingTimeout(window.0, 0.25);
             }
-            if let Ok(is_sheet) = ax_element_is_sheet_strict(&window) {
-                self.record_sheet_surface(is_sheet);
+            if let Ok(surface) = ax_element_window_surface(&window) {
+                self.record_window_surface(surface);
             }
         }
         Ok(())
+    }
+
+    /// Return the cached/classified AX window role for the pinned window. On a
+    /// warm bind/metadata cache this performs zero AX IPC. Cold-path timeouts and
+    /// malformed attributes fail closed; only a cleanly proven absent window maps
+    /// to `Unknown` (which can still capture only when both on-screen proofs pass).
+    pub(crate) fn cached_or_probe_ax_surface(&self, rect: Rect) -> Result<(AxWindowSurface, bool)> {
+        if let Ok(state) = self.window_geometry.lock()
+            && let Some(cached) = state.window_surface
+        {
+            return Ok((cached, false));
+        }
+        self.require_process_not_excluded(None)?;
+        if unsafe { ffi::AXIsProcessTrusted() } == 0 {
+            return Ok((AxWindowSurface::Unknown, false));
+        }
+        let application = unsafe { Cf::owned(ffi::AXUIElementCreateApplication(self.pid as i32))? };
+        unsafe {
+            ffi::AXUIElementSetMessagingTimeout(application.0, 0.25);
+        }
+        match self.resolve_window_element(&application, rect) {
+            Ok(window) => {
+                unsafe {
+                    ffi::AXUIElementSetMessagingTimeout(window.0, 0.25);
+                }
+                let surface = ax_element_window_surface(&window).map_err(|err| {
+                    fault(
+                        "sheet_classification_unavailable",
+                        &format!(
+                            "Unable to read AXRole/AXSubrole before visual capture ({}): refusing silent parent-window fallback.",
+                            err.code
+                        ),
+                    )
+                })?;
+                self.record_window_surface(surface);
+                Ok((surface, true))
+            }
+            Err(err) => {
+                let _is_sheet = classify_sheet_probe_error(&err)?;
+                self.record_window_surface(AxWindowSurface::Unknown);
+                Ok((AxWindowSurface::Unknown, true))
+            }
+        }
     }
 
     /// Returns `(is_sheet, ax_probed)`. On warm cache hit (bind/observe/live_family),
     /// returns `Ok((cached, false))` with ZERO AX IPC. On cold path, runs zero-pre-IPC
     /// WeChat exclusion first and fails closed on real AX timeouts/errors instead of
     /// silently degrading an `AXSheet` to parent-window capture.
+    #[cfg(test)]
     pub(crate) fn cached_or_probe_is_ax_sheet(&self) -> Result<(bool, bool)> {
         if let Ok(state) = self.window_geometry.lock()
             && let Some(cached) = state.sheet_surface

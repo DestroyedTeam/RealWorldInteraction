@@ -1,0 +1,106 @@
+{
+  "schema": "rwi.offscreen_alert_fixture.v1",
+  "ticket": "RWI-TICKET-20261216-001",
+  "issue": 75,
+  "audit": "AUDIT-20261216-001",
+  "host": {
+    "product_version": "27.3",
+    "build": "26C60",
+    "arch": "arm64"
+  },
+  "fixture": {
+    "kind": "isolated bundled AppKit NSAlert in own process",
+    "pid": 52017,
+    "base_window": 17893,
+    "alert_panel_window": 17894,
+    "alert_panel_class": "_NSAlertPanel",
+    "effect_window": 17896,
+    "button_center": [
+      900,
+      714
+    ],
+    "button_rect": [
+      786,
+      700,
+      228,
+      28
+    ],
+    "rwi_sent_input": false
+  },
+  "sck_metadata": {
+    "before_alert_is_on_screen": false,
+    "before_base_is_on_screen": true,
+    "after_alert_is_on_screen": false,
+    "after_base_is_on_screen": true,
+    "fixture_capture_attempted": false
+  },
+  "physical_click_routing_oracle": {
+    "method": "NSWindow.windowNumber(at: button center, belowWindowWithWindowNumber: 0)",
+    "before_target_window": 17894,
+    "before_target_class": "_NSAlertPanel",
+    "after_target_window": 17894,
+    "after_target_class": "_NSAlertPanel",
+    "unchanged": true,
+    "before_alert_is_key": true,
+    "after_alert_is_key": true,
+    "note": "The fixture measures the exact physical-click hit target; RWI sent no input and no synthetic click was posted."
+  },
+  "rwi_probe": {
+    "exit_code": 0,
+    "capture_visual": {
+      "code": "visual_capture_offscreen_modal_unsafe",
+      "diagnostic": {
+        "ax_window_surface": "unknown",
+        "capture_attempted": false,
+        "filter_created": false,
+        "input_authority": false,
+        "on_screen_inventory_match": false,
+        "pid": 52017,
+        "replay_allowed": false,
+        "required_action": "none; AX-only observation can continue without pixels",
+        "sck_is_on_screen": null,
+        "window": 17894
+      },
+      "next_step": "Off-screen or unproven-on-screen window capture is skipped before SCContentFilter creation; no filter, stream, capture fallback, raise, focus or input is attempted.",
+      "ok": false
+    },
+    "observe": {
+      "code": "window_missing",
+      "diagnostic": {
+        "absence_proven": false,
+        "destroyed": null,
+        "expected_pid": 52017,
+        "expected_window": 17894,
+        "hidden": null,
+        "input_authority": false,
+        "native_onscreen": null,
+        "native_record_present": true,
+        "non_atomic": true,
+        "on_screen_inventory_match": false,
+        "owner_matches": true,
+        "replay_allowed": false,
+        "scope": "exact_id_read_after_onscreen_miss"
+      },
+      "next_step": "The exact ID/PID still has a native record but was absent from the onscreen lookup. Hidden/offscreen state is not fully classified; independently refresh discovery or explicitly request supported focus/placement. No input fallback or replay.",
+      "ok": false
+    }
+  },
+  "fixture_exit_code": 0,
+  "chronological_screenshots": [
+    {
+      "stage": "before",
+      "path": "evidence/before_base.jpg",
+      "exit_code": 0,
+      "scope": "on-screen fixture base window only; offscreen alert panel deliberately not per-window captured"
+    },
+    {
+      "stage": "after",
+      "path": "evidence/after_base.jpg",
+      "exit_code": 0,
+      "scope": "on-screen fixture base window only; offscreen alert panel deliberately not per-window captured"
+    }
+  ],
+  "wechat_contacted": false,
+  "finder_modified_or_restarted": false,
+  "hot_deploy_performed": false
+}
