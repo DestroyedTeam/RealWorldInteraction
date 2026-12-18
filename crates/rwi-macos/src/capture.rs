@@ -1,5 +1,5 @@
 //! ScreenCaptureKit callback ownership is confined to callbacks. Only owned bytes cross threads.
-mod offscreen_policy;
+pub(crate) mod offscreen_policy;
 mod pending;
 use crate::{ffi, geometry::Rect};
 use block2::RcBlock;
@@ -73,8 +73,14 @@ pub(crate) fn api_available() -> bool {
     .all(|name| AnyClass::get(name).is_some())
 }
 impl Capturer {
-    pub fn capture(&self, pid: u32, window: u32, expected: Rect) -> Result<Capture> {
-        self.capture_with_limit(pid, window, expected, None, false, false)
+    pub fn capture(
+        &self,
+        pid: u32,
+        window: u32,
+        expected: Rect,
+        policy: offscreen_policy::CaptureTargetPolicy,
+    ) -> Result<Capture> {
+        self.capture_with_limit(pid, window, expected, None, false, policy)
     }
 
     pub(crate) fn capture_for_window(
@@ -83,8 +89,9 @@ impl Capturer {
         window: u32,
         expected: Rect,
         is_sheet: bool,
+        policy: offscreen_policy::CaptureTargetPolicy,
     ) -> Result<Capture> {
-        self.capture_with_limit(pid, window, expected, None, false, is_sheet)
+        self.capture_with_limit(pid, window, expected, None, is_sheet, policy)
     }
 
     /// Size the response-only visual from ScreenCaptureKit's actual native
@@ -96,8 +103,8 @@ impl Capturer {
         window: u32,
         expected: Rect,
         max_edge: u32,
-        include_offscreen: bool,
         is_sheet: bool,
+        policy: offscreen_policy::CaptureTargetPolicy,
     ) -> Result<Capture> {
         if !(64..=2048).contains(&max_edge) {
             return Err(fault(
@@ -105,14 +112,7 @@ impl Capturer {
                 "Use a bounded visual output with max_edge 64..2048 pixels.",
             ));
         }
-        self.capture_with_limit(
-            pid,
-            window,
-            expected,
-            Some(max_edge),
-            include_offscreen,
-            is_sheet,
-        )
+        self.capture_with_limit(pid, window, expected, Some(max_edge), is_sheet, policy)
     }
 
     fn capture_with_limit(
@@ -121,14 +121,11 @@ impl Capturer {
         window: u32,
         expected: Rect,
         max_edge: Option<u32>,
-        include_offscreen: bool,
         is_sheet: bool,
+        policy: offscreen_policy::CaptureTargetPolicy,
     ) -> Result<Capture> {
         let caller_started = Instant::now();
-        let on_screen_only = Bool::from(offscreen_policy::onscreen_only(
-            max_edge,
-            include_offscreen,
-        )?);
+        let on_screen_only = Bool::from(offscreen_policy::onscreen_only());
         if !unsafe { ffi::CGPreflightScreenCaptureAccess() } {
             return Err(fault(
                 "screen_capture_permission_missing",
@@ -208,33 +205,44 @@ impl Capturer {
                                     "PID or bounds changed before capture.",
                                 ));
                             }
-                            let (filter, source_rect, scale) = if is_sheet {
-                                let (f, sr, sc) = sheet_filter::build_sheet_filter(
-                                    content,
-                                    filter_class,
-                                    selected,
-                                    rect,
-                                )?;
-                                (f, Some(sr), sc)
-                            } else {
-                                let allocated: Allocated<AnyObject> =
-                                    msg_send![filter_class, alloc];
-                                let filter: Retained<AnyObject> =
-                                    msg_send![allocated,initWithDesktopIndependentWindow:selected];
-                                let scale: f32 = msg_send![&*filter, pointPixelScale];
-                                let content_rect: NSRect = msg_send![&*filter, contentRect];
-                                if !scale.is_finite()
-                                    || scale <= 0.0
-                                    || (content_rect.size.width - rect.w).abs() > 0.01
-                                    || (content_rect.size.height - rect.h).abs() > 0.01
-                                {
-                                    return Err(fault(
-                                        "capture_geometry_unknown",
-                                        "Filter content does not match the pinned full window.",
-                                    ));
-                                }
-                                (filter, None, scale)
-                            };
+                            let sck_on_screen: Bool = msg_send![selected, isOnScreen];
+                            let (filter, source_rect, scale) = offscreen_policy::with_safe_capture(
+                                offscreen_policy::CaptureTargetFacts {
+                                    window,
+                                    pid,
+                                    on_screen_inventory_match: policy.on_screen_inventory_match,
+                                    sck_is_on_screen: Some(sck_on_screen.as_bool()),
+                                    ax_surface: policy.ax_surface,
+                                },
+                                || -> Result<(Retained<AnyObject>, Option<Rect>, f32)> {
+                                    if is_sheet {
+                                        let (f, sr, sc) = sheet_filter::build_sheet_filter(
+                                            content,
+                                            filter_class,
+                                            selected,
+                                            rect,
+                                        )?;
+                                        Ok((f, Some(sr), sc))
+                                    } else {
+                                        let allocated: Allocated<AnyObject> =
+                                            msg_send![filter_class, alloc];
+                                        let filter: Retained<AnyObject> = msg_send![allocated,initWithDesktopIndependentWindow:selected];
+                                        let scale: f32 = msg_send![&*filter, pointPixelScale];
+                                        let content_rect: NSRect = msg_send![&*filter, contentRect];
+                                        if !scale.is_finite()
+                                            || scale <= 0.0
+                                            || (content_rect.size.width - rect.w).abs() > 0.01
+                                            || (content_rect.size.height - rect.h).abs() > 0.01
+                                        {
+                                            return Err(fault(
+                                                "capture_geometry_unknown",
+                                                "Filter content does not match the pinned full window.",
+                                            ));
+                                        }
+                                        Ok((filter, None, scale))
+                                    }
+                                },
+                            )?;
                             let native_width = (rect.w * scale as f64).round() as usize;
                             let native_height = (rect.h * scale as f64).round() as usize;
                             validate_pixels(native_width, native_height)?;

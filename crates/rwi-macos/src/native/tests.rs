@@ -371,7 +371,14 @@ fn dump_ax_windows_for_pid_diagnostic() {
             println!("capture id={id} no on-screen rect");
             continue;
         };
-        match capturer.capture(pid, id, rect) {
+        match capturer.capture(
+            pid,
+            id,
+            rect,
+            crate::capture::offscreen_policy::CaptureTargetPolicy::on_screen(
+                crate::capture::offscreen_policy::AxWindowSurface::OrdinaryWindow,
+            ),
+        ) {
             Ok(capture) => {
                 let path = format!("/tmp/rcu-diag-window-{id}.png");
                 std::fs::write(&path, &capture.png).unwrap();

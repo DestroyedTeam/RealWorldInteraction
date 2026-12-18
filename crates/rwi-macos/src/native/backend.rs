@@ -415,11 +415,34 @@ impl NativeMac {
                 let before = self.capture_guard_metadata()?;
                 let before_ms = phase.elapsed().as_millis() as u64;
                 let phase = Instant::now();
+                let on_screen_inventory_match = self.visual_window()?.on_screen_inventory_match;
+                let (ax_surface, _) = match self.cached_or_probe_ax_surface(before.rect) {
+                    Ok(value) => value,
+                    Err(_) if !on_screen_inventory_match => (
+                        crate::capture::offscreen_policy::AxWindowSurface::Unknown,
+                        true,
+                    ),
+                    Err(error) => return Err(error),
+                };
+                let policy = crate::capture::offscreen_policy::CaptureTargetPolicy {
+                    on_screen_inventory_match,
+                    ax_surface,
+                };
+                crate::capture::offscreen_policy::require_capture_safe(
+                    crate::capture::offscreen_policy::CaptureTargetFacts {
+                        window: self.window,
+                        pid: self.pid,
+                        on_screen_inventory_match,
+                        sck_is_on_screen: None,
+                        ax_surface,
+                    },
+                )?;
                 let capture = self.capturer.capture_for_window(
                     self.pid,
                     self.window,
                     before.rect,
                     before.is_sheet,
+                    policy,
                 )?;
                 let capture_ms = phase.elapsed().as_millis() as u64;
                 let phase = Instant::now();

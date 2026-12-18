@@ -17,6 +17,7 @@ const DISPLAY_CONTAINMENT_TOLERANCE_PT: f64 = 0.5;
 const MAX_SHAREABLE_DISPLAYS: usize = 64;
 
 /// Returns true when the resolved AX window represents a macOS `AXSheet`.
+#[cfg(test)]
 pub(crate) fn is_sheet_role(role: Option<&str>, subrole: Option<&str>) -> bool {
     matches!(role, Some("AXSheet")) || matches!(subrole, Some("AXSheet"))
 }

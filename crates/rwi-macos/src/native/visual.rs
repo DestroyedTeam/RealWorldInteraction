@@ -1,5 +1,6 @@
 //! Response-only exact-window visual capture. No AX tree, input frame or lease.
 use super::*;
+use crate::capture::offscreen_policy::{AxWindowSurface, CaptureTargetFacts, CaptureTargetPolicy};
 use crate::catalog::WindowRecord;
 use rwi_core::{
     VisualCapture, VisualFeedback, VisualOptions, VisualRect, lifecycle::WindowIdentity,
@@ -215,8 +216,21 @@ impl NativeMac {
     pub(super) fn observe_visual_only(&self, ax_error: &Fault, attempts: u8) -> Result<Scene> {
         operation::checkpoint("macos_visual_only_begin")?;
         let before = self.visual_window()?;
+        let policy = CaptureTargetPolicy {
+            on_screen_inventory_match: before.on_screen_inventory_match,
+            ax_surface: AxWindowSurface::Unknown,
+        };
+        crate::capture::offscreen_policy::require_capture_safe(CaptureTargetFacts {
+            window: self.window,
+            pid: self.pid,
+            on_screen_inventory_match: policy.on_screen_inventory_match,
+            sck_is_on_screen: None,
+            ax_surface: policy.ax_surface,
+        })?;
         let phase = Instant::now();
-        let capture = self.capturer.capture(self.pid, self.window, before.rect)?;
+        let capture = self
+            .capturer
+            .capture(self.pid, self.window, before.rect, policy)?;
         let capture_ms = phase.elapsed().as_millis() as u64;
         operation::checkpoint("macos_visual_only_post_capture")?;
         let after = self.visual_window()?;
@@ -278,14 +292,30 @@ impl NativeMac {
         let before = self.visual_window()?;
         let source_rect = integer_visual_rect(before.rect)?;
         let before_feedback = crate::overlay::status_json();
-        let (is_sheet, sheet_ax_probed) = self.cached_or_probe_is_ax_sheet()?;
+        let (ax_surface, sheet_ax_probed) = match self.cached_or_probe_ax_surface(before.rect) {
+            Ok(value) => value,
+            Err(_) if !before.on_screen_inventory_match => (AxWindowSurface::Unknown, true),
+            Err(error) => return Err(error),
+        };
+        let is_sheet = ax_surface.is_sheet();
+        let policy = CaptureTargetPolicy {
+            on_screen_inventory_match: before.on_screen_inventory_match,
+            ax_surface,
+        };
+        crate::capture::offscreen_policy::require_capture_safe(CaptureTargetFacts {
+            window: self.window,
+            pid: self.pid,
+            on_screen_inventory_match: policy.on_screen_inventory_match,
+            sck_is_on_screen: None,
+            ax_surface: policy.ax_surface,
+        })?;
         let capture = self.capturer.capture_visual(
             self.pid,
             self.window,
             before.rect,
             options.max_edge,
-            !before.on_screen_inventory_match,
             is_sheet,
+            policy,
         )?;
         let captured_unix_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -321,6 +351,8 @@ impl NativeMac {
             "title": before.record.title, "display": before.record.display,
             "capture_scope": "exact_window_local", "containing_display_required": false,
             "on_screen_inventory_match": before.on_screen_inventory_match,
+            "ax_window_surface": ax_surface.name(),
+            "offscreen_capture_guard": "SCWindow.isOnScreen_checked_before_filter_creation",
             "native_record_scope": "exact ID/PID; offscreen record does not classify hidden/minimized",
             "ax_walk": false, "sheet_ax_probed": sheet_ax_probed, "input_authority": false, "frame_created": false,
             "selection_updated": false, "output_png_bytes": capture.png.len(),
